@@ -21,7 +21,7 @@ use bevy::prelude::*;
 use super::core::units;
 use super::settings::{Patina, PatinaSettings};
 use super::surface_cache::PatinaInternal;
-use crate::facet::{FacetAsset, FacetInstances, FacetMesh3d};
+use crate::facet::{FacetAsset, FacetInstances, FacetMesh3d, FarCopies};
 use crate::material_graph::GraphMaterialAsset;
 
 /// Camera displacement (metres) before re-evaluating the nearest foliage
@@ -162,7 +162,7 @@ fn sync_facet_fallbacks(
     facets: Option<Res<Assets<FacetAsset>>>,
     mut meshes: ResMut<Assets<Mesh>>,
     facet_meshes: Query<&FacetMesh3d, (Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
-    facet_instances: Query<&FacetInstances, (Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
+    facet_instances: Query<&FacetInstances, (Without<FarCopies>, Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
     cameras: Query<(), With<Patina>>,
 ) {
     for event in events.read() {
@@ -205,8 +205,8 @@ fn sync_foliage_proxies(
     facets: Option<Res<Assets<FacetAsset>>>,
     mut state: ResMut<FoliageProxies>,
     cameras: Query<(&Camera, &GlobalTransform), (With<Patina>, Without<super::surface_cache::CardCaptureCamera>)>,
-    batches: Query<(Entity, &FacetInstances, &InheritedVisibility), (Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
-    changed_batches: Query<(), Or<(Changed<FacetInstances>, Changed<InheritedVisibility>)>>,
+    batches: Query<(Entity, &FacetInstances, &InheritedVisibility), (Without<FarCopies>, Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
+    changed_batches: Query<(), (Without<FarCopies>, Or<(Changed<FacetInstances>, Changed<InheritedVisibility>)>)>,
     mut removed_batches: RemovedComponents<FacetInstances>,
     mut facet_events: MessageReader<AssetEvent<FacetAsset>>,
 ) {

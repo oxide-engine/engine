@@ -440,7 +440,7 @@ fn multisampled_defs(multisampled: bool) -> Vec<ShaderDefVal> {
 }
 
 /// The class of each instance of a Facet view, 0 for those not outlined.
-fn facet_classes(facet: &FacetViewResources, targets: &RenderOutlineTargets) -> Option<Vec<u32>> {
+fn facet_classes(facet: &FacetViewResources, targets: &RenderOutlineTargets, bulk: &crate::facet::BulkInstances) -> Option<Vec<u32>> {
     let source = &facet.outline;
     let mut classes = vec![0u32; (source.first as usize + source.entities.len()).max(1)];
     let mut any = false;
@@ -455,6 +455,12 @@ fn facet_classes(facet: &FacetViewResources, targets: &RenderOutlineTargets) -> 
             for slot in classes.iter_mut().take(range.end as usize).skip(range.start as usize) {
                 *slot = *class as u32;
             }
+            any = true;
+        }
+    }
+    for (entity, class) in targets.0.iter().filter(|_| facet.sees_bulk()) {
+        if let Some(slot) = bulk.settled.index_of(*entity).and_then(|index| classes.get_mut(index as usize)) {
+            *slot = *class as u32;
             any = true;
         }
     }
@@ -473,7 +479,7 @@ fn mask_pass(
         Option<&FacetViewResources>,
     )>,
     phases: Res<bevy::render::render_phase::ViewSortedRenderPhases<mask::OutlineMask3d>>,
-    targets: Res<RenderOutlineTargets>,
+    (targets, bulk): (Res<RenderOutlineTargets>, Option<Res<crate::facet::BulkInstances>>),
     shaders: Option<Res<OutlineShaders>>,
     pipelines: Res<OutlinePipelines>,
     pipeline_cache: Res<PipelineCache>,
@@ -487,7 +493,7 @@ fn mask_pass(
     let scene_depth = &depth.attachment.texture.default_view;
 
     let facet_draw = facet.filter(|facet| facet.size() == texture_size(&textures.mask.texture)).and_then(|facet| {
-        let classes = facet_classes(facet, &targets)?;
+        let classes = facet_classes(facet, &targets, bulk.as_deref()?)?;
         let id = *pipelines.facet.get(&multisampled)?;
         let pipeline = pipeline_cache.get_render_pipeline(id)?;
         let buffer = device.create_buffer_with_data(&BufferInitDescriptor {

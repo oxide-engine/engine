@@ -55,6 +55,49 @@ impl FacetAsset {
         self.meshes.iter().position(|m| m.name == name).map(|i| i as u32)
     }
 
+    /// In a browser nobody can build virtualized geometry, nor draw it: the mesh stays as it is.
+    #[cfg(target_arch = "wasm32")]
+    pub fn from_mesh(_: &Mesh) -> Option<Self> {
+        None
+    }
+
+    /// The virtualized geometry of a mesh that does not have it from the import. It takes a
+    /// while: not in a frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_mesh(mesh: &Mesh) -> Option<Self> {
+        use super::core::{dag, encode, hierarchy};
+        use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
+        if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+            return None;
+        }
+        let positions: Vec<[f32; 3]> = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?.to_vec();
+        let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).and_then(|v| v.as_float3()).map(<[_]>::to_vec).unwrap_or_default();
+        let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(Values::Float32x2(uvs)) => uvs.clone(),
+            _ => Vec::new(),
+        };
+        let colors = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(Values::Float32x4(colors)) if colors.iter().flatten().any(|&v| v < 0.999) => colors.clone(),
+            _ => Vec::new(),
+        };
+        let indices: Vec<u32> = match mesh.indices() {
+            Some(Indices::U16(i)) => i.iter().map(|&i| i as u32).collect(),
+            Some(Indices::U32(i)) => i.clone(),
+            None => (0..positions.len() as u32).collect(),
+        };
+        let indices = indices.chunks_exact(3).filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).flatten().copied().collect();
+        let mut source = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0 };
+        source.validate().ok()?;
+        if source.normals.is_empty() {
+            source.normals = dag::smooth_normals(&source.positions, &source.indices);
+        }
+        let dag = dag::build(&mut source);
+        let hierarchy = hierarchy::build(&dag);
+        let precision = encode::effective_precision(&source, encode::DEFAULT_POSITION_PRECISION);
+        let encoded = encode::encode("mesh", &source, &dag, &hierarchy, precision);
+        Some(Self::in_memory(vec![Arc::new(encoded.mesh)], encoded.streaming))
+    }
+
     /// Fallback mesh of the mesh `mesh` (DAG cut of at most ~1/16 of the
     /// triangles) as a Bevy `Mesh`: for ray tracing, distance fields,
     /// capture of the GI cards or approximate collisions.

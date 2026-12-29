@@ -26,6 +26,8 @@ use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::core_pipeline::deferred::{DEFERRED_LIGHTING_PASS_ID_FORMAT, DEFERRED_PREPASS_FORMAT};
 use bevy::core_pipeline::prepass::{MOTION_VECTOR_PREPASS_FORMAT, NORMAL_PREPASS_FORMAT, ViewPrepassTextures};
+use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::system::SystemParam;
 use bevy::math::{Affine3A, Mat4, UVec2};
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -696,53 +698,166 @@ struct ExtractedInstance {
     paint: Option<std::sync::Arc<crate::vertex_paint::PaintColors>>,
 }
 
-#[derive(Resource, Default)]
-pub(crate) struct ExtractedInstances(Vec<ExtractedInstance>);
+/// An instance that is written at every frame.
+struct Live {
+    instance: ExtractedInstance,
+    /// For how many frames it has not moved.
+    still: u32,
+    /// The frame it was last looked at in.
+    seen: u32,
+}
 
+/// The instances that are written at every frame: what moves or did a moment ago, what is
+/// painted, what only some views see. All the others stand still, and are written once
+/// (`settled.rs`).
+#[derive(Resource, Default)]
+pub(crate) struct ExtractedInstances {
+    live: EntityHashMap<Live>,
+    frame: u32,
+}
+
+impl ExtractedInstances {
+    /// In every view the moving ones come last, as a range of their own.
+    fn in_order(&self) -> Vec<&ExtractedInstance> {
+        let mut all: Vec<&ExtractedInstance> = self.live.values().map(|live| &live.instance).collect();
+        all.sort_unstable_by_key(|instance| (instance.moving, instance.entity));
+        all
+    }
+}
+
+type InstanceParts = (
+    &'static FacetMesh3d,
+    &'static GlobalTransform,
+    &'static InheritedVisibility,
+    Option<&'static bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>,
+    Option<&'static bevy::pbr::MeshMaterial3d<crate::material_graph::GraphMaterialAsset>>,
+    Option<&'static RenderLayers>,
+    Option<&'static crate::vertex_paint::PaintedVertices>,
+);
+
+type InstanceChanged = Or<(
+    Changed<FacetMesh3d>,
+    Changed<GlobalTransform>,
+    Changed<InheritedVisibility>,
+    Changed<bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>,
+    Changed<bevy::pbr::MeshMaterial3d<crate::material_graph::GraphMaterialAsset>>,
+    Changed<RenderLayers>,
+    Changed<crate::vertex_paint::PaintedVertices>,
+)>;
+
+/// Whoever loses one of these is looked at again.
+#[derive(SystemParam)]
+pub(crate) struct InstanceLosses<'w, 's> {
+    mesh: Extract<'w, 's, RemovedComponents<'static, 'static, FacetMesh3d>>,
+    material: Extract<'w, 's, RemovedComponents<'static, 'static, bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>>,
+    graph: Extract<'w, 's, RemovedComponents<'static, 'static, bevy::pbr::MeshMaterial3d<crate::material_graph::GraphMaterialAsset>>>,
+    layers: Extract<'w, 's, RemovedComponents<'static, 'static, RenderLayers>>,
+    paint: Extract<'w, 's, RemovedComponents<'static, 'static, crate::vertex_paint::PaintedVertices>>,
+}
+
+/// Looks at the instances that changed since the last frame, and at those that are written at
+/// every one.
 pub(crate) fn extract_instances(
-    query: Extract<
-        Query<(
-            Entity,
-            &FacetMesh3d,
-            &GlobalTransform,
-            &InheritedVisibility,
-            Option<&bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>,
-            Option<&bevy::pbr::MeshMaterial3d<crate::material_graph::GraphMaterialAsset>>,
-            Option<&RenderLayers>,
-            Option<&crate::vertex_paint::PaintedVertices>,
-        )>,
-    >,
+    changed: Extract<Query<(Entity, InstanceParts), InstanceChanged>>,
+    all: Extract<Query<InstanceParts>>,
+    mut losses: InstanceLosses,
     debug: Extract<Option<Res<FacetDebugView>>>,
+    cpu_cut: Res<CpuCut>,
     mut instances: ResMut<ExtractedInstances>,
-    mut previous: Local<HashMap<Entity, (Affine3A, u32)>>,
+    mut bulk: ResMut<super::bulk::BulkInstances>,
     mut commands: Commands,
 ) {
-    instances.0.clear();
-    let mut current = HashMap::with_capacity(previous.len());
-    for (entity, mesh, transform, visibility, material, graph_material, layers, paint) in &query {
+    let (instances, bulk) = (&mut *instances, &mut *bulk);
+    instances.frame = instances.frame.wrapping_add(1);
+    let look = |entity: Entity, (mesh, transform, visibility, material, graph_material, layers, paint): <InstanceParts as bevy::ecs::query::QueryData>::Item<'_, '_>, instances: &mut ExtractedInstances, bulk: &mut super::bulk::BulkInstances| {
+        if !visibility.get() {
+            instances.live.remove(&entity);
+            bulk.lift(entity);
+            return;
+        }
         let world_from_local = transform.affine();
-        // Where it was, and for how many frames it has been still.
-        let (before, still) = previous.get(&entity).copied().unwrap_or((world_from_local, far_shadows::MEMORY));
-        let still = if before == world_from_local { still.saturating_add(1) } else { 0 };
-        current.insert(entity, (world_from_local, still));
-        if visibility.get() {
-            instances.0.push(ExtractedInstance {
-                entity,
-                asset: mesh.asset.id(),
-                mesh: mesh.mesh,
-                world_from_local,
-                previous_world_from_local: before,
-                moving: still < far_shadows::MEMORY,
-                material: super::material::instance_material(material, graph_material),
-                layers: layers.cloned().unwrap_or_default(),
-                paint: paint.map(|paint| paint.0.clone()),
-            });
+        let instance = ExtractedInstance {
+            entity,
+            asset: mesh.asset.id(),
+            mesh: mesh.mesh,
+            world_from_local,
+            previous_world_from_local: world_from_local,
+            moving: false,
+            material: super::material::instance_material(material, graph_material),
+            layers: layers.cloned().unwrap_or_default(),
+            paint: paint.map(|paint| paint.0.clone()),
+        };
+        instances.look_at(instance, bulk, !cpu_cut.0);
+    };
+    for (entity, parts) in &changed {
+        look(entity, parts, instances, bulk);
+    }
+    let lost: Vec<Entity> = losses.mesh.read().chain(losses.material.read()).chain(losses.graph.read()).chain(losses.layers.read()).chain(losses.paint.read()).collect();
+    // Besides, one page at a time, whoever is gone without a word: a frame that was not drawn.
+    let watched = bulk.settled.look_over().into_iter().filter(|entity| !all.contains(*entity));
+    for entity in lost.into_iter().chain(watched) {
+        match all.get(entity) {
+            Ok(parts) => look(entity, parts, instances, bulk),
+            Err(_) => {
+                instances.live.remove(&entity);
+                bulk.lift(entity);
+            }
         }
     }
-    // In every view the moving ones come last, as a range of their own.
-    instances.0.sort_by_key(|instance| instance.moving);
-    *previous = current;
+    instances.rest(bulk, !cpu_cut.0);
     commands.insert_resource(debug.as_deref().copied().unwrap_or_default());
+}
+
+impl ExtractedInstances {
+    /// An instance that is new, or changed: it is written at every frame if it moved, and once
+    /// if it stands still.
+    fn look_at(&mut self, mut instance: ExtractedInstance, bulk: &mut super::bulk::BulkInstances, settle: bool) {
+        let entity = instance.entity;
+        let before = match self.live.get(&entity) {
+            Some(live) => Some((live.instance.world_from_local, live.still.saturating_add(1))),
+            None => bulk.settled.get(entity).map(|still| (still.world_from_local, far_shadows::MEMORY)),
+        };
+        let still = match before {
+            Some((before, still)) => {
+                instance.previous_world_from_local = before;
+                if before == instance.world_from_local { still } else { 0 }
+            }
+            // It has just appeared: it was not anywhere else.
+            None => far_shadows::MEMORY,
+        };
+        instance.moving = still < far_shadows::MEMORY;
+        if settle && instance.can_settle() && bulk.settle(instance.settled()) {
+            self.live.remove(&entity);
+            return;
+        }
+        bulk.lift(entity);
+        self.live.insert(entity, Live { instance, still, seen: self.frame });
+    }
+
+    /// The instances that nothing happened to in this frame: those that have been still for
+    /// long enough are written once and for all.
+    fn rest(&mut self, bulk: &mut super::bulk::BulkInstances, settle: bool) {
+        let frame = self.frame;
+        self.live.retain(|_, live| {
+            if live.seen != frame {
+                live.instance.previous_world_from_local = live.instance.world_from_local;
+                live.still = live.still.saturating_add(1);
+                live.instance.moving = live.still < far_shadows::MEMORY;
+            }
+            !(settle && live.instance.can_settle() && bulk.settle(live.instance.settled()))
+        });
+    }
+}
+
+impl ExtractedInstance {
+    /// Every view sees it, and it is what it is written as.
+    fn can_settle(&self) -> bool {
+        !self.moving && self.paint.is_none() && self.layers == RenderLayers::default()
+    }
+
+    fn settled(&self) -> super::settled::Still {
+        super::settled::Still { entity: self.entity, asset: self.asset, mesh: self.mesh, world_from_local: self.world_from_local, material: self.material }
+    }
 }
 
 fn hierarchy_depth(data: &MeshData) -> u32 {
@@ -1075,6 +1190,8 @@ pub(crate) struct FacetViewResources {
     blocks: InstanceBlocks,
     /// Whether this view draws bulk foliage instances (for shadow culling).
     uses_bulk: bool,
+    /// There is vegetation among them.
+    plants: bool,
     /// `(first, count)` of this view's dynamic `FacetMesh3d` instances.
     dynamic_range: (u32, u32),
     /// How many of them move: the last ones.
@@ -1104,7 +1221,8 @@ pub(crate) struct FacetOutlineSource {
     pub visible: Buffer,
     /// Index of the first instance of the view (after the bulk ones).
     pub first: u32,
-    /// The game entity of each instance of the view, from `first`.
+    /// The game entity of each instance of the view, from `first`. The ones that stand still
+    /// are in `Settled`.
     pub entities: Vec<Entity>,
     /// The bulk instances of each entity with `FacetInstances`.
     pub bulk: Vec<(Entity, std::ops::Range<u32>)>,
@@ -1117,6 +1235,11 @@ impl FacetViewResources {
 
     pub(crate) fn size(&self) -> UVec2 {
         self.size
+    }
+
+    /// The view sees the instances that stay (`bulk.rs`, `settled.rs`).
+    pub(crate) fn sees_bulk(&self) -> bool {
+        self.uses_bulk
     }
 
     fn hzb_current(&self) -> usize {
@@ -1189,13 +1312,14 @@ pub(crate) fn prepare_views(
             size.x as u64 * size.y as u64
         })
         .map(|(_, view, ..)| view.world_from_view.translation());
-    let dynamic = instances.0.len() as u32 * views.iter().len() as u32;
+    let instances = instances.in_order();
+    let dynamic = instances.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
     let mut base = bulk.len();
     // One for each instance written after the bulk ones, view after view.
     let mut painted = Vec::new();
     let mut resolved = Vec::new();
-    for instance in &instances.0 {
+    for instance in instances {
         let Some((_, first)) = gpu.assets.get(&instance.asset) else { continue };
         let mesh = first + instance.mesh;
         if mesh as usize >= gpu.meshes.len() {
@@ -1331,6 +1455,7 @@ pub(crate) fn prepare_views(
         let Some(instances) = bulk.buffer().cloned() else { continue };
         queue.write_buffer(&instances, base as u64 * size_of::<GpuInstance>() as u64, bytemuck::cast_slice(&view_instances));
         let uses_bulk = bulk_count > 0;
+        let plants = uses_bulk && bulk.has_plants();
         let dynamic_range = (base, view_instances.len() as u32);
         let mut ranges = if uses_bulk {
             bulk.visible_ranges(clip_from_world, 5, view.world_from_view.translation(), false)
@@ -1371,6 +1496,7 @@ pub(crate) fn prepare_views(
             previous_instances,
             blocks,
             uses_bulk,
+            plants,
             dynamic_range,
             moving,
             visbuffer,
@@ -2956,7 +3082,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     // Without the software raster the texture is only bound, never written.
     let software = match options.raster {
         2 => false,
-        SHADOW_RASTER_BY_CONTENT => cameras.iter().any(|(_, _, res, _)| res.uses_bulk),
+        SHADOW_RASTER_BY_CONTENT => cameras.iter().any(|(_, _, res, _)| res.plants),
         _ => true,
     };
     shadow.ensure_depth(&device, if software { largest } else { UVec2::ONE });

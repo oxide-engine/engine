@@ -1,8 +1,9 @@
 //! Bulk instances: thousands of still copies of the same mesh (the
 //! vegetation) in a single entity.
 //!
-//! Normal instances are re-copied to the GPU every frame; these sit in a
+//! Instances that move are copied to the GPU at every frame; these sit in a
 //! part of the buffer that stays, and are written only when a block changes.
+//! With them are the ordinary instances that stand still (`settled.rs`).
 //! Instance 0 is not drawn: it brings the time to the shaders, for the wind.
 
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use super::asset::FacetAsset;
 use super::material::{ExtractedMaterials, InstanceMaterial};
 use super::render::{FacetGpuMeshes, GpuInstance, NO_MESH};
+use super::settled::{PAGE, Settled};
 use crate::material_graph::GraphMaterialAsset;
 
 /// Copies of a mesh, in world space: the transform of the entity does not matter.
@@ -39,6 +41,15 @@ pub struct FacetInstances {
     /// Two-sided light transmission through thin foliage (0 = off, up to 1.0).
     pub subsurface: f32,
     pub on_ground: OnGround,
+}
+
+/// On an entity with [`FacetInstances`]: its copies are what the objects of a large world look
+/// like from afar. The indirect light and the shadows of the lamps, which are about what is
+/// near, do not know of them.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct FarCopies {
+    /// Stretches of the list that are not drawn: the objects themselves are there.
+    pub hidden: Vec<Range<u32>>,
 }
 
 /// How the copies meet the ground of the terrain they stand on (`crate::ground`).
@@ -116,6 +127,8 @@ const NO_SHADOW: u32 = 1 << 31;
 
 struct Batch {
     source: FacetInstances,
+    /// Of [`FarCopies`].
+    hidden: Vec<Range<u32>>,
     visible: bool,
     range: Range<u32>,
     /// World-space AABB enclosing all instances of this batch plus wind/WPO margin.
@@ -129,14 +142,19 @@ struct Batch {
 #[derive(Resource)]
 pub(crate) struct BulkInstances {
     batches: HashMap<Entity, Batch>,
+    /// The ordinary instances that stand still.
+    pub(crate) settled: Settled,
     /// Blocks to rewrite on the GPU.
     changed: Vec<Entity>,
     free: RangeAllocator,
     /// Copy in RAM of the part that stays, for when the buffer grows.
     mirror: Vec<GpuInstance>,
     dirty: Vec<Range<u32>>,
-    /// Plant materials: always first, so their index does not change.
+    /// The materials of what stays: always first, so their index does not change. The place of
+    /// one that nobody uses any more is for the next that comes.
     materials: Vec<InstanceMaterial>,
+    /// Instances that this GPU can bind at once.
+    limit: u32,
     prev_wind: [f32; 4],
     /// How far the swaying has gone: see [`advance_phase`].
     wind_phase: f64,
@@ -148,11 +166,13 @@ impl Default for BulkInstances {
     fn default() -> Self {
         Self {
             batches: default(),
+            settled: default(),
             changed: default(),
             free: RangeAllocator::default(),
             mirror: vec![EMPTY],
             dirty: default(),
             materials: default(),
+            limit: u32::MAX,
             prev_wind: [0.0; 4],
             wind_phase: 0.0,
             revision: 0,
@@ -161,10 +181,12 @@ impl Default for BulkInstances {
     }
 }
 
-const EMPTY: GpuInstance = GpuInstance { world_from_local: [[0.0; 4]; 4], local_from_world: [[0.0; 4]; 4], mesh: NO_MESH, _pad: [0; 3] };
+pub(crate) const EMPTY: GpuInstance = GpuInstance { world_from_local: [[0.0; 4]; 4], local_from_world: [[0.0; 4]; 4], mesh: NO_MESH, _pad: [0; 3] };
+
+type ChangedBatch = Or<(Changed<FacetInstances>, Changed<InheritedVisibility>, Changed<FarCopies>)>;
 
 pub(crate) fn extract_bulk(
-    changed: Extract<Query<(Entity, &FacetInstances, &InheritedVisibility), Or<(Changed<FacetInstances>, Changed<InheritedVisibility>)>>>,
+    changed: Extract<Query<(Entity, &FacetInstances, &InheritedVisibility, Option<&FarCopies>), ChangedBatch>>,
     mut removed: Extract<RemovedComponents<FacetInstances>>,
     alive: Extract<Query<(), With<FacetInstances>>>,
     mut bulk: ResMut<BulkInstances>,
@@ -177,12 +199,13 @@ pub(crate) fn extract_bulk(
             bulk.release(batch.range);
         }
     }
-    for (entity, source, visibility) in &changed {
+    for (entity, source, visibility, far) in &changed {
         let range = bulk.batches.get(&entity).map_or(0..0, |b| b.range.clone());
         bulk.batches.insert(
             entity,
             Batch {
                 source: source.clone(),
+                hidden: far.map(|far| far.hidden.clone()).unwrap_or_default(),
                 visible: visibility.get(),
                 range,
                 bounds: None,
@@ -214,7 +237,39 @@ impl BulkInstances {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.batches.is_empty()
+        self.batches.is_empty() && self.settled.is_empty()
+    }
+
+    /// There is vegetation among what stays.
+    pub(crate) fn has_plants(&self) -> bool {
+        !self.batches.is_empty()
+    }
+
+    /// An instance that stands still is written once. False: it does not fit.
+    pub(crate) fn settle(&mut self, still: super::settled::Still) -> bool {
+        let mut end = self.mirror.len() as u32;
+        let settled = self.settled.settle(still, &mut self.free, &mut end, self.limit);
+        if end as usize > self.mirror.len() {
+            self.mirror.resize(end as usize, EMPTY);
+        }
+        settled
+    }
+
+    /// An instance moves, or is gone. Returns how it was if it stood still.
+    pub(crate) fn lift(&mut self, entity: Entity) -> Option<super::settled::Still> {
+        self.settled.lift(entity, &mut self.free)
+    }
+
+    /// Room for a material among those that stay.
+    fn keep_material(&mut self, material: InstanceMaterial) {
+        if self.materials.contains(&material) {
+            return;
+        }
+        let used = |material: &InstanceMaterial| self.settled.uses(material) || self.batches.values().any(|batch| batch.source.instance_material() == *material);
+        match self.materials.iter().position(|material| !used(material)) {
+            Some(place) => self.materials[place] = material,
+            None => self.materials.push(material),
+        }
     }
 
     pub(crate) fn buffer(&self) -> Option<&Buffer> {
@@ -239,7 +294,9 @@ impl BulkInstances {
         if self.revision != gpu.revision() {
             self.revision = gpu.revision();
             self.changed = self.batches.keys().copied().collect();
+            self.settled.renumber();
         }
+        self.settled.follow_margins(extracted_materials);
         // Detect live edits to a graph material's margin so bounds and flags stay in sync.
         for (&id, batch) in &self.batches {
             if !batch.range.is_empty() {
@@ -249,9 +306,9 @@ impl BulkInstances {
                 }
             }
         }
-        if self.batches.is_empty() && self.changed.is_empty() && self.mirror.len() > 1 {
-            // No plants: the memory is freed.
-            *self = Self { revision: self.revision, prev_wind: wind, wind_phase: self.wind_phase, ..default() };
+        if self.is_empty() && self.changed.is_empty() && self.mirror.len() > 1 {
+            // Nothing stays: the memory is freed.
+            *self = Self { revision: self.revision, limit: self.limit, prev_wind: wind, wind_phase: self.wind_phase, ..default() };
         }
         let mut changed = std::mem::take(&mut self.changed);
         changed.sort();
@@ -259,14 +316,23 @@ impl BulkInstances {
         for id in &changed {
             let Some(batch) = self.batches.get(id) else { continue };
             let material = batch.source.instance_material();
-            if !self.materials.contains(&material) {
-                self.materials.push(material);
+            self.keep_material(material);
+        }
+        for material in std::mem::take(&mut self.settled.new_materials) {
+            if self.settled.uses(&material) {
+                self.keep_material(material);
             }
         }
         for &material in &self.materials {
             materials.slot(material);
         }
         let limit = (device.limits().max_storage_buffer_binding_size as u64 / size_of::<GpuInstance>() as u64) as u32;
+        // The instances that settle leave room for those that are written at every frame.
+        self.limit = limit.saturating_sub(dynamic).max(limit / 2);
+        for range in std::mem::take(&mut self.free.emptied) {
+            self.mirror[range.start as usize..range.end as usize].fill(EMPTY);
+            self.dirty.push(range);
+        }
         for id in changed {
             let Some(batch) = self.batches.get_mut(&id) else { continue };
             let old = std::mem::replace(&mut batch.range, 0..0);
@@ -319,18 +385,10 @@ impl BulkInstances {
                 } else {
                     max_draw = max_draw.max(instance.draw_distance);
                 }
-                if let Some((aabb_min, aabb_max)) = mesh_aabb {
-                    let local_center = 0.5 * (aabb_min + aabb_max);
-                    let local_half = 0.5 * (aabb_max - aabb_min);
-                    let center = instance.world_from_local.transform_point3(local_center);
-                    let m = instance.world_from_local.matrix3;
-                    let extent = Vec3::new(
-                        m.x_axis.x.abs() * local_half.x + m.y_axis.x.abs() * local_half.y + m.z_axis.x.abs() * local_half.z,
-                        m.x_axis.y.abs() * local_half.x + m.y_axis.y.abs() * local_half.y + m.z_axis.y.abs() * local_half.z,
-                        m.x_axis.z.abs() * local_half.x + m.y_axis.z.abs() * local_half.y + m.z_axis.z.abs() * local_half.z,
-                    );
-                    bmin = bmin.min(center - extent);
-                    bmax = bmax.max(center + extent);
+                if let Some((low, high)) = mesh_aabb {
+                    let (low, high) = world_aabb(&instance.world_from_local, low, high);
+                    bmin = bmin.min(low);
+                    bmax = bmax.max(high);
                 }
                 let mut world_from_local = Mat4::from(instance.world_from_local).to_cols_array_2d();
                 // The places of a matrix that are always zero.
@@ -346,6 +404,7 @@ impl BulkInstances {
                     _pad: [material, instance.draw_distance.to_bits(), flags],
                 };
             }
+            hide(rows, self.batches.get(&id).map(|batch| batch.hidden.as_slice()).unwrap_or_default());
             let expand = Vec3::splat(moved + wind_margin);
             let bounds = bmin.is_finite().then_some((bmin - expand, bmax + expand));
             self.dirty.push(range.clone());
@@ -356,6 +415,8 @@ impl BulkInstances {
                 batch.margin = material_margin;
             }
         }
+
+        self.settled.write(&mut self.mirror, &mut self.dirty, gpu, extracted_materials, |material| materials.slot(material));
 
         let row = size_of::<GpuInstance>() as u64;
         let wanted = (self.mirror.len() as u64 + dynamic as u64).max(64) * row;
@@ -381,7 +442,10 @@ impl BulkInstances {
         self.prev_wind = wind;
         self.dirty.push(0..1);
         let Some(buffer) = &self.buffer else { return };
-        for range in self.dirty.drain(..) {
+        // A write for each stretch: pages that are one after the other go together.
+        let dirty = std::mem::take(&mut self.dirty).into_iter().map(|range| (range.start, range.end - range.start)).collect();
+        for (start, count) in coalesce_ranges(dirty) {
+            let range = start..start + count;
             queue.write_buffer(
                 buffer,
                 range.start as u64 * row,
@@ -423,8 +487,26 @@ impl BulkInstances {
             }
             ranges.push((batch.range.start, batch.range.end - batch.range.start));
         }
+        ranges.extend(self.settled.ranges().filter(|(_, low, high)| aabb_in_planes(*low, *high, &planes)).map(|(first, ..)| (first, PAGE)));
         coalesce_ranges(ranges)
     }
+}
+
+/// Nothing is drawn of these stretches; the rest stays where it is in the buffer.
+fn hide(rows: &mut [GpuInstance], hidden: &[Range<u32>]) {
+    for stretch in hidden {
+        let end = (stretch.end as usize).min(rows.len());
+        rows[(stretch.start as usize).min(end)..end].fill(EMPTY);
+    }
+}
+
+/// The box of a mesh, around it as it stands in the world.
+pub(crate) fn world_aabb(world_from_local: &Affine3A, low: Vec3, high: Vec3) -> (Vec3, Vec3) {
+    let half = 0.5 * (high - low);
+    let center = world_from_local.transform_point3(0.5 * (low + high));
+    let m = world_from_local.matrix3;
+    let extent = Vec3::from(m.x_axis.abs() * half.x + m.y_axis.abs() * half.y + m.z_axis.abs() * half.z);
+    (center - extent, center + extent)
 }
 
 /// Moves the swaying of the plants on by one frame: its phase now and in the previous
@@ -474,9 +556,9 @@ fn coalesce_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
             continue;
         }
         if let Some(last) = merged.last_mut()
-            && last.0 + last.1 == start
+            && last.0 + last.1 >= start
         {
-            last.1 += count;
+            last.1 = last.1.max(start + count - last.0);
         } else {
             merged.push((start, count));
         }
@@ -486,13 +568,15 @@ fn coalesce_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 
 /// Free ranges inside the part that stays.
 #[derive(Default)]
-struct RangeAllocator {
+pub(crate) struct RangeAllocator {
     free: Vec<Range<u32>>,
+    /// Pages of [`Settled`] left empty, to be written so.
+    pub(crate) emptied: Vec<Range<u32>>,
 }
 
 impl RangeAllocator {
     /// The first hole that is enough, or at the end (`end`).
-    fn allocate(&mut self, count: u32, end: u32) -> Range<u32> {
+    pub(crate) fn allocate(&mut self, count: u32, end: u32) -> Range<u32> {
         if let Some(i) = self.free.iter().position(|r| r.end - r.start >= count) {
             let start = self.free[i].start;
             self.free[i].start += count;
@@ -509,7 +593,12 @@ impl RangeAllocator {
         start..start + count
     }
 
-    fn free(&mut self, range: Range<u32>) {
+    #[cfg(test)]
+    pub(crate) fn is_full(&self) -> bool {
+        self.free.is_empty()
+    }
+
+    pub(crate) fn free(&mut self, range: Range<u32>) {
         let i = self.free.partition_point(|r| r.start < range.start);
         self.free.insert(i, range);
         if i + 1 < self.free.len() && self.free[i].end == self.free[i + 1].start {
@@ -543,6 +632,13 @@ mod tests {
         assert_eq!((margin | blend | relief) & 0xffff, 0, "wind, subsurface and colour are below");
         // Rounded up: what moves by less than a step still moves.
         assert_eq!(margin_flags(0.01) >> 16, 1);
+    }
+
+    #[test]
+    fn hidden_copies_leave_the_others_where_they_are() {
+        let mut rows = [GpuInstance { mesh: 7, ..EMPTY }; 6];
+        hide(&mut rows, &[1..3, 5..9, 20..30]);
+        assert_eq!(rows.map(|row| row.mesh), [7, NO_MESH, NO_MESH, 7, 7, NO_MESH]);
     }
 
     #[test]
@@ -602,6 +698,7 @@ mod tests {
                 subsurface: 0.0,
                 on_ground: OnGround::default(),
             },
+            hidden: Vec::new(),
             visible: true,
             range,
             bounds: Some((min, max)),

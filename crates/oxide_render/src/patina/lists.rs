@@ -359,8 +359,12 @@ pub(super) struct ObjectGrid {
     at: Option<(Vec3, f32)>,
     /// The objects of each cell, in order.
     cells: Vec<Vec<u32>>,
-    /// The cells of each object, and what it was when they were looked for.
-    cells_of: Vec<(Option<Looked>, Vec<u16>)>,
+    /// The cells of each object when the grid was made, one object after the other, and
+    /// where those of each begin.
+    cells_of: Vec<u16>,
+    starts: Vec<u32>,
+    /// Those of the objects that changed since, and what they were when they were looked for.
+    since: HashMap<u32, (Option<Looked>, Vec<u16>)>,
     /// (start, count) per cell, and the indices one after the other.
     pub ranges: Vec<u32>,
     pub flat: Vec<u32>,
@@ -387,13 +391,8 @@ pub(super) fn update_grids(grids: &mut [ObjectGrid], objects: &[Option<CpuObject
         if moved.contains(&index) {
             grid.at = Some(places[index]);
             grid.cells = made.by_ref().take(COMPOSE_CELLS.div_ceil(GRID_LAYERS_PER_TASK) as usize).flatten().collect();
-            grid.cells_of.clear();
-            grid.cells_of.extend(objects.iter().map(|object| (object.as_ref().map(CpuObject::looked), Vec::new())));
-            for (cell, list) in grid.cells.iter().enumerate() {
-                for object in list {
-                    grid.cells_of[*object as usize].1.push(cell as u16);
-                }
-            }
+            grid.since.clear();
+            grid.remember(objects.len());
             grid.flatten();
         } else if grid.follow(objects, changed) {
             grid.flatten();
@@ -404,41 +403,70 @@ pub(super) fn update_grids(grids: &mut [ObjectGrid], objects: &[Option<CpuObject
 }
 
 impl ObjectGrid {
+    /// Writes down the cells of each object. A list for each of twenty thousand objects took
+    /// longer than finding what is in them.
+    fn remember(&mut self, objects: usize) {
+        self.starts.clear();
+        self.starts.resize(objects + 1, 0);
+        for object in self.cells.iter().flatten() {
+            self.starts[*object as usize + 1] += 1;
+        }
+        for object in 0..objects {
+            self.starts[object + 1] += self.starts[object];
+        }
+        self.cells_of.clear();
+        self.cells_of.resize(self.starts[objects] as usize, 0);
+        let mut next = self.starts.clone();
+        for (cell, list) in self.cells.iter().enumerate() {
+            for object in list {
+                let place = &mut next[*object as usize];
+                self.cells_of[*place as usize] = cell as u16;
+                *place += 1;
+            }
+        }
+    }
+
+    fn cells_at_first(&self, object: u32) -> &[u16] {
+        let object = object as usize;
+        match (self.starts.get(object), self.starts.get(object + 1)) {
+            (Some(start), Some(end)) => &self.cells_of[*start as usize..*end as usize],
+            _ => &[],
+        }
+    }
+
     fn follow(&mut self, objects: &[Option<CpuObject>], changed: &[Range<u32>]) -> bool {
         let Some((center, half)) = self.at else { return false };
         let room = GRID_MARGIN * 2.0 * half / COMPOSE_CELLS as f32;
-        self.cells_of.resize_with(objects.len().max(self.cells_of.len()), || (None, Vec::new()));
         let mut different = false;
-        let mut now: Vec<u16> = Vec::new();
         for index in changed.iter().cloned().flatten() {
-            now.clear();
-            let (looked, before) = &mut self.cells_of[index as usize];
-            if let Some(Some(object)) = objects.get(index as usize) {
-                if looked.as_ref().is_some_and(|looked| object.moved_less_than(room, looked)) {
-                    continue;
-                }
-                *looked = Some(object.looked());
-                cells_of(object, center, half, 0..COMPOSE_CELLS, |cell| now.push(cell as u16));
-            } else {
-                *looked = None;
-            }
-            if *before == now {
+            let object = objects.get(index as usize).and_then(Option::as_ref);
+            let known = self.since.get(&index);
+            if let (Some(object), Some((Some(looked), _))) = (object, known)
+                && object.moved_less_than(room, looked)
+            {
                 continue;
             }
-            different = true;
-            for cell in before.iter().filter(|cell| !now.contains(cell)) {
-                let list = &mut self.cells[*cell as usize];
-                if let Ok(at) = list.binary_search(&index) {
-                    list.remove(at);
+            let mut now: Vec<u16> = Vec::new();
+            if let Some(object) = object {
+                cells_of(object, center, half, 0..COMPOSE_CELLS, |cell| now.push(cell as u16));
+            }
+            let before = known.map_or_else(|| self.cells_at_first(index), |(_, cells)| cells).to_vec();
+            if before != now {
+                different = true;
+                for cell in before.iter().filter(|cell| !now.contains(cell)) {
+                    let list = &mut self.cells[*cell as usize];
+                    if let Ok(at) = list.binary_search(&index) {
+                        list.remove(at);
+                    }
+                }
+                for cell in &now {
+                    let list = &mut self.cells[*cell as usize];
+                    if let Err(at) = list.binary_search(&index) {
+                        list.insert(at, index);
+                    }
                 }
             }
-            for cell in &now {
-                let list = &mut self.cells[*cell as usize];
-                if let Err(at) = list.binary_search(&index) {
-                    list.insert(at, index);
-                }
-            }
-            before.clone_from(&now);
+            self.since.insert(index, (object.map(CpuObject::looked), now));
         }
         different
     }
@@ -468,7 +496,12 @@ fn grid_layers(objects: &[Option<CpuObject>], center: Vec3, half: f32, layers: R
 
 /// The cells that can see `object`, among those of some layers of a clipmap.
 fn cells_of(object: &CpuObject, center: Vec3, half: f32, layers: Range<u32>, mut found: impl FnMut(usize)) {
-    let band = 4.0 * 2.0 * half / GLOBAL_RESOLUTION as f32;
+    let voxel = 2.0 * half / GLOBAL_RESOLUTION as f32;
+    // Smaller than a voxel: nothing of it would be seen in the field.
+    if object.world_max.distance_squared(object.world_min) < voxel * voxel {
+        return;
+    }
+    let band = 4.0 * voxel;
     let cell_size = 2.0 * half / COMPOSE_CELLS as f32;
     let corner = center - Vec3::splat(half);
     // A cell enters only if the surface of the object is close enough
