@@ -638,6 +638,8 @@ struct Applied {
     structure: Vec<u8>,
     /// Whether the physical sky (when there is one) was ready.
     sky: bool,
+    /// Whether the camera drew with Patina.
+    patina: bool,
 }
 
 /// The settings already translated on a camera (to avoid redoing it on every frame).
@@ -655,6 +657,9 @@ struct Managed {
     volumetric_light: Option<Entity>,
     /// The last curve of the automatic exposure, with what it was made from.
     adaptation: Option<([f32; 4], Handle<AutoExposureCompensationCurve>)>,
+    /// The Patina the game gave a camera (`None`: it gave none), kept while the
+    /// settings say otherwise ([`patina_for`]).
+    game_patina: bevy::platform::collections::HashMap<Entity, Option<crate::patina::Patina>>,
 }
 
 impl Managed {
@@ -859,7 +864,13 @@ fn create_media(mut commands: Commands, mut media: ResMut<Assets<ScatteringMediu
 type CameraQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, Option<&'static ResolvedRenderSettings>, Option<&'static Msaa>, &'static Camera),
+    (
+        Entity,
+        Option<&'static ResolvedRenderSettings>,
+        Option<&'static Msaa>,
+        &'static Camera,
+        Option<&'static crate::patina::Patina>,
+    ),
     (With<Camera3d>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
 >;
 
@@ -876,7 +887,7 @@ fn apply_to_cameras(
     let planet_ready = !planets.is_empty();
     let mut seen = Vec::new();
     let mut sky_cameras = Vec::new();
-    for (camera, resolved, msaa, view) in &cameras {
+    for (camera, resolved, msaa, view, current_patina) in &cameras {
         let mut wanted = resolved.map(|resolved| resolved.settings.clone());
         seen.push(camera);
         // The `r.*` limits enter the compared state: changing them
@@ -907,16 +918,22 @@ fn apply_to_cameras(
                 // the `Exposure` component changes.
                 key.exposure.ev100 = 0.0;
                 let sky = sky_ready || wanted.sky.mode != SkyMode::Atmosphere;
+                let mut kept = managed.game_patina.remove(&camera);
+                let patina = patina_for(&wanted.global_illumination, current_patina, &mut kept);
+                if let Some(kept) = kept {
+                    managed.game_patina.insert(camera, kept);
+                }
+                let has_patina = patina.is_some();
                 let applied = managed.applied.get(&camera);
-                if applied.is_none_or(|applied| applied.key != key || applied.sky != sky) {
+                if applied.is_none_or(|applied| applied.key != key || applied.sky != sky || applied.patina != has_patina) {
                     // Only the numbers changed (a zone or the weather fading a
                     // value): the effects stay on the camera and take the new
                     // values. Anything else rebuilds them.
                     let structure = crate::resolved::structure(&key);
-                    let rebuild = applied.is_none_or(|applied| applied.structure != structure || applied.sky != sky);
+                    let rebuild = applied.is_none_or(|applied| applied.structure != structure || applied.sky != sky || applied.patina != has_patina);
                     let adaptation = managed.adaptation(&wanted.exposure, exposure_key(wanted.tonemapping), curves.as_deref_mut());
-                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), rebuild, adaptation);
-                    managed.applied.insert(camera, Applied { key, structure, sky });
+                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), patina, rebuild, adaptation);
+                    managed.applied.insert(camera, Applied { key, structure, sky, patina: has_patina });
                 } else if exposures.get(camera).is_ok_and(|exposure| (exposure.ev100 - wanted.exposure.ev100).abs() > 1e-4) {
                     commands.entity(camera).insert(Exposure { ev100: wanted.exposure.ev100 });
                 }
@@ -934,6 +951,7 @@ fn apply_to_cameras(
         }
     }
     managed.applied.retain(|camera, _| seen.contains(camera));
+    managed.game_patina.retain(|camera, _| seen.contains(camera));
     managed.sky_cameras = sky_cameras;
 }
 
@@ -941,7 +959,7 @@ fn apply_to_cameras(
 fn is_sky_camera(camera: Entity, cameras: &CameraQuery) -> bool {
     cameras
         .get(camera)
-        .is_ok_and(|(_, resolved, _, view)| view.is_active && resolved.is_some_and(|resolved| resolved.settings.sky.mode == SkyMode::Atmosphere))
+        .is_ok_and(|(_, resolved, _, view, _)| view.is_active && resolved.is_some_and(|resolved| resolved.settings.sky.mode == SkyMode::Atmosphere))
 }
 
 fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
@@ -967,6 +985,7 @@ fn apply(
     msaa: Option<&Msaa>,
     sky_ready: bool,
     deferred: bool,
+    patina: Option<crate::patina::Patina>,
     rebuild: bool,
     adaptation: Handle<AutoExposureCompensationCurve>,
 ) {
@@ -986,20 +1005,10 @@ fn apply(
     }
     post::apply(camera, s, deferred);
     camera.insert((s.tonemapping, s.color_grading.to_bevy(), Exposure { ev100: s.exposure.ev100 }));
-    let quality = s.global_illumination.quality;
-    match s.global_illumination.mode {
-        GlobalIlluminationMode::Game => {
-            camera.entry::<crate::patina::Patina>().and_modify(move |mut patina| patina.quality = quality);
-        }
-        GlobalIlluminationMode::Off => {
-            camera.remove::<crate::patina::Patina>();
-        }
-        GlobalIlluminationMode::Patina => {
-            camera.entry::<crate::patina::Patina>().and_modify(move |mut patina| patina.quality = quality).or_insert(
-                crate::patina::Patina { quality, ..default() },
-            );
-        }
-    }
+    match patina {
+        Some(patina) => camera.insert(patina),
+        None => camera.remove::<crate::patina::Patina>(),
+    };
     if s.exposure.mode == ExposureMode::Auto {
         let (min, max) = s.exposure.auto_range();
         camera.insert(AutoExposure {
@@ -1070,6 +1079,38 @@ fn apply(
     }
 }
 
+/// The Patina a camera has to draw with: what the settings ask for, given what
+/// the camera has now and what `kept` remembers of the game's own (`None`: nothing
+/// set aside; `Some(None)`: the game gave the camera no Patina).
+///
+/// `Off` and `Patina` set aside what the game gave and `Game` brings it back: after
+/// `Off` the camera of a level made with Patina has it again, with its own trace
+/// distance and detail, and one that never had it loses the one `Patina` gave.
+fn patina_for(
+    settings: &GlobalIlluminationSettings,
+    current: Option<&crate::patina::Patina>,
+    kept: &mut Option<Option<crate::patina::Patina>>,
+) -> Option<crate::patina::Patina> {
+    let mut wanted = match settings.mode {
+        GlobalIlluminationMode::Game => match kept.take() {
+            Some(own) => own,
+            None => current.cloned(),
+        },
+        GlobalIlluminationMode::Off => {
+            kept.get_or_insert_with(|| current.cloned());
+            None
+        }
+        GlobalIlluminationMode::Patina => {
+            let own = kept.get_or_insert_with(|| current.cloned());
+            Some(current.cloned().or_else(|| own.clone()).unwrap_or_default())
+        }
+    };
+    if let Some(patina) = &mut wanted {
+        patina.quality = settings.quality;
+    }
+    wanted
+}
+
 /// Atmosphere planet and sun: from the settings of the first camera that
 /// uses the physical sky.
 fn apply_to_scene(
@@ -1081,7 +1122,7 @@ fn apply_to_scene(
     mut managed: ResMut<Managed>,
 ) {
     let Some(media) = media else { return };
-    let wanted: Vec<&RenderSettings> = cameras.iter().filter_map(|(_, resolved, _, _)| resolved.map(|resolved| &resolved.settings)).collect();
+    let wanted: Vec<&RenderSettings> = cameras.iter().filter_map(|(_, resolved, _, _, _)| resolved.map(|resolved| &resolved.settings)).collect();
     let sky = wanted.iter().find(|s| s.sky.mode == SkyMode::Atmosphere);
     let volumetric = wanted.iter().any(|s| s.volumetric_fog.enabled);
 
@@ -1183,6 +1224,35 @@ mod tests {
             assert_eq!(camera.contains::<SuperResolution>(), wanted == AntiAliasing::Tsr);
             assert_eq!(camera.contains::<Fxaa>(), wanted == AntiAliasing::Fxaa);
         }
+    }
+
+    /// `Off` and back to `Game`: the camera has the Patina of its level again, and
+    /// a camera that never had one does not keep the one `Patina` gave it.
+    #[test]
+    fn game_brings_back_the_patina_of_the_level() {
+        use crate::patina::{Patina, PatinaQuality};
+        use GlobalIlluminationMode::{Game, Off, Patina as On};
+        let own = Patina { max_trace_distance: 120.0, quality: PatinaQuality::Medium, ..default() };
+        // Two cameras, one made with Patina and one without: what each has, and what is kept of it.
+        let mut cameras = [(Some(own), None), (None, None)];
+        let mut set = |mode| {
+            let settings = GlobalIlluminationSettings { mode, quality: PatinaQuality::High };
+            cameras.each_mut().map(|(current, kept)| {
+                *current = patina_for(&settings, current.as_ref(), kept);
+                current.as_ref().map(|patina| (patina.max_trace_distance, patina.quality))
+            })
+        };
+        let level = Some((120.0, PatinaQuality::High));
+        let given = Some((Patina::default().max_trace_distance, PatinaQuality::High));
+        assert_eq!(set(Game), [level, None]);
+        assert_eq!(set(Off), [None, None]);
+        assert_eq!(set(Off), [None, None], "twice: what the game gave is not forgotten");
+        assert_eq!(set(Game), [level, None]);
+        assert_eq!(set(On), [level, given]);
+        assert_eq!(set(Off), [None, None]);
+        assert_eq!(set(On), [level, given]);
+        assert_eq!(set(Game), [level, None]);
+        assert_eq!(set(Game), [level, None]);
     }
 
     #[test]
