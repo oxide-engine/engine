@@ -347,6 +347,7 @@ fn place(world: &mut World, request: &SpawnAsset, inside: bool) -> Result<Vec3, 
     let position = match (request.position, request.viewport) {
         (Some(position), _) => Vec3::from_array(position),
         (None, _) if inside => Vec3::ZERO,
+        (None, None) if let Some(at) = request.ground => return Ok(crate::editing::ground_at(world, at.into())),
         (None, viewport) => point_at(world, viewport.map(Vec2::from_array))?,
     };
     let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);

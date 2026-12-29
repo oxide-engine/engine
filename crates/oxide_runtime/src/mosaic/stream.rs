@@ -106,6 +106,8 @@ pub(crate) struct Around {
     pub entity: Entity,
     pub name: String,
     pub source: Source,
+    /// One of the places of [`Stream::keep`], and nobody.
+    pub kept: bool,
 }
 
 #[derive(Default)]
@@ -120,6 +122,8 @@ pub(crate) struct Stream {
     /// Hierarchies that are loaded and stand in a cell that is not.
     strays: Vec<u64>,
     pinned: HashMap<Cell, f32>,
+    /// Places that who edits wants loaded, wherever the camera is.
+    kept: Vec<[f32; 2]>,
     /// The level has just been opened.
     opening: bool,
     /// Something could not leave, and it was said.
@@ -196,6 +200,28 @@ impl Stream {
     #[cfg(test)]
     pub(crate) fn is_settled(&self) -> bool {
         self.planned.is_some() && self.wanted.is_empty() && self.strays.is_empty()
+    }
+
+    /// Keeps loaded what is around a point while the level is edited.
+    pub(crate) fn keep(&mut self, at: [f32; 2]) -> Result<(), String> {
+        /// Each is as much as there is around a camera.
+        const MOST: usize = 8;
+        if self.kept.len() >= MOST {
+            return Err(format!("{MOST} places are kept loaded already: let one of them go first"));
+        }
+        self.kept.push(at);
+        self.planned = None;
+        Ok(())
+    }
+
+    /// Lets go the nearest of the places that are kept, if it is within `range`.
+    pub(crate) fn let_go(&mut self, at: [f32; 2], range: f32) -> bool {
+        let away = |place: &[f32; 2]| Vec2::from(*place).distance(at.into());
+        let nearest = self.kept.iter().enumerate().map(|(index, place)| (index, away(place))).min_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((index, _)) = nearest.filter(|(_, away)| *away <= range) else { return false };
+        self.kept.remove(index);
+        self.planned = None;
+        true
     }
 
     pub(crate) fn is_pinned(&self, cell: Cell) -> bool {
@@ -395,7 +421,7 @@ fn find_around(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
     let elapsed = world.resource::<Time<Real>>().delta_secs();
     let mut was = EntityHashMap::default();
     let squeeze = mosaic.stream.squeeze;
-    let around = found
+    let mut around: Vec<Around> = found
         .into_iter()
         .map(|(entity, name, at, range)| {
             let before = mosaic.stream.was.get(&entity).copied();
@@ -413,9 +439,19 @@ fn find_around(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
                 mosaic.stream.planned = None;
             }
             was.insert(entity, (at, velocity));
-            Around { entity, name, source: Source { at: [at.x, at.y], velocity: velocity.into(), range: range * squeeze } }
+            Around { entity, name, source: Source { at: [at.x, at.y], velocity: velocity.into(), range: range * squeeze }, kept: false }
         })
         .collect();
+    // After the camera: the first is who looks.
+    if from_the_editor {
+        let places = mosaic.stream.kept.iter().zip(1..);
+        around.extend(places.map(|(at, number)| Around {
+            entity: Entity::PLACEHOLDER,
+            name: format!("Kept Loaded {number}"),
+            source: Source { at: *at, velocity: [0.0; 2], range: range * squeeze },
+            kept: true,
+        }));
+    }
     mosaic.stream.around = around;
     mosaic.stream.was = was;
     mosaic.stream.pinned.retain(|_, until| *until > now);

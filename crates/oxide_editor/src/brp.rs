@@ -485,8 +485,8 @@ impl BrpClient {
         self.call_typed(editing::methods::PLAY_INPUT_STATE, editing::PlayInputState { id, ..Default::default() })
     }
 
-    pub fn play_start(&self, simulate: bool, players: u32) -> Result<editing::PlayStarted> {
-        self.call_typed(editing::methods::PLAY_START, &editing::PlayStart { simulate, players })
+    pub fn play_start(&self, request: &editing::PlayStart) -> Result<editing::PlayStarted> {
+        self.call_typed(editing::methods::PLAY_START, request)
     }
 
     pub fn play_stop(&self) -> Result<editing::SceneRecovered> {
@@ -498,12 +498,13 @@ impl BrpClient {
     }
 
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
-        self.create_entities(kind, parent, None, None)?.first().copied().context("nothing was created")
+        self.create_entities(kind, parent, None, None, None)?.first().copied().context("nothing was created")
     }
 
     /// The new entity, then what came with it.
-    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>, viewport: Option<[f32; 2]>) -> Result<Vec<u64>> {
-        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position, viewport })?;
+    /// `position`, `viewport` and `ground`: see [`editing::CreateEntity`].
+    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>, viewport: Option<[f32; 2]>, ground: Option<[f32; 2]>) -> Result<Vec<u64>> {
+        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position, viewport, ground })?;
         Ok(created.entities)
     }
 

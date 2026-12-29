@@ -2,9 +2,10 @@
 
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
+use oxide_mosaic::Cell;
 use oxide_mosaic::plan::{Rules, why};
 use oxide_protocol::editing::{EntityId, EntityList};
-use oxide_protocol::mosaic::{Brought, GoTo, CellPhase, CellState, LoadedAround, LoadedBecause, WhyLoaded, WorldObject, WorldObjects, WorldState, WorldStateParams, methods};
+use oxide_protocol::mosaic::{Brought, CellPhase, CellState, GoTo, KeepLoaded, LoadedAround, LoadedBecause, WhyLoaded, WorldObject, WorldObjects, WorldState, WorldStateParams, methods};
 use oxide_remote::editor::{EditorCamera, EditorState, SurfaceRaycasts};
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
@@ -20,6 +21,9 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::WHY, why_method)
         .with_method(methods::BRING, bring_method)
         .with_method(methods::GO, go_method)
+        .with_method(methods::GROUND, ground_method)
+        .with_method(methods::INSIDE, inside_method)
+        .with_method(methods::KEEP, keep_method)
 }
 
 fn json(value: impl serde::Serialize) -> BrpResult {
@@ -37,6 +41,10 @@ pub(crate) fn state(world: &mut World, cells: bool) -> WorldState {
     let ground = grounds(world);
     #[cfg(not(feature = "terrain"))]
     let ground = Vec::new();
+    #[cfg(feature = "gameplay")]
+    let player_starts = if cells { player_starts(world) } else { Vec::new() };
+    #[cfg(not(feature = "gameplay"))]
+    let player_starts = Vec::new();
     let Some(mosaic) = world.get_resource::<Mosaic>() else { return WorldState::default() };
     let sight_of = |entity: Entity| {
         let (at, projection) = (world.get::<GlobalTransform>(entity)?, world.get::<Projection>(entity)?);
@@ -84,9 +92,11 @@ pub(crate) fn state(world: &mut World, cells: bool) -> WorldState {
                 range: around.source.range,
                 speed: around.source.velocity[0].hypot(around.source.velocity[1]),
                 sight: sight_of(around.entity).unwrap_or_default(),
+                kept: around.kept,
             })
             .collect(),
         ground,
+        player_starts,
         map,
     }
 }
@@ -102,6 +112,33 @@ fn grounds(world: &mut World) -> Vec<[[f32; 2]; 4]> {
         Some(corners.map(|corner| at.transform_point((corner * half).extend(0.0)).truncate().into()))
     };
     found.iter(world).filter_map(corners).collect()
+}
+
+/// In a level without Player Starts, who plays starts where the character was put: that is shown
+/// then, as long as nobody plays.
+#[cfg(feature = "gameplay")]
+fn player_starts(world: &mut World) -> Vec<oxide_protocol::mosaic::PlayerStartAt> {
+    let starts = places_of::<oxide_gameplay::flow::PlayerStart>(world);
+    if starts.is_empty() && stream::is_edited(world) { places_of::<oxide_gameplay::flow::PlayerPawn>(world) } else { starts }
+}
+
+/// The objects with a component: those that are loaded where they are now, the others where their
+/// file says.
+#[cfg(feature = "gameplay")]
+fn places_of<T: Component + bevy::reflect::TypePath>(world: &mut World) -> Vec<oxide_protocol::mosaic::PlayerStartAt> {
+    use oxide_protocol::mosaic::PlayerStartAt;
+    let start = |entity: Entity, name: Option<&str>, at: Vec3| PlayerStartAt { entity: entity.to_bits(), name: name.unwrap_or("Player Start").to_owned(), at: at.truncate().into() };
+    let mut there = world.query_filtered::<(Entity, Option<&Name>, &GlobalTransform), With<T>>();
+    let mut found: Vec<PlayerStartAt> = there.iter(world).map(|(entity, name, at)| start(entity, name.map(Name::as_str), at.translation())).collect();
+    let (Some(mosaic), Some(known)) = (world.get_resource::<Mosaic>(), world.get_resource::<LevelObjects>()) else { return found };
+    let index = mosaic.index();
+    let kinds: Vec<bool> = index.kinds().map(|kind| kind.iter().any(|path| **path == *T::type_path())).collect();
+    for object in index.objects().filter(|object| kinds.get(object.kind as usize) == Some(&true)) {
+        if let Some(entity) = known.entity(object.number).filter(|entity| world.get::<Away>(*entity).is_some()) {
+            found.push(start(entity, object.name.as_deref(), index.place(object).translation.into()));
+        }
+    }
+    found
 }
 
 /// What a camera sees within a distance of 1, from above ([`LoadedAround::sight`]).
@@ -145,12 +182,52 @@ fn outline(mut points: Vec<Vec2>) -> Vec<Vec2> {
 const GO_HEIGHT: f32 = 40.0;
 const GO_PITCH: f32 = -0.45;
 
-/// The editor camera goes above a point of the map, looking where it was looking.
-fn go_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let GoTo { at: [x, y] } = parse_params(params)?;
-    if !x.is_finite() || !y.is_finite() {
+fn point_of(params: Option<Value>) -> Result<[f32; 2], bevy::remote::BrpError> {
+    let GoTo { at } = parse_params(params)?;
+    if at.iter().all(|metres| metres.is_finite()) { Ok(at) } else { Err(invalid_params("the point must be made of two numbers")) }
+}
+
+fn ground_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let at = point_of(params)?;
+    json(crate::editing::ground_at(world, at.into()).to_array())
+}
+
+fn inside_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let at = point_of(params)?;
+    json(EntityList { entities: inside(world, at).into_iter().map(Entity::to_bits).collect() })
+}
+
+/// The hierarchies of the smallest cell with something in it that a point is in.
+pub(crate) fn inside(world: &World, at: [f32; 2]) -> Vec<Entity> {
+    let (Some(mosaic), Some(known)) = (world.get_resource::<Mosaic>(), world.get_resource::<LevelObjects>()) else { return Vec::new() };
+    // The square as the map draws it, without what sticks out of it.
+    let is_in = |cell: &Cell| {
+        let (low, high) = cell.bounds(mosaic.settings.cell_size);
+        (0..2).all(|axis| (low[axis]..high[axis]).contains(&at[axis]))
+    };
+    let here = mosaic.cells.iter().filter(|(cell, roots)| !roots.is_empty() && is_in(cell));
+    let Some((_, roots)) = here.min_by_key(|(cell, _)| cell.step) else { return Vec::new() };
+    roots.iter().filter_map(|root| known.entity(*root)).collect()
+}
+
+fn keep_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let KeepLoaded { at, keep } = parse_params(params)?;
+    if !at.iter().all(|metres| metres.is_finite()) {
         return Err(invalid_params("the point must be made of two numbers"));
     }
+    let Some(mut mosaic) = world.get_resource_mut::<Mosaic>() else { return Err(internal_error("this level is always loaded whole")) };
+    let range = mosaic.settings.loading_range;
+    if keep {
+        mosaic.stream.keep(at).map_err(internal_error)?;
+    } else if !mosaic.stream.let_go(at, range) {
+        return Err(internal_error("no place there is kept loaded"));
+    }
+    Ok(Value::Null)
+}
+
+/// The editor camera goes above a point of the map, looking where it was looking.
+fn go_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let [x, y] = point_of(params)?;
     // Over any mountain, and not farther than a ray against the ground goes.
     const SKY: f32 = 10_000.0;
     let ground = |world: &World, at: Vec2| SurfaceRaycasts::cast(world, Ray3d::new(at.extend(SKY), Dir3::NEG_Z)).map_or(0.0, |(_, distance)| SKY - distance);

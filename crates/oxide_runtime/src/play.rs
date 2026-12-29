@@ -87,6 +87,8 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
         return Err("not playing".to_owned());
     };
     world.resource_mut::<Time<Virtual>>().pause();
+    #[cfg(feature = "gameplay")]
+    world.remove_resource::<oxide_gameplay::flow::PlayFrom>();
     let (restored, entities) = match crate::mosaic::level::reopen(world)? {
         Some(entities) => (Restored { recreated: entities.len(), ..default() }, entities),
         None => {
@@ -150,7 +152,17 @@ fn start_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             started.join = Some(crate::net::open_play(world, request.players).map_err(internal_error)?);
         }
     }
+    #[cfg(feature = "gameplay")]
+    if let Some(at) = request.at {
+        if !at.iter().all(|metres| metres.is_finite()) {
+            return Err(oxide_remote::invalid_params("the point must be made of two numbers"));
+        }
+        let from = crate::editing::player_at(world, at.into());
+        world.insert_resource(oxide_gameplay::flow::PlayFrom(from));
+    }
     if let Err(err) = if request.simulate { simulate(world) } else { start(world) } {
+        #[cfg(feature = "gameplay")]
+        world.remove_resource::<oxide_gameplay::flow::PlayFrom>();
         #[cfg(feature = "net")]
         crate::net::close_play(world);
         return Err(internal_error(err));

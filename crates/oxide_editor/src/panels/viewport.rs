@@ -9,7 +9,7 @@
 use crate::context_menu::{self, ContextMenu};
 use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
-use crate::session::{GameState, Session, SnapKind};
+use crate::session::{Spot, GameState, Session, SnapKind};
 use crate::ui;
 use crate::win32;
 use crate::workspace::Workspace;
@@ -122,7 +122,7 @@ impl ViewportPanel {
         self.menu = Some(ContextMenu::open(position, |this: &mut Self| &mut this.menu, window, cx, move |mut menu, window, cx| {
             let Some(entity) = click.entity else {
                 if !playing {
-                    menu = crate::add_menu::entries(menu.label(tr("Add")), at, close, window, cx).separator();
+                    menu = crate::add_menu::entries(menu.label(tr("Add")), Spot::Viewport(at), close, window, cx).separator();
                 }
                 return menu
                     .item(context_menu::item("open", tr("Paste"), None).on_click(|_, _, cx| {
@@ -134,7 +134,7 @@ impl ViewportPanel {
             };
             if !playing {
                 menu = menu.submenu_with_icon(Some(crate::icons::component("create")), tr("Add Here"), window, cx, move |menu, window, cx| {
-                    crate::add_menu::entries(menu, at, close.clone(), window, cx)
+                    crate::add_menu::entries(menu, Spot::Viewport(at), close.clone(), window, cx)
                 });
             }
             menu = crate::change_mesh::submenu(menu, entity, window, cx);
@@ -838,7 +838,7 @@ impl Render for ViewportPanel {
                     .on_drop(move |object: &DraggedObject, window, cx| {
                         let point = object_bounds.get().map(|bounds| fraction(bounds, window.mouse_position()));
                         let kind = object.kind;
-                        Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, point, cx));
+                        Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, point.map(Spot::Viewport), cx));
                     })
                     // A material over the level: the game outlines the mesh that would take it.
                     .on_drag_move({
@@ -865,7 +865,7 @@ impl Render for ViewportPanel {
                         }
                         Session::global(cx).update(cx, |session, cx| {
                             if placeable {
-                                session.spawn_asset(path, point, None, cx);
+                                session.spawn_asset(path, point.map(Spot::Viewport), None, cx);
                             } else {
                                 session.log.editor(
                                     crate::log::Level::Warn,

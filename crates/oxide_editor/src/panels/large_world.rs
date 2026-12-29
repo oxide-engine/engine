@@ -5,7 +5,9 @@
 //!   loaded in blue, the ones on their way in orange. The circles are what the level is loaded
 //!   around, with what the cameras see and, under the pointer, their name; the line is where the
 //!   landscape ends. Drag to move, wheel to zoom, a click takes the camera there; the other
-//!   button has a menu. In the corner, the zoom and the way back to the camera.
+//!   button has a menu for that place: play from it, add something, select what stands in the
+//!   square, keep it loaded. In the corner, the zoom, the way back to the camera, and whether
+//!   the Player Starts are shown.
 //! - Below it, the settings of the level (`LargeWorld`), as in Details.
 //!
 //! The map comes from the game (`oxide.mosaic.state`), twice a second while the panel is drawn;
@@ -14,12 +16,13 @@
 use super::{DetailsPanel, PanelKind, bounds_tracker, panel_presentation};
 use crate::context_menu::{self, ContextMenu};
 use crate::i18n::{tr, trf, tr_dyn};
-use crate::session::Session;
+use crate::session::{Session, Spot};
+use crate::settings::Settings;
 use crate::ui;
 use gpui::{App, Bounds, Context, CursorStyle, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, SharedString, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size};
 use gpui_component::dock::BasePanel;
 use gpui_component::scroll::ScrollableElement as _;
-use oxide_protocol::mosaic::{CellPhase, GoTo, LoadedAround, WorldState, WorldStateParams, methods};
+use oxide_protocol::mosaic::{CellPhase, CellState, GoTo, KeepLoaded, LoadedAround, WorldState, WorldStateParams, methods};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -39,6 +42,7 @@ const ZOOM_STEP: f32 = 0.7;
 const LOADED: u32 = 0x3d9bff;
 const ARRIVING: u32 = 0xffa940;
 const AWAY: u32 = 0x5a6472;
+const KEPT: u32 = 0x5fd38d;
 
 pub struct LargeWorldPanel {
     focus: FocusHandle,
@@ -258,6 +262,53 @@ pub fn reasons(why: &oxide_protocol::mosaic::WhyLoaded) -> Vec<String> {
         .collect()
 }
 
+/// Calls the game, and does something with the answer or says what went wrong.
+fn ask<T: serde::de::DeserializeOwned + Send + 'static>(method: &'static str, params: impl serde::Serialize, failed: &'static str, cx: &mut App, then: impl FnOnce(T, &mut App) + 'static) {
+    let (Some(client), Ok(params)) = (Session::global(cx).read(cx).client(), serde_json::to_value(params)) else { return };
+    let answer = cx.background_executor().spawn(async move { anyhow::Ok(serde_json::from_value::<T>(client.call(method, Some(params))?)?) });
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(answer) => then(answer, cx),
+            Err(err) => drop(crate::toasts::Toast::error(tr(failed)).text(format!("{err:#}")).show(cx)),
+        });
+    })
+    .detach();
+}
+
+/// Selects what stands in the square of the map that a point is in, loaded or not.
+pub fn select_inside(at: [f32; 2], cx: &mut App) {
+    ask::<oxide_protocol::editing::EntityList>(methods::INSIDE, GoTo { at }, "Cannot select what is there", cx, |here, cx| {
+        if !here.entities.is_empty() {
+            Session::global(cx).update(cx, |session, cx| session.set_selection(here.entities, cx));
+        }
+    });
+}
+
+/// Puts `x, y, z` of the ground there in the clipboard.
+fn copy_place(at: [f32; 2], cx: &mut App) {
+    ask::<[f32; 3]>(methods::GROUND, GoTo { at }, "Cannot read the height of the ground", cx, |[x, y, z], cx| {
+        let text = format!("{x:.2}, {y:.2}, {z:.2}");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+        crate::toasts::Toast::success(tr("Coordinates Copied")).text(text).show(cx);
+    });
+}
+
+fn keep_loaded(at: [f32; 2], keep: bool, cx: &mut App) {
+    ask::<serde_json::Value>(methods::KEEP, KeepLoaded { at, keep }, "Cannot keep it loaded", cx, |_, _| {});
+}
+
+/// The smallest square with something in it that a point is in.
+fn square_at(state: &WorldState, at: [f32; 2]) -> Option<&CellState> {
+    let is_in = |cell: &&CellState| cell.objects > 0 && (0..2).all(|axis| (cell.at[axis]..cell.at[axis] + cell.side).contains(&at[axis]));
+    state.map.iter().filter(is_in).min_by(|a, b| a.side.total_cmp(&b.side))
+}
+
+/// A point is in one of the places that are kept loaded.
+fn is_kept(state: &WorldState, at: [f32; 2]) -> bool {
+    state.around.iter().any(|around| around.kept && (around.at[0] - at[0]).hypot(around.at[1] - at[1]) <= state.loading_range)
+}
+
 impl LargeWorldPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
@@ -305,7 +356,8 @@ impl LargeWorldPanel {
                 this.state = state.ok().filter(|state| state.large_world).map(|mut state| {
                     if !cells && let Some(before) = map {
                         // The cells are those of a moment ago.
-                        state.map = Rc::try_unwrap(before).map_or_else(|before| before.map.clone(), |before| before.map);
+                        let before = Rc::try_unwrap(before).unwrap_or_else(|before| (*before).clone());
+                        (state.map, state.player_starts) = (before.map, before.player_starts);
                     }
                     Rc::new(state)
                 });
@@ -374,8 +426,9 @@ impl LargeWorldPanel {
     }
 
     /// What the map shows, for the control API.
-    pub fn shown(&self) -> serde_json::Value {
-        serde_json::json!({ "center": self.view.center, "metres_per_pixel": self.view.scale, "whole": !self.chosen, "camera_in_view": !self.camera_is_out() })
+    pub fn shown(&self, cx: &App) -> serde_json::Value {
+        let starts = Settings::global(cx).map_player_starts;
+        serde_json::json!({ "center": self.view.center, "metres_per_pixel": self.view.scale, "whole": !self.chosen, "camera_in_view": !self.camera_is_out(), "player_starts": starts })
     }
 
     /// The camera is beyond the edges of the map.
@@ -389,15 +442,50 @@ impl LargeWorldPanel {
         let session = Session::global(cx).read(cx);
         // The game looks through its own camera, and this moves the one of the editor.
         let is_seen = !session.playing || session.ejected;
+        let is_edited = !session.playing;
+        let (objects, kept) = self.state.as_ref().map_or((0, false), |state| (square_at(state, at).map_or(0, |cell| cell.objects), is_kept(state, at)));
         let panel = cx.weak_entity();
         let (chosen, me) = (self.chosen, panel.clone());
         self.drag = None;
-        self.menu = Some(ContextMenu::open(position, |this: &mut Self| &mut this.menu, window, cx, move |menu, _, _| {
+        // What is dragged out of the menu goes on without it.
+        let close: crate::add_menu::Close = Rc::new({
+            let me = me.clone();
+            move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.menu = None;
+                    cx.notify();
+                });
+            }
+        });
+        self.menu = Some(ContextMenu::open(position, |this: &mut Self| &mut this.menu, window, cx, move |menu, window, cx| {
             let why = (!is_seen).then(|| tr("While the game runs it has its own camera: Eject first"));
             let place = SharedString::from(format!("X {:.0}  Y {:.0}", at[0], at[1]));
             let go = context_menu::item("camera", tr("Teleport Here"), why).disabled(!is_seen);
-            menu.label(place)
+            let playing = || (!is_edited).then(|| tr("Stop the game first"));
+            let play = context_menu::item("play", tr("Play From Here"), playing().or_else(|| Some(tr("The player starts here, on the ground, and not at the Player Start"))));
+            let select = match objects {
+                0 => context_menu::item("select-all", tr("Select Objects Here"), Some(tr("There is nothing in this square"))),
+                1 => context_menu::item("select-all", tr("Select the Object Here"), None),
+                count => context_menu::item("select-all", trf("Select {count} Objects Here", &[("count", &grouped(count))]), Some(tr("What stands in the square under the pointer, also when it is not loaded"))),
+            };
+            let keep = if kept {
+                context_menu::item("large-world", tr("Stop Keeping This Loaded"), None)
+            } else {
+                context_menu::item("large-world", tr("Keep Loaded"), Some(tr("What is around here stays loaded wherever the camera goes, until the level is closed")))
+            };
+            let menu = menu
+                .label(place)
                 .item(go.on_click(move |_, _, cx| drop(panel.update(cx, |this, cx| this.go(at, cx)))))
+                .item(play.disabled(!is_edited).on_click(move |_, _, cx| Session::global(cx).update(cx, |session, cx| session.play_from(at, cx))))
+                .separator();
+            let menu = if is_edited {
+                menu.submenu_with_icon(Some(crate::icons::component("create")), tr("Add Here"), window, cx, move |menu, window, cx| crate::add_menu::entries(menu, Spot::Ground(at), close.clone(), window, cx))
+            } else {
+                menu
+            };
+            menu.item(select.disabled(!is_edited || objects == 0).on_click(move |_, _, cx| select_inside(at, cx)))
+                .item(keep.disabled(!is_edited).on_click(move |_, _, cx| keep_loaded(at, !kept, cx)))
+                .item(context_menu::item("copy", tr("Copy Coordinates"), Some(tr("X, Y and the height of the ground"))).on_click(move |_, _, cx| copy_place(at, cx)))
                 .separator()
                 .item(context_menu::item("look-through", tr("Center on the Camera"), None).on_click({
                     let me = me.clone();
@@ -427,6 +515,8 @@ impl LargeWorldPanel {
                 .tooltip(ui::tooltip(tip))
         };
         let picture = |id: &'static str, icon: &str, tip: SharedString| sign(id, "", tip).child(crate::icons::icon(icon, 0xffffff, 14.));
+        let starts = Settings::global(cx).map_player_starts;
+        let starts_tip = if starts { tr("Hide the Player Starts") } else { tr("Show the Player Starts") };
         div()
             .absolute()
             .top_2()
@@ -439,6 +529,15 @@ impl LargeWorldPanel {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(sign("large-world-closer", "+", tr("Zoom In (mouse wheel)")).on_click(cx.listener(|this, _, _, cx| this.zoom(1.0 / ZOOM_STEP, None, cx))))
             .child(sign("large-world-farther", "−", tr("Zoom Out (mouse wheel)")).on_click(cx.listener(|this, _, _, cx| this.zoom(ZOOM_STEP, None, cx))))
+            .child(
+                sign("large-world-starts", "", starts_tip)
+                    .when(starts, |this| this.bg(rgb(ui::ACCENT)).hover(|style| style.bg(rgb(ui::ACCENT))))
+                    .child(crate::icons::icon("player-start", if starts { 0xffffff } else { 0x9aa3ad }, 14.))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        crate::settings::update(cx, |settings| settings.map_player_starts ^= true);
+                        cx.notify();
+                    })),
+            )
             .when(self.chosen, |this| {
                 this.child(picture("large-world-whole", "frame", tr("Show the Whole Level: resets the zoom")).on_click(cx.listener(|this, _, _, cx| this.show_whole(cx))))
             })
@@ -448,12 +547,12 @@ impl LargeWorldPanel {
     }
 
     /// The names of who is under the pointer, beside it.
-    fn name_tag(&self, state: &WorldState) -> Option<gpui::AnyElement> {
-        let here = under(state, self.view, self.area.get(), self.pointer?);
-        let around = *here.first()?;
-        let names: Vec<SharedString> = here.iter().map(|around| tr_dyn(&around.name)).collect();
+    fn name_tag(&self, state: &WorldState, starts: bool) -> Option<gpui::AnyElement> {
+        let here = under(state, starts, self.view, self.area.get(), self.pointer?);
+        let (_, first) = *here.first()?;
+        let names: Vec<SharedString> = here.iter().map(|(name, _)| tr_dyn(name)).collect();
         let area = self.area.get();
-        let at = self.view.to_map(around.at, area) - area.origin;
+        let at = self.view.to_map(first, area) - area.origin;
         let tag = div().absolute().px_2().py(px(2.)).rounded(px(4.)).bg(rgba(0x000000c8)).text_xs().whitespace_nowrap().child(names.join(" · "));
         // On the side where there is room.
         let tag = if at.x > area.size.width / 2. { tag.right(area.size.width - at.x + px(12.)) } else { tag.left(at.x + px(12.)) };
@@ -464,8 +563,12 @@ impl LargeWorldPanel {
         self.follow_whole();
         let (area, view) = (self.area.clone(), self.view);
         let dragged = self.drag.as_ref().is_some_and(|drag| drag.moved);
-        let tag = (!dragged).then(|| self.name_tag(&state)).flatten();
-        let picture = canvas(move |bounds, _, _| area.set(bounds), move |bounds, _, window, _| paint(&state, view, bounds, window)).absolute().inset_0();
+        let starts = Settings::global(cx).map_player_starts;
+        let tag = (!dragged).then(|| self.name_tag(&state, starts)).flatten();
+        let marks = if starts { self.start_marks(&state) } else { Vec::new() };
+        // What "here" is, in the menu.
+        let square = self.pointer.filter(|_| !dragged).and_then(|at| square_at(&state, view.to_world(at, self.area.get())).copied());
+        let picture = canvas(move |bounds, _, _| area.set(bounds), move |bounds, _, window, _| paint(&state, view, square, bounds, window)).absolute().inset_0();
         div()
             .id("large-world-map")
             .relative()
@@ -479,6 +582,7 @@ impl LargeWorldPanel {
             .cursor(if dragged { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
             .child(picture)
             .child(self.readout())
+            .children(marks)
             .children(tag)
             .child(self.buttons(cx))
             .on_hover(cx.listener(|this, inside: &bool, _, cx| {
@@ -520,6 +624,20 @@ impl LargeWorldPanel {
             }))
     }
 
+    /// The Player Starts, over the squares and the circles.
+    fn start_marks(&self, state: &WorldState) -> Vec<gpui::AnyElement> {
+        const SIDE: f32 = 16.0;
+        let area = self.area.get();
+        let color = crate::icons::EntityIcon::PlayerStart.color();
+        let places = state.player_starts.iter().map(|start| self.view.to_map(start.at, area)).filter(|at| area.contains(at));
+        places
+            .map(|at| {
+                let at = at - area.origin;
+                div().absolute().left(at.x - px(SIDE / 2.)).top(at.y - px(SIDE / 2.)).size(px(SIDE)).child(crate::icons::icon("player-start", color, SIDE)).into_any_element()
+            })
+            .collect()
+    }
+
     /// What is under the pointer and what can be done, at the bottom of the map.
     fn readout(&self) -> impl IntoElement {
         let place = self.pointer.map(|at| self.view.to_world(at, self.area.get())).map(|[x, y]| SharedString::from(format!("X {x:.0}  Y {y:.0}")));
@@ -539,15 +657,17 @@ impl LargeWorldPanel {
     }
 }
 
-/// Who is at `pointer` or right beside it, the nearest first: a player and its camera are often in
-/// the same place.
-fn under(state: &WorldState, view: View, area: Bounds<Pixels>, pointer: Point<Pixels>) -> Vec<&LoadedAround> {
-    let away = |around: &LoadedAround| {
-        let by = view.to_map(around.at, area) - pointer;
+/// Who is at `pointer` or right beside it, the nearest first, and where: a player and its camera
+/// are often in the same place. With the Player Starts, if they are shown.
+fn under(state: &WorldState, starts: bool, view: View, area: Bounds<Pixels>, pointer: Point<Pixels>) -> Vec<(&str, [f32; 2])> {
+    let away = |at: [f32; 2]| {
+        let by = view.to_map(at, area) - pointer;
         f32::from(by.x).hypot(f32::from(by.y))
     };
-    let mut here: Vec<_> = state.around.iter().filter(|around| away(around) <= ON_IT).collect();
-    here.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    let everybody = state.around.iter().map(|LoadedAround { name, at, .. }| (name.as_str(), *at));
+    let starts = state.player_starts.iter().filter(|_| starts).map(|start| (start.name.as_str(), start.at));
+    let mut here: Vec<_> = everybody.chain(starts).filter(|(_, at)| away(*at) <= ON_IT).collect();
+    here.sort_by(|a, b| away(a.1).total_cmp(&away(b.1)));
     here
 }
 
@@ -556,7 +676,8 @@ fn strength(objects: usize) -> f32 {
     (0.25 + (objects as f32).ln_1p() / 8.0).min(0.9)
 }
 
-fn paint(state: &WorldState, view: View, area: Bounds<Pixels>, window: &mut Window) {
+/// `square`: the one under the pointer.
+fn paint(state: &WorldState, view: View, square: Option<CellState>, area: Bounds<Pixels>, window: &mut Window) {
     window.with_content_mask(Some(gpui::ContentMask { bounds: area }), |window| {
         // What is wide first: the small cells stand on it.
         let mut cells: Vec<_> = state.map.iter().collect();
@@ -580,6 +701,11 @@ fn paint(state: &WorldState, view: View, area: Bounds<Pixels>, window: &mut Wind
                 window.paint_quad(gpui::outline(square, rgba(0x00000040), gpui::BorderStyle::Solid));
             }
         }
+        if let Some(cell) = square {
+            let corner = view.to_map([cell.at[0] + cell.side, cell.at[1]], area);
+            let side = px((cell.side / view.scale).max(4.0));
+            window.paint_quad(gpui::outline(Bounds::new(corner, size(side, side)), rgba(0xffffffc0), gpui::BorderStyle::Solid));
+        }
         for ground in &state.ground {
             let corners = ground.map(|corner| view.to_map(corner, area));
             figure(PathBuilder::stroke(px(1.)), &corners, rgba(0xc9b27a90).into(), window);
@@ -589,8 +715,9 @@ fn paint(state: &WorldState, view: View, area: Bounds<Pixels>, window: &mut Wind
             let range = around.range * state.range_scale;
             let sight: Vec<_> = around.sight.iter().map(|way| view.to_map([around.at[0] + way[0] * range, around.at[1] + way[1] * range], area)).collect();
             figure(PathBuilder::fill(), &sight, rgba(0xffffff48).into(), window);
-            circle(at, range / view.scale, rgba(0xffffff70).into(), window);
-            window.paint_quad(fill(Bounds::centered_at(at, size(px(7.), px(7.))), rgb(0xffffff)).corner_radii(px(3.5)));
+            let (line, dot) = if around.kept { (rgba((KEPT << 8) | 0xb0), rgb(KEPT)) } else { (rgba(0xffffff70), rgb(0xffffff)) };
+            circle(at, range / view.scale, line.into(), window);
+            window.paint_quad(fill(Bounds::centered_at(at, size(px(7.), px(7.))), dot).corner_radii(px(3.5)));
         }
     });
 }
@@ -764,13 +891,26 @@ mod tests {
     #[test]
     fn the_name_is_of_who_is_under_the_pointer() {
         let who = |name: &str, x: f32| LoadedAround { name: name.into(), at: [x, 0.0], ..Default::default() };
-        let state = WorldState { around: vec![who("Camera", 0.0), who("Player", 16.0)], ..Default::default() };
+        let start = oxide_protocol::mosaic::PlayerStartAt { entity: 1, name: "Start".into(), at: [80.0, 0.0] };
+        let state = WorldState { around: vec![who("Camera", 0.0), who("Player", 16.0)], player_starts: vec![start], ..Default::default() };
         let view = View { center: [0.0; 2], scale: 2.0 };
-        let names = |up: f32| {
+        let names = |up: f32, starts: bool| {
             let middle = area().center();
-            under(&state, view, area(), point(middle.x, middle.y - px(up))).iter().map(|who| who.name.as_str()).collect::<Vec<_>>().join(" ")
+            under(&state, starts, view, area(), point(middle.x, middle.y - px(up))).iter().map(|(name, _)| *name).collect::<Vec<_>>().join(" ")
         };
-        assert_eq!([0.0, 7.0, 19.0, 30.0].map(names), ["Camera Player", "Player Camera", "Player", ""]);
+        assert_eq!([0.0, 7.0, 19.0, 30.0].map(|up| names(up, false)), ["Camera Player", "Player Camera", "Player", ""]);
+        // The Player Starts only when they are shown.
+        assert_eq!([names(40.0, false), names(40.0, true)], ["", "Start"]);
+    }
+
+    #[test]
+    fn here_is_the_smallest_square_with_something() {
+        let cell = |x: f32, side: f32, objects: usize| CellState { at: [x, 0.0], side, phase: CellPhase::Away, objects };
+        let around = LoadedAround { at: [1000.0, 0.0], kept: true, ..Default::default() };
+        let state = WorldState { map: vec![cell(0.0, 256.0, 2), cell(64.0, 64.0, 5), cell(128.0, 64.0, 0)], around: vec![around], loading_range: 256.0, ..Default::default() };
+        let objects = |x: f32| square_at(&state, [x, 10.0]).map(|cell| cell.objects);
+        assert_eq!([70.0, 130.0, 300.0].map(objects), [Some(5), Some(2), None]);
+        assert!(is_kept(&state, [1200.0, 0.0]) && !is_kept(&state, [1300.0, 0.0]) && !is_kept(&state, [0.0, 0.0]));
     }
 
     #[test]

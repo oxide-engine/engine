@@ -195,6 +195,26 @@ struct BuildError {
     build_dir: bool,
 }
 
+/// Where something new goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    /// What is seen at a point of the viewport, from 0 to 1.
+    Viewport([f32; 2]),
+    /// On the ground at a point of the level, X and Y in metres.
+    Ground([f32; 2]),
+}
+
+impl Spot {
+    /// As the requests to the game have it: the viewport, the ground.
+    fn split(spot: Option<Self>) -> (Option<[f32; 2]>, Option<[f32; 2]>) {
+        match spot {
+            Some(Self::Viewport(at)) => (Some(at), None),
+            Some(Self::Ground(at)) => (None, Some(at)),
+            None => (None, None),
+        }
+    }
+}
+
 pub struct Session {
     /// Executable indicated by hand (`--game`): no build.
     pub game_override: Option<PathBuf>,
@@ -1753,14 +1773,15 @@ impl Session {
 
     /// Puts a project asset in the scene (dragged from the Content
     /// Browser), with undo. `viewport` is the drop point from 0 to 1.
-    pub fn spawn_asset(&mut self, path: String, viewport: Option<[f32; 2]>, position: Option<[f32; 3]>, cx: &mut Context<Self>) {
+    pub fn spawn_asset(&mut self, path: String, place: Option<Spot>, position: Option<[f32; 3]>, cx: &mut Context<Self>) {
         if self.playing {
             self.log.editor(Level::Warn, tr("Stop Play In Editor before placing assets").to_string());
             cx.notify();
             return;
         }
         let label = trf("Place {name}", &[("name", &crate::project::file_name(&path))]);
-        let request = oxide_protocol::editing::SpawnAsset { path, viewport, position, name: None, parent: None };
+        let (viewport, ground) = Spot::split(place);
+        let request = oxide_protocol::editing::SpawnAsset { path, viewport, position, ground, name: None, parent: None };
         self.run_brp(
             "Place Asset",
             cx,
@@ -1831,25 +1852,31 @@ impl Session {
     // ---- Play-In-Editor ---------------------------------------------------
 
     pub fn play(&mut self, cx: &mut Context<Self>) {
-        self.play_with(false, cx);
+        self.play_with(false, None, cx);
+    }
+
+    /// Plays from a point of the level, X and Y in metres, and not from its Player Starts.
+    pub fn play_from(&mut self, at: [f32; 2], cx: &mut Context<Self>) {
+        self.play_with(false, Some(at), cx);
     }
 
     /// Runs the level without a player, seen from the editor's camera.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
-        self.play_with(true, cx);
+        self.play_with(true, None, cx);
     }
 
-    fn play_with(&mut self, simulate: bool, cx: &mut Context<Self>) {
+    fn play_with(&mut self, simulate: bool, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         if self.playing {
             return;
         }
         // If the level closes while playing, it returns as it is now.
-        self.copy_scene(cx, move |this, _, cx| this.start_play(simulate, cx));
+        self.copy_scene(cx, move |this, _, cx| this.start_play(simulate, at, cx));
     }
 
-    fn start_play(&mut self, simulate: bool, cx: &mut Context<Self>) {
+    fn start_play(&mut self, simulate: bool, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let players = if simulate { 1 } else { self.play_players() };
-        self.run_brp("Play", cx, move |client| client.play_start(simulate, players), move |this, started, cx| {
+        let request = oxide_protocol::editing::PlayStart { simulate, players, at };
+        self.run_brp("Play", cx, move |client| client.play_start(&request), move |this, started, cx| {
             if let Some(address) = started.join {
                 this.start_others(address, cx);
             }
@@ -1951,14 +1978,15 @@ impl Session {
 
     // ---- Entities -----------------------------------------------------------
 
-    /// `viewport`: the point of the viewport (0 to 1) where it goes, or in front of the camera.
-    pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, viewport: Option<[f32; 2]>, cx: &mut Context<Self>) {
+    /// `place`: where it goes, or in front of the camera.
+    pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, place: Option<Spot>, cx: &mut Context<Self>) {
+        let (viewport, ground) = Spot::split(place);
         let label = trf("Add {kind}", &[("kind", &tr(kind.label()))]);
         self.run_brp(
             "Add",
             cx,
             move |client| {
-                let created = client.create_entities(kind, parent, None, viewport)?;
+                let created = client.create_entities(kind, parent, None, viewport, ground)?;
                 let group = client.serialize_entities(&created)?;
                 Ok((created, group))
             },

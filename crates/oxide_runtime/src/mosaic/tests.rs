@@ -236,6 +236,50 @@ fn the_world_is_loaded_around_who_looks_at_it() {
     assert!(app.world().get_entity(cup).is_ok() && app.world().get::<Away>(cup).is_some());
 }
 
+/// Two places far from each other can be worked on without going back and forth.
+#[test]
+fn a_place_that_is_kept_stays_wherever_the_camera_goes() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    look_from(&mut app, 0.0);
+    app.world_mut().resource_mut::<Mosaic>().stream.keep([1000.0, 0.0]).unwrap();
+    settle(&mut app);
+    let near = lamps(&app);
+    assert!(near.contains(&0) && near.contains(&20) && !near.contains(&40), "{near:?}");
+    let around = methods::state(app.world_mut(), false).around;
+    assert_eq!(around.iter().map(|around| around.kept).collect::<Vec<_>>(), [false, true], "the camera is the first");
+    look_from(&mut app, 4000.0);
+    settle(&mut app);
+    let near = lamps(&app);
+    assert!(near.contains(&20) && near.contains(&80) && !near.contains(&0), "{near:?}");
+    let mut mosaic = app.world_mut().resource_mut::<Mosaic>();
+    assert!(!mosaic.stream.let_go([2000.0, 0.0], 256.0), "there is nothing there");
+    assert!(mosaic.stream.let_go([1100.0, 0.0], 256.0));
+    settle(&mut app);
+    assert!(!is_there(&app, "Lamp 20"));
+    let mut mosaic = app.world_mut().resource_mut::<Mosaic>();
+    assert!((0..20).any(|_| mosaic.stream.keep([0.0; 2]).is_err()), "not without end");
+}
+
+#[test]
+fn what_is_in_a_square_is_known_also_from_afar() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    look_from(&mut app, 4000.0);
+    settle(&mut app);
+    // From 960 to 1024 m: the lamp at 1005 and the table, whose cup is not a hierarchy of its own.
+    let names = ["Lamp 20", "Table"].map(|name| object(&app, name).1.unwrap());
+    let mut here = methods::inside(app.world(), [1000.0, 10.0]);
+    here.sort();
+    let mut wanted: Vec<Entity> = names.into();
+    wanted.sort();
+    assert_eq!(here, wanted);
+    assert!(here.iter().all(|entity| app.world().get::<Away>(*entity).is_some()));
+    assert_eq!(methods::inside(app.world(), [1000.0, 5000.0]), []);
+}
+
 #[test]
 fn who_goes_fast_finds_the_world_there() {
     let folder = town();

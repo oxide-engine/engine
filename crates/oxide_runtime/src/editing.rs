@@ -57,6 +57,7 @@ fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
             // On the grid along the ground; the height is that of what is there.
             Some(snap.map_or(point, |step| ((point / step).round() * step).with_z(point.z)))
         }
+        None if parent.is_none() && request.position.is_none() => request.ground.map(|at| ground_at(world, at.into())),
         _ => None,
     };
     let created = create_all(world, request.kind, parent, ground);
@@ -102,6 +103,26 @@ fn on_the_terrain(world: &mut World, position: Vec3) -> Vec3 {
             .map(|point| point.position)
     })
     .unwrap_or(position)
+}
+
+/// The point of the landscape there, or of the plane at height 0 where there is none. Trees and
+/// roofs do not count: seen from above, what is meant is the place.
+pub(crate) fn ground_at(world: &mut World, at: Vec2) -> Vec3 {
+    #[cfg(feature = "terrain")]
+    if let Some(point) = ask_the_terrain(world, |terrain| terrain.point(at.extend(0.0))) {
+        return point.position;
+    }
+    let _ = world;
+    at.extend(0.0)
+}
+
+/// Where a player stands who starts at a point of the level, turned as the editor's camera is.
+#[cfg(feature = "gameplay")]
+pub(crate) fn player_at(world: &mut World, at: Vec2) -> Transform {
+    let place = ground_at(world, at) + UP * PLAYER_HALF_HEIGHT;
+    let view = world.query_filtered::<&Transform, With<EditorCamera>>().iter(world).next();
+    let yaw = view.map_or(0.0, |view| oxide_axes::angles_of(view.rotation).0);
+    Transform::from_translation(place).with_rotation(Quat::from_rotation_z(yaw))
 }
 
 #[cfg(feature = "terrain")]

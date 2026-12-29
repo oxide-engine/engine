@@ -799,7 +799,7 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
         None => None,
     };
     let client = client(cx)?;
-    let request = SpawnAsset { path: path.clone(), viewport, position, name: None, parent: None };
+    let request = SpawnAsset { path: path.clone(), viewport, position, ground: None, name: None, parent: None };
     Ok(Step::Offload {
         work: Box::new(move || {
             let entity = client.spawn_asset(&request)?;

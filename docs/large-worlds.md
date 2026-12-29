@@ -34,7 +34,20 @@ and those of the templates (*Landscape Large World* is the valley of the Landsca
 
 The map of the *Large World* panel shows the level from above: what is loaded, where the landscape ends (beyond that line
 there is only the horizon, where nothing can be placed on the ground), the cameras with their name and what they see. It is
-dragged and zoomed; a click takes the camera there, and so does the menu of the right button.
+dragged and zoomed, and a click takes the camera there. The Player Starts are on it too, loaded or not (or the character of a
+level that has none), if the button in the corner says so. The menu of the right button is about the place under the pointer:
+
+| | |
+|---|---|
+| Teleport Here | The camera of the editor goes there |
+| Play From Here | The players start there, and come back there, on the ground and turned as the camera is. The actor is that of the Player Start; the level is not changed |
+| Add Here | Everything the *Add* menu has, on the ground there |
+| Select Objects Here | What stands in the square under the pointer (the one with the white border), also when it is not loaded |
+| Keep Loaded | What is around that place stays loaded wherever the camera goes: two places far apart can be worked on without going back and forth. Up to eight, until the level is closed. They are not in the level, and the game does not know of them |
+| Copy Coordinates | `x, y, z`, with the height of the ground |
+
+*On the ground* is on the landscape: trees and roofs do not count, and a player who starts in the middle of a house is in
+the house.
 
 Nothing else changes in how a level is made. Taking the component away brings the level back to one file.
 
@@ -309,5 +322,9 @@ oxide editor world.why name="House 12"  why an object is loaded, or is not
 oxide editor world.load entities=[…]    loads objects
 oxide editor world.go x=1200 y=-300     takes the camera there
 oxide editor world.map show=camera      the map of the panel: the camera in the middle (or show=whole), zoom=2
+oxide editor world.keep x=1200 y=-300   keeps loaded what is around there (on=false lets it go)
+oxide editor world.select x=1200 y=-300 selects what stands in that square
+oxide editor world.ground x=1200 y=-300 that point on the landscape
+oxide editor play.start at=[1200,-300]  plays from there
 oxide editor world.set on=true          makes the open level a Large World
 ```

@@ -1,11 +1,11 @@
-//! The Add entries of the viewport's right-click menu: everything a level is made
+//! The Add entries of the right-click menus of the viewport and of the map: everything a level is made
 //! of, by family. A click puts the object where the menu
 //! was opened; an entry dragged out of the menu puts it where it is dropped.
 
 use crate::i18n::{tr, tr_dyn, trf};
 use crate::icons;
 use crate::panels::content_browser::{self, DraggedAsset, DraggedObject};
-use crate::session::Session;
+use crate::session::{Session, Spot};
 use gpui::{App, Context, ParentElement as _, SharedString, Window, div, prelude::*, px};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use oxide_protocol::editing::EntityKind;
@@ -89,15 +89,15 @@ where
     .icon(icons::component(icon))
 }
 
-fn object(kind: EntityKind, at: [f32; 2], close: &Close) -> PopupMenuItem {
+fn object(kind: EntityKind, at: Spot, close: &Close) -> PopupMenuItem {
     let label = tr(kind.label());
     let dragged = DraggedObject { kind, label: label.clone() };
     entry(kind_icon(kind), label, tr("Click to put it here, or drag it into the level"), dragged, |dragged, cx| content_browser::start_object_drag(dragged, cx), close.clone())
         .on_click(move |_, _, cx| Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, Some(at), cx)))
 }
 
-/// Adds the entries to `menu`; `at` is where the click was in the viewport, from 0 to 1.
-pub fn entries(mut menu: PopupMenu, at: [f32; 2], close: Close, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+/// Adds the entries to `menu`; `at` is where the click was.
+pub fn entries(mut menu: PopupMenu, at: Spot, close: Close, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     menu = menu.item(object(EntityKind::Empty, at, &close));
     for (name, icon, kinds) in FAMILIES {
         let close = close.clone();

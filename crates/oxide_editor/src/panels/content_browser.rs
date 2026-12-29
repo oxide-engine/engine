@@ -580,7 +580,7 @@ impl ContentBrowserPanel {
             })
         });
         const PLACE: (&str, &str, MenuAction) = ("create", "Add to Level", |_, path, _, _, cx| {
-            Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx))
+            Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some(crate::session::Spot::Viewport([0.5, 0.5])), None, cx))
         });
         const START: (&str, &str, MenuAction) = ("startup", "Set as Start Level", |_, path, _, _, cx| {
             let set = ProjectState::global(cx).update(cx, |state, cx| state.set_start_level(Some(path.clone()), cx));

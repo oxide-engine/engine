@@ -17,12 +17,29 @@ pub mod methods {
     pub const BRING: &str = "oxide.mosaic.bring";
     /// Parameters: [`super::GoTo`]. The camera of the editor goes above that point of the ground.
     pub const GO: &str = "oxide.mosaic.go";
+    /// Parameters: [`super::GoTo`]. Replies with `[x, y, z]`: that point on the landscape, or at
+    /// height 0 where there is none.
+    pub const GROUND: &str = "oxide.mosaic.ground";
+    /// Parameters: [`super::GoTo`]. The hierarchies in the smallest cell with something there,
+    /// loaded or not. Replies with [`crate::editing::EntityList`].
+    pub const INSIDE: &str = "oxide.mosaic.inside";
+    /// Parameters: [`super::KeepLoaded`]. While the level is edited, what is around that point
+    /// stays loaded wherever the camera goes, until it is said otherwise or the level is closed.
+    pub const KEEP: &str = "oxide.mosaic.keep";
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct GoTo {
     /// X and Y, in metres.
     pub at: [f32; 2],
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+pub struct KeepLoaded {
+    /// X and Y, in metres.
+    pub at: [f32; 2],
+    /// `false`: the nearest of the places that are kept, if `at` is in it, is let go.
+    pub keep: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -76,6 +93,17 @@ pub struct WorldState {
     pub ground: Vec<[[f32; 2]; 4]>,
     /// Only when asked for.
     pub map: Vec<CellState>,
+    /// The Player Starts of the level, loaded or not; without any, the character that was put in
+    /// it. Only with the map.
+    pub player_starts: Vec<PlayerStartAt>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PlayerStartAt {
+    pub entity: u64,
+    pub name: String,
+    /// Along the ground, in metres.
+    pub at: [f32; 2],
 }
 
 /// Something the world is loaded around.
@@ -92,6 +120,9 @@ pub struct LoadedAround {
     /// a figure around it, clockwise, where 1 is as far. It is short for one that looks down.
     #[serde(default)]
     pub sight: Vec<[f32; 2]>,
+    /// A place that is kept loaded ([`KeepLoaded`]), and nobody.
+    #[serde(default)]
+    pub kept: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]

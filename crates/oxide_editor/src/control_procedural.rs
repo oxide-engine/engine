@@ -272,7 +272,7 @@ pub fn write(path: &str, graph: &Graph, cx: &mut App) -> Result<String> {
 /// Puts an object that uses the graph in the middle of the viewport.
 pub fn place(path: &str, cx: &mut App) {
     let path = path.to_owned();
-    Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx));
+    Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some(crate::session::Spot::Viewport([0.5, 0.5])), None, cx));
 }
 
 #[cfg(test)]

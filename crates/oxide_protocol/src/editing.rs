@@ -131,7 +131,7 @@ pub struct VertexPick {
 }
 
 /// How Play begins.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayStart {
     /// The level runs without a player: the view and the input stay the editor's, as in
@@ -141,6 +141,9 @@ pub struct PlayStart {
     /// this machine can join, and the others are games of their own that the editor starts.
     /// 0 and 1 are the same.
     pub players: u32,
+    /// X and Y of a point of the level: the players start and come back there, on the ground,
+    /// turned as the camera of the editor is, and not at the Player Starts.
+    pub at: Option<[f32; 2]>,
 }
 
 /// What Play answers.
@@ -719,6 +722,10 @@ pub struct CreateEntity {
     /// what is seen there, or on the plane at height 0. `position` comes first.
     #[serde(default)]
     pub viewport: Option<[f32; 2]>,
+    /// X and Y of a point of the level, in metres: it rests on the landscape there, or on the
+    /// plane at height 0. The other two come first.
+    #[serde(default)]
+    pub ground: Option<[f32; 2]>,
 }
 
 /// The shapes an object can take with Change Mesh.
@@ -1004,6 +1011,10 @@ pub struct SpawnAsset {
     /// either, in front of the editor camera.
     #[serde(default)]
     pub position: Option<[f32; 3]>,
+    /// X and Y in the world: on the landscape there, or on the plane at height 0. The other two
+    /// come first.
+    #[serde(default)]
+    pub ground: Option<[f32; 2]>,
     /// Name of the entity; by default the file name without extension.
     #[serde(default)]
     pub name: Option<String>,

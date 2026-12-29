@@ -556,9 +556,15 @@ fn next_to(place: Transform, round: usize) -> Transform {
     Transform { translation: place.translation + aside, ..place }
 }
 
+/// Where everybody starts and comes back in this match, in the place of the Player Starts: the
+/// editor plays from a point of the level. The actor is still that of the starts.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct PlayFrom(pub Transform);
+
 /// Giving a character to a player.
 #[derive(SystemParam)]
 struct Placing<'w, 's> {
+    from: Option<Res<'w, PlayFrom>>,
     spawner: Option<Res<'w, PlayerSpawner>>,
     actors: Option<Res<'w, PlayerActorSpawner>>,
     starts: Query<'w, 's, (&'static PlayerStart, &'static GlobalTransform)>,
@@ -568,6 +574,12 @@ struct Placing<'w, 's> {
 impl Placing<'_, '_> {
     /// The start of the player with this number, and how far from it they stand.
     fn start(&self, number: u32) -> Option<(String, Transform)> {
+        let start = self.own_start(number);
+        let Some(from) = &self.from else { return start };
+        Some((start.map_or_else(String::new, |(actor, _)| actor), next_to(from.0, number.saturating_sub(1) as usize)))
+    }
+
+    fn own_start(&self, number: u32) -> Option<(String, Transform)> {
         let lowest = self.starts.iter().map(|(start, _)| start.order).min()?;
         let mut here: Vec<(&PlayerStart, Transform)> =
             self.starts.iter().filter(|(start, _)| start.order == lowest).map(|(start, place)| (start, place.compute_transform())).collect();
@@ -680,6 +692,8 @@ fn respawn_players(
 /// Another level in the middle of a match: the characters of the old one are gone with it,
 /// and everybody gets one at the starts of this one.
 pub(crate) fn level_opened(world: &mut World) {
+    // It was a point of the other one.
+    world.remove_resource::<PlayFrom>();
     let playing = world.get_resource::<State<GameState>>().is_some_and(|state| matches!(state.get(), GameState::Playing | GameState::Paused));
     if playing {
         players_are_due(world);
@@ -897,6 +911,30 @@ mod tests {
             app.update();
         }
         assert_eq!(made(&mut app), vec![at.translation], "once");
+    }
+
+    /// Play From Here: the actor of the start, at the point that was chosen, each time.
+    #[test]
+    fn everybody_starts_from_the_point_that_was_chosen() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GameMode { start_in_menu: false, respawn_delay_secs: 0.0, ..default() })
+            .insert_resource(EditorState::default())
+            .insert_resource(spawner())
+            .add_plugins((crate::input::plugin, crate::player::plugin, plugin));
+        let at = Transform::from_xyz(1.0, 0.0, 2.0);
+        app.world_mut().spawn((PlayerStart { actor: "hero".into(), ..default() }, at, GlobalTransform::from(at)));
+        app.update();
+        let chosen = Vec3::new(500.0, -300.0, 40.0);
+        app.insert_resource(PlayFrom(Transform::from_translation(chosen)));
+        app.world_mut().resource_mut::<EditorState>().playing = true;
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(made(&mut app), vec![chosen]);
+        // Another level has starts of its own.
+        level_opened(app.world_mut());
+        assert!(!app.world().contains_resource::<PlayFrom>());
     }
 
     #[test]

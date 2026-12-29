@@ -765,11 +765,15 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
         methods::PLAY_START => {
             let players = number_of_players(&params)?;
+            let at: Option<[f32; 2]> = params.get("at").filter(|point| !point.is_null()).map(|point| serde_json::from_value(point.clone()).context("at: [x, y] in metres")).transpose()?;
             session.update(cx, |session, cx| {
                 if let Some(players) = players {
                     session.set_play_players(players, cx);
                 }
-                session.play(cx);
+                match at {
+                    Some(at) => session.play_from(at, cx),
+                    None => session.play(cx),
+                }
             });
             done(json!("starting"))
         }
@@ -827,7 +831,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 .with_context(|| format!("unknown kind; one of {:?}", EntityKind::ALL.map(EntityKind::key)))?;
             let parent = params.get("parent").and_then(Value::as_u64);
             let viewport = params.get("viewport").filter(|point| !point.is_null()).map(|point| serde_json::from_value(point.clone()).context("viewport: [x, y] from 0 to 1")).transpose()?;
-            session.update(cx, |session, cx| session.create_entity(kind, parent, viewport, cx));
+            let ground = params.get("ground").filter(|point| !point.is_null()).map(|point| serde_json::from_value(point.clone()).context("ground: [x, y] in metres")).transpose()?;
+            let place = viewport.map(crate::session::Spot::Viewport).or(ground.map(crate::session::Spot::Ground));
+            session.update(cx, |session, cx| session.create_entity(kind, parent, place, cx));
             done(json!("creating"))
         }
         methods::ENTITY_DUPLICATE | methods::ENTITY_DELETE | methods::ENTITY_COPY => {
@@ -1296,11 +1302,22 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let request: oxide_protocol::editing::EntityList = serde_json::from_value(params.clone()).context("`entities` must be a list of ids")?;
             Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::BRING, Some(serde_json::to_value(request)?))), after: None })
         }
-        methods::WORLD_GO => {
+        methods::WORLD_GO | methods::WORLD_GROUND | methods::WORLD_KEEP => {
+            use oxide_protocol::mosaic::{GoTo, KeepLoaded, methods as mosaic};
             let client = client(cx)?;
-            let axis = |name: &str| params.get(name).and_then(Value::as_f64).map(|value| value as f32).with_context(|| format!("`{name}` must be a number of metres"));
-            let request = oxide_protocol::mosaic::GoTo { at: [axis("x")?, axis("y")?] };
-            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::GO, Some(serde_json::to_value(request)?))), after: None })
+            let at = point_param(&params)?;
+            let keep = params.get("on").and_then(Value::as_bool).unwrap_or(true);
+            let (called, request) = match method {
+                methods::WORLD_GO => (mosaic::GO, serde_json::to_value(GoTo { at })?),
+                methods::WORLD_GROUND => (mosaic::GROUND, serde_json::to_value(GoTo { at })?),
+                _ => (mosaic::KEEP, serde_json::to_value(KeepLoaded { at, keep })?),
+            };
+            Ok(Step::Offload { work: Box::new(move || client.call(called, Some(request))), after: None })
+        }
+        methods::WORLD_SELECT => {
+            client(cx)?;
+            crate::panels::large_world::select_inside(point_param(&params)?, cx);
+            done(json!("selecting"))
         }
         methods::WORLD_MAP => {
             let panel = cx.global::<crate::panels::Panels>().large_world.clone();
@@ -1315,7 +1332,11 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 if let Some(zoom) = zoom {
                     panel.zoom(zoom as f32, None, cx);
                 }
-                anyhow::Ok(panel.shown())
+                if let Some(on) = params.get("player_starts").and_then(Value::as_bool) {
+                    crate::settings::update(cx, |settings| settings.map_player_starts = on);
+                    cx.notify();
+                }
+                anyhow::Ok(panel.shown(cx))
             })?;
             done(shown)
         }
@@ -1709,6 +1730,12 @@ fn client_of(params: &Value, cx: &App) -> Result<Arc<BrpClient>> {
             Session::global(cx).read(cx).client_of(number).with_context(|| format!("there is no player {number}: play.start with `players`"))
         }
     }
+}
+
+/// `x` and `y`: a point of the level.
+fn point_param(params: &Value) -> Result<[f32; 2]> {
+    let axis = |name: &str| params.get(name).and_then(Value::as_f64).map(|value| value as f32).with_context(|| format!("`{name}` must be a number of metres"));
+    Ok([axis("x")?, axis("y")?])
 }
 
 fn number_of_players(params: &Value) -> Result<Option<u32>> {

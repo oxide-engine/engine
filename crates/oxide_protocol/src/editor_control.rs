@@ -154,7 +154,8 @@ pub mod methods {
 
     /// `{ "players"?: n }`: Play-In-Editor (saves the scene and starts it). With several
     /// players the viewport shows the first and the others have windows of their own;
-    /// without the parameter, as many as `play.players` says.
+    /// without the parameter, as many as `play.players` says. With `at` they start from that point
+    /// of the level, on the ground, and not from the Player Starts.
     pub const PLAY_START: &str = "play.start";
     /// `{ "players"?: n, "network"?: "perfect" | "near" | "far" | "bad" | { "delay_ms"?,
     /// "jitter_ms"?, "lost_percent"? } }`: how many play when Play begins, and the network
@@ -718,9 +719,18 @@ pub mod methods {
     pub const WORLD_LOAD: &str = "world.load";
     /// `{ "x", "y" }`: takes the camera of the viewport above a point of the level, in metres.
     pub const WORLD_GO: &str = "world.go";
-    /// `{ "show"?: "whole" | "camera", "zoom"?: number }`: the map of the Large World panel. The
-    /// whole level, or the camera in the middle with the same zoom; then `zoom` times as large.
-    /// Replies `{ center, metres_per_pixel, whole, camera_in_view }`.
+    /// `{ "x", "y" }`: that point on the landscape, `[x, y, z]`.
+    pub const WORLD_GROUND: &str = "world.ground";
+    /// `{ "x", "y", "on"?: bool }`: keeps loaded what is around a point wherever the camera goes,
+    /// up to eight places, until the level is closed; with `on` false lets it go.
+    pub const WORLD_KEEP: &str = "world.keep";
+    /// `{ "x", "y" }`: selects what stands in the square of the map that the point is in, loaded
+    /// or not.
+    pub const WORLD_SELECT: &str = "world.select";
+    /// `{ "show"?: "whole" | "camera", "zoom"?: number, "player_starts"?: bool }`: the map of the
+    /// Large World panel. The whole level, or the camera in the middle with the same zoom; then
+    /// `zoom` times as large. Replies `{ center, metres_per_pixel, whole, camera_in_view,
+    /// player_starts }`.
     pub const WORLD_MAP: &str = "world.map";
     /// The Camera Rails of the level (`entity.create kind=camera_rail`):
     /// `{ rails: [{ entity, name, playing, time, seconds, distance, length,
@@ -1493,7 +1503,7 @@ pub mod methods {
         (TOAST_SHOW, r#"{ "kind"?: "info" | "success" | "warning" | "error", "title"?: string, "text"?: string, "progress"?: 0..1 | null, "id"?: <toast> }"#),
         (TOAST_DISMISS, r#"{ "id": <toast> }"#),
         (TOAST_ACTION, r#"{ "id": <toast>, "index"?: 0 | 1 }"#),
-        (PLAY_START, r#"{ "players"?: n }"#),
+        (PLAY_START, r#"{ "players"?: n, "at"?: [x, y] (metres) }"#),
         (PLAY_PLAYERS, r#"{ "players"?: 1..8, "network"?: "perfect" | "near" | "far" | "bad" | { "delay_ms"?, "jitter_ms"?, "lost_percent"? } }"#),
         (NET_STATUS, r#"{ "player"?: n }"#),
         (PLAY_SIMULATE, "{}"),
@@ -1506,7 +1516,7 @@ pub mod methods {
         (PLAY_GAMEPAD, r#"{ "button"?: "South" | ..., "axis"?: "LeftStickX" | ..., "value"?: -1..1, "press"?: "tap" | "down" | "up", "seconds"?: n }"#),
         (PLAY_SEQUENCE, r#"{ "steps": [{ "do": "key" | "mouse" | "text" | "gamepad" | "wait", ...the parameters of that method }] }"#),
         (PLAY_RELEASE, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id>, "viewport"?: [x, y] (0 to 1) }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id>, "viewport"?: [x, y] (0 to 1), "ground"?: [x, y] (metres) }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1686,7 +1696,10 @@ pub mod methods {
         (WORLD_WHY, r#"{ "entity": <id> } | { "name": string }"#),
         (WORLD_LOAD, r#"{ "entities": [<id>] }"#),
         (WORLD_GO, r#"{ "x": m, "y": m }"#),
-        (WORLD_MAP, r#"{ "show"?: "whole" | "camera", "zoom"?: number }"#),
+        (WORLD_GROUND, r#"{ "x": m, "y": m }"#),
+        (WORLD_KEEP, r#"{ "x": m, "y": m, "on"?: bool }"#),
+        (WORLD_SELECT, r#"{ "x": m, "y": m }"#),
+        (WORLD_MAP, r#"{ "show"?: "whole" | "camera", "zoom"?: number, "player_starts"?: bool }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
         (WEATHER_STATE, r#"{ "position"?: [x, y, z] (default: the camera; `here` in the answer is the weather there, zones included) }"#),
