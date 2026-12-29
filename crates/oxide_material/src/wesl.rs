@@ -86,6 +86,51 @@ fn oxmat_view_from_world() -> mat4x4<f32> {
 }
 "#;
 
+/// How the body of a material with Displacement says how far it goes.
+pub const RELIEF_DISTANCE: &str = "fn oxmat_relief_distance() -> f32";
+
+/// How much Displacement is left at a point: it fades where the meshes stop being subdivided
+/// (`r.displacement.max_distance`), and their own vertices stay where they are.
+///
+/// The passes of a camera find it among the eyes. The shadows are drawn from a light: they
+/// follow the camera nearest to the point, that sees the same surface.
+const RELIEF: &str = r#"
+struct OxmatEyes {
+    count: u32,
+    // Where each camera is and how far its relief goes: 0 everywhere, below 0 everywhere and
+    // for its picture alone (the preview of a material).
+    eyes: array<vec4<f32>, 8>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(126) var<storage, read> oxmat_eyes: OxmatEyes;
+
+fn oxmat_relief(position: vec3<f32>) -> f32 {
+    let own = oxmat_relief_distance();
+    var relief = -1.0;
+    for (var i = 0u; i < oxmat_eyes.count; i++) {
+        let eye = oxmat_eyes.eyes[i];
+        let range = select(eye.w, own, own > 0.0 && eye.w >= 0.0);
+        var here = 1.0;
+        if range > 0.0 {
+            here = 1.0 - smoothstep(0.6, 1.0, distance(position, eye.xyz) / range);
+        }
+        if distance(view.world_position, eye.xyz) < 1e-3 {
+            return here;
+        }
+        if range >= 0.0 {
+            relief = max(relief, here);
+        }
+    }
+    return select(relief, 1.0, relief < 0.0);
+}
+"#;
+
+/// The same without Displacement.
+const NO_RELIEF: &str = r#"
+fn oxmat_relief(position: vec3<f32>) -> f32 {
+    return 1.0;
+}
+"#;
+
 const FRAGMENT: &str = r#"
 // The surface data from the interpolated vertex. `world_normal` is the
 // geometric normal, already flipped for back faces.
@@ -120,6 +165,7 @@ fn oxmat_inputs(in: VertexOutput, world_normal: vec3<f32>) -> OxIn {
     o.local_position = (mesh_functions::get_local_from_world(in.instance_index) * vec4<f32>(in.world_position.xyz, 1.0)).xyz;
     o.time = oxmat_time();
     o.mip_bias = view.mip_bias;
+    o.relief = oxmat_relief(o.world_position);
     return o;
 }
 
@@ -290,6 +336,7 @@ fn oxmat_vertex_inputs(
     o.local_position = local_position;
     o.time = oxmat_time();
     o.mip_bias = view.mip_bias;
+    o.relief = oxmat_relief(o.world_position);
     return o;
 }
 
@@ -439,6 +486,7 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool, uses_grou
     };
     module.push_str(PRELUDE);
     module.push_str(VIEW_FROM_WORLD);
+    module.push_str(if body.contains(RELIEF_DISTANCE) { RELIEF } else { NO_RELIEF });
     module.push_str(&body.replace("@group(OXMAT_GROUP)", "@group(constants::MATERIAL_BIND_GROUP)"));
     // Bit 3 of the deferred flags, in the top byte of the word: the surface pass of
     // the weather (`weather/surface.wesl`) skips the pixel.

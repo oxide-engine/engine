@@ -225,6 +225,7 @@ fn graph_json(editor: &MaterialEditor) -> Value {
             "displacement_magnitude": settings.displacement_magnitude,
             "displacement_center": settings.displacement_center,
             "tessellation_edge": settings.tessellation_edge,
+            "displacement_distance": settings.displacement_distance,
         },
         "nodes": nodes,
         "links": doc.graph.links.iter().map(|link| json!({ "from": [link.from.node.0, link.from.pin], "to": [link.to.node.0, link.to.pin] })).collect::<Vec<_>>(),
@@ -520,6 +521,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
             let magnitude = params.get("displacement_magnitude").and_then(Value::as_f64);
             let center = params.get("displacement_center").and_then(Value::as_f64);
             let tessellation = params.get("tessellation_edge").and_then(Value::as_f64);
+            let distance = params.get("displacement_distance").and_then(Value::as_f64);
             editor.update(cx, |editor, cx| {
                 editor.doc.edit("Material Settings", |graph| {
                     if let Some(blend) = blend {
@@ -548,6 +550,9 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                     }
                     if let Some(tessellation) = tessellation {
                         graph.settings.tessellation_edge = (tessellation as f32).clamp(0., 100.);
+                    }
+                    if let Some(distance) = distance {
+                        graph.settings.displacement_distance = (distance as f32).clamp(0., 1000.);
                     }
                 });
                 cx.notify();

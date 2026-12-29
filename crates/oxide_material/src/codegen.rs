@@ -1062,6 +1062,8 @@ struct OxIn {
     time: f32,
     // How much sharper (negative) the view wants its textures.
     mip_bias: f32,
+    // How much of the Displacement is left at this distance from the camera, 0 to 1.
+    relief: f32,
     world_from_local: mat4x4<f32>,
     view_from_world: mat4x4<f32>,
 }
@@ -1319,7 +1321,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
             match ctx.input_as("displacement", PinType::Float) {
                 Ok(height) => {
                     let (magnitude, center) = displacement_values(&mut ctx, &settings);
-                    parts.push(format!("(in.world_normal * ((saturate({height}) - {center}) * {magnitude}))"));
+                    parts.push(format!("(in.world_normal * ((saturate({height}) - {center}) * {magnitude} * in.relief))"));
                 }
                 Err(Reported) => failed = true,
             }
@@ -1337,6 +1339,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     let mut height_lines = Vec::new();
     let mut height_expr = "0.0".to_owned();
     let mut displacement = ("0.0".to_owned(), "0.0".to_owned());
+    let mut displacement_distance = "0.0".to_owned();
     if uses_displacement && let Some(output) = output {
         let mut em = Emitter::new(lib, Stage::Fragment, &mut shared);
         let mut ctx = NodeCtx { em: &mut em, frame: &frame, node: output, def: output_def };
@@ -1345,6 +1348,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
             Err(Reported) => failed = true,
         }
         displacement = displacement_values(&mut ctx, &settings);
+        displacement_distance = ctx.value("displacement_distance", &Value::Float(settings.displacement_distance.max(0.0)));
         ctx.helper("local_direction");
         height_lines.append(&mut em.lines);
     }
@@ -1385,6 +1389,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     body.push('\n');
     body.push_str(&helpers);
     if uses_displacement {
+        body.push_str(&format!("// Displacement: how far it goes, in metres. 0: as far as the quality level says.\n{} {{\n    return {displacement_distance};\n}}\n\n", crate::wesl::RELIEF_DISTANCE));
         body.push_str(&displacement_functions(&height_lines, &height_expr, &displacement.0, &displacement.1));
         body.push_str("fn oxmat_surface(in: OxIn) -> OxSurface {\n    return oxmat_surface_at(oxmat_displaced(in));\n}\n\n");
         body.push_str("fn oxmat_surface_at(in: OxIn) -> OxSurface {\n");
@@ -1507,7 +1512,7 @@ fn displacement_functions(lines: &[String], height: &str, magnitude: &str, cente
     out.push_str("    let n = normalize(in.world_normal);\n    var o = in;\n");
     if positional {
         out.push_str(
-            "    let back = n * ((oxmat_height(in) - center) * reach);\n\
+            "    let back = n * ((oxmat_height(in) - center) * reach * in.relief);\n\
              \x20   o.world_position = in.world_position - back;\n\
              \x20   o.local_position = in.local_position - oxmat_local_direction(in.world_from_local, back);\n",
         );

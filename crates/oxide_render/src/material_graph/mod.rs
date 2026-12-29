@@ -19,6 +19,8 @@ pub mod preview;
 #[cfg(feature = "bevy")]
 pub mod preview_desk;
 #[cfg(feature = "bevy")]
+mod relief;
+#[cfg(feature = "bevy")]
 mod studio;
 #[cfg(feature = "bevy")]
 pub(crate) mod runtime;

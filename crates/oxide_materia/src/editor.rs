@@ -105,6 +105,7 @@ pub enum Target {
     DisplacementMagnitude,
     DisplacementCenter,
     TessellationEdge,
+    DisplacementDistance,
     Description,
     PaletteSearch,
 }
@@ -1720,10 +1721,21 @@ impl MaterialEditor {
                 window,
                 cx,
             );
+            let distance = fields::number_field(
+                self,
+                "displacement-distance",
+                f64::from(settings.displacement_distance),
+                None,
+                fields::NumberOptions { min: Some(0.), max: Some(1000.), step: Some(1.), ..Default::default() },
+                Target::DisplacementDistance,
+                window,
+                cx,
+            );
             rows = rows
                 .child(Self::row(tr("Displacement Magnitude"), magnitude))
                 .child(Self::row(tr("Displacement Center"), center))
-                .child(Self::row(tr("Tessellation Edge"), edge));
+                .child(Self::row(tr("Tessellation Edge"), edge))
+                .child(Self::row(tr("Displacement Distance"), distance));
             // What the edge costs, on the mesh of the preview.
             if let Some(triangles) = self.preview.triangles {
                 let count = trf("{count} triangles", &[("count", &crate::thousands(triangles))]);
@@ -2084,6 +2096,11 @@ impl FieldHost for MaterialEditor {
             Target::TessellationEdge => {
                 if let FieldEdit::Number(x) = edit {
                     change(&mut self.doc, "Tessellation Edge", &|graph| graph.settings.tessellation_edge = (x as f32).clamp(0., 100.));
+                }
+            }
+            Target::DisplacementDistance => {
+                if let FieldEdit::Number(x) = edit {
+                    change(&mut self.doc, "Displacement Distance", &|graph| graph.settings.displacement_distance = (x as f32).clamp(0., 1000.));
                 }
             }
             Target::Description => {

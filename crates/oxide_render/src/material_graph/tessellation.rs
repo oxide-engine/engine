@@ -16,6 +16,12 @@
 //! which. The copies are made in the background; until one is there, the entity
 //! keeps the mesh that it has.
 //!
+//! Relief is seen from near: farther from the camera than `r.displacement.max_distance` (or than
+//! the distance of the material) a mesh has its original back, and the shader has already faded
+//! the Displacement ([`super::relief`]). A mesh larger than that distance, a floor or a long
+//! wall, is subdivided only around the camera, with edges that get longer going away, and again
+//! when the camera has moved on.
+//!
 //! The original stays in [`TessellatedMesh`] and comes back when the material
 //! changes or goes away; a level saves the original (the copy has no path), and
 //! Patina lights the original. A mesh that someone else replaces (a Shape
@@ -28,7 +34,7 @@ use std::collections::BinaryHeap;
 use super::runtime::GraphMaterialAsset;
 use crate::facet::core::tessellate::{self, Blend, Channel, TriangleMesh};
 use crate::patina::surface_cache::PatinaInternal;
-use crate::scalability::RenderScalability;
+use crate::scalability::{DisplacementScalability, RenderScalability};
 use crate::settings::RenderInternal;
 use bevy::asset::AssetId;
 use bevy::camera::primitives::Aabb;
@@ -37,6 +43,7 @@ use bevy::shape::Aabb3d;
 use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
+use bevy::render::mesh::allocator::MeshAllocatorSettings;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 
 /// At most this many triangles per subdivided mesh.
@@ -49,8 +56,29 @@ const LEVELS: u8 = 7;
 const AT_ONCE: usize = 4;
 /// Frames for which a copy that nobody draws is kept: who walks back finds it again.
 const KEEP: u32 = 900;
+/// The copies that nobody draws have together at most this part of the triangles of the level.
+const IDLE: u64 = 4;
+/// A mesh goes back to its original this much farther than where it begins to be subdivided.
+const LEAVE: f32 = 1.1;
+/// Around the camera, in parts of the distance: up to where the edges are the shortest (from
+/// there they grow with the distance), and how far the camera goes before the copy is another.
+const SHARP: f32 = 0.2;
+const STEP: f32 = 0.25;
 /// How many meshes a message names.
 const NAMED: usize = 5;
+
+/// Vertices or indices larger than this, in bytes, have a buffer of their own on the graphics
+/// card (about 45,000 vertices).
+const OWN_BUFFER: u64 = 2 << 20;
+
+/// Bevy puts the meshes together in large buffers that grow and never get smaller, up to 256 MiB
+/// for one mesh: the copies made while somebody walks through a level left their place empty
+/// and nobody had it back. A heavy one now has its own buffer, which goes when the copy goes; what
+/// it costs is a buffer to bind, nothing next to its triangles.
+pub(super) fn give_memory_back(render_app: &mut SubApp) {
+    let mut settings = render_app.world_mut().get_resource_or_init::<MeshAllocatorSettings>();
+    settings.slab_allocator_settings.large_threshold = OWN_BUFFER;
+}
 
 /// The mesh an entity had before its material's Displacement subdivided it.
 /// Not reflected: the level saves the original mesh, never the copy.
@@ -69,8 +97,61 @@ pub fn plain_mesh<'a>(mesh: &'a Mesh3d, tessellated: Option<&'a TessellatedMesh>
     tessellated.filter(|t| t.result == mesh.0).map_or(&mesh.0, |t| &t.source)
 }
 
-/// The original mesh, the edge and the margin of the bounds (in tenths of a millimetre).
-type Key = (AssetId<Mesh>, u32, u32);
+/// What a copy is made from: the original mesh, the edge and the margin of the bounds (in tenths
+/// of a millimetre), and around which points if not everywhere.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct Key {
+    mesh: AssetId<Mesh>,
+    edge: u32,
+    margin: u32,
+    around: Option<Around>,
+}
+
+/// The cameras near a mesh larger than what they see the relief of, in its space.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct Around {
+    /// In steps.
+    cameras: Vec<IVec3>,
+    /// The step and the distance, in tenths of a millimetre of the mesh.
+    step: u32,
+    distance: u32,
+}
+
+impl Around {
+    fn step(&self) -> f32 {
+        self.step as f32 * 1e-4
+    }
+
+    fn distance(&self) -> f32 {
+        self.distance as f32 * 1e-4
+    }
+
+    /// The camera is anywhere in its step.
+    fn slack(&self) -> f32 {
+        self.step() * 0.5 * 3.0f32.sqrt()
+    }
+
+    /// The longest edge from `a` to `b`, where the shortest are `edge`.
+    fn edge(&self, edge: f32, a: Vec3, b: Vec3) -> f32 {
+        let along = b - a;
+        let nearest = |camera: &IVec3| {
+            let camera = camera.as_vec3() * self.step();
+            let t = (camera - a).dot(along) / along.length_squared().max(1e-12);
+            (a + along * t.clamp(0.0, 1.0)).distance(camera)
+        };
+        let away = self.cameras.iter().map(nearest).reduce(f32::min).unwrap_or(0.0) - self.slack();
+        if away > self.distance() { f32::INFINITY } else { edge * (away / (SHARP * self.distance())).max(1.0) }
+    }
+
+    /// The part of `area` that weighs as if it were all cut to the shortest edge.
+    fn weighs(&self, area: f32) -> f32 {
+        use std::f32::consts::PI;
+        let (sharp, end) = (SHARP * self.distance(), self.distance() + self.slack());
+        let near = sharp + self.slack();
+        let disc = PI * near * near + 2.0 * PI * sharp * sharp * (end / near).max(1.0).ln();
+        area.min(disc * self.cameras.len() as f32)
+    }
+}
 
 enum Copy {
     Making(Task<Result<Option<Mesh>, String>>),
@@ -104,8 +185,9 @@ impl Weight {
 
     /// A triangle with edges between half the longest and the longest has about a fifth of
     /// the square of the longest.
-    fn cut(self, edge: f32) -> u32 {
-        ((self.area / (0.2 * edge * edge)) as u32).clamp(self.triangles, MAX_TESSELLATED_TRIANGLES as u32)
+    fn cut(self, edge: f32, around: Option<&Around>) -> u32 {
+        let area = around.map_or(self.area, |around| around.weighs(self.area));
+        ((area / (0.2 * edge * edge)) as u32).clamp(self.triangles, MAX_TESSELLATED_TRIANGLES as u32)
     }
 }
 
@@ -176,19 +258,38 @@ impl Views<'_, '_> {
     }
 }
 
+/// How far a mesh is from a camera: from its nearest point.
+fn distance_of(at: Vec3, transform: &GlobalTransform, bounds: Option<&Aabb>) -> f32 {
+    let Some(bounds) = bounds else { return 0.0 };
+    let local = transform.affine().inverse().transform_point3(at);
+    let (center, half) = (Vec3::from(bounds.center), Vec3::from(bounds.half_extents));
+    transform.transform_point(local.clamp(center - half, center + half)).distance(at)
+}
+
+/// Around which cameras a mesh is subdivided, if it is larger than `distance`.
+fn around(views: &[View], distance: f32, transform: &GlobalTransform, bounds: Option<&Aabb>) -> Option<Around> {
+    let bounds = bounds?;
+    let scale = transform.scale().abs();
+    if (Vec3::from(bounds.half_extents) * scale).length() * 2.0 <= distance {
+        return None;
+    }
+    // Where the mesh is squeezed the distance is longer in its space: never too short.
+    let distance_here = distance / scale.min_element().max(1e-6);
+    let step = distance_here * STEP;
+    let to_local = transform.affine().inverse();
+    let near = views.iter().filter(|view| distance_of(view.at, transform, Some(bounds)) <= distance * LEAVE);
+    let mut cameras: Vec<IVec3> = near.map(|view| (to_local.transform_point3(view.at) / step).round().as_ivec3()).collect();
+    cameras.sort_unstable_by_key(|camera| camera.to_array());
+    cameras.dedup();
+    Some(Around { cameras, step: tenths(step), distance: tenths(distance_here) })
+}
+
 /// The metres that a pixel covers on the nearest point of a mesh, in units of the mesh.
 fn pixel_on(views: &[View], transform: &GlobalTransform, bounds: Option<&Aabb>) -> f32 {
     let scale = transform.scale().abs().max_element().max(1e-6);
-    let nearest = |at: Vec3| {
-        let Some(bounds) = bounds else { return 0.0 };
-        let local = transform.affine().inverse().transform_point3(at);
-        let (center, half) = (Vec3::from(bounds.center), Vec3::from(bounds.half_extents));
-        let on = local.clamp(center - half, center + half);
-        transform.transform_point(on).distance(at)
-    };
     views
         .iter()
-        .map(|view| if view.perspective { view.pixel * nearest(view.at) } else { view.pixel })
+        .map(|view| if view.perspective { view.pixel * distance_of(view.at, transform, bounds) } else { view.pixel })
         .reduce(f32::min)
         .unwrap_or(0.0)
         / scale
@@ -231,13 +332,14 @@ struct Wanted {
     source: Handle<Mesh>,
     edge: f32,
     margin: f32,
+    around: Option<Around>,
     /// Its weight counts in the level (not the preview of a material).
     counts: bool,
 }
 
 impl Wanted {
     fn key(&self, level: u8) -> Key {
-        (self.source.id(), tenths(edge_of(self.edge, level)), tenths(self.margin))
+        Key { mesh: self.source.id(), edge: tenths(edge_of(self.edge, level)), margin: tenths(self.margin), around: self.around.clone() }
     }
 }
 
@@ -280,6 +382,7 @@ pub(super) fn tessellate_for_displacement(
     let cache = &mut *cache;
     cache.frame = cache.frame.wrapping_add(1);
     let active = views.active();
+    let displacement = scalability.map_or_else(DisplacementScalability::default, |s| s.displacement.clone());
     let mut wanted: Vec<Wanted> = Vec::new();
     let mut levels: Vec<u8> = Vec::new();
     let mut before = std::mem::take(&mut cache.levels);
@@ -290,7 +393,15 @@ pub(super) fn tessellate_for_displacement(
         // The original: the one kept aside, unless someone replaced the copy.
         let tessellated = tessellated.filter(|t| t.result == mesh.0);
         let source = tessellated.map_or_else(|| mesh.0.clone(), |t| t.source.clone());
-        if edge <= 0.0 || cache.results.contains(&source.id()) {
+        let own = material.extension.displacement_distance;
+        // The preview of a material shows it whole, and without cameras there is no far.
+        let distance = if internal || active.is_empty() || transform.is_none() { 0.0 } else if own > 0.0 { own } else { displacement.max_distance };
+        let far = distance > 0.0
+            && transform.is_some_and(|transform| {
+                let limit = if tessellated.is_some() { distance * LEAVE } else { distance };
+                active.iter().all(|view| distance_of(view.at, transform, bounds) > limit)
+            });
+        if edge <= 0.0 || far || cache.results.contains(&source.id()) {
             if let Some(t) = tessellated {
                 commands.entity(entity).insert(Mesh3d(t.source.clone())).remove::<TessellatedMesh>();
             }
@@ -302,7 +413,8 @@ pub(super) fn tessellate_for_displacement(
         };
         cache.levels.insert(entity, level);
         levels.push(level);
-        wanted.push(Wanted { entity, source, edge, margin: material.extension.facet_wpo_margin, counts: !internal });
+        let around = transform.filter(|_| distance > 0.0).and_then(|transform| around(&active, distance, transform, bounds));
+        wanted.push(Wanted { entity, source, edge, margin: material.extension.facet_wpo_margin, around, counts: !internal });
     }
     // No graph material any more: the original comes back.
     for (entity, mesh, tessellated) in &others {
@@ -329,7 +441,7 @@ pub(super) fn tessellate_for_displacement(
             }
             Ok(None) => Copy::Original,
             Err(why) => {
-                if warned.insert(key.0) {
+                if warned.insert(key.mesh) {
                     warn!("Displacement: the mesh cannot be subdivided ({why}): it is displaced at its own vertices");
                 }
                 Copy::Original
@@ -352,10 +464,10 @@ pub(super) fn tessellate_for_displacement(
             _ if !wanted.counts => 0,
             Some(Copy::Ready(_, triangles)) => *triangles,
             Some(Copy::Original) => own,
-            _ => weights.get(&wanted.source.id()).map_or(0, |weight| weight.cut(edge_of(wanted.edge, level))),
+            _ => weights.get(&wanted.source.id()).map_or(0, |weight| weight.cut(edge_of(wanted.edge, level), wanted.around.as_ref())),
         }
     };
-    let limit = scalability.as_ref().map_or(8_000_000, |s| s.displacement.max_triangles);
+    let limit = displacement.max_triangles;
     let from_afar = levels.clone();
     let total = fit(&mut levels, u64::from(limit), triangles);
     let making = copies.values().filter(|copy| matches!(copy, Copy::Making(_))).count();
@@ -394,7 +506,7 @@ pub(super) fn tessellate_for_displacement(
     let mut room = AT_ONCE.saturating_sub(making);
     for (wanted, &level) in wanted.iter().zip(&levels) {
         let key = wanted.key(level);
-        cache.wanted.insert(key, cache.frame);
+        cache.wanted.insert(key.clone(), cache.frame);
         let Ok((_, mesh, _, tessellated, ..)) = graph_meshes.get(wanted.entity) else { continue };
         let tessellated = tessellated.filter(|t| t.result == mesh.0);
         match copies.get(&key) {
@@ -410,7 +522,8 @@ pub(super) fn tessellate_for_displacement(
             None => match meshes.get(&wanted.source) {
                 Some(original) => {
                     let (original, edge, margin) = (original.clone(), edge_of(wanted.edge, level), wanted.margin);
-                    let task = AsyncComputeTaskPool::get().spawn(async move { subdivided(&original, edge, margin) });
+                    let around = wanted.around.clone();
+                    let task = AsyncComputeTaskPool::get().spawn(async move { subdivided_around(&original, edge, margin, around.as_ref()) });
                     copies.insert(key, Copy::Making(task));
                     room -= 1;
                 }
@@ -424,8 +537,32 @@ pub(super) fn tessellate_for_displacement(
     // every time), those on their way too.
     let Cache { wanted: last, frame, .. } = cache;
     let drawn: HashSet<AssetId<Mesh>> = graph_meshes.iter().map(|(_, mesh, ..)| mesh.0.id()).collect();
+    // The older of those that nobody draws go first, when together they are too many.
+    let mut idle: Vec<(u32, u32, Key)> = copies
+        .iter()
+        .filter_map(|(key, copy)| match copy {
+            Copy::Ready(handle, triangles) if !drawn.contains(&handle.id()) => {
+                let age = last.get(key).map_or(u32::MAX, |at| frame.wrapping_sub(*at));
+                (age > 1).then(|| (age, *triangles, key.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    idle.sort_unstable_by_key(|(age, ..)| *age);
+    let mut idle_room = u64::from(limit) / IDLE;
+    for (_, triangles, key) in idle {
+        match idle_room.checked_sub(u64::from(triangles)) {
+            Some(left) => idle_room = left,
+            None => {
+                idle_room = 0;
+                last.remove(&key);
+            }
+        }
+    }
     copies.retain(|key, copy| {
-        let keep = last.get(key).is_some_and(|at| frame.wrapping_sub(*at) < KEEP) || matches!(copy, Copy::Ready(handle, _) if drawn.contains(&handle.id()));
+        // One on its way for a camera that has gone on leaves its place to the next.
+        let patience = if matches!(copy, Copy::Making(_)) { KEEP / 30 } else { KEEP };
+        let keep = last.get(key).is_some_and(|at| frame.wrapping_sub(*at) < patience) || matches!(copy, Copy::Ready(handle, _) if drawn.contains(&handle.id()));
         if !keep {
             last.remove(key);
             if let Copy::Ready(handle, _) = copy {
@@ -435,7 +572,7 @@ pub(super) fn tessellate_for_displacement(
         keep
     });
     if frame.is_multiple_of(KEEP) {
-        let sources: HashSet<AssetId<Mesh>> = copies.keys().map(|key| key.0).collect();
+        let sources: HashSet<AssetId<Mesh>> = copies.keys().map(|key| key.mesh).collect();
         weights.retain(|id, _| sources.contains(id));
     }
 }
@@ -454,6 +591,10 @@ fn blend_of(attribute: &MeshVertexAttribute) -> Blend {
 /// The subdivided copy of `mesh` (edges at most `edge` long), with bounds grown
 /// by `margin`; `None` if no edge is long enough to be cut.
 pub fn subdivided(mesh: &Mesh, edge: f32, margin: f32) -> Result<Option<Mesh>, String> {
+    subdivided_around(mesh, edge, margin, None)
+}
+
+fn subdivided_around(mesh: &Mesh, edge: f32, margin: f32, around: Option<&Around>) -> Result<Option<Mesh>, String> {
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
         return Err("not a triangle list".to_owned());
     }
@@ -489,7 +630,7 @@ pub fn subdivided(mesh: &Mesh, edge: f32, margin: f32) -> Result<Option<Mesh>, S
         None => (0..positions.len() as u32).collect(),
     };
     let mut triangles = TriangleMesh { positions, channels, indices };
-    let result = tessellate::tessellate(&mut triangles, edge, MAX_TESSELLATED_TRIANGLES);
+    let result = tessellate::tessellate_by(&mut triangles, |a, b| around.map_or(edge, |around| around.edge(edge, a, b)), MAX_TESSELLATED_TRIANGLES);
     if result.triangles_after == result.triangles_before {
         return Ok(None);
     }
@@ -662,9 +803,70 @@ mod tests {
         for edge in [0.3, 0.1, 0.04] {
             let copy = subdivided(&mesh, edge, 0.0).expect("readable").expect("subdivided");
             let count = copy.indices().expect("indices").len() as f32 / 3.0;
-            let ratio = weight.cut(edge) as f32 / count;
-            assert!((0.4..2.5).contains(&ratio), "{edge}: {} for {count}", weight.cut(edge));
+            let ratio = weight.cut(edge, None) as f32 / count;
+            assert!((0.4..2.5).contains(&ratio), "{edge}: {} for {count}", weight.cut(edge, None));
         }
+    }
+
+    fn eye(at: Vec3) -> View {
+        View { at, pixel: 0.0, perspective: true }
+    }
+
+    /// A floor of 200 metres and a camera that walks on it.
+    #[test]
+    fn a_large_floor_is_subdivided_around_the_camera() {
+        let floor = Plane3d::default().mesh().size(200.0, 200.0).build();
+        let bounds = Aabb { center: default(), half_extents: bevy::math::Vec3A::new(100.0, 0.0, 100.0) };
+        let place = GlobalTransform::from_translation(Vec3::new(5.0, 0.0, 0.0));
+        let near = |x: f32| around(&[eye(Vec3::new(x, 1.7, 3.0))], 20.0, &place, Some(&bounds)).expect("larger than 20 metres");
+        assert_eq!(near(0.0), near(1.0), "a step is not another copy");
+        assert_ne!(near(0.0), near(9.0));
+        let around_it = near(0.0);
+        let copy = subdivided_around(&floor, 0.1, 0.0, Some(&around_it)).expect("readable").expect("subdivided");
+        let Some(VertexAttributeValues::Float32x3(positions)) = copy.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!("positions") };
+        let camera = Vec3::new(-5.0, 1.7, 3.0);
+        let mut edges: HashMap<(u32, u32), u32> = HashMap::default();
+        let indices: Vec<u32> = copy.indices().expect("indices").iter().map(|i| i as u32).collect();
+        for t in indices.chunks_exact(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+                let [a, b] = [a, b].map(|i| Vec3::from_array(positions[i as usize]));
+                if a.distance(camera).max(b.distance(camera)) < 4.0 {
+                    assert!(a.distance(b) <= 0.1001, "near the camera: {a} {b}");
+                }
+            }
+        }
+        // Closed: every edge has two triangles, but those of the border of the floor.
+        let border = |i: u32| positions[i as usize][0].abs().max(positions[i as usize][2].abs()) > 99.99;
+        assert!(edges.iter().all(|((a, b), count)| *count == 2 || (border(*a) && border(*b))));
+        let triangles = (indices.len() / 3) as f32;
+        // All of it with this edge would be 20 million.
+        assert!(triangles < 400_000.0, "{triangles}");
+        let guess = Weight::of(&floor).unwrap().cut(0.1, Some(&around_it)) as f32;
+        assert!((0.4..2.5).contains(&(guess / triangles)), "{guess} for {triangles}");
+        // Smaller than the distance: all of it.
+        assert!(around(&[eye(Vec3::ZERO)], 300.0, &place, Some(&bounds)).is_none());
+    }
+
+    #[test]
+    fn from_afar_a_mesh_has_its_original_back() {
+        let (mut world, mut schedule, entity, source) = displaced();
+        let camera = Camera { computed: bevy::camera::ComputedCameraValues { target_info: Some(bevy::camera::RenderTargetInfo { physical_size: UVec2::new(1920, 1080), scale_factor: 1.0 }), ..default() }, ..default() };
+        let camera = world.spawn((Camera3d::default(), camera, Projection::default(), GlobalTransform::from_xyz(0.0, 2.0, 0.0))).id();
+        until(&mut world, &mut schedule, |world| world.get::<TessellatedMesh>(entity).is_some());
+        let mut go = |world: &mut World, y: f32| {
+            world.entity_mut(camera).insert(GlobalTransform::from_xyz(0.0, y, 0.0));
+            schedule.run(world);
+            world.get::<Mesh3d>(entity).unwrap().0 == source
+        };
+        assert!(!go(&mut world, 26.0), "just past the end it stays, or it would come and go on the border");
+        assert!(go(&mut world, 30.0));
+        assert!(go(&mut world, 26.0));
+        // The material can say how far.
+        for (_, material) in world.resource_mut::<Assets<GraphMaterialAsset>>().iter_mut() {
+            material.extension.displacement_distance = 100.0;
+        }
+        until(&mut world, &mut schedule, |world| world.get::<TessellatedMesh>(entity).is_some());
     }
 
     #[test]

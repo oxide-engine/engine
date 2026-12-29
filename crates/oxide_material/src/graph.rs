@@ -131,6 +131,9 @@ pub struct MaterialSettings {
     /// longer than this, in metres of the mesh, so the height has vertices to
     /// move. 0 keeps the mesh as it is.
     pub tessellation_edge: f32,
+    /// Displacement: how far from the camera, in metres, meshes drawn without Facet are
+    /// moved and subdivided. 0 leaves it to the quality level (`r.displacement.max_distance`).
+    pub displacement_distance: f32,
 }
 
 impl MaterialSettings {
@@ -153,6 +156,7 @@ impl Default for MaterialSettings {
             displacement_magnitude: 0.1,
             displacement_center: 0.5,
             tessellation_edge: 0.05,
+            displacement_distance: 0.0,
         }
     }
 }

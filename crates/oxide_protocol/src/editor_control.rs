@@ -1000,7 +1000,7 @@ pub mod methods {
     pub const MATERIAL_DROP_ASSET: &str = "material.drop_asset";
     /// `{ "path", "blend"?, "shading"?, "two_sided"?, "weather"?, "mask_threshold"?,
     /// "max_wpo_displacement"?, "displacement_magnitude"?, "displacement_center"?,
-    /// "tessellation_edge"? }`: the settings of the Material Output.
+    /// "tessellation_edge"?, "displacement_distance"? }`: the settings of the Material Output.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
     /// `{ "path", "mesh"?, "unlit"?, "yaw"?, "pitch"?, "distance"?, "reset"?, "node_previews"? }`:
     /// the preview view (material or instance) and the previews in the nodes;
@@ -1596,7 +1596,7 @@ pub mod methods {
         (MATERIAL_CONVERT, r#"{ "path", "node": <id>, "to": "parameter" | "constant" }"#),
         (MATERIAL_PROMOTE, r#"{ "path", "node": <id>, "pin": string, "x"?, "y"? }"#),
         (MATERIAL_DROP_ASSET, r#"{ "path", "asset": <content path>, "x"?, "y"? }"#),
-        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "weather"?: "automatic" | "none" | "custom", "mask_threshold"?: number, "max_wpo_displacement"?: metres, "displacement_magnitude"?: metres, "displacement_center"?: 0..1, "tessellation_edge"?: metres (0 = off) }"#),
+        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "weather"?: "automatic" | "none" | "custom", "mask_threshold"?: number, "max_wpo_displacement"?: metres, "displacement_magnitude"?: metres, "displacement_center"?: 0..1, "tessellation_edge"?: metres (0 = off), "displacement_distance"?: metres from the camera (0 = as the quality level) }"#),
         (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
         (MATERIAL_UNDO, r#"{ "path" }"#),
         (MATERIAL_REDO, r#"{ "path" }"#),

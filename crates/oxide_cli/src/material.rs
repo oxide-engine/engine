@@ -164,6 +164,7 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
                     "magnitude": c.settings.displacement_magnitude,
                     "center": c.settings.displacement_center,
                     "tessellation_edge": c.settings.tessellation_edge,
+                    "distance": c.settings.displacement_distance,
                 })),
                 "blend": c.settings.blend.label(),
                 "shading": c.settings.shading.label(),

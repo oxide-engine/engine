@@ -11,6 +11,7 @@
         displacement_magnitude: 0.1,
         displacement_center: 0.5,
         tessellation_edge: 0.05,
+        displacement_distance: 0.0,
     ),
     nodes: [(
         id: 1,

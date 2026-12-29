@@ -209,6 +209,8 @@ pub struct GraphShader {
     /// With Displacement, the longest edge (metres of the mesh) that meshes
     /// drawn without Facet are subdivided to; 0 = as they are.
     pub tessellation_edge: f32,
+    /// With Displacement, how far from the camera it goes (metres); 0 = as the quality level.
+    pub displacement_distance: f32,
     /// By how much Facet widens the cluster bounds for the moved vertices
     /// (Max WPO Displacement plus the reach of Displacement), in metres.
     pub facet_wpo_margin: f32,
@@ -249,6 +251,7 @@ impl AsBindGroup for GraphShader {
         SRes<RenderAssets<GpuShaderBuffer>>,
         Option<SRes<NoGround>>,
         (Option<SRes<VirtualTextureBindings>>, Option<SRes<NoVirtualTextures>>),
+        Option<SRes<super::relief::ReliefEyes>>,
     );
 
     fn label() -> &'static str {
@@ -263,11 +266,11 @@ impl AsBindGroup for GraphShader {
         &self,
         _layout: &BindGroupLayout,
         device: &RenderDevice,
-        (images, fallback, weather, map, buffers, no_ground, (tiles, no_tiles)): &mut SystemParamItem<'_, '_, Self::Param>,
+        (images, fallback, weather, map, buffers, no_ground, (tiles, no_tiles), eyes): &mut SystemParamItem<'_, '_, Self::Param>,
         _force_no_bindless: bool,
         output: &mut BindGroupBuilder,
     ) -> Result<(), AsBindGroupError> {
-        let (Some(weather), Some(map), Some(no_ground), Some(tiles), Some(no_tiles)) = (weather, map, no_ground, tiles, no_tiles) else {
+        let (Some(weather), Some(map), Some(no_ground), Some(tiles), Some(no_tiles), Some(eyes)) = (weather, map, no_ground, tiles, no_tiles, eyes) else {
             return Err(AsBindGroupError::RetryNextUpdate);
         };
         let image = |handle: &Option<Handle<Image>>| match handle {
@@ -300,6 +303,7 @@ impl AsBindGroup for GraphShader {
         output.push((123, UnpreparedBindingResource::Buffer(weather.buffer.clone())));
         output.push((124, texture(&map.view)));
         output.push((125, UnpreparedBindingResource::Buffer(map.uniform.clone())));
+        output.push((126, UnpreparedBindingResource::Buffer(eyes.0.clone())));
         let layers = |view: &TextureView| UnpreparedBindingResource::TextureView(TextureViewDimension::D2Array, view.clone());
         match &self.ground {
             Some(ground) => {
@@ -336,7 +340,9 @@ impl AsBindGroup for GraphShader {
                 (151, layers(false)),
             ),
         );
+        let eyes = BindGroupLayoutEntries::with_indices(ShaderStages::VERTEX_FRAGMENT, ((126, storage_buffer_read_only_sized(false, None)),));
         let mut entries = crate::facet::graph_layout_entries();
+        entries.extend_from_slice(&eyes);
         entries.extend_from_slice(&ground);
         entries.extend(VirtualTextureBindings::layout(FIRST_MATERIAL_BINDING, ShaderStages::FRAGMENT));
         entries
@@ -661,6 +667,8 @@ impl Plugin for MaterialGraphPlugin {
     fn finish(&self, app: &mut App) {
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.init_resource::<NoGround>();
+            super::relief::build(render_app);
+            super::tessellation::give_memory_back(render_app);
         }
     }
 }
@@ -1425,6 +1433,7 @@ impl Resolver<'_> {
                         uses_wpo: compiled.uses_wpo,
                         uses_displacement: compiled.uses_displacement,
                         tessellation_edge: if compiled.uses_displacement { settings.tessellation_edge.max(0.0) } else { 0.0 },
+                        displacement_distance: settings.displacement_distance.max(0.0),
                         facet_wpo_margin: crate::facet::graph::wpo_margin(&compiled),
                         moving_outline: (compiled.uses_wpo || settings.blend != BlendMode::Opaque)
                             && (compiled.uses_weather || compiled.body.contains("in.time")),

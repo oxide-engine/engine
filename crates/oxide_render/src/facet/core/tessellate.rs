@@ -86,12 +86,23 @@ pub struct Tessellated {
 /// Splits the edges of `mesh` longer than `max_edge` until none is left, or
 /// until the mesh would have more than `max_triangles` triangles.
 pub fn tessellate(mesh: &mut TriangleMesh, max_edge: f32, max_triangles: usize) -> Tessellated {
+    tessellate_by(mesh, |_, _| max_edge, max_triangles)
+}
+
+/// As [`tessellate`], with a length for each edge: `longest` gets its ends. Two triangles ask
+/// the same of the edge they share, so the mesh stays closed where the length changes.
+pub fn tessellate_by(mesh: &mut TriangleMesh, longest: impl Fn(Vec3, Vec3) -> f32, max_triangles: usize) -> Tessellated {
     let triangles_before = mesh.indices.len() / 3;
     let mut result = Tessellated { triangles_before, triangles_after: triangles_before, longest_edge: longest_edge(mesh) };
-    if !(max_edge > 0.0) || mesh.indices.len() % 3 != 0 || mesh.indices.iter().any(|&i| i as usize >= mesh.positions.len()) {
+    if mesh.indices.len() % 3 != 0 || mesh.indices.iter().any(|&i| i as usize >= mesh.positions.len()) {
         return result;
     }
-    let limit = max_edge * max_edge;
+    // How many times too long an edge is, squared: 0 for one that may be as long as it likes.
+    let excess = |mesh: &TriangleMesh, a: u32, b: u32| {
+        let [from, to] = [a, b].map(|i| Vec3::from_array(mesh.positions[i as usize]));
+        let longest = longest(from, to);
+        if longest > 0.0 { from.distance_squared(to) / (longest * longest) } else { 0.0 }
+    };
     // Each round at least halves the long edges: a few dozen rounds cover any size.
     for _ in 0..48 {
         let triangles = mesh.indices.len() / 3;
@@ -102,9 +113,9 @@ pub fn tessellate(mesh: &mut TriangleMesh, max_edge: f32, max_triangles: usize) 
         let mut long: HashMap<(u32, u32), (f32, usize)> = HashMap::new();
         for t in mesh.indices.chunks_exact(3) {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                let length = squared_length(mesh, a, b);
-                if length > limit {
-                    long.entry(key(a, b)).or_insert((length, 0)).1 += 1;
+                let excess = excess(mesh, a, b);
+                if excess > 1.0 {
+                    long.entry(key(a, b)).or_insert((excess, 0)).1 += 1;
                 }
             }
         }
