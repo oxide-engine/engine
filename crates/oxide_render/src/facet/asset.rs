@@ -467,6 +467,10 @@ mod tests {
             max_compute_workgroups_per_dimension: 0,
             max_binding_array_elements: super::super::material::MAX_ALPHA_TEXTURES,
         };
+        // Its asset is on its way for the whole test: the files are not there, and one that cannot
+        // be read is not waited for.
+        let coming = app.world().resource::<Assets<FacetAsset>>().reserve_handle();
+        app.world_mut().resource_mut::<PendingReplacements>().assets.insert("models/rock.glb".to_owned(), coming);
         let cases = [
             (Some(card(WgpuFeatures::TEXTURE_INT64_ATOMIC)), 0),
             (Some(FacetSupport { max_binding_array_elements: 0, ..card(WgpuFeatures::empty()) }), 0),
