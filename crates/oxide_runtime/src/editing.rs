@@ -177,7 +177,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
     }
 
     let mut entity = world.spawn((Name::new(kind.label()), transform, Visibility::default()));
-    let gray = BaseColor(Color::srgb(0.8, 0.8, 0.8));
+    let gray = BaseColor::NEW_SHAPE;
     match kind {
         EntityKind::Empty => {}
         EntityKind::Cube => {

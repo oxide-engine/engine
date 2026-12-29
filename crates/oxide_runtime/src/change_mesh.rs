@@ -155,7 +155,7 @@ impl Changer<'_> {
                 #[cfg(feature = "render")]
                 self.first_slot_as_material()?;
                 if self.get::<BaseColor>().is_none() {
-                    self.set(Some(BaseColor(Color::srgb(0.8, 0.8, 0.8))))?;
+                    self.set(Some(BaseColor::NEW_SHAPE))?;
                 }
                 Ok(())
             }

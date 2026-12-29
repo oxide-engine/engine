@@ -79,7 +79,7 @@ pub mod methods {
     /// Parameters: [`super::ScenePath`]. Replies with [`super::SceneLoaded`].
     pub const SCENE_LOAD: &str = "oxide.scene.load";
     /// Optional parameters: [`super::NewScene`]. Replaces the scene with an empty one, with a
-    /// light and a camera. Replies with [`super::SceneLoaded`].
+    /// sky, its sun and a camera. Replies with [`super::SceneLoaded`].
     pub const SCENE_NEW: &str = "oxide.scene.new";
     /// No parameters. Which files of the level somebody else has changed since they were read
     /// or written. Replies with [`super::LevelOnDisk`].
