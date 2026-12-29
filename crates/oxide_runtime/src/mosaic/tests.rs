@@ -639,6 +639,47 @@ fn an_edit_brings_the_object_it_is_about() {
     assert!(folder.files().values().any(|text| text.contains("\"Cup\"") && text.contains("2.0")));
 }
 
+/// An edit of objects in every corner of the world loads them, and not the world.
+#[test]
+fn an_edit_of_many_does_not_bring_the_world() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let lamps: Vec<Entity> = (0..LAMPS).map(|i| object(&app, &format!("Lamp {i}")).1.unwrap()).collect();
+    let table = object(&app, "Table").1.unwrap();
+    let is_there = |app: &App, entity: Entity| app.world().get::<Away>(entity).is_none();
+    stream::bring(app.world_mut(), &lamps).unwrap();
+    assert!(lamps.iter().all(|lamp| is_there(&app, *lamp)));
+    assert!(!is_there(&app, table), "it stands beside one of them");
+    for lamp in &lamps {
+        app.world_mut().get_mut::<Transform>(*lamp).unwrap().translation.z = 7.0;
+    }
+    // They leave as soon as the edit is over, changed as they are.
+    settle(&mut app);
+    assert!(lamps.iter().filter(|lamp| is_there(&app, **lamp)).count() < 20);
+    stream::bring(app.world_mut(), &lamps).unwrap();
+    assert!(lamps.iter().all(|lamp| app.world().get::<Transform>(*lamp).unwrap().translation.z == 7.0));
+
+    // Deleted, and undone.
+    let group = crate::editing::serialize(app.world_mut(), &lamps).unwrap();
+    for lamp in &lamps {
+        app.world_mut().despawn(*lamp);
+    }
+    settle(&mut app);
+    let written = |app: &mut App| {
+        scene::save(app.world_mut(), &folder.level()).unwrap();
+        folder.files().values().map(|text| text.matches("\"Lamp ").count()).sum::<usize>()
+    };
+    assert_eq!(written(&mut app), 0);
+    assert_eq!(app.world().resource::<Mosaic>().index().objects().count(), 4, "the settings, the sun, the table and the cup");
+    let back = oxide_protocol::editing::SpawnEntities { data: group.data, roots: group.roots, parts: Vec::new(), offset: None };
+    assert_eq!(crate::editing::spawn(app.world_mut(), &back).unwrap().roots.len(), LAMPS);
+    settle(&mut app);
+    assert_eq!(written(&mut app), LAMPS);
+    assert_eq!(app.world().resource::<Mosaic>().index().objects().count(), LAMPS + 4);
+}
+
 /// A body on a floor: it falls when what is around it is there, and stays where it is when what
 /// is under it is about to go.
 #[cfg(feature = "physics")]

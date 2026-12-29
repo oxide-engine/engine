@@ -14,13 +14,13 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::reflect::PartialReflect;
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on, futures_lite::future};
 use bevy::world_serialization::{DynamicEntity, DynamicWorld, WorldInstance, WorldInstanceSpawner};
 use oxide_cvar::{CvarAppExt, CvarHelp};
 use oxide_mosaic::plan::{Cells, Rules, Source, Want, plan, why};
 use oxide_mosaic::{Cell, grid};
 use oxide_remote::EditorOnly;
-use oxide_remote::editor::{EditorCamera, EditorState};
+use oxide_remote::editor::{EditorCamera, EditorState, GizmoDrag};
 use std::time::Duration;
 
 use super::level::{self, Kinds, Mosaic};
@@ -67,7 +67,7 @@ impl Default for MosaicSettings {
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<MosaicSettings>()
         .register_cvars::<MosaicSettings>("mosaic")
-        .insert_resource(oxide_remote::BeforeRequest(bring_named))
+        .insert_resource(oxide_remote::Bring(bring_to_edit))
         .add_observer(level::keep_ticks)
         .add_systems(PreUpdate, stream.in_set(MosaicSystems::Stream));
     // What is seen from afar is selected with a click too.
@@ -81,9 +81,11 @@ const EVERY: f32 = 0.1;
 const PINNED: f32 = 10.0;
 /// The milliseconds of a frame while the level opens: nobody plays yet.
 const OPENING_MS: f32 = 40.0;
-/// Cells that stay because something in them is selected: who selects the whole world does not
-/// load it.
-const SELECTED: usize = 64;
+/// Cells that are there because something in them is selected, or is what an edit is about: who
+/// selects the whole world does not load it.
+const A_FEW: usize = 64;
+/// Objects read together, when thousands are needed at once.
+const READ_TOGETHER: usize = 256;
 /// Objects put in the world between two looks at the clock.
 const AT_ONCE: usize = 8;
 
@@ -450,8 +452,9 @@ fn make_plan(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
         mosaic.stream.states.iter().filter(|(_, state)| !matches!(state, State::Leaving(_))).map(|(cell, _)| (*cell, ())).collect();
     let steps = mosaic.cells.keys().map(|cell| cell.step + 1).max().unwrap_or(0);
     let mut plan = plan(&sources, &rules, &Existing(&mosaic.cells), steps, &loaded);
-    // Nobody to load around: what is there stays.
-    if sources.is_empty() {
+    // Nobody to load around: what is there stays. So does what the gizmo is moving.
+    let dragged = world.get_resource::<GizmoDrag>().is_some_and(GizmoDrag::is_active);
+    if sources.is_empty() || dragged {
         plan.unload.clear();
     }
     let mut kept: HashSet<Cell> = mosaic.stream.pinned.keys().copied().collect();
@@ -462,7 +465,7 @@ fn make_plan(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
         let cells = numbers.filter_map(|number| mosaic.cell_of.get(&mosaic.index.root_of(number)).copied());
         let mut selected: Vec<Cell> = Vec::new();
         for cell in cells {
-            if selected.len() >= SELECTED {
+            if selected.len() >= A_FEW {
                 break;
             }
             if !selected.contains(&cell) {
@@ -490,7 +493,9 @@ fn make_plan(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
         mosaic.stream.states.insert(cell, State::Leaving(roots));
     }
     mosaic.stream.wanted = plan.load;
-    leave_alone(world, mosaic, &kept);
+    if !dragged {
+        leave_alone(world, mosaic, &kept);
+    }
 }
 
 /// Hierarchies that are there without their cell go away, unless the cell is about to come.
@@ -854,43 +859,63 @@ pub(super) fn empty(world: &mut World, mosaic: &mut Mosaic, roots: &[u64], remem
     crate::net::replacing(world, false);
 }
 
-/// The objects a request of the editor names are there when it is answered.
-pub(crate) fn bring_named(world: &mut World, params: &serde_json::Value) {
-    fn numbers(value: &serde_json::Value, found: &mut Vec<u64>) {
-        match value {
-            serde_json::Value::Number(number) => found.extend(number.as_u64()),
-            serde_json::Value::Array(items) => items.iter().for_each(|item| numbers(item, found)),
-            serde_json::Value::Object(fields) => fields.values().for_each(|field| numbers(field, found)),
-            _ => {}
-        }
-    }
-    if !world.contains_resource::<Mosaic>() || !is_edited(world) {
-        return;
-    }
-    let mut found = Vec::new();
-    numbers(params, &mut found);
-    let named: Vec<Entity> = found.into_iter().filter_map(Entity::try_from_bits).filter(|entity| world.get::<Away>(*entity).is_some()).collect();
-    if let Err(err) = bring(world, &named) {
+/// What the editor names in a request, or drags, is there when it is needed.
+fn bring_to_edit(world: &mut World, entities: &[Entity]) {
+    if is_edited(world)
+        && let Err(err) = bring(world, entities)
+    {
         error!("large world: an object that is needed cannot be loaded: {err}");
     }
 }
 
-/// These objects are needed now, by an edit: their cells are loaded before going on, and stay
-/// for a while. Returns how many objects arrived.
+/// These objects are needed now, by an edit: they are loaded before going on. What is in their
+/// cells comes with them and stays for a while; but of objects in every corner of the world
+/// they alone come, and leave when the edit is over. Returns how many objects arrived.
 pub(crate) fn bring(world: &mut World, entities: &[Entity]) -> Result<usize, String> {
     let away: Vec<u64> = entities.iter().filter(|entity| world.get::<Away>(**entity).is_some()).filter_map(|entity| Some(world.get::<LevelObject>(*entity)?.0)).collect();
     if away.is_empty() {
         return Ok(0);
     }
     let Some(mut mosaic) = world.remove_resource::<Mosaic>() else { return Ok(0) };
-    let now = world.resource::<Time<Real>>().elapsed_secs();
-    let cells: HashSet<Cell> = away.iter().filter_map(|number| mosaic.cell_of.get(&mosaic.index.root_of(*number)).copied()).collect();
-    for cell in &cells {
-        mosaic.stream.pin(*cell, now + PINNED);
+    let roots: HashSet<u64> = away.iter().map(|number| mosaic.index.root_of(*number)).collect();
+    let mut cells: HashSet<Cell> = roots.iter().filter_map(|root| mosaic.cell_of.get(root).copied()).collect();
+    let mut alone = Vec::new();
+    // Those of the last edits count too: a value written in a thousand objects is a thousand edits.
+    let others = mosaic.stream.pinned.keys().filter(|cell| !cells.contains(*cell)).count();
+    if cells.len() + others <= A_FEW {
+        let now = world.resource::<Time<Real>>().elapsed_secs();
+        for cell in &cells {
+            mosaic.stream.pin(*cell, now + PINNED);
+        }
+    } else {
+        // The cells that are on their way arrive whole.
+        cells.retain(|cell| mosaic.stream.states.contains_key(cell));
+        alone.extend(roots.into_iter().filter(|root| mosaic.cell_of.get(root).is_some_and(|cell| !cells.contains(cell))));
     }
     let (count, failed) = bring_cells(world, &mut mosaic, cells);
+    let more = bring_alone(world, &mut mosaic, alone);
     world.insert_resource(mosaic);
+    let count = count + more?;
     failed.map_or(Ok(count), Err)
+}
+
+/// Loads these hierarchies now, without the rest of their cells. How many objects.
+fn bring_alone(world: &mut World, mosaic: &mut Mosaic, roots: Vec<u64>) -> Result<usize, String> {
+    let missing: Vec<u64> = roots.iter().flat_map(|root| mosaic.index.with_descendants(*root)).filter(|number| mosaic.is_missing(world, *number)).collect();
+    let (registry, server) = (world.resource::<AppTypeRegistry>().clone(), world.get_resource::<AssetServer>().cloned());
+    let texts: Vec<_> = missing.chunks(READ_TOGETHER).map(|numbers| (mosaic.text_of(numbers), numbers)).collect();
+    let read = ComputeTaskPool::get().scope(|scope| {
+        for (text, numbers) in texts {
+            let (registry, server) = (&registry, server.clone());
+            scope.spawn(async move { read_text(registry, server, &text.get()?, numbers) });
+        }
+    });
+    mosaic.stream.strays.extend(roots);
+    let mut kinds = Kinds::default();
+    for objects in read {
+        put(world, mosaic, objects?, &mut kinds);
+    }
+    Ok(missing.len())
 }
 
 /// Loads what is missing of these cells, now. How many objects, and what went wrong.

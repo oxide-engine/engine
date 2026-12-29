@@ -50,18 +50,39 @@ impl CurrentLevel {
     }
 }
 
-/// Told the parameters of a request before who answers it. The objects of a large world that
-/// a request names and that are not loaded are loaded here: whoever reads or changes an object
-/// does not have to know that it may not be there.
+/// Loads objects of a large world that are [`Away`]: whoever reads or changes an object does
+/// not have to know that it may not be there.
 #[derive(Resource, Clone, Copy)]
-pub struct BeforeRequest(pub fn(&mut World, &Value));
+pub struct Bring(pub fn(&mut World, &[Entity]));
+
+/// These objects are there from here on, for who is about to use them.
+pub(crate) fn bring(world: &mut World, entities: impl IntoIterator<Item = Entity>) {
+    let Some(Bring(bring)) = world.get_resource::<Bring>().copied() else { return };
+    let away: Vec<Entity> = entities.into_iter().filter(|entity| world.get::<Away>(*entity).is_some()).collect();
+    if !away.is_empty() {
+        bring(world, &away);
+    }
+}
 
 /// These name objects without needing what is in them.
 const ONLY_NAMES: [&str; 3] = [oxide_protocol::mosaic::methods::WHY, oxide_protocol::mosaic::methods::STATE, oxide_protocol::mosaic::methods::OBJECTS];
 
+/// What a request names is there when it is answered.
 pub(crate) fn before(In(params): In<Option<Value>>, world: &mut World) -> Option<Value> {
-    if let (Some(BeforeRequest(look)), Some(params)) = (world.get_resource::<BeforeRequest>().copied(), &params) {
-        look(world, params);
+    fn numbers(value: &Value, found: &mut Vec<u64>) {
+        match value {
+            Value::Number(number) => found.extend(number.as_u64()),
+            Value::Array(items) => items.iter().for_each(|item| numbers(item, found)),
+            Value::Object(fields) => fields.values().for_each(|field| numbers(field, found)),
+            _ => {}
+        }
+    }
+    if let Some(params) = &params
+        && world.contains_resource::<Bring>()
+    {
+        let mut named = Vec::new();
+        numbers(params, &mut named);
+        bring(world, named.into_iter().filter_map(Entity::try_from_bits));
     }
     params
 }
