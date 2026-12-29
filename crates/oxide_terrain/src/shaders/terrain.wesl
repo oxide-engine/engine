@@ -776,10 +776,15 @@ fn with_woods(
     var wood_color = vec3<f32>(0.0);
     for (var layer = 0u; layer < terrain.layer_count; layer++) {
         let canopy = terrain.layers[layer].canopy;
-        if canopy.a <= 0.0 || (*weights)[layer] <= 0.0 || dist < canopy.a * 0.6 {
+        if canopy.a <= 0.0 || (*weights)[layer] <= 0.0 {
             continue;
         }
-        let part = (*weights)[layer] * scale * smoothstep(canopy.a * 0.6, canopy.a, dist);
+@if(TERRAIN_HORIZON)
+        // No tree grows out there: until one is almost among them, its woods are these.
+        let there = smoothstep(30.0, 80.0, dist);
+@else
+        let there = smoothstep(canopy.a * 0.6, canopy.a, dist);
+        let part = (*weights)[layer] * scale * there;
         wood += part;
         wood_color += canopy.rgb * part;
     }
@@ -804,8 +809,20 @@ fn with_woods(
         // Dark conifers and lighter leaves, more of one or of the other from place to place.
         let kind = mix(1.0, select(0.72, 1.24, crown.w * 0.7 + stands * 0.6 > 0.62), seen);
         wood_color *= mix(0.45, 1.3, open) * kind * mix(0.75, 1.25, stands) / wood;
+        var domes = crown.xyz * 1.2 * seen + group.xyz * 0.8 * grouped;
+        // From nearer a crown is not one smooth ball: tufts, and the leaves in them.
+        let tufted = smoothstep(0.9, 0.3, footprint);
+        if tufted > 0.0 {
+            let place = position.xy + crown.w * 29.0;
+            let tufts = value_noise_2d(place * 0.75);
+            let across = value_noise_2d(place.yx * 0.75 + vec2<f32>(7.7, 3.1));
+            let leaves = mix(0.5, value_noise_2d(place * 2.9), smoothstep(0.3, 0.1, footprint));
+            let twigs = mix(0.5, value_noise_2d(place.yx * 2.9 + vec2<f32>(2.3, 8.9)), smoothstep(0.3, 0.1, footprint));
+            let full = smoothstep(0.2, 0.8, tufts * 0.55 + leaves * 0.45);
+            wood_color *= mix(1.0, mix(0.3, 1.35, full), tufted);
+            domes += vec3<f32>(tufts + leaves - 1.0, across + twigs - 1.0, 0.0) * 1.5 * tufted;
+        }
         out.albedo = mix(out.albedo, wood_color, wood);
-        let domes = crown.xyz * 1.2 * seen + group.xyz * 0.8 * grouped;
         out.normal = normalize(mix(out.normal, normalize(normal + domes), wood));
         out.roughness = mix(out.roughness, 1.0, wood);
         // Leaves turned every way have no sheen: with one, the crowns against the sun
