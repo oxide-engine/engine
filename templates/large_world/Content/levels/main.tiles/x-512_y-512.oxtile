@@ -1,0 +1,50 @@
+(
+  resources: {},
+  entities: {
+    91626984996181: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 337",
+        "bevy_transform::components::transform::Transform": (translation: (-306.224, -475.047, -15.614), rotation: (-0.03529, 0.0359, -0.71223, 0.70014), scale: (1.0, 0.9, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    3209280773392338: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 336",
+        "bevy_transform::components::transform::Transform": (translation: (-309.217, -474.755, -15.254), rotation: (-0.0433, 0.05091, -0.76006, 0.64641), scale: (1.0, 1.124, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    3287759951253597: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 78",
+        "bevy_transform::components::transform::Transform": (translation: (-259.407, -281.281, -43.292), rotation: (0.0, 0.0, 0.77172, 0.63596), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Ashdown"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    4364193422045066: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 94",
+        "bevy_transform::components::transform::Transform": (translation: (-258.593, -285.737, -43.172), rotation: (0.0, 0.0, 0.09599, 0.99538), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Ashdown"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    7917338216048431: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 25",
+        "bevy_transform::components::transform::Transform": (translation: (-266.932, -286.151, -43.167), rotation: (0.0, 0.0, 0.96431, -0.26476), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Ashdown"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+  },
+)

@@ -1,0 +1,14 @@
+(
+  resources: {},
+  entities: {
+    2183435062032569: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrine 15",
+        "bevy_transform::components::transform::Transform": (translation: (430.843, -37.1, 35.629), rotation: (0.0, 0.0, 0.70651, 0.7077), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/shrine.gltf"),
+      },
+    ),
+  },
+)

@@ -1,0 +1,77 @@
+(
+  resources: {},
+  entities: {
+    281719523939877: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 44",
+        "bevy_transform::components::transform::Transform": (translation: (-304.147, -783.46, -165.318), rotation: (0.0, 0.0, 0.12467, 0.9922), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    486130608307012: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 826",
+        "bevy_transform::components::transform::Transform": (translation: (-328.165, -774.783, -164.467), rotation: (-0.0046, 0.10214, 0.99375, -0.04476), scale: (1.0, 1.019, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1416956144371123: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 825",
+        "bevy_transform::components::transform::Transform": (translation: (-328.404, -771.799, -165.1), rotation: (-0.00368, 0.10568, 0.99379, -0.03462), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1544685479673013: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 827",
+        "bevy_transform::components::transform::Transform": (translation: (-284.196, -808.62, -160.109), rotation: (-0.09691, 0.05321, -0.47833, 0.87119), scale: (1.0, 1.023, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1881181413551943: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 830",
+        "bevy_transform::components::transform::Transform": (translation: (-282.341, -768.872, -167.958), rotation: (-0.04046, -0.00532, 0.13031, 0.99063), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4253372939748814: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 824",
+        "bevy_transform::components::transform::Transform": (translation: (-328.561, -768.811, -165.69), rotation: (-0.00157, 0.08828, 0.99594, -0.01776), scale: (1.0, 1.014, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7322245562557583: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 828",
+        "bevy_transform::components::transform::Transform": (translation: (-280.888, -774.68, -167.357), rotation: (-0.06816, -0.00779, 0.11336, 0.99118), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8229041997929280: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 829",
+        "bevy_transform::components::transform::Transform": (translation: (-281.589, -771.77, -167.7), rotation: (-0.04487, -0.00554, 0.12238, 0.99145), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+  },
+)

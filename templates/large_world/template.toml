@@ -1,0 +1,19 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}},
+# {{engine_path}} and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "large_world"
+name = "Large World Sample"
+description = "A mountain valley of four kilometres where people live: villages, farms, ruins and camps, loaded around the player as they walk and in view to the horizon."
+order = 35
+preview = "preview.webp"
+start_level = "levels/main.scn.ron"
+
+# What the valley has in common with the Landscape template is on disk once.
+[[shares]]
+template = "landscape"
+paths = ["Content/foliage", "Content/ground", "Content/terrains/LICENSE.txt"]
+
+# File > New Scene offers its level to projects that exist already.
+[level]
+name = "Landscape Large World"
+description = "The valley with its villages, farms and ruins: a large world, loaded around the player."

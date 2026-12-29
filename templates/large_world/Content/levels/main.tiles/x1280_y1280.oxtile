@@ -1,0 +1,14 @@
+(
+  resources: {},
+  entities: {
+    231395638586040: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 885",
+        "bevy_transform::components::transform::Transform": (translation: (1499.239, 1282.409, 387.435), rotation: (-0.02547, -0.24793, 0.96337, 0.09897), scale: (1.0, 1.365, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-3"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+  },
+)

@@ -1,0 +1,410 @@
+(
+  resources: {},
+  entities: {
+    28848976295214: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 44",
+        "bevy_transform::components::transform::Transform": (translation: (-659.786, -1008.74, -88.689), rotation: (0.0, 0.0, 0.98797, 0.15468), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    163977610642901: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sacks 41",
+        "bevy_transform::components::transform::Transform": (translation: (-653.402, -814.316, -66.934), rotation: (0.0, 0.0, 0.79849, 0.60201), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 14"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/sacks.gltf"),
+      },
+    ),
+    199349223791336: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 278",
+        "bevy_transform::components::transform::Transform": (translation: (-749.5, -912.9, -65.926), rotation: (-0.0579, 0.0579, -0.70473, 0.70473), scale: (1.0, 1.014, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    248163062067665: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 758",
+        "bevy_transform::components::transform::Transform": (translation: (-640.439, -1010.554, -88.056), rotation: (-0.02763, -0.01712, 0.52654, 0.84953), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    322510424728020: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 283",
+        "bevy_transform::components::transform::Transform": (translation: (-734.511, -910.902, -67.543), rotation: (-0.00331, 0.00332, -0.70755, 0.70665), scale: (1.0, 0.992, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    346356694666437: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 68",
+        "bevy_transform::components::transform::Transform": (translation: (-662.01, -965.048, -89.649), rotation: (0.0, 0.0, 0.87603, 0.48226), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    784699931597973: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 69",
+        "bevy_transform::components::transform::Transform": (translation: (-640.176, -961.149, -80.245), rotation: (0.0, 0.0, 0.93251, -0.36114), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    1097766947352344: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 164",
+        "bevy_transform::components::transform::Transform": (translation: (-571.473, -947.561, -33.461), rotation: (0.03513, 0.10059, 0.89, -0.44334), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1156032867825991: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 83",
+        "bevy_transform::components::transform::Transform": (translation: (-665.656, -989.454, -89.366), rotation: (0.0, 0.0, -0.79534, 0.60616), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_timber.gltf"),
+      },
+    ),
+    1564212272241092: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 756",
+        "bevy_transform::components::transform::Transform": (translation: (-636.597, -1014.883, -87.233), rotation: (-0.06498, -0.01504, 0.22499, 0.97208), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1846653714234329: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Well 8",
+        "bevy_transform::components::transform::Transform": (translation: (-685.337, -1001.509, -89.29), rotation: (0.0, 0.0, 0.82944, 0.55859), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/well.gltf"),
+      },
+    ),
+    2358076464779717: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 46",
+        "bevy_transform::components::transform::Transform": (translation: (-669.821, -993.971, -89.486), rotation: (0.0, 0.0, -0.79534, 0.60616), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    2825649893516446: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 66",
+        "bevy_transform::components::transform::Transform": (translation: (-655.044, -1002.606, -88.689), rotation: (0.0, 0.0, 0.58922, 0.80797), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    2917034322169110: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 279",
+        "bevy_transform::components::transform::Transform": (translation: (-746.5, -912.9, -66.655), rotation: (-0.10916, 0.10916, -0.69863, 0.69863), scale: (1.0, 1.05, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    3037892658039439: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 29",
+        "bevy_transform::components::transform::Transform": (translation: (-660.559, -1003.468, -88.71), rotation: (0.0, 0.0, 0.99856, 0.0537), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    3111147017509826: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 22",
+        "bevy_transform::components::transform::Transform": (translation: (-636.476, -1022.815, -86.893), rotation: (0.0, 0.0, 0.1754, 0.9845), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_small.gltf"),
+      },
+    ),
+    3587730374427412: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 31",
+        "bevy_transform::components::transform::Transform": (translation: (-663.932, -997.847, -89.478), rotation: (0.0, 0.0, 0.99981, 0.01935), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    3641661063269329: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 282",
+        "bevy_transform::components::transform::Transform": (translation: (-737.5, -911.1, -67.491), rotation: (-0.00954, 0.00835, -0.65867, 0.75232), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    3748291808135979: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 285",
+        "bevy_transform::components::transform::Transform": (translation: (-728.925, -911.151, -67.086), rotation: (0.0056, -0.00648, -0.75671, 0.65369), scale: (1.0, 0.862, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    3799897562785413: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barrel 38",
+        "bevy_transform::components::transform::Transform": (translation: (-654.136, -815.18, -66.932), rotation: (0.0, 0.0, 0.8992, 0.43754), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 14"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barrel.gltf"),
+      },
+    ),
+    3856433260569276: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 21",
+        "bevy_transform::components::transform::Transform": (translation: (-659.649, -980.528, -89.546), rotation: (0.0, 0.0, 0.62577, 0.78001), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+    4024478645197925: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 159",
+        "bevy_transform::components::transform::Transform": (translation: (-626.446, -1014.765, -85.512), rotation: (0.0, 0.0, 0.17955, 0.98375), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    4066486040606825: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crate 43",
+        "bevy_transform::components::transform::Transform": (translation: (-653.349, -814.07, -66.934), rotation: (0.0, 0.0, 0.13974, 0.99019), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 14"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/crate.gltf"),
+      },
+    ),
+    4374090225202438: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cabin 14",
+        "bevy_transform::components::transform::Transform": (translation: (-651.38, -818.345, -66.814), rotation: (0.0, 0.0, 0.98605, 0.16646), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 14"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cabin.gltf"),
+      },
+    ),
+    4551459737437581: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 63",
+        "bevy_transform::components::transform::Transform": (translation: (-737.5, -910.4, -67.139), rotation: (0.0, 0.0, 0.70711, 0.70711), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    4643289409250360: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 165",
+        "bevy_transform::components::transform::Transform": (translation: (-569.768, -953.182, -32.375), rotation: (-0.02235, -0.0978, -0.3952, 0.9131), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    4762796495574181: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 163",
+        "bevy_transform::components::transform::Transform": (translation: (-574.002, -940.366, -34.715), rotation: (0.10308, -0.00519, 0.88515, -0.45371), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5257931318462477: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 302",
+        "bevy_transform::components::transform::Transform": (translation: (-745.196, -928.936, -73.012), rotation: (0.04381, -0.19764, 0.95609, -0.21194), scale: (1.0, 1.117, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    5477018158549235: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 69",
+        "bevy_transform::components::transform::Transform": (translation: (-661.056, -990.563, -89.486), rotation: (0.0, 0.0, -0.13377, 0.99101), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    6266654350539706: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 68",
+        "bevy_transform::components::transform::Transform": (translation: (-655.698, -943.805, -78.737), rotation: (0.0, 0.0, 0.07323, 0.99732), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    6353473294011782: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 280",
+        "bevy_transform::components::transform::Transform": (translation: (-743.5, -912.9, -67.563), rotation: (-0.09777, 0.09777, -0.70031, 0.70031), scale: (1.0, 1.04, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    6356908735132630: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 64",
+        "bevy_transform::components::transform::Transform": (translation: (-755.486, -933.158, -71.911), rotation: (0.0, 0.0, 0.12614, 0.99201), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    7366036258131970: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 757",
+        "bevy_transform::components::transform::Transform": (translation: (-638.172, -1012.384, -87.696), rotation: (-0.08268, -0.0288, 0.32771, 0.94071), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7661412476126569: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 303",
+        "bevy_transform::components::transform::Transform": (translation: (-744.288, -931.234, -74.028), rotation: (0.02469, -0.17618, 0.97452, -0.13658), scale: (1.0, 0.669, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    7819820633389762: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 281",
+        "bevy_transform::components::transform::Transform": (translation: (-740.5, -912.1, -67.721), rotation: (0.06713, -0.04028, -0.51292, 0.85486), scale: (1.0, 1.147, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    7882046597022183: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 19",
+        "bevy_transform::components::transform::Transform": (translation: (-648.202, -1009.821, -88.602), rotation: (0.0, 0.0, -0.09821, 0.99517), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+    7988903278219248: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 79",
+        "bevy_transform::components::transform::Transform": (translation: (-655.437, -1007.417, -88.569), rotation: (0.0, 0.0, 0.98797, 0.15468), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_cottage.gltf"),
+      },
+    ),
+    8043640383623638: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 115",
+        "bevy_transform::components::transform::Transform": (translation: (-652.365, -821.179, -66.934), rotation: (0.0, 0.0, -0.81495, 0.57953), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 14"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    8193316462963103: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 759",
+        "bevy_transform::components::transform::Transform": (translation: (-669.017, -1015.93, -88.385), rotation: (0.00618, 0.01083, 0.86841, 0.49569), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8364057166657109: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 82",
+        "bevy_transform::components::transform::Transform": (translation: (-659.118, -968.78, -89.529), rotation: (0.0, 0.0, 0.27844, 0.96045), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_cottage.gltf"),
+      },
+    ),
+    8461350676094218: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 65",
+        "bevy_transform::components::transform::Transform": (translation: (-674.837, -1014.869, -88.527), rotation: (0.0, 0.0, -0.00484, 0.99999), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    8895145949461263: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 158",
+        "bevy_transform::components::transform::Transform": (translation: (-629.978, -1013.378, -86.824), rotation: (0.0, 0.0, 0.18734, 0.98229), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    8902026936488943: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 30",
+        "bevy_transform::components::transform::Transform": (translation: (-656.098, -962.192, -89.587), rotation: (0.0, 0.0, 0.99997, -0.00779), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    8929735851106675: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 284",
+        "bevy_transform::components::transform::Transform": (translation: (-731.613, -910.933, -67.333), rotation: (0.05515, -0.05633, -0.71229, 0.69745), scale: (1.0, 0.952, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    8952546831267061: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 103",
+        "bevy_transform::components::transform::Transform": (translation: (-654.772, -818.966, -66.934), rotation: (0.0, 0.0, 0.98605, 0.16646), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 14"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+  },
+)

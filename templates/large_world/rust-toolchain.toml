@@ -1,0 +1,4 @@
+[toolchain]
+# The same toolchain as the engine.
+channel = "1.100.1"
+targets = ["x86_64-pc-windows-msvc"]

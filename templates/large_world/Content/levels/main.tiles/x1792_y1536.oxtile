@@ -1,0 +1,14 @@
+(
+  resources: {},
+  entities: {
+    6861028130005343: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Watchtower 3",
+        "bevy_transform::components::transform::Transform": (translation: (1806.953, 1771.102, 649.303), rotation: (0.0, 0.0, 0.23776, 0.97132), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Watchtowers"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/watchtower.gltf"),
+      },
+    ),
+  },
+)

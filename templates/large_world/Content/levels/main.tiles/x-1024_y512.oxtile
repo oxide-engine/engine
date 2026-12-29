@@ -1,0 +1,59 @@
+(
+  resources: {},
+  entities: {
+    961906363567595: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crate 41",
+        "bevy_transform::components::transform::Transform": (translation: (-928.899, 544.267, -18.802), rotation: (0.0, 0.0, 0.92976, 0.36816), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 11"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/crate.gltf"),
+      },
+    ),
+    1780125424692935: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 112",
+        "bevy_transform::components::transform::Transform": (translation: (-922.319, 546.398, -18.802), rotation: (0.0, 0.0, -0.1398, 0.99018), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 11"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    5841227849623780: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cabin 11",
+        "bevy_transform::components::transform::Transform": (translation: (-925.202, 547.228, -18.682), rotation: (0.0, 0.0, -0.79901, 0.60131), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 11"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cabin.gltf"),
+      },
+    ),
+    6125694910959852: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 100",
+        "bevy_transform::components::transform::Transform": (translation: (-924.399, 543.875, -18.802), rotation: (0.0, 0.0, -0.79901, 0.60131), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 11"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    6947402689167876: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crate 40",
+        "bevy_transform::components::transform::Transform": (translation: (-927.65, 545.187, -18.802), rotation: (0.0, 0.0, 0.44949, 0.89328), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 11"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/crate.gltf"),
+      },
+    ),
+    6969060606373805: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barrel 34",
+        "bevy_transform::components::transform::Transform": (translation: (-929.239, 545.18, -18.802), rotation: (0.0, 0.0, -0.21376, 0.97689), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Woods/Cabin 11"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barrel.gltf"),
+      },
+    ),
+  },
+)

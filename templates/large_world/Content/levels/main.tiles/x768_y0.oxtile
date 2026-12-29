@@ -1,0 +1,149 @@
+(
+  resources: {},
+  entities: {
+    749029898553416: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1848",
+        "bevy_transform::components::transform::Transform": (translation: (910.052, 12.684, -54.504), rotation: (-0.09266, 0.11203, -0.76236, 0.63061), scale: (1.0, 0.905, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1928394417654032: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1841",
+        "bevy_transform::components::transform::Transform": (translation: (887.718, 14.371, -50.874), rotation: (-0.00985, 0.01308, -0.79878, 0.6014), scale: (1.0, 1.218, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2212160891874113: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1837",
+        "bevy_transform::components::transform::Transform": (translation: (857.397, 18.337, -43.17), rotation: (0.03484, -0.04491, -0.78891, 0.61188), scale: (1.0, 0.951, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2552460816290403: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1844",
+        "bevy_transform::components::transform::Transform": (translation: (898.575, 13.12, -51.781), rotation: (-0.06841, 0.0693, -0.70832, 0.69915), scale: (1.0, 1.058, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2863967163619916: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1839",
+        "bevy_transform::components::transform::Transform": (translation: (883.104, 16.713, -49.986), rotation: (-0.09082, 0.13805, -0.82392, 0.54208), scale: (1.0, 0.725, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3384654359314497: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1849",
+        "bevy_transform::components::transform::Transform": (translation: (912.628, 11.837, -55.617), rotation: (-0.12452, 0.19512, -0.82008, 0.52335), scale: (1.0, 1.069, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4114174102628924: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1843",
+        "bevy_transform::components::transform::Transform": (translation: (895.253, 13.332, -51.1), rotation: (-0.06921, 0.07711, -0.7402, 0.66436), scale: (1.0, 1.21, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4599102165162272: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1842",
+        "bevy_transform::components::transform::Transform": (translation: (891.48, 13.694, -50.83), rotation: (0.01746, -0.01901, -0.73634, 0.67612), scale: (1.0, 1.345, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5447466089122393: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 764",
+        "bevy_transform::components::transform::Transform": (translation: (837.818, 23.461, -42.934), rotation: (-0.00376, 0.00469, -0.78071, 0.62487), scale: (1.0, 0.982, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    5543438480958144: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1838",
+        "bevy_transform::components::transform::Transform": (translation: (860.537, 17.656, -43.136), rotation: (-0.02263, 0.02723, -0.76859, 0.63876), scale: (1.0, 1.201, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5674581125799173: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1845",
+        "bevy_transform::components::transform::Transform": (translation: (901.634, 13.1, -52.401), rotation: (-0.0723, 0.0723, -0.7034, 0.7034), scale: (1.0, 1.022, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5791068819052810: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 762",
+        "bevy_transform::components::transform::Transform": (translation: (832.585, 25.279, -42.516), rotation: (-0.09637, 0.13548, -0.80354, 0.57156), scale: (1.0, 0.978, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    6990968599248619: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 763",
+        "bevy_transform::components::transform::Transform": (translation: (835.137, 24.304, -42.957), rotation: (0.00818, -0.01229, -0.83238, 0.554), scale: (1.0, 0.899, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    7286725767755038: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1847",
+        "bevy_transform::components::transform::Transform": (translation: (907.43, 13.008, -53.769), rotation: (-0.08552, 0.09077, -0.72217, 0.68038), scale: (1.0, 0.928, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7804234544312465: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1846",
+        "bevy_transform::components::transform::Transform": (translation: (904.609, 13.094, -53.069), rotation: (-0.08343, 0.08376, -0.70353, 0.70076), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8780142573101784: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1840",
+        "bevy_transform::components::transform::Transform": (translation: (885.006, 15.591, -50.577), rotation: (0.04378, -0.08734, 0.8897, -0.44597), scale: (1.0, 0.812, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+  },
+)

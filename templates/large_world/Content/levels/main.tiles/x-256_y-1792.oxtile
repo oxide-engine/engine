@@ -1,0 +1,14 @@
+(
+  resources: {},
+  entities: {
+    8951116603304419: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Corner 5",
+        "bevy_transform::components::transform::Transform": (translation: (-209.072, -1538.924, 206.022), rotation: (0.0, 0.0, 0.30803, 0.95138), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/5"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_corner.gltf"),
+      },
+    ),
+  },
+)

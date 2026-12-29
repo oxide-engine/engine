@@ -1,0 +1,527 @@
+(
+  resources: {},
+  entities: {
+    19264010384757: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 32",
+        "bevy_transform::components::transform::Transform": (translation: (746.114, -111.835, -108.899), rotation: (0.0, 0.0, -0.53137, 0.84714), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    246387322046622: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 50",
+        "bevy_transform::components::transform::Transform": (translation: (738.039, -110.48, -108.899), rotation: (0.0, 0.0, 0.97475, -0.22328), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    289395113437989: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 136",
+        "bevy_transform::components::transform::Transform": (translation: (701.936, -137.411, -107.276), rotation: (0.0, 0.0, -0.74509, 0.66696), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    335139164590691: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 635",
+        "bevy_transform::components::transform::Transform": (translation: (668.838, -148.677, -100.161), rotation: (-0.11295, 0.1316, -0.74733, 0.64142), scale: (1.0, 1.067, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    381159727432106: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 637",
+        "bevy_transform::components::transform::Transform": (translation: (674.819, -149.25, -102.183), rotation: (-0.10775, 0.1091, -0.70308, 0.69438), scale: (1.0, 1.052, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    661649778111626: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 642",
+        "bevy_transform::components::transform::Transform": (translation: (685.39, -141.034, -105.916), rotation: (-0.12479, 0.01246, -0.09857, 0.9872), scale: (1.0, 1.032, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    800574590117255: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 619",
+        "bevy_transform::components::transform::Transform": (translation: (652.143, -116.124, -97.881), rotation: (0.0083, 0.05101, 0.98571, 0.16034), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    881664176053188: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 629",
+        "bevy_transform::components::transform::Transform": (translation: (651.525, -144.268, -93.284), rotation: (0.05941, -0.11522, 0.88131, -0.45441), scale: (1.0, 1.026, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    913839841189518: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 611",
+        "bevy_transform::components::transform::Transform": (translation: (672.093, -107.109, -102.252), rotation: (0.05594, 0.05357, 0.68956, 0.72008), scale: (1.0, 1.015, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    970469516384747: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 624",
+        "bevy_transform::components::transform::Transform": (translation: (648.34, -130.671, -94.904), rotation: (0.01529, 0.15312, 0.9832, 0.09821), scale: (1.0, 1.052, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1595170553176882: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 636",
+        "bevy_transform::components::transform::Transform": (translation: (671.821, -149.068, -101.207), rotation: (-0.10646, 0.11871, -0.73495, 0.65911), scale: (1.0, 1.057, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1778883971533127: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 620",
+        "bevy_transform::components::transform::Transform": (translation: (651.282, -119.003, -97.613), rotation: (0.00477, 0.03669, 0.99098, 0.1288), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1791378767874122: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 138",
+        "bevy_transform::components::transform::Transform": (translation: (702.656, -134.857, -107.324), rotation: (0.0, 0.0, -0.34474, 0.9387), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    2607999082805431: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 47",
+        "bevy_transform::components::transform::Transform": (translation: (750.469, -138.433, -109.174), rotation: (0.0, 0.0, -0.06611, 0.99781), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    2692634121397906: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 62",
+        "bevy_transform::components::transform::Transform": (translation: (742.433, -109.688, -108.779), rotation: (0.0, 0.0, -0.53137, 0.84714), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_small.gltf"),
+      },
+    ),
+    2839909432907694: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 61",
+        "bevy_transform::components::transform::Transform": (translation: (762.191, -144.415, -108.666), rotation: (0.0, 0.0, 0.69013, 0.72369), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    3049525331856166: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 625",
+        "bevy_transform::components::transform::Transform": (translation: (647.874, -133.638, -94.039), rotation: (0.00703, 0.125, 0.99057, 0.0557), scale: (1.0, 1.034, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3060966785798537: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 612",
+        "bevy_transform::components::transform::Transform": (translation: (669.086, -107.068, -101.746), rotation: (0.06241, 0.06344, 0.71004, 0.69851), scale: (1.0, 1.019, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3124388714477712: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 639",
+        "bevy_transform::components::transform::Transform": (translation: (680.608, -148.104, -103.895), rotation: (-0.10751, 0.06644, -0.52147, 0.84386), scale: (1.0, 1.024, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3410367505110738: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 626",
+        "bevy_transform::components::transform::Transform": (translation: (647.759, -136.628, -93.298), rotation: (-0.00208, 0.11615, 0.99307, -0.01779), scale: (1.0, 1.026, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3484137704762384: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 48",
+        "bevy_transform::components::transform::Transform": (translation: (759.989, -129.4, -108.815), rotation: (0.0, 0.0, 0.70642, 0.7078), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    3552207889333259: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 613",
+        "bevy_transform::components::transform::Transform": (translation: (666.082, -107.198, -101.222), rotation: (0.0567, 0.06083, 0.72895, 0.6795), scale: (1.0, 1.017, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3594411786245889: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 628",
+        "bevy_transform::components::transform::Transform": (translation: (649.467, -142.195, -92.715), rotation: (0.01751, -0.05563, 0.95223, -0.29976), scale: (1.0, 0.991, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3745898022902614: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 33",
+        "bevy_transform::components::transform::Transform": (translation: (748.748, -111.838, -108.9), rotation: (0.0, 0.0, 0.22328, 0.97475), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    3856693101221834: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 49",
+        "bevy_transform::components::transform::Transform": (translation: (766.681, -145.354, -108.786), rotation: (0.0, 0.0, -0.02373, 0.99972), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    4042392675858531: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 618",
+        "bevy_transform::components::transform::Transform": (translation: (653.319, -113.379, -98.277), rotation: (0.01926, 0.07737, 0.96731, 0.24074), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4217193175923042: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 605",
+        "bevy_transform::components::transform::Transform": (translation: (687.404, -114.335, -105.111), rotation: (0.06856, 0.01262, 0.1806, 0.98108), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4694145678168155: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 616",
+        "bevy_transform::components::transform::Transform": (translation: (657.395, -109.211, -99.585), rotation: (0.0562, 0.09397, 0.85304, 0.51023), scale: (1.0, 1.018, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4735367001546212: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 137",
+        "bevy_transform::components::transform::Transform": (translation: (706.273, -129.634, -107.819), rotation: (0.0, 0.0, 0.83382, 0.55204), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5092129990888427: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 638",
+        "bevy_transform::components::transform::Transform": (translation: (677.8, -149.019, -103.086), rotation: (-0.10498, 0.08873, -0.63939, 0.7565), scale: (1.0, 1.038, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5149692701475534: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 621",
+        "bevy_transform::components::transform::Transform": (translation: (650.52, -121.914, -97.317), rotation: (0.00772, 0.06052, 0.99011, 0.12636), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5173903309650457: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 614",
+        "bevy_transform::components::transform::Transform": (translation: (663.093, -107.512, -100.754), rotation: (0.04664, 0.05363, 0.75265, 0.65458), scale: (1.0, 1.012, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5186146072877034: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 606",
+        "bevy_transform::components::transform::Transform": (translation: (685.896, -111.832, -104.656), rotation: (0.07689, 0.02892, 0.35079, 0.93284), scale: (1.0, 1.005, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5275953573842160: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 632",
+        "bevy_transform::components::transform::Transform": (translation: (659.934, -147.198, -96.691), rotation: (-0.12451, 0.14899, -0.75271, 0.62906), scale: (1.0, 1.085, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5297091581646629: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 630",
+        "bevy_transform::components::transform::Transform": (translation: (654.133, -145.678, -94.263), rotation: (-0.10391, 0.15229, -0.81187, 0.55397), scale: (1.0, 1.073, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5437937704167432: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 623",
+        "bevy_transform::components::transform::Transform": (translation: (649.002, -127.737, -95.862), rotation: (0.01871, 0.15193, 0.9808, 0.1208), scale: (1.0, 1.052, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5513717739240400: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 633",
+        "bevy_transform::components::transform::Transform": (translation: (662.898, -147.711, -97.907), rotation: (-0.12132, 0.14309, -0.74922, 0.6352), scale: (1.0, 1.079, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5551651845334581: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 16",
+        "bevy_transform::components::transform::Transform": (translation: (694.159, -131.643, -106.941), rotation: (0.0, 0.0, -0.06814, 0.99768), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_small.gltf"),
+      },
+    ),
+    5556945744392657: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 30",
+        "bevy_transform::components::transform::Transform": (translation: (748.906, -133.292, -109.174), rotation: (0.0, 0.0, 0.65881, 0.75231), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    5743097006372739: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 139",
+        "bevy_transform::components::transform::Transform": (translation: (703.839, -130.262, -107.345), rotation: (0.0, 0.0, -0.64586, 0.76346), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    6189050740348593: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 641",
+        "bevy_transform::components::transform::Transform": (translation: (684.503, -143.87, -105.255), rotation: (-0.08977, 0.01857, -0.20174, 0.97514), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6246409527457968: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 609",
+        "bevy_transform::components::transform::Transform": (translation: (678.053, -107.837, -103.175), rotation: (0.06126, 0.04957, 0.62709, 0.77495), scale: (1.0, 1.015, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6295978553595712: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 643",
+        "bevy_transform::components::transform::Transform": (translation: (685.812, -138.066, -106.584), rotation: (-0.09262, 0.00387, -0.04162, 0.99482), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6381551218172676: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 617",
+        "bevy_transform::components::transform::Transform": (translation: (655.051, -110.988, -98.885), rotation: (0.04519, 0.11212, 0.92071, 0.37105), scale: (1.0, 1.021, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6439666198034056: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 608",
+        "bevy_transform::components::transform::Transform": (translation: (680.94, -108.655, -103.667), rotation: (0.0678, 0.04784, 0.57455, 0.81426), scale: (1.0, 1.016, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6721922368936072: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 640",
+        "bevy_transform::components::transform::Transform": (translation: (682.925, -146.337, -104.629), rotation: (-0.10799, 0.04131, -0.35491, 0.92772), scale: (1.0, 1.013, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6812068572786874: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 46",
+        "bevy_transform::components::transform::Transform": (translation: (731.458, -113.299, -108.845), rotation: (0.0, 0.0, 0.60099, 0.79926), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    7146086894940000: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 610",
+        "bevy_transform::components::transform::Transform": (translation: (675.089, -107.349, -102.712), rotation: (0.0553, 0.04921, 0.66292, 0.74502), scale: (1.0, 1.014, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7309530095563058: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 58",
+        "bevy_transform::components::transform::Transform": (translation: (731.541, -117.798, -108.725), rotation: (0.0, 0.0, -0.1402, 0.99012), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_small.gltf"),
+      },
+    ),
+    7445419713878644: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 607",
+        "bevy_transform::components::transform::Transform": (translation: (683.636, -109.936, -104.164), rotation: (0.07069, 0.03978, 0.48879, 0.86862), scale: (1.0, 1.012, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7522965520054302: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 59",
+        "bevy_transform::components::transform::Transform": (translation: (745.852, -138.797, -109.054), rotation: (0.0, 0.0, 0.65881, 0.75231), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    7840730494977637: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 615",
+        "bevy_transform::components::transform::Transform": (translation: (660.156, -108.114, -100.228), rotation: (0.06189, 0.08091, 0.79013, 0.60441), scale: (1.0, 1.021, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7901985899574760: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 622",
+        "bevy_transform::components::transform::Transform": (translation: (649.755, -124.824, -96.736), rotation: (0.01668, 0.12744, 0.98332, 0.12869), scale: (1.0, 1.037, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7955773144642236: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 604",
+        "bevy_transform::components::transform::Transform": (translation: (688.048, -117.206, -105.467), rotation: (0.04925, 0.00193, 0.03913, 0.99802), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8064881057795812: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 634",
+        "bevy_transform::components::transform::Transform": (translation: (665.867, -148.203, -99.059), rotation: (-0.11372, 0.13409, -0.75079, 0.63671), scale: (1.0, 1.069, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8297355767181742: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 631",
+        "bevy_transform::components::transform::Transform": (translation: (656.991, -146.578, -95.459), rotation: (-0.1189, 0.15103, -0.77107, 0.60704), scale: (1.0, 1.082, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8340987184827329: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 627",
+        "bevy_transform::components::transform::Transform": (translation: (648.217, -139.554, -92.743), rotation: (-0.0092, 0.06642, 0.98831, -0.13695), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8876433704539059: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 34",
+        "bevy_transform::components::transform::Transform": (translation: (668.401, -128.108, -102.754), rotation: (0.0, 0.0, -0.72714, 0.68649), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+  },
+)

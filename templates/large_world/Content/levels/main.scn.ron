@@ -1,0 +1,440 @@
+(
+  resources: {},
+  entities: {
+    151086421708953: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woods",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 23.953), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/woods.oxproc", seed: 7, size: (4072.0, 4072.0), parameters: {}),
+      },
+    ),
+    408370562309358: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::Children": ([ 4294966466, ]),
+        "bevy_ecs::name::Name": "Valley Flyover",
+        "bevy_transform::components::transform::Transform": ( translation: (-568.5, -168.32, 29.93), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+        "oxide_spline::Spline": ( points: [ ( position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (-31.5, -67.68, 8.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (-65.5, -161.68, 16.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 2, ), ( position: (-59.5, -261.68, 22.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 5, ), ( position: (8.5, -371.68, 20.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 7, ), ( position: (113.5, -471.68, 12.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 7, ), ( position: (233.5, -566.68, 2.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 6, ), ( position: (378.5, -631.68, -5.93), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 4, ), ( position: (548.5, -681.68, -9.93), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 3, ), ( position: (728.5, -716.68, -13.93), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 3, ), ( position: (908.5, -726.68, -15.93), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 4, ), ( position: (1068.5, -681.68, -9.93), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 7, ), ( position: (1208.5, -571.68, 6.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 9, ), ( position: (1318.5, -431.68, 32.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 9, ), ( position: (1383.5, -271.68, 62.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 8, ), ( position: (1363.5, -101.68, 90.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 8, ), ( position: (1268.5, 48.32, 112.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 7, ), ( position: (1113.5, 163.32, 122.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 4, ), ( position: (938.5, 238.32, 120.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (758.5, 318.32, 155.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (548.5, 430.32, 238.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (308.5, 568.32, 380.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (28.5, 728.32, 580.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (-291.5, 910.32, 840.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (-621.5, 1093.32, 1130.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ( position: (-951.5, 1273.32, 1420.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0, ), ], closed: false, ),
+      },
+    ),
+    530975041301216: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 23",
+        "bevy_transform::components::transform::Transform": (translation: (1273.739, -1700.727, 115.202), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Farrow"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 23, size: (30.0, 30.0), parameters: {"Between rows": 6.0}),
+        "oxide_spline::Spline": (points: [(position: (17.618, -1.963, 3.357), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (17.359, 10.1, 3.407), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.827, 16.512, 0.51), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-4.081, 18.85, -1.915), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.981, 15.554, -3.431), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.04, 3.78, -2.132), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.451, -8.339, -1.26), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-9.963, -16.654, 0.163), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (2.021, -18.46, 1.901), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (13.573, -16.258, 3.315), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (17.327, -4.983, 3.225), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    534182740554298: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 17",
+        "bevy_transform::components::transform::Transform": (translation: (-1574.04, -1057.584, 38.092), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Westermoor"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 17, size: (30.0, 30.0), parameters: {"Between rows": 6.0}),
+        "oxide_spline::Spline": (points: [(position: (23.558, -11.622, 1.29), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (24.805, -0.393, -2.65), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.649, 6.993, -2.831), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.361, 13.026, -2.274), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-5.278, 18.381, -1.234), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-16.861, 19.811, -3.763), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-23.205, 10.118, -2.44), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-23.582, -1.068, 0.049), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.213, -8.312, 2.116), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.657, -13.855, 3.462), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.266, -18.638, 4.391), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (18.647, -18.907, 4.032), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    702564461840469: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 18",
+        "bevy_transform::components::transform::Transform": (translation: (-1489.3, -1021.711, 23.202), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Westermoor"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 18, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (26.436, 7.962, -0.403), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (20.304, 17.978, -1.456), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (8.516, 18.304, -1.474), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.14, 15.049, -1.129), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.704, 11.481, -0.581), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-25.2, 5.705, 0.588), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-26.408, -5.811, 2.287), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-22.36, -17.085, 3.709), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.141, -19.44, 3.927), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.357, -15.733, 2.808), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.875, -12.062, 1.766), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (23.196, -7.949, 1.64), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (28.003, 2.124, 0.421), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1027706451198628: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player",
+        "bevy_transform::components::transform::Transform": (translation: (-1130.716, -241.767, -73.788), rotation: (0.0, 0.0, -0.60876, 0.79335), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::actors::Actor": ( actor: "First Person Player", changes: [], ),
+      },
+    ),
+    1044102366247447: (
+      components: {
+        "bevy_camera::components::Camera3d": ( depth_load_op: Clear(0.0), depth_texture_usages: (20), ),
+        "bevy_camera::projection::Projection": Perspective(( fov: 0.7853982, aspect_ratio: 2.164495, near: 0.1, far: 12000.0, near_clip_plane: (0.0, 0.0, -1.0, -0.1), )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (translation: (-1130.716, -241.767, -73.188), rotation: (-0.0923, 0.70106, 0.70106, -0.0923), scale: (1.0, 1.0, 1.0)),
+        "oxide_gameplay::character::FirstPersonCamera": ( sensitivity: 0.002, max_pitch_degrees: 85.0, ),
+        "oxide_render::patina::settings::Patina": ( max_trace_distance: 200.0, scene_detail: 1.0, scene_lighting_update_speed: 1.0, quality: High, ),
+      },
+    ),
+    1086997702040333: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 25",
+        "bevy_transform::components::transform::Transform": (translation: (-1163.766, -1247.177, 42.27), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Cold Spring"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 25, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (-16.945, -8.927, 2.897), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-9.258, -17.612, 3.538), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (2.042, -14.423, 2.031), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (12.844, -9.136, -0.068), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (21.203, -1.107, -2.026), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.824, 9.789, -2.767), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.982, 17.249, -2.638), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.46, 13.816, -1.527), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.32, 8.678, -0.101), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-20.502, -0.707, 1.799), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1150126384593538: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 16",
+        "bevy_transform::components::transform::Transform": (translation: (482.381, -738.243, -142.275), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Ravensfold"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 16, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (-6.477, -21.727, -2.961), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.273, -23.212, -1.483), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (13.227, -14.87, 1.431), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (17.593, -3.769, 4.805), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.944, 7.908, 4.899), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.301, 18.106, 6.185), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (4.114, 22.216, 6.844), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-7.38, 23.209, 4.854), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.982, 13.671, 1.837), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.418, 2.239, -2.35), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-20.089, -9.37, -7.013), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.056, -19.222, -5.545), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1388134389632200: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 1",
+        "bevy_transform::components::transform::Transform": (translation: (-1112.498, -155.289, -63.795), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Alderbrook"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 1, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (20.669, 6.327, -2.6), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (13.924, 15.777, -1.294), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (1.929, 15.091, -0.619), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-9.755, 11.889, -1.111), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-20.147, 5.877, -2.364), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-20.539, -5.59, -0.567), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.228, -16.06, -1.724), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.34, -15.549, 0.627), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (8.255, -11.979, -1.204), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.419, -7.346, -1.73), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (21.721, 3.483, -2.656), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1512707493018822: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 9",
+        "bevy_transform::components::transform::Transform": (translation: (-123.087, 943.557, -88.185), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Undercliff"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 9, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (17.192, -2.359, -2.871), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.186, 9.226, -1.884), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.164, 13.081, 0.48), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-6.657, 14.653, 2.775), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-16.459, 9.837, 3.945), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-18.012, -1.939, 2.319), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-12.144, -11.157, 0.675), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-0.542, -13.886, -1.137), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.239, -14.861, -2.448), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.895, -5.326, -2.905), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1751759917764797: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 24",
+        "bevy_transform::components::transform::Transform": (translation: (-521.365, 1059.347, -54.904), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Briarton"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 24, size: (30.0, 30.0), parameters: {"Between rows": 6.0}),
+        "oxide_spline::Spline": (points: [(position: (-15.42, -12.496, 3.975), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-6.696, -19.72, 3.95), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (3.542, -14.253, 1.782), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (12.564, -6.521, 0.474), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.771, 2.589, -0.304), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (14.629, 12.876, -1.448), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.304, 19.199, -2.119), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-4.948, 13.558, -1.45), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.569, 5.381, 0.434), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-19.207, -4.544, 2.879), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1754361909372639: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 7",
+        "bevy_transform::components::transform::Transform": (translation: (59.587, 453.922, -148.159), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 7, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (-17.86, 5.218, 4.079), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.592, -6.183, 4.618), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-16.215, -15.883, 3.202), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-4.588, -18.899, 0.274), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.301, -20.5, -1.259), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.744, -12.891, -2.59), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.554, -1.474, -3.287), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (20.527, 10.317, -3.711), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.335, 17.364, -2.727), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-0.261, 20.576, -0.427), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.606, 18.748, 2.311), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-16.807, 8.038, 4.095), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1958924110172590: (
+      components: {
+        "bevy_camera::components::Camera3d": ( depth_load_op: Clear(0.0), depth_texture_usages: (20), ),
+        "bevy_camera::projection::Projection": Perspective(( fov: 0.8726646, aspect_ratio: 1.7777778, near: 0.1, far: 12000.0, near_clip_plane: (0.0, 0.0, -1.0, -0.1), )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4294966465),
+        "bevy_ecs::name::Name": "Flyover Camera",
+        "bevy_transform::components::transform::Transform": ( translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+        "oxide_gameplay::camera_rail::CameraRail": ( spline: "", distance: 0.0, look: AlongPath, look_ahead: 70.0, look_target: "", look_offset: (0.0, 0.0, 0.0), aim_spline: "", turns: [ ( from: 2790.0, over: 520.0, target: "Valley View", ), ], roll_degrees: 0.0, timing: Duration, seconds: 98.0, speed: 30.0, paces: [ ( from: 3000.0, over: 900.0, speed: 3.2, ), ], ease_in_seconds: 6.0, ease_out_seconds: 7.0, at_end: Stop, play_on_start: false, take_view: true, return_view: true, lock_player: true, show_mouse: true, blend_in: ( transition: Glide, seconds: 3.0, curve: ( start: (0.65, 0.0), end: (0.35, 1.0), ), ), blend_out: ( transition: FadeToBlack, seconds: 2.0, curve: ( start: (0.33333334, 0.0), end: (0.6666667, 1.0), ), ), ),
+        "oxide_gameplay::camera_tour::CameraTour": ( title: "Fly over the valley", document: "ui/screens/camera_tour.oxui", stops: [ ( title: "Lookout", seconds: 0.0, ), ( title: "Sea of mist", seconds: 13.0, ), ( title: "The peak", seconds: 28.0, ), ( title: "The cliff", seconds: 45.0, ), ( title: "Far ridge", seconds: 57.0, ), ( title: "The climb", seconds: 70.0, ), ( title: "The whole valley", seconds: 90.0, ), ], ),
+      },
+    ),
+    1983841792633360: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 22",
+        "bevy_transform::components::transform::Transform": (translation: (-773.011, -1847.447, 146.957), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 22, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (-7.815, -15.741, 1.79), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (3.423, -18.84, 0.929), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (10.885, -10.006, -0.231), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.369, 0.569, -1.068), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.152, 11.606, -1.592), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.67, 17.062, -0.808), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-5.631, 16.948, 0.627), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-12.507, 7.272, 1.725), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.815, -3.347, 2.617), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.161, -13.117, 2.083), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    1990889753324806: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Render Settings",
+        "bevy_transform::components::transform::Transform": ( translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+        "oxide_render::settings::RenderSettings": ( tonemapping: TonyMcMapface, exposure: ( mode: Auto, ev100: 9.7, auto_min_ev: -8.0, auto_max_ev: 8.0, auto_strength: 0.45, auto_speed_brighten: 3.0, auto_speed_darken: 1.0, ), bloom: ( enabled: false, intensity: 0.15, low_frequency_boost: 0.7, threshold: 0.0, threshold_softness: 0.0, mode: EnergyConserving, ), ambient_occlusion: ( enabled: true, quality: High, radius: 1.5, thickness: 0.25, ), anti_aliasing: Tsr, color_grading: ( exposure: 0.0, temperature: 0.01111111, tint: 0.0, hue: 0.0, post_saturation: 1.15, shadows: ( saturation: 1.0, contrast: 1.0, gamma: 0.9, gain: 1.0, lift: 0.0, ), midtones: ( saturation: 1.0, contrast: 1.0, gamma: 0.9, gain: 1.0, lift: 0.0, ), highlights: ( saturation: 1.0, contrast: 1.0, gamma: 0.9, gain: 1.0, lift: 0.0, ), ), sky: ( mode: Atmosphere, ground_albedo: LinearRgba(( red: 0.3, green: 0.3, blue: 0.3, alpha: 1.0, )), sun_disk_degrees: 0.53, sun_disk_intensity: 1.0, environment_lighting: true, environment_intensity: 1.0, ), fog: ( enabled: false, color: Srgba(( red: 0.6, green: 0.65, blue: 0.72, alpha: 1.0, )), sun_color: Srgba(( red: 1.0, green: 0.92, blue: 0.75, alpha: 1.0, )), sun_exponent: 8.0, falloff: Exponential, start: 10.0, end: 200.0, density: 0.02, visibility: 300.0, ), volumetric_fog: ( enabled: false, ambient_color: LinearRgba(( red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0, )), ambient_intensity: 0.1, step_count: 64, jitter: 0.0, ), height_fog: ( enabled: false, density: 0.016, base_height: -85.0, falloff: 0.035, max_growth: 1.0, color: Srgba(( red: 0.85, green: 0.88, blue: 0.92, alpha: 1.0, )), ambient_color: Srgba(( red: 0.55, green: 0.65, blue: 0.8, alpha: 1.0, )), ambient_intensity: 4000.0, sun_intensity: 1.0, local_lights_intensity: 1.0, anisotropy: 0.2, steps: 32, ), clouds: ( enabled: false, coverage: 0.35, density: 0.03, bottom_altitude: 1500.0, thickness: 2000.0, color: LinearRgba(( red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0, )), sun_intensity: 1.0, multiple_scattering: 0.6, shadow_strength: 0.65, ambient_color: Srgba(( red: 0.62, green: 0.74, blue: 0.95, alpha: 1.0, )), ambient_intensity: 0.12, wind_direction: (1.0, 0.0), wind_speed: 10.0, shape_size: 8000.0, detail_size: 600.0, detail_strength: 0.35, distance: 40000.0, steps: 64, ), global_illumination: ( mode: Game, quality: High, ), depth_of_field: ( enabled: false, style: Gaussian, focal_distance: 10.0, aperture_f_stops: 2.8, sensor_height_mm: 18.66, max_blur: 64.0, max_depth: 1000.0, ), motion_blur: ( enabled: false, shutter_angle: 0.5, samples: 2, ), chromatic_aberration: ( enabled: false, intensity: 0.01, max_samples: 8, ), vignette: ( enabled: false, intensity: 0.5, radius: 0.75, smoothness: 5.0, roundness: 1.0, center: (0.5, 0.5), edge_compensation: 1.0, color: LinearRgba(( red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0, )), ), lens_distortion: ( enabled: false, intensity: 0.2, scale: 1.1, multiplier: (1.0, 1.0), center: (0.5, 0.5), edge_curvature: 0.0, ), sharpening: ( enabled: true, strength: 0.3, ), film_grain: ( enabled: false, intensity: 0.3, size: 1.5, highlights: 0.3, ), lens_flare: ( enabled: false, intensity: 1.0, glare: 1.0, glare_size: 0.35, ghosts: 0.6, ghost_count: 6, halo: 0.3, threshold: 8.0, tint: Srgba(( red: 1.0, green: 0.85, blue: 0.7, alpha: 1.0, )), ), screen_space_reflections: ( enabled: false, thickness: 0.25, steps: 16, refine_steps: 5, max_roughness: 0.4, fade_roughness: 0.6, ), contact_shadows: ( enabled: false, length: 0.3, thickness: 0.1, steps: 16, ), ),
+      },
+    ),
+    2284315699846592: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Meadow Trail",
+        "bevy_transform::components::transform::Transform": ( translation: (-585.0, -214.0, 3.33), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+        "oxide_spline::Spline": ( points: [ ( position: (0.0, 0.0, -0.00), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0, ), ( position: (-21.0, -5.0, -10.38), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0, ), ( position: (-22.0, -22.0, -16.41), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.1, roll: 0.0, ), ( position: (-18.0, -41.0, -20.44), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0, ), ( position: (-24.0, -56.0, -24.07), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 0.9, roll: 0.0, ), ( position: (-37.0, -70.0, -28.24), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0, ), ( position: (-55.0, -78.0, -31.64), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 0.8, roll: 0.0, ), ( position: (-77.0, -83.0, -35.11), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 0.4, roll: 0.0, ), ], closed: false, ),
+        "oxide_terrain::LandscapeSpline": ( material: "", albedo: "ground/path.jpg", normal: "ground/path_normal.png", surface: "ground/path_surface.png", color: Srgba(( red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0, )), roughness: 1.0, metallic: 0.0, width: 1.7, falloff: 0.8, raggedness: 0.7, tiling: 3.5, clear_plants: true, order: 0, ),
+      },
+    ),
+    2335305524594845: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Avenue 4",
+        "bevy_transform::components::transform::Transform": (translation: (51.594, 901.464, -102.421), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Undercliff"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/avenue.oxproc", seed: 4, size: (30.0, 30.0), parameters: {"From the middle of the road": 4.5}),
+        "oxide_spline::Spline": (points: [(position: (-1.594, -23.464, -3.705), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-1.704, -11.828, -2.281), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.633, 11.965, 3.026), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (4.078, 23.439, 6.68), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: false),
+      },
+    ),
+    2960642102802091: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 6",
+        "bevy_transform::components::transform::Transform": (translation: (103.041, 352.531, -135.804), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 6, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (9.236, 23.738, -6.319), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-2.141, 27.571, -5.469), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.743, 21.366, -3.233), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-16.723, 10.371, -2.126), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-20.083, -1.258, 0.48), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-22.103, -13.134, 2.874), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.884, -22.103, 3.74), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.815, -26.991, 3.986), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.611, -25.877, 1.829), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (13.984, -15.683, -1.729), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (18.622, -4.501, -3.865), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (22.267, 7.025, -4.237), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.927, 18.284, -7.588), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    2999427303977686: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 21",
+        "bevy_transform::components::transform::Transform": (translation: (-60.901, -420.914, -18.6), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Ashdown"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 21, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (-19.918, 3.384, -1.276), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-22.192, -8.289, -2.451), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.802, -16.561, -0.88), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.007, -18.205, 0.022), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (8.891, -19.063, 3.056), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (18.051, -12.784, 3.981), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (20.797, -1.191, 3.444), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (20.934, 10.602, 2.022), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.489, 17.088, -0.411), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-0.262, 19.148, -1.832), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-12.063, 18.608, 0.13), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-18.435, 9.167, -0.2), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    3435572863060403: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 19",
+        "bevy_transform::components::transform::Transform": (translation: (-662.037, -861.07, -63.973), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Pinegate"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 19, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (-23.364, -2.922, 4.597), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-18.273, -13.058, 5.055), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-6.617, -14.384, 2.674), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.224, -13.731, 1.256), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.742, -10.983, 1.111), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (23.302, -2.316, -0.274), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (21.859, 9.434, -1.824), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (12.354, 14.906, -1.627), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.537, 14.029, -0.59), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.217, 12.399, 1.069), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-22.104, 8.272, 3.438), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    3551525201909708: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 15",
+        "bevy_transform::components::transform::Transform": (translation: (777.496, -297.352, -77.422), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 15, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (11.97, -11.415, 2.904), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.855, -2.423, 4.123), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.583, 8.683, 0.665), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.164, 17.153, -4.413), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.434, 21.251, -7.423), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-9.109, 14.329, -4.696), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.732, 6.032, -0.711), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.416, -4.639, -0.968), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.936, -13.813, -2.581), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-4.705, -21.317, -2.511), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (6.007, -18.12, 0.525), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    3566707402493534: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 20",
+        "bevy_transform::components::transform::Transform": (translation: (-120.403, -711.319, -133.158), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 20, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (4.96, 26.228, 1.821), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-6.993, 26.668, -0.5), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.258, 18.713, -4.166), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-19.048, 7.293, -4.1), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.77, -4.426, -2.753), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.594, -16.362, -5.486), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.116, -23.858, -7.391), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-1.295, -26.124, -9.074), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (10.432, -25.955, -6.74), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.954, -16.268, -2.946), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.533, -4.516, 0.431), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (21.492, 7.365, 2.907), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (20.684, 19.203, 4.537), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (10.911, 25.321, 2.722), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    3791874166558950: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Large World",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::mosaic::LargeWorld": (loading_range: 256.0, look_ahead: 1.5, cell_size: 64.0, tile_size: 256.0),
+      },
+    ),
+    4217592630118109: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Avenue 1",
+        "bevy_transform::components::transform::Transform": (translation: (-870.227, -358.105, -42.663), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Alderbrook"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/avenue.oxproc", seed: 1, size: (30.0, 30.0), parameters: {"From the middle of the road": 4.9}),
+        "oxide_spline::Spline": (points: [(position: (-0.169, 48.23, 8.48), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (6.568, 38.418, 6.473), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (14.275, 29.346, 4.046), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.302, 17.541, 2.302), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (9.444, 7.384, 0.313), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-9.655, -7.117, -1.161), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.139, -16.311, -4.409), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-26.208, -20.913, -6.532), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-27.709, -30.026, -9.819), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: false),
+      },
+    ),
+    4218804210026406: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::cascade::CascadeShadowConfig": ( bounds: [ 14.0, 70.0, 380.0, 3000.0, ], overlap_proportion: 0.2, minimum_distance: 0.1, ),
+        "bevy_light::directional_light::DirectionalLight": ( color: LinearRgba(( red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0, )), illuminance: 100000.0, shadow_maps_enabled: true, contact_shadows_enabled: true, affects_lightmapped_mesh_diffuse: true, shadow_depth_bias: 0.02, shadow_normal_bias: 1.8, ),
+        "bevy_transform::components::transform::Transform": ( translation: (0.0, 0.0, 0.0), rotation: (0.236257, -0.005613, -0.02308, 0.9714), scale: (1.0, 1.0, 1.0), ),
+      },
+    ),
+    4375814266483379: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 8",
+        "bevy_transform::components::transform::Transform": (translation: (-163.341, 829.62, -85.524), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Undercliff"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 8, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (0.041, 25.935, -0.919), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.764, 24.584, 0.541), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.63, 14.833, 1.627), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.887, 2.829, 2.171), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.986, -9.189, 2.692), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.238, -20.687, 2.402), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-4.448, -24.835, 0.888), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.559, -25.19, -0.551), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (17.064, -19.252, -1.619), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (18.509, -7.441, -1.725), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (17.524, 4.537, -1.911), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.629, 16.511, -2.273), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (8.965, 24.833, -1.851), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    4504760366353481: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 11",
+        "bevy_transform::components::transform::Transform": (translation: (956.159, 602.945, 102.503), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Highmeadow"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 11, size: (30.0, 30.0), parameters: {"Between rows": 6.0}),
+        "oxide_spline::Spline": (points: [(position: (23.081, 8.196, -2.838), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.806, 16.967, -2.679), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (4.084, 15.358, -2.427), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-7.208, 11.293, -4.712), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-18.423, 7.04, -5.091), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-25.493, -1.711, -8.769), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.812, -13.049, -7.409), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.665, -17.268, -3.787), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-0.275, -13.556, -1.337), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.265, -10.276, -0.529), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (22.078, -5.259, -1.867), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (24.227, 5.423, -2.515), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    4622531557172218: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Avenue 5",
+        "bevy_transform::components::transform::Transform": (translation: (1143.853, 694.243, 129.963), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Highmeadow"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/avenue.oxproc", seed: 5, size: (30.0, 30.0), parameters: {"From the middle of the road": 6.2}),
+        "oxide_spline::Spline": (points: [(position: (-7.853, -22.243, -7.43), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-5.377, -10.701, -3.505), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (10.536, 4.59, 3.843), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (22.417, 5.757, 6.217), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: false),
+      },
+    ),
+    4663824666475629: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Valley",
+        "bevy_transform::components::transform::Transform": ( translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+        "oxide_terrain::Terrain": ( asset: "terrains/valley.oxterrain", collision: true, cast_shadows: true, lod_error: 1.0, ),
+      },
+    ),
+    4726759545282654: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sky",
+        "bevy_transform::components::transform::Transform": ( translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+        "oxide_render::sky::Sky": ( time_of_day: 9.5, day_length_minutes: 0.0, latitude: 46.0, day_of_year: 172.0, north: 0.0, sun_illuminance: 100000.0, weather: "weather/clear_valley.oxweather", weather_transition: 10.0, auto_exposure: true, ),
+      },
+    ),
+    4736470900389148: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Avenue 7",
+        "bevy_transform::components::transform::Transform": (translation: (355.677, -756.716, -132.029), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Ravensfold"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/avenue.oxproc", seed: 7, size: (30.0, 30.0), parameters: {"From the middle of the road": 6.3}),
+        "oxide_spline::Spline": (points: [(position: (-23.677, 2.716, 0.331), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.935, 0.717, 0.793), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.033, -4.664, -1.56), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (22.919, -5.868, -4.388), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: false),
+      },
+    ),
+    5243012116961143: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 14",
+        "bevy_transform::components::transform::Transform": (translation: (732.606, -277.382, -82.146), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Stonecross"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 14, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (23.334, -3.489, 2.554), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (22.93, 8.254, -0.195), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (12.64, 13.918, -2.043), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.764, 15.833, -3.018), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.275, 16.277, -2.643), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.605, 11.546, 1.268), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-24.689, -0.051, 5.207), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.162, -10.61, 5.002), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-9.741, -14.122, 2.695), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (2.153, -16.049, 2.3), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (14.145, -16.684, 4.134), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (22.497, -9.455, 4.732), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    5332155977337151: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 2",
+        "bevy_transform::components::transform::Transform": (translation: (-1081.842, -41.221, -70.859), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Alderbrook"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 2, size: (30.0, 30.0), parameters: {"Between rows": 6.0}),
+        "oxide_spline::Spline": (points: [(position: (-3.472, 21.338, 3.683), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.494, 17.166, 2.84), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.814, 5.483, 1.093), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.929, -6.463, -0.291), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-10.449, -17.928, -1.44), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.511, -20.94, -2.025), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (12.35, -18.797, -1.736), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.735, -8.458, -0.842), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (14.203, 3.352, 0.313), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.502, 15.134, 1.644), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (2.552, 21.781, 3.317), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    5394928657750180: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 13",
+        "bevy_transform::components::transform::Transform": (translation: (1493.682, 926.773, 323.504), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Thornwick"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 13, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (22.713, 0.44, 2.789), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (20.41, 11.591, 3.89), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (8.954, 14.108, 1.697), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-2.972, 13.118, -1.209), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-14.897, 12.173, -4.029), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-23.021, 4.825, -6.267), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-22.721, -7.093, -7.457), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.551, -13.38, -2.749), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-1.597, -13.818, -1.499), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (10.33, -12.839, -2.329), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (21.042, -8.303, 0.878), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    5656222726103558: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 3",
+        "bevy_transform::components::transform::Transform": (translation: (-740.59, -300.19, -31.413), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Alderbrook"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 3, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (23.931, 4.503, -0.251), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.363, 15.193, -0.451), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.888, 16.732, 0.456), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.935, 15.107, 0.974), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.719, 13.32, 1.983), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-24.927, 6.655, 3.563), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-23.374, -4.934, 2.211), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-18.041, -15.322, -0.501), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-6.376, -16.743, -0.708), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.463, -15.27, -1.38), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (17.025, -12.359, 0.172), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (24.891, -4.357, 0.257), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    5862622327793482: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Avenue 3",
+        "bevy_transform::components::transform::Transform": (translation: (53.55, 486.0, -148.113), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/avenue.oxproc", seed: 3, size: (30.0, 30.0), parameters: {"From the middle of the road": 7.3}),
+        "oxide_spline::Spline": (points: [(position: (-59.55, -2.0, 16.463), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-47.551, -1.93, 12.781), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-35.743, -0.014, 9.365), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-23.755, 0.267, 5.496), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.977, 0.381, 2.427), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (12.0, 0.0, -2.373), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (23.834, 1.576, -4.298), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (35.7, 3.068, -5.652), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (47.612, 4.0, -6.658), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: false),
+      },
+    ),
+    5928488532045716: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Valley View",
+        "bevy_transform::components::transform::Transform": ( translation: (330.0, -420.0, -40.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+      },
+    ),
+    6045503514230688: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 12",
+        "bevy_transform::components::transform::Transform": (translation: (1327.699, 920.708, 314.092), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Thornwick"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 12, size: (30.0, 30.0), parameters: {"Between rows": 6.0}),
+        "oxide_spline::Spline": (points: [(position: (-22.131, -13.728, -9.425), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.662, -23.618, -11.983), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-4.342, -23.792, -8.648), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.888, -17.638, -3.053), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.544, -10.567, -1.295), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (24.811, -3.059, -3.187), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (26.027, 8.098, -2.821), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.998, 18.43, -1.399), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (10.45, 24.495, 0.137), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-0.739, 20.634, 2.158), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-10.999, 14.477, 1.642), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-20.57, 7.303, -0.887), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-26.329, -2.665, -3.138), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    6190360635848578: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shortcut",
+        "bevy_transform::components::transform::Transform": ( translation: (-566.0, -169.0, 25.92), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), ),
+        "oxide_spline::Spline": ( points: [ ( position: (0.0, 0.0, 0.00), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0, ), ( position: (-4.0, -13.0, -5.58), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0, ), ( position: (-2.0, -29.0, -12.42), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.1, roll: 0.0, ), ( position: (-14.0, -42.0, -17.53), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 0.9, roll: 0.0, ), ( position: (-8.0, -62.0, -25.69), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0, ), ], closed: false, ),
+        "oxide_terrain::LandscapeSpline": ( material: "", albedo: "ground/path.jpg", normal: "ground/path_normal.png", surface: "ground/path_surface.png", color: Srgba(( red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0, )), roughness: 1.0, metallic: 0.0, width: 1.5, falloff: 0.7, raggedness: 0.8, tiling: 3.5, clear_plants: true, order: 0, ),
+      },
+    ),
+    6808812435752754: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 5",
+        "bevy_transform::components::transform::Transform": (translation: (-995.834, 320.747, -46.008), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 5, size: (30.0, 30.0), parameters: {"Between rows": 6.5}),
+        "oxide_spline::Spline": (points: [(position: (19.039, -17.665, -2.135), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (26.194, -8.254, -0.909), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (24.166, 2.772, 0.659), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.851, 11.248, 1.802), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (7.377, 19.595, 2.497), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-1.952, 26.841, 6.402), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-12.975, 25.276, 7.832), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-20.801, 16.361, 8.908), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-26.28, 5.941, 5.302), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-21.776, -4.734, 1.069), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-13.911, -13.659, -2.092), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-5.532, -22.091, -3.212), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (4.886, -27.436, -3.606), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (15.042, -22.071, -2.756), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    7050566502749583: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 10",
+        "bevy_transform::components::transform::Transform": (translation: (1045.364, 454.394, 117.48), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Highmeadow"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 10, size: (30.0, 30.0), parameters: {"Between rows": 6.0}),
+        "oxide_spline::Spline": (points: [(position: (-23.822, 4.803, -8.888), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-24.37, -6.906, -6.134), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-15.182, -13.612, -0.342), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-3.553, -16.092, -1.653), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (8.011, -18.857, -5.169), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (19.553, -17.763, -6.587), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (24.091, -7.186, -7.386), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (24.553, 4.663, -8.984), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.445, 12.555, -4.88), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (5.094, 16.094, -6.823), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-6.444, 18.936, -7.971), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-18.029, 17.87, -10.624), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-23.282, 7.726, -9.784), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    7649481994523068: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Orchard 4",
+        "bevy_transform::components::transform::Transform": (translation: (-899.005, 421.314, -25.563), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/orchard.oxproc", seed: 4, size: (30.0, 30.0), parameters: {"Between rows": 7.5}),
+        "oxide_spline::Spline": (points: [(position: (0.519, 21.108, 0.906), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.328, 20.141, -1.043), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.172, 10.468, -2.692), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.579, -1.484, -2.76), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-17.61, -13.413, -2.264), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-9.916, -21.413, -0.261), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (2.005, -21.573, 2.106), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (13.277, -18.261, 4.196), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (17.039, -7.145, 3.235), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (18.387, 4.739, 3.603), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (16.88, 16.44, 3.769), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (6.499, 21.082, 1.91), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: true),
+      },
+    ),
+    7827729025776204: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Avenue 2",
+        "bevy_transform::components::transform::Transform": (translation: (-892.206, 162.267, -33.551), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/avenue.oxproc", seed: 2, size: (30.0, 30.0), parameters: {"From the middle of the road": 4.3}),
+        "oxide_spline::Spline": (points: [(position: (-23.794, 1.733, -6.669), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.971, 0.061, -3.492), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.82, 0.359, 3.495), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (22.698, 5.023, 6.282), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: false),
+      },
+    ),
+    8347276955437272: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Avenue 6",
+        "bevy_transform::components::transform::Transform": (translation: (1267.038, 976.004, 308.328), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Thornwick"),
+        "oxide_runtime::procedural::ProceduralContent": (graph: "nature/avenue.oxproc", seed: 6, size: (30.0, 30.0), parameters: {"From the middle of the road": 6.1}),
+        "oxide_spline::Spline": (points: [(position: (-23.038, 5.996, -8.605), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (-11.699, 2.241, -2.99), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (0.0, 0.0, 0.0), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (11.993, -0.187, 1.807), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0), (position: (23.806, -1.999, 0.773), mode: Auto, tangent: (0.0, 0.0, 0.0), width: 1.0, roll: 0.0)], closed: false),
+      },
+    ),
+  },
+)

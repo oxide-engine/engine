@@ -1,0 +1,410 @@
+(
+  resources: {},
+  entities: {
+    220155445079349: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 29",
+        "bevy_transform::components::transform::Transform": (translation: (-751.769, -1815.841, 144.755), rotation: (0.0, 0.0, 0.96399, 0.26593), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_small.gltf"),
+      },
+    ),
+    491259368622973: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 61",
+        "bevy_transform::components::transform::Transform": (translation: (-726.414, -1906.196, 146.797), rotation: (0.0, 0.0, -0.05084, 0.99871), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    817175746022034: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Well 12",
+        "bevy_transform::components::transform::Transform": (translation: (-710.605, -1830.896, 143.604), rotation: (0.0, 0.0, -0.58696, 0.80961), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/well.gltf"),
+      },
+    ),
+    975329679293847: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 319",
+        "bevy_transform::components::transform::Transform": (translation: (-716.984, -1806.299, 143.537), rotation: (0.00135, 0.00225, 0.85771, 0.51412), scale: (1.0, 0.957, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1173999120635146: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 927",
+        "bevy_transform::components::transform::Transform": (translation: (-734.521, -1856.99, 144.873), rotation: (-0.01619, 0.02232, -0.80917, 0.58693), scale: (1.0, 1.008, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1471562138053779: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 39",
+        "bevy_transform::components::transform::Transform": (translation: (-722.939, -1906.513, 146.82), rotation: (0.0, 0.0, -0.79183, 0.61074), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    1927420292388118: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 931",
+        "bevy_transform::components::transform::Transform": (translation: (-717.022, -1857.99, 144.618), rotation: (-0.00874, 0.00521, -0.51242, 0.85867), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1985509466371080: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 87",
+        "bevy_transform::components::transform::Transform": (translation: (-721.49, -1869.947, 145.291), rotation: (0.0, 0.0, 0.57397, 0.81888), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    2040568561393876: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 105",
+        "bevy_transform::components::transform::Transform": (translation: (-702.733, -1814.805, 143.724), rotation: (0.0, 0.0, -0.14476, 0.98947), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_stone_large.gltf"),
+      },
+    ),
+    2186394097292740: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 324",
+        "bevy_transform::components::transform::Transform": (translation: (-714.258, -1816.746, 143.632), rotation: (-0.00433, 0.0055, -0.78546, 0.61888), scale: (1.0, 1.021, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2433172135301607: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrine 26",
+        "bevy_transform::components::transform::Transform": (translation: (-708.525, -1919.9, 148.59), rotation: (0.0, 0.0, 0.99993, -0.01176), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-0"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/shrine.gltf"),
+      },
+    ),
+    2449503767198132: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 89",
+        "bevy_transform::components::transform::Transform": (translation: (-681.135, -1840.892, 144.951), rotation: (0.0, 0.0, 0.63703, 0.77084), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    2496653673251433: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 51",
+        "bevy_transform::components::transform::Transform": (translation: (-729.446, -1829.171, 144.013), rotation: (0.0, 0.0, 0.97032, -0.24183), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    2803721015980382: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 86",
+        "bevy_transform::components::transform::Transform": (translation: (-728.218, -1899.667, 146.797), rotation: (0.0, 0.0, 0.67025, 0.74214), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    2832398773269678: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 318",
+        "bevy_transform::components::transform::Transform": (translation: (-714.229, -1805.98, 143.544), rotation: (-0.00376, -0.00296, 0.61889, 0.78547), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2934104625270108: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 79",
+        "bevy_transform::components::transform::Transform": (translation: (-712.489, -1810.151, 143.599), rotation: (0.0, 0.0, 0.39285, 0.9196), scale: (0.689, 0.689, 0.689)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    3390129309405831: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 322",
+        "bevy_transform::components::transform::Transform": (translation: (-719.314, -1814.093, 143.636), rotation: (-0.00194, 0.00762, 0.96902, -0.24686), scale: (1.0, 0.957, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3503051887332732: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 104",
+        "bevy_transform::components::transform::Transform": (translation: (-721.531, -1874.963, 145.411), rotation: (0.0, 0.0, -0.17318, 0.98489), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_timber.gltf"),
+      },
+    ),
+    3576946502550263: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 928",
+        "bevy_transform::components::transform::Transform": (translation: (-725.767, -1859.221, 144.682), rotation: (0.00062, -0.0007, -0.75117, 0.66011), scale: (1.0, 1.003, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3700452576669038: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 925",
+        "bevy_transform::components::transform::Transform": (translation: (-759.382, -1823.55, 145.139), rotation: (0.02008, 0.06155, 0.94872, 0.30943), scale: (1.0, 1.015, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3782211435163785: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 325",
+        "bevy_transform::components::transform::Transform": (translation: (-711.504, -1816.428, 143.607), rotation: (-0.00105, 0.00063, -0.51412, 0.85772), scale: (1.0, 0.957, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3848356341221524: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 103",
+        "bevy_transform::components::transform::Transform": (translation: (-729.727, -1903.835, 146.917), rotation: (0.0, 0.0, -0.05084, 0.99871), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_small.gltf"),
+      },
+    ),
+    4321923753365190: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 317",
+        "bevy_transform::components::transform::Transform": (translation: (-711.301, -1806.856, 143.578), rotation: (-0.00508, -0.00357, 0.57525, 0.81795), scale: (1.0, 1.021, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4690069359729465: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 88",
+        "bevy_transform::components::transform::Transform": (translation: (-689.759, -1876.232, 146.695), rotation: (0.0, 0.0, 0.6017, 0.79872), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    5154953852991924: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 106",
+        "bevy_transform::components::transform::Transform": (translation: (-691.66, -1880.576, 146.815), rotation: (0.0, 0.0, 0.99025, 0.13931), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_cottage.gltf"),
+      },
+    ),
+    5297749957105890: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 320",
+        "bevy_transform::components::transform::Transform": (translation: (-718.768, -1808.416, 143.562), rotation: (0.00095, 0.00543, 0.98508, 0.17201), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5383809613822695: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 200",
+        "bevy_transform::components::transform::Transform": (translation: (-762.547, -1805.966, 146.42), rotation: (0.0, 0.0, -0.16663, 0.98602), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5491885689323403: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 202",
+        "bevy_transform::components::transform::Transform": (translation: (-758.847, -1813.503, 144.736), rotation: (0.0, 0.0, 0.90676, -0.42164), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5564009981412741: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 926",
+        "bevy_transform::components::transform::Transform": (translation: (-737.384, -1856.033, 144.998), rotation: (-0.00797, 0.01115, -0.81333, 0.58164), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5582424862724904: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 323",
+        "bevy_transform::components::transform::Transform": (translation: (-717.187, -1815.871, 143.656), rotation: (-0.00046, 0.00065, -0.81797, 0.57526), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5795416350479006: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 933",
+        "bevy_transform::components::transform::Transform": (translation: (-748.022, -1805.778, 144.402), rotation: (0.00942, 0.03592, 0.96664, 0.25342), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5833382665162410: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 107",
+        "bevy_transform::components::transform::Transform": (translation: (-682.684, -1845.788, 145.071), rotation: (0.0, 0.0, 0.99551, 0.09462), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_white.gltf"),
+      },
+    ),
+    6174742379586072: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 934",
+        "bevy_transform::components::transform::Transform": (translation: (-749.476, -1808.423, 144.573), rotation: (0.00472, 0.01876, 0.96966, 0.24369), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6531101118699650: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 201",
+        "bevy_transform::components::transform::Transform": (translation: (-759.193, -1807.418, 145.474), rotation: (0.0, 0.0, 0.92754, -0.37374), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    7035813386483301: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 321",
+        "bevy_transform::components::transform::Transform": (translation: (-719.644, -1811.344, 143.596), rotation: (0.00067, 0.00566, 0.99307, 0.1174), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7229760890778685: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 26",
+        "bevy_transform::components::transform::Transform": (translation: (-736.419, -1902.105, 146.844), rotation: (0.0, 0.0, 0.97929, 0.20245), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+    7438650834235138: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 315",
+        "bevy_transform::components::transform::Transform": (translation: (-708.844, -1811.383, 143.604), rotation: (-5e-05, 1e-05, -0.1174, 0.99308), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7449391339742228: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 930",
+        "bevy_transform::components::transform::Transform": (translation: (-719.807, -1859.059, 144.667), rotation: (-0.00496, 0.00389, -0.61763, 0.78645), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7547161289982707: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 316",
+        "bevy_transform::components::transform::Transform": (translation: (-709.174, -1808.634, 143.6), rotation: (-0.00106, -0.00027, 0.24687, 0.96905), scale: (1.0, 0.957, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7914602567469564: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 932",
+        "bevy_transform::components::transform::Transform": (translation: (-714.507, -1856.372, 144.556), rotation: (-0.00927, 0.00461, -0.445, 0.89547), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7950115636417116: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 40",
+        "bevy_transform::components::transform::Transform": (translation: (-698.008, -1882.766, 146.694), rotation: (0.0, 0.0, 0.81434, 0.58039), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    8077957399941537: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 80",
+        "bevy_transform::components::transform::Transform": (translation: (-713.103, -1811.233, 143.602), rotation: (0.0, 0.0, 0.89584, 0.44437), scale: (0.657, 0.657, 0.657)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    8186536000168873: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 62",
+        "bevy_transform::components::transform::Transform": (translation: (-715.693, -1874.883, 145.291), rotation: (0.0, 0.0, -0.17318, 0.98489), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    8306210974341785: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 929",
+        "bevy_transform::components::transform::Transform": (translation: (-722.774, -1859.416, 144.686), rotation: (0.00021, -0.00021, -0.70747, 0.70674), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8727393466758083: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 27",
+        "bevy_transform::components::transform::Transform": (translation: (-729.454, -1868.192, 145.233), rotation: (0.0, 0.0, 0.9997, -0.02457), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Kestrel Rise"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+  },
+)

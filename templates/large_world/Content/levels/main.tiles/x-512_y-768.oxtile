@@ -1,0 +1,428 @@
+(
+  resources: {},
+  entities: {
+    230124723202756: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1445",
+        "bevy_transform::components::transform::Transform": (translation: (-352.178, -706.947, -165.568), rotation: (-0.03134, 0.0342, -0.73651, 0.67483), scale: (1.0, 0.845, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    656984983021827: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 23",
+        "bevy_transform::components::transform::Transform": (translation: (-313.188, -738.088, -168.404), rotation: (0.0, 0.0, 0.99949, -0.03186), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+    783185301267365: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 22",
+        "bevy_transform::components::transform::Transform": (translation: (-265.347, -709.291, -167.881), rotation: (0.0, 0.0, 0.31195, 0.9501), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+    785061840983365: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1439",
+        "bevy_transform::components::transform::Transform": (translation: (-367.608, -698.674, -163.61), rotation: (0.03269, -0.05705, 0.86577, -0.49611), scale: (1.0, 1.124, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1176489038124932: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 47",
+        "bevy_transform::components::transform::Transform": (translation: (-275.775, -711.71, -168.082), rotation: (0.0, 0.0, 0.96865, -0.24845), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    1267531375201857: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 819",
+        "bevy_transform::components::transform::Transform": (translation: (-323.093, -755.725, -167.857), rotation: (0.02899, 0.05745, 0.89091, 0.44961), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1497346991761768: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Signpost 10",
+        "bevy_transform::components::transform::Transform": (translation: (-381.802, -694.74, -161.404), rotation: (0.0, 0.0, -0.81827, 0.57483), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/signpost_a.gltf"),
+      },
+    ),
+    1505431342105732: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 166",
+        "bevy_transform::components::transform::Transform": (translation: (-307.54, -743.69, -168.523), rotation: (0.0, 0.0, 0.95961, 0.28134), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1614369963330677: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1449",
+        "bevy_transform::components::transform::Transform": (translation: (-355.798, -727.043, -165.843), rotation: (-0.03104, 0.03365, -0.73427, 0.67731), scale: (1.0, 0.885, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1878549154457334: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 167",
+        "bevy_transform::components::transform::Transform": (translation: (-311.33, -745.166, -168.496), rotation: (0.0, 0.0, 0.92147, -0.38845), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    2049046614238510: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 86",
+        "bevy_transform::components::transform::Transform": (translation: (-302.687, -735.889, -168.398), rotation: (0.0, 0.0, 0.07253, 0.99737), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    2684117472005139: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 818",
+        "bevy_transform::components::transform::Transform": (translation: (-320.557, -754.186, -168.243), rotation: (0.03399, 0.05451, 0.84677, 0.52807), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2850548071693482: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 49",
+        "bevy_transform::components::transform::Transform": (translation: (-328.87, -721.08, -167.771), rotation: (0.0, 0.0, 0.97456, -0.22414), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    2891738989645326: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 87",
+        "bevy_transform::components::transform::Transform": (translation: (-322.676, -720.419, -167.651), rotation: (0.0, 0.0, 0.97456, -0.22414), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    2948879228257641: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 117",
+        "bevy_transform::components::transform::Transform": (translation: (-346.519, -718.773, -166.353), rotation: (0.0, 0.0, 0.58814, 0.80876), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    3074912721914221: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 50",
+        "bevy_transform::components::transform::Transform": (translation: (-280.945, -756.607, -168.133), rotation: (0.0, 0.0, 0.88839, 0.45909), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    3733244551064910: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 74",
+        "bevy_transform::components::transform::Transform": (translation: (-297.315, -695.445, -168.512), rotation: (0.0, 0.0, 0.99897, 0.04545), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    3959872553839373: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 51",
+        "bevy_transform::components::transform::Transform": (translation: (-290.778, -704.133, -168.512), rotation: (0.0, 0.0, -0.73852, 0.67424), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    4030828959053378: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 48",
+        "bevy_transform::components::transform::Transform": (translation: (-297.249, -732.58, -168.518), rotation: (0.0, 0.0, 0.07253, 0.99737), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    4374000158082969: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 72",
+        "bevy_transform::components::transform::Transform": (translation: (-301.872, -740.348, -168.518), rotation: (0.0, 0.0, -0.65396, 0.75653), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    4401388313737364: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1452",
+        "bevy_transform::components::transform::Transform": (translation: (-347.492, -730.675, -166.546), rotation: (-0.02271, 0.0272, -0.76711, 0.64053), scale: (1.0, 1.062, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4424748180631069: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1450",
+        "bevy_transform::components::transform::Transform": (translation: (-353.247, -727.854, -166.075), rotation: (-0.01957, 0.03372, -0.8642, 0.50164), scale: (1.0, 0.949, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4753703745866803: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 85",
+        "bevy_transform::components::transform::Transform": (translation: (-271.503, -712.145, -167.962), rotation: (0.0, 0.0, 0.96865, -0.24845), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_small.gltf"),
+      },
+    ),
+    5052426902156309: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 88",
+        "bevy_transform::components::transform::Transform": (translation: (-275.585, -759.499, -168.013), rotation: (0.0, 0.0, 0.88839, 0.45909), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_timber.gltf"),
+      },
+    ),
+    5091889281172309: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1441",
+        "bevy_transform::components::transform::Transform": (translation: (-362.102, -701.631, -164.404), rotation: (0.02941, -0.05093, 0.86451, -0.49916), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5154787980755552: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1446",
+        "bevy_transform::components::transform::Transform": (translation: (-349.457, -707.365, -165.819), rotation: (-0.02809, 0.03461, -0.77568, 0.62955), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5176131839506785: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 821",
+        "bevy_transform::components::transform::Transform": (translation: (-326.965, -760.102, -167.132), rotation: (0.01367, 0.06302, 0.97523, 0.21161), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5186099257300739: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Well 9",
+        "bevy_transform::components::transform::Transform": (translation: (-276.489, -732.671, -168.518), rotation: (0.0, 0.0, 0.81389, 0.58102), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/well.gltf"),
+      },
+    ),
+    5218567531233633: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 820",
+        "bevy_transform::components::transform::Transform": (translation: (-325.314, -757.672, -167.495), rotation: (0.02132, 0.05281, 0.92574, 0.37384), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5441512428017880: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1451",
+        "bevy_transform::components::transform::Transform": (translation: (-350.535, -729.475, -166.31), rotation: (0.01719, -0.03088, 0.87317, -0.48614), scale: (1.0, 1.163, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5560935837682154: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 24",
+        "bevy_transform::components::transform::Transform": (translation: (-309.223, -757.96, -168.422), rotation: (0.0, 0.0, 0.77306, 0.63433), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_large.gltf"),
+      },
+    ),
+    5651379694607489: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1442",
+        "bevy_transform::components::transform::Transform": (translation: (-359.436, -703.008, -164.745), rotation: (-0.02918, 0.04548, -0.84041, 0.53925), scale: (1.0, 1.005, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5787406480802598: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 70",
+        "bevy_transform::components::transform::Transform": (translation: (-340.234, -731.825, -167.026), rotation: (0.0, 0.0, 0.63462, 0.77282), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    6082894088334721: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1443",
+        "bevy_transform::components::transform::Transform": (translation: (-356.833, -704.421, -165.054), rotation: (0.02391, -0.04352, 0.87535, -0.48093), scale: (1.0, 0.985, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6314218678695917: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 823",
+        "bevy_transform::components::transform::Transform": (translation: (-328.448, -765.828, -166.212), rotation: (0.00469, 0.0842, 0.99489, 0.05544), scale: (1.0, 1.012, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6347773372209388: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1448",
+        "bevy_transform::components::transform::Transform": (translation: (-358.563, -726.918, -165.588), rotation: (-0.03225, 0.03266, -0.71083, 0.70186), scale: (1.0, 0.97, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6852621422707407: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 71",
+        "bevy_transform::components::transform::Transform": (translation: (-271.869, -707.441, -168.082), rotation: (0.0, 0.0, 0.86061, 0.50926), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    6966744126897216: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1440",
+        "bevy_transform::components::transform::Transform": (translation: (-364.787, -700.199, -164.029), rotation: (-0.03368, 0.05412, -0.84731, 0.52726), scale: (1.0, 1.034, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7490912855041266: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1447",
+        "bevy_transform::components::transform::Transform": (translation: (-346.411, -708.125, -166.093), rotation: (-0.0256, 0.03395, -0.79766, 0.60161), scale: (1.0, 1.101, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7764471550314529: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 32",
+        "bevy_transform::components::transform::Transform": (translation: (-277.52, -713.138, -168.107), rotation: (0.0, 0.0, 0.36479, 0.93109), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    7772858143191628: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1453",
+        "bevy_transform::components::transform::Transform": (translation: (-344.672, -731.194, -166.738), rotation: (-0.0199, 0.02399, -0.76929, 0.63814), scale: (1.0, 0.854, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7852878667752866: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrine 9",
+        "bevy_transform::components::transform::Transform": (translation: (-328.4, -691.179, -166.469), rotation: (0.0, 0.0, 0.97078, -0.23997), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/shrine.gltf"),
+      },
+    ),
+    8240001712413850: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 822",
+        "bevy_transform::components::transform::Transform": (translation: (-327.934, -762.903, -166.702), rotation: (0.00933, 0.07811, 0.98987, 0.11819), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8306557823219573: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 73",
+        "bevy_transform::components::transform::Transform": (translation: (-278.365, -763.755, -168.133), rotation: (0.0, 0.0, 0.95281, -0.30356), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    8714688748930138: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 43",
+        "bevy_transform::components::transform::Transform": (translation: (-287.688, -705.569, -168.513), rotation: (0.0, 0.0, -0.04545, 0.99897), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    8953460157606776: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1444",
+        "bevy_transform::components::transform::Transform": (translation: (-354.514, -706.023, -165.325), rotation: (0.02053, -0.04121, 0.89412, -0.44545), scale: (1.0, 0.905, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/1-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8958975910625780: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 89",
+        "bevy_transform::components::transform::Transform": (translation: (-292.48, -697.792, -168.392), rotation: (0.0, 0.0, -0.73852, 0.67424), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_stone_large.gltf"),
+      },
+    ),
+  },
+)
