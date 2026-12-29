@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
 use bevy::window::PrimaryWindow;
 use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, ViewQuality, methods as editing_methods};
-use oxide_protocol::{EditorPoll, GizmoMode, GizmoSpace, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
+use oxide_protocol::{EditorPoll, EditorPollRequest, GizmoMode, GizmoSpace, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
 
 mod brush;
@@ -32,6 +32,7 @@ mod keystrokes;
 pub(crate) mod picking;
 mod play_view;
 mod ready;
+mod selected;
 mod tool_input;
 mod vertex_snap;
 mod view;
@@ -48,6 +49,7 @@ pub use labels::{Label, ViewportLabels};
 pub use volumes::{Volume, VolumeShape, VolumeSystems, Volumes};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
+pub use selected::Selected;
 pub(crate) use tool_input::{ToolInput, plugin as tool_input_plugin};
 pub use picking::{MeshUnderCursor, Picker, SurfaceRaycasts};
 pub use vertex_snap::{VertexSource, VertexSources};
@@ -87,8 +89,8 @@ pub struct FramedWith(pub Entity);
 /// Editor state on the runtime side.
 #[derive(Resource, Default)]
 pub struct EditorState {
-    /// The selection; the last one is the main one (gizmo, Details panel).
-    pub selection: Vec<Entity>,
+    /// The last one is the main one (gizmo, Details panel).
+    pub selection: Selected,
     pub selection_revision: u64,
     pub gizmo_mode: GizmoMode,
     pub gizmo_space: GizmoSpace,
@@ -168,7 +170,7 @@ impl EditorState {
     /// Selection made in the viewport: the editor finds out with the poll.
     pub fn select(&mut self, selection: Vec<Entity>) {
         if self.selection != selection {
-            self.selection = selection;
+            self.selection = selection.into();
             self.selection_revision += 1;
         }
     }
@@ -186,7 +188,7 @@ impl EditorState {
 
     /// Ctrl+click: adds or removes an entity.
     pub fn toggle(&mut self, entity: Entity) {
-        let mut selection = self.selection.clone();
+        let mut selection = self.selection.to_vec();
         match selection.iter().position(|selected| *selected == entity) {
             Some(index) => {
                 selection.remove(index);
@@ -348,12 +350,12 @@ fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, ent
         .collect();
     // The selection that comes from the editor does not increment the revision: the editor
     // already knows it, and this way it does not bounce it back.
-    state.selection = selected;
+    state.selection = selected.into();
     Ok(Value::Null)
 }
 
 fn poll(
-    In(_): In<Option<Value>>,
+    In(params): In<Option<Value>>,
     state: Option<ResMut<EditorState>>,
     time: Res<Time<Virtual>>,
     mut camera: Query<(&Transform, &mut camera::EditorCamera, &Camera, &GlobalTransform)>,
@@ -361,6 +363,7 @@ fn poll(
     ready: Option<Res<ready::Ready>>,
     tool: Option<ResMut<ToolInput>>,
 ) -> BrpResult {
+    let known: EditorPollRequest = params.map(|params| crate::parse_params(Some(params))).transpose()?.unwrap_or_default();
     let mut state = editor_state(state)?;
     if let Some(mut tool) = tool {
         tool.editor_is_there();
@@ -383,7 +386,8 @@ fn poll(
         paused: time.is_paused(),
         world_revision: state.world_revision,
         large_world: state.large_world,
-        selection: state.selection.iter().map(|entity| entity.to_bits()).collect(),
+        // It can be a whole world: it is not said again ten times a second.
+        selection: (known.selection_revision != Some(state.selection_revision)).then(|| state.selection.iter().map(|entity| entity.to_bits()).collect()),
         playing: state.playing,
         play_revision: state.play_revision,
         ejected: state.ejected,
@@ -490,13 +494,29 @@ mod tests {
         state.click(Some(a), Combine::Add);
         state.click(None, Combine::Add);
         state.click(None, Combine::Toggle);
-        assert_eq!((state.selection.as_slice(), state.selection_revision), ([a, b].as_slice(), revision), "Shift never removes, a miss changes nothing");
+        assert_eq!((&state.selection[..], state.selection_revision), ([a, b].as_slice(), revision), "Shift never removes, a miss changes nothing");
         state.click(Some(a), Combine::Toggle);
         assert_eq!(state.selection, [b]);
         state.click(Some(a), Combine::Replace);
         assert_eq!(state.selection, [a]);
         state.click(None, Combine::Replace);
         assert!(state.selection.is_empty());
+    }
+
+    #[test]
+    fn the_selection_is_said_to_who_does_not_know_it() {
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        world.init_resource::<Time<Virtual>>();
+        let entity = world.spawn_empty().id();
+        world.resource_mut::<EditorState>().select(vec![entity]);
+        let mut said = |known: Option<u64>| {
+            let asked = known.map(|revision| serde_json::json!({ "selection_revision": revision }));
+            let reply = world.run_system_cached_with(poll, asked).unwrap().unwrap();
+            serde_json::from_value::<EditorPoll>(reply).unwrap().selection
+        };
+        let whole = Some(vec![entity.to_bits()]);
+        assert_eq!([said(None), said(Some(0)), said(Some(1))], [whole.clone(), whole, None]);
     }
 
     #[test]

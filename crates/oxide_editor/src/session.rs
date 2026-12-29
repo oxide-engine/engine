@@ -1011,9 +1011,9 @@ impl Session {
         }
         let Some(client) = self.client.clone() else { return };
         self.poll_in_flight = true;
-        let generation = self.generation;
+        let (generation, selection) = (self.generation, self.runtime_selection_revision);
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.poll() }).await;
+            let result = cx.background_executor().spawn(async move { client.poll(selection) }).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -1087,9 +1087,10 @@ impl Session {
                 changed = true;
             }
         }
-        if poll.selection_revision != self.runtime_selection_revision {
+        if poll.selection_revision != self.runtime_selection_revision
+            && let Some(selection) = poll.selection
+        {
             self.runtime_selection_revision = poll.selection_revision;
-            let selection = if poll.selection.is_empty() { poll.selected.into_iter().collect() } else { poll.selection };
             if self.selection != selection {
                 self.selection = selection;
                 self.selection_changed(cx);

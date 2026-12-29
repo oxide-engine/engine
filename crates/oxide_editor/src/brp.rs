@@ -6,7 +6,7 @@
 use anyhow::{Context as _, Result, bail};
 use oxide_protocol::editing;
 use oxide_protocol::{
-    EditorPoll, GizmoMode, Hello, PickRequest, PickResult, SceneLoaded, ScenePath, SceneSaved, Selection,
+    EditorPoll, EditorPollRequest, GizmoMode, Hello, PickRequest, PickResult, SceneLoaded, ScenePath, SceneSaved, Selection,
     Simulation, ViewportAttach, methods,
 };
 use serde::Serialize;
@@ -151,8 +151,9 @@ impl BrpClient {
         Ok(())
     }
 
-    pub fn poll(&self) -> Result<EditorPoll> {
-        Ok(serde_json::from_value(self.call(methods::EDITOR_POLL, None)?)?)
+    /// `selection_revision`: the selection that the editor knows.
+    pub fn poll(&self, selection_revision: u64) -> Result<EditorPoll> {
+        self.call_typed(methods::EDITOR_POLL, EditorPollRequest { selection_revision: Some(selection_revision) })
     }
 
 

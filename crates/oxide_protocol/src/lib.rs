@@ -66,8 +66,9 @@ pub mod methods {
     pub const PICK: &str = "oxide.pick";
     /// Parameters: [`super::Selection`]. The selection decided by the editor.
     pub const EDITOR_SELECT: &str = "oxide.editor.select";
-    /// No parameters. Replies with [`super::EditorPoll`]: what happened in
-    /// the viewport (selection, gizmo edits) since the last time.
+    /// Parameters: [`super::EditorPollRequest`], or none. Replies with
+    /// [`super::EditorPoll`]: what happened in the viewport (selection,
+    /// gizmo edits) since the last time.
     pub const EDITOR_POLL: &str = "oxide.editor.poll";
     /// Parametri: [`super::GizmoMode`].
     pub const GIZMO_SET_MODE: &str = "oxide.gizmo.set_mode";
@@ -234,6 +235,12 @@ pub struct ComponentEdit {
     pub after: serde_json::Value,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct EditorPollRequest {
+    /// The last [`EditorPoll::selection_revision`] that who asks has seen.
+    pub selection_revision: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct EditorPoll {
     /// Grows at every selection change made in the viewport.
@@ -251,9 +258,10 @@ pub struct EditorPoll {
     /// The level is a large world, and how much of it is loaded.
     #[serde(default)]
     pub large_world: Option<mosaic::WorldPoll>,
-    /// The whole selection of the viewport, main one included (last).
+    /// The whole selection of the viewport, main one included (last), if it is not the one that
+    /// was asked with.
     #[serde(default)]
-    pub selection: Vec<u64>,
+    pub selection: Option<Vec<u64>>,
     /// Play-In-Editor running.
     #[serde(default)]
     pub playing: bool,

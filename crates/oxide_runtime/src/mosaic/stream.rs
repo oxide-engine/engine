@@ -460,8 +460,8 @@ fn make_plan(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
     let mut kept: HashSet<Cell> = mosaic.stream.pinned.keys().copied().collect();
     if is_edited(world) {
         // What is selected does not go away under the hands of who works on it.
-        let selected = world.resource::<EditorState>().selection.clone();
-        let numbers = selected.into_iter().rev().filter_map(|entity| owner(world, entity));
+        let selected = &world.resource::<EditorState>().selection;
+        let numbers = selected.iter().rev().filter_map(|entity| owner(world, *entity));
         let cells = numbers.filter_map(|number| mosaic.cell_of.get(&mosaic.index.root_of(number)).copied());
         let mut selected: Vec<Cell> = Vec::new();
         for cell in cells {

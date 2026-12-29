@@ -59,7 +59,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_started(world);
     restart_scripts(world);
-    let selection = world.resource::<EditorState>().selection.clone();
+    let selection = world.resource::<EditorState>().selection.to_vec();
     let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone());
     world.insert_resource(PlaySnapshot(snapshot, selection, level));
     let mut state = world.resource_mut::<EditorState>();

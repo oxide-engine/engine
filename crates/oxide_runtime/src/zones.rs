@@ -658,7 +658,7 @@ mod tests {
         world.init_resource::<EditorState>();
         world.init_resource::<ZoneGrab>();
         let entity = world.spawn(bundle).id();
-        world.resource_mut::<EditorState>().selection = vec![entity];
+        world.resource_mut::<EditorState>().selection = vec![entity].into();
         (world, entity)
     }
 

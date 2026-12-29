@@ -589,7 +589,7 @@ mod outline_tests {
         let helper = app.world_mut().spawn((mesh.clone(), EditorOnly, ChildOf(root))).id();
         let other = app.world_mut().spawn(mesh).id();
         let mut state = EditorState::default();
-        state.selection = vec![other, root];
+        state.selection = vec![other, root].into();
         state.hovered = Some(other);
         app.insert_resource(state);
         app.update();

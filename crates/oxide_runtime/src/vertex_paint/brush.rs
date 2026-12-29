@@ -550,7 +550,7 @@ fn view_colors(world: &mut World) {
     if view.is_none() && world.resource::<Overlays>().shown.is_empty() {
         return;
     }
-    let selection = state.selection.clone();
+    let selection = state.selection.to_vec();
     let mut wanted = Vec::new();
     if view.is_some() {
         for object in selection {

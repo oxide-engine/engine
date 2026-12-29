@@ -12,6 +12,7 @@
 
 use super::EditorOnly;
 use super::play_view::EditorInput;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
 use oxide_axes::{FORWARD, UP, angles_of, look_angles, look_right};
 use oxide_protocol::editing::CameraSpeed;
@@ -96,9 +97,13 @@ pub(super) fn frame(
             bounds = Some((min.min(point), max.max(point)));
         }
     };
+    let mut parts_of: EntityHashMap<Vec<Entity>> = EntityHashMap::default();
+    for (entity, part) in parts.iter().filter(|(_, part)| state.selection.contains(&part.0)) {
+        parts_of.entry(part.0).or_default().push(entity);
+    }
     for &root in &state.selection {
         let mut volume = false;
-        let parts = parts.iter().filter(|(_, part)| part.0 == root).map(|(entity, _)| entity);
+        let parts = parts_of.remove(&root).unwrap_or_default();
         for entity in std::iter::once(root).chain(children.iter_descendants(root)).chain(parts) {
             let Ok((place, Some(aabb))) = places.get(entity) else { continue };
             volume = true;

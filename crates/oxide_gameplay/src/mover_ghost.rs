@@ -114,7 +114,7 @@ mod tests {
             .id();
         app.update();
         assert!(app.world().resource::<Ghosts>().asked().is_empty(), "not selected");
-        app.world_mut().resource_mut::<EditorState>().selection = vec![platform];
+        app.world_mut().resource_mut::<EditorState>().selection = vec![platform].into();
         app.update();
         let end = Vec3::new(10.0, 5.0, 0.0);
         let ghost = app.world().resource::<Ghosts>().asked()[0];
