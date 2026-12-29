@@ -225,29 +225,29 @@ wait for them.
 ## Measures
 
 `tools/large_world/make_world.py` makes the levels: a city with its streets, lamps, trees and cars, suburbs around it, then
-houses and woods up to the borders of 8 × 8 km. `tools/large_world/measure.py` flies over them. Ryzen 9 5950X, 64 GB,
-GeForce RTX 4080, 2560 × 1440 without vsync, quality High, `development` profile, 29 December 2026.
+houses and woods up to the borders of a terrain of 8 × 8 km. `tools/large_world/measure.py` flies over them. Ryzen 9 5950X,
+64 GB, GeForce RTX 4080, 2560 × 1440 without vsync, quality High, `development` profile, 29 December 2026.
 
 | Objects | In one file | In tiles |
 |---|---|---|
-| 10,006 | 4.9 MB | 125 files, 4.9 MB |
-| 100,006 | 49 MB | 808 files, 49 MB |
+| 10,007 | 4.9 MB | 125 files, 4.9 MB |
+| 100,007 | 49 MB | 808 files, 49 MB |
 
 ### In the editor
 
 | | 10,000, one file | 10,000, tiles | 100,000, one file | 100,000, tiles |
 |---|---|---|---|---|
-| Ready, from the start of the editor | 2.4 s | 1.6 s | 21 s | **2.7 s** |
-| A save, after moving an object | 0.26 s | 0.05 s | 2.5 s | **0.11 s** |
-| … writes | the level, 5.7 MB | a tile, 545 kB | the level, 57 MB | **a tile, 509 kB** |
-| Play begins after | 0.6 s | 0.06 s | 5.8 s | **0.07 s** |
-| … with a frame of | 223 ms | 48 ms | 4.4 s | **163 ms** |
-| Stop, with a frame of | 574 ms | 211 ms | 10 s | **240 ms** |
-| Memory of the game | 3.9 GB | 3.8 GB | 6.7 GB | **3.9 GB** |
+| Ready, from the start of the editor | 2.4 s | 1.9 s | 18 s | **2.9 s** |
+| A save, after moving an object | 0.25 s | 0.05 s | 2.2 s | **0.11 s** |
+| … writes | the level, 5.7 MB | a tile, 536 kB | the level, 57 MB | **a tile, 526 kB** |
+| Play begins after | 0.6 s | 0.06 s | 5.7 s | **0.07 s** |
+| … with a frame of | 226 ms | 84 ms | 2.2 s | **141 ms** |
+| Stop, with a frame of | 589 ms | 223 ms | 13 s | **250 ms** |
+| Memory of the game | 5.0 GB | 4.9 GB | 9.2 GB | **5.2 GB** |
 
-- With the 100,000 in tiles, while the camera flies over the city at 50 m/s half of the frames take 10 ms, 99 % less than 23
-  and the longest is of 28. At 200 m/s one frame out of 1,250 is over 50.
-- All of them selected (Ctrl+A), whatever is not loaded included, a frame takes 15 ms.
+- With the 100,000 in tiles, while the camera flies over the city at 50 m/s half of the frames take 10 ms, 99 % less than 22
+  and the longest is of 27. At 200 m/s one frame out of 1,200 is over 50.
+- All of them selected (Ctrl+A), whatever is not loaded included, a frame takes 16 ms.
 - The Outliner reads the loaded objects again as they come and go: 13 ms for 5,400 of them.
 - The 100,000 in one file become a Large World in 3 seconds, and the first save writes the 808 tiles in 2.3. What is far
   then leaves little by little, in less than a minute: for the first 8 seconds the picture is slow, after that it is at 30
@@ -259,28 +259,28 @@ The game alone, 45 m above the ground, the camera towards the horizon. Milliseco
 
 | Level | Speed | Entities | Mean | Half are under | 95 % | 99 % | The longest |
 |---|---|---|---|---|---|---|---|
-| 10,000, one file, the engine before Large Worlds | 50 m/s | 61,787 | 26.8 | 26.1 | 31.3 | 39.0 | 43 |
-| 10,000, one file | 50 m/s | 61,825 | 7.2 | 6.9 | 9.4 | 10.7 | 16 |
-| 10,000, tiles | 50 m/s | 33,578 | 7.0 | 6.9 | 9.1 | 11.1 | 27 |
-| 100,000, one file | 50 m/s | 603,716 | 38.0 | 32.8 | 56.6 | 138 | 227 |
-| **100,000, tiles** | 50 m/s | 155,688 | **8.5** | 8.1 | 11.2 | 16.1 | 23 |
-| **100,000, tiles**, across the world | 200 m/s | 171,402 | **8.2** | 7.2 | 15.3 | 26.2 | 33 |
-| **100,000, tiles**, a jump of 3.8 km every 4 s | 50 m/s | 147,082 | **8.3** | 7.4 | 12.5 | 24.9 | 67 |
+| 10,000, one file, the engine before Large Worlds | 50 m/s | 74,083 | 27.9 | 27.3 | 32.5 | 41.2 | 49 |
+| 10,000, one file | 50 m/s | 74,122 | 8.7 | 8.4 | 11.5 | 13.6 | 19 |
+| 10,000, tiles | 50 m/s | 45,870 | 7.3 | 7.0 | 9.8 | 11.5 | 20 |
+| 100,000, one file | 50 m/s | 616,012 | 40.3 | 33.1 | 83.1 | 124 | 213 |
+| **100,000, tiles** | 50 m/s | 157,752 | **9.0** | 8.4 | 12.7 | 19.6 | 23 |
+| **100,000, tiles**, across the world | 200 m/s | 172,146 | **8.6** | 7.4 | 17.4 | 27.3 | 40 |
+| **100,000, tiles**, a jump of 3.8 km every 4 s | 50 m/s | 149,172 | **8.5** | 7.3 | 15.9 | 28.1 | 67 |
 
 The engine before Large Worlds does not finish the flight over the 100,000: after 9 seconds it stops answering, and it was
 closed 45 seconds later.
 
-Over the 100,000 in tiles 15,000 meshes of virtual geometry are drawn one by one, and the rest from afar. The process takes
-3.9 GB, the graphics card 1.3 GB: 551 MB for the global light (`docs/patina.md`), 356 for virtual geometry, 196 for
-textures and targets, 70 for the shadows.
+Over the 100,000 in tiles 15,600 meshes of virtual geometry are drawn one by one, and the rest from afar. The process takes
+5.1 GB, one of which for the terrain. The graphics card takes 1.8 GB: 550 MB for the global light (`docs/patina.md`), 500 for
+textures and targets, 344 for virtual geometry, 70 for the shadows.
 
 ### The rest
 
-- **Far from the origin.** The same city 60 km from it: the picture is the same and so are the frames (7.4 ms against 7.0).
-  A character walks at 5.00 m/s, 4.86 to 5.16 from one moment to another (4.85 to 5.20 near the origin), and its height is
+- **Far from the origin.** The same city 60 km from it: the picture is the same and so are the frames (7.1 ms against 7.2).
+  A character walks at 5.00 m/s, 4.81 to 5.20 from one moment to another (4.85 to 5.20 near the origin), and its height is
   right within 15 mm.
-- **Several players.** Two of them 8.1 km apart in the same match: the server sends 2.0 to 3.4 kB/s to the other machine,
-  which sends 0.6 to 0.8; it tells it of seven objects; nobody falls.
+- **Several players.** Two of them 8.1 km apart in the same match: the server sends 2.0 to 3.7 kB/s to the other machine,
+  which sends 0.6 to 0.9; it tells it of seven objects; nobody falls.
 - **The package** of the 100,000 is of 64 MB (the level alone is 49 of text) and is made in 5 seconds when the models are
   imported already. After an object has moved, 5,462 of its 5,463 cells are those of the time before, and it takes 3. The
   packaged game shows the city, up to the horizon, 3 seconds after its start.
