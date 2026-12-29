@@ -731,7 +731,7 @@ fn displacement_moves_the_vertices_and_bends_the_normal() {
     // Vertex: along the normal, the texture at mip 0; fragment: the normal of the displaced surface.
     let wpo = compiled.body.split("fn oxmat_wpo").nth(1).unwrap();
     assert!(wpo.contains("in.world_normal * ((saturate(") && wpo.contains("textureSampleLevel(") && !wpo.contains("dpdx"), "{wpo}");
-    assert!(wpo.contains("- f32(0.25))") && wpo.contains("* f32(0.2))"), "{wpo}");
+    assert!(wpo.contains("- f32(0.25))") && wpo.contains("* f32(0.2) * in.relief)"), "it ends with the distance: {wpo}");
     let height_fn = compiled.body.split("fn oxmat_height").nth(1).unwrap().split("fn oxmat_displaced").next().unwrap();
     assert!(height_fn.contains("textureSampleBias(") && !height_fn.contains("oxmat_unpack_normal"), "{height_fn}");
     assert!(compiled.body.contains("return oxmat_surface_at(oxmat_displaced(in));"));
@@ -749,7 +749,7 @@ fn displacement_moves_the_vertices_and_bends_the_normal() {
     graph.link(wind, "offset", out, "world_position_offset");
     let compiled = compile_ok(&graph);
     assert!(compiled.uses_offset && compiled.uses_displacement);
-    assert!(compiled.body.contains("let back = ") && compiled.body.contains("fn oxmat_local_direction"));
+    assert!(compiled.body.contains("let back = ") && compiled.body.contains("fn oxmat_relief_distance() -> f32") && compiled.body.contains("fn oxmat_local_direction"));
     let wpo = compiled.body.split("fn oxmat_wpo").nth(1).unwrap();
     assert!(wpo.contains(" + (in.world_normal * "), "offset and displacement add up: {wpo}");
     naga_check(&compiled.validation_wgsl());

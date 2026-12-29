@@ -39,6 +39,8 @@ pub(crate) struct Route {
     /// The squares that the sure part goes through, and when they were made: as long as they
     /// are the same, so is the way.
     pub through: Vec<(IVec2, u64)>,
+    /// It begins away from who asked for it, who was off the navmesh.
+    pub off: bool,
 }
 
 /// Squares that a way is made in all its steps for, at most.
@@ -182,6 +184,11 @@ impl NavMesh {
     /// or just above within a step), then in rings of cells that get
     /// wider up to `max_distance`.
     pub fn nearest_node(&self, p: Vec3, max_distance: f32) -> Option<NavNode> {
+        self.nearest_node_where(p, max_distance, |_| true)
+    }
+
+    /// As [`NavMesh::nearest_node`], among the nodes that `fits` accepts.
+    pub fn nearest_node_where(&self, p: Vec3, max_distance: f32, fits: impl Fn(Vec3) -> bool) -> Option<NavNode> {
         let cell = self.cell();
         let middle = (p.xy() / cell).floor();
         let rings = (max_distance / cell).ceil() as i32;
@@ -197,7 +204,7 @@ impl NavMesh {
                         // Under the feet (or slightly above): preferred over any other.
                         let vertical = if h <= p.z + reach { (p.z - h).max(0.0) } else { (h - p.z) * 4.0 };
                         let d = at.distance(p.xy()) + vertical;
-                        if best.is_none_or(|(bd, _)| d < bd) {
+                        if best.is_none_or(|(bd, _)| d < bd) && fits(at.extend(h)) {
                             best = Some((d, node));
                         }
                     }
@@ -230,11 +237,32 @@ impl NavMesh {
     /// Of a way of many hundred metres only the beginning is made of steps one can take: the rest
     /// says through where it goes.
     pub fn find_path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
-        self.find_route(from, to).map(|route| route.points)
+        self.find_path_from(from, to, |_| true)
     }
 
-    pub(crate) fn find_route(&self, from: Vec3, to: Vec3) -> Option<Route> {
-        let snap = (self.settings.agent_radius * 4.0).max(2.0);
+    /// As [`NavMesh::find_path`], for who can be off the navmesh, pressed against a wall or
+    /// the post of a door: the path begins from the nearest point that `reaches` accepts, and
+    /// not from one on the other side of the wall. If it accepts none, from the nearest.
+    pub fn find_path_from(&self, from: Vec3, to: Vec3, reaches: impl Fn(Vec3) -> bool) -> Option<Vec<Vec3>> {
+        let start = self.start_of(from, reaches)?;
+        self.find_route(from, start, to).map(|route| route.points)
+    }
+
+    /// Where the path of who is at `from` begins.
+    pub(crate) fn start_of(&self, from: Vec3, reaches: impl Fn(Vec3) -> bool) -> Option<NavNode> {
+        let snap = self.snap();
+        // On the navmesh there is nothing in between.
+        let here = |node: Vec3| (node.xy() - from.xy()).abs().max_element() <= self.cell() * 0.51;
+        self.nearest_node_where(from, snap, |node| here(node) || reaches(node)).or_else(|| self.nearest_node(from, snap))
+    }
+
+    /// How far off the navmesh an end of a path can be.
+    fn snap(&self) -> f32 {
+        (self.settings.agent_radius * 4.0).max(2.0)
+    }
+
+    pub(crate) fn find_route(&self, from: Vec3, start: NavNode, to: Vec3) -> Option<Route> {
+        let snap = self.snap();
         // The real place at the navmesh height, if it falls in the cell of its node: otherwise it
         // is off the navmesh, and the middle of that cell is as near as one gets.
         let brought = |p: Vec3, node: NavNode| {
@@ -242,7 +270,6 @@ impl NavMesh {
             let inside = (p.xy() - at.xy()).abs().max_element() <= self.cell() * 0.5;
             if inside { p.with_z(at.z) } else { at }
         };
-        let start = self.nearest_node(from, snap)?;
         let goal = self.nearest_node(to, snap);
         // Where the ground was let go, or never made, it is enough to know which part of the
         // square it is.
@@ -296,7 +323,10 @@ impl NavMesh {
             points.extend(rest.iter().map(|(square, passage)| self.passage_place(*square, passage)));
             points.push(goal_at);
         }
-        Some(Route { points, sure, through })
+        // Who is off the navmesh goes back to it first: straight to the second point there can be
+        // the corner that keeps them off.
+        let off = points[0].xy().distance(from.xy()) > self.cell() * 0.75;
+        Some(Route { points, sure, through, off })
     }
 
     fn region(&self, node: NavNode) -> u16 {
@@ -641,7 +671,8 @@ mod tests {
                 continue;
             }
             ways += 1;
-            let route = mesh.find_route(from, to).unwrap_or_else(|| panic!("from {from} to {to}"));
+            let start = mesh.start_of(from, |_| true).expect("it is on the ground");
+            let route = mesh.find_route(from, start, to).unwrap_or_else(|| panic!("from {from} to {to}"));
             let straight = from.distance(to);
             assert!(length(&route.points) < straight * 1.45 + 8.0, "{} for {straight}: {:?}", length(&route.points), route.points);
             assert!(route.points[0].distance(from) < 0.01 && route.points.last().unwrap().distance(to) < 0.01);

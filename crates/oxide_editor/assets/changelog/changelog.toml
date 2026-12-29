@@ -36,13 +36,29 @@ media = "large-world.webp"
 
 [[release.highlight]]
 title = "Woods, orchards and avenues from rules"
-text = "New > Procedural Graph draws with nodes where things go: trees in groves, not where it is steep, not on the road, stones around each rock. Drop it in the level and it fills an area, a closed spline or both sides of a road. Change a rule and everything follows; Convert to Objects when you want to go on by hand."
+text = "New > Procedural Graph draws with nodes where things go: trees in groves, not where it is steep, not on the road, stones around each rock. In the level it fills an area, a closed spline or both sides of a road. Show Points (P) draws what comes out of a node, and with Convert to Objects you go on by hand."
 media = "procedural.webp"
 
 [[release.highlight]]
 title = "New scenes from a preset"
 text = "File > New Scene (Ctrl+N) starts from an empty level, an empty Large World, or one of the sample landscapes. The sample comes into your project with everything it is made of."
 media = "new-scene.webp"
+
+[[release]]
+date = "2026-12-29"
+title = "Relief where you look, and a sea that does less"
+summary = "Displacement works only near the camera, the sea measures only the shore that changed, and levels with thousands of meshes no longer close the game."
+also = [
+    "Displacement ends at a distance that follows the quality level; a material can have its own (Displacement Distance).",
+    "Large floors and walls with Displacement are detailed only around the camera, and what is no longer seen gives its memory back.",
+    "Characters who walk on the beach no longer make waves and foam as if they were rocks.",
+]
+fixed = [
+    "A level with many meshes to prepare for Patina no longer closes the game.",
+    "With an Ocean in the level, whatever moved made the whole shore be measured again in every frame.",
+    "A body added in Play to an object that already had a collider falls and has its mass, instead of hanging in the air.",
+    "Agents pressed against a wall no longer walk against it to reach a path on the other side.",
+]
 
 [[release]]
 date = "2026-12-28"

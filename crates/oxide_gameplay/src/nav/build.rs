@@ -360,7 +360,8 @@ mod tests {
         work(&mut mesh, &register, &[Interest { from: from.xy(), to: to.xy() }], true);
         assert_eq!(mesh.count(), 32 * 4);
         assert!(mesh.detailed() < 40, "{} grounds", mesh.detailed());
-        let route = mesh.find_route(from, to).expect("a way of two kilometres");
+        let start = mesh.start_of(from, |_| true).expect("it is on the ground");
+        let route = mesh.find_route(from, start, to).expect("a way of two kilometres");
         assert!(route.sure >= 2 && route.sure < route.points.len(), "{} of {}", route.sure, route.points.len());
         assert!(route.points.iter().any(|point| (point.x - 1000.0).abs() < 100.0 && point.y > 180.0), "by the end of the wall: {:?}", route.points);
         assert_eq!(route.points.last().unwrap().xy(), to.xy());

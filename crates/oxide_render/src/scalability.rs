@@ -78,11 +78,13 @@ impl Default for RenderScalability {
 pub struct DisplacementScalability {
     #[reflect(@CvarRange::new(100_000.0, 100_000_000.0), @CvarHelp("Most triangles that the meshes subdivided for Displacement have together. Beyond it the heaviest get longer edges."))]
     pub max_triangles: u32,
+    #[reflect(@CvarRange::new(0.0, 1000.0), @CvarHelp("How far from the camera Displacement moves and subdivides the meshes, in metres: it fades before it ends. 0 has no end. A material can have a distance of its own."))]
+    pub max_distance: f32,
 }
 
 impl Default for DisplacementScalability {
     fn default() -> Self {
-        Self { max_triangles: 8_000_000 }
+        Self { max_triangles: 8_000_000, max_distance: 25.0 }
     }
 }
 

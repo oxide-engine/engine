@@ -103,6 +103,8 @@ fn oxmat_facet_offset(item: u32, instance: Instance, page: u32, c: u32, corner: 
     o.local_position = local;
     o.time = time;
     o.mip_bias = view.mip_bias;
+    // Facet has the triangles for it at any distance.
+    o.relief = 1.0;
     return oxmat_wpo(o);
 }
 
@@ -191,6 +193,8 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     o.local_position = local;
     o.time = time;
     o.mip_bias = view.mip_bias;
+    // Facet has the triangles for it at any distance.
+    o.relief = 1.0;
     let surface = oxmat_surface(o);
 
     // As the graph wrapper for Bevy: Base Color up to 1, the surface's own
@@ -346,6 +350,8 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     o.local_position = in.local;
     o.time = wind_time();
     o.mip_bias = view.mip_bias;
+    // Facet has the triangles for it at any distance.
+    o.relief = 1.0;
     return o;
 }
 

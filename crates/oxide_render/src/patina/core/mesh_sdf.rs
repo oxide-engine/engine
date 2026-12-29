@@ -193,8 +193,14 @@ fn enclosed(bvh: &TriangleBvh, p: Vec3) -> bool {
     true
 }
 
-/// Computes the distance field of an indexed triangle mesh.
+/// Computes the distance field of an indexed triangle mesh, its bricks in parallel.
 pub fn bake(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> Option<MeshSdf> {
+    bake_on(positions, indices, settings, true)
+}
+
+/// As [`bake`]. Without `parallel` it stays on the thread that calls it: for who bakes many
+/// pieces in parallel already.
+pub fn bake_on(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings, parallel: bool) -> Option<MeshSdf> {
     let bvh = TriangleBvh::new(positions, indices);
     if bvh.triangle_count() == 0 {
         return None;
@@ -221,6 +227,7 @@ pub fn bake(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> 
     let half_diagonal = 0.5 * brick_world * 3f32.sqrt();
     let results: Vec<Option<Vec<u8>>> = (0..total)
         .into_par_iter()
+        .with_min_len(if parallel { 1 } else { total.max(1) })
         .map(|linear| {
             let b = [
                 (linear as u32) % bricks[0],

@@ -40,6 +40,7 @@ quality limits, the lowest always applies.
 | `r.shadows.soft_sun` | 1 | shadows of the sun as soft as its size makes them ([the shadows of the sun](rendering.md#the-shadows-of-the-sun)); 0: the same narrow edge everywhere |
 | `r.shadows.still_lights` | 1 | point and spot lights draw their shadow map again only when something that they reach changes ([the lamps at rest](rendering.md#the-lamps-at-rest)); 0: at every frame |
 | `r.displacement.max_triangles` | 8000000 | triangles that the meshes subdivided for Displacement have together (100,000–100,000,000); beyond it the heaviest get longer edges ([material-graph.md](material-graph.md)) |
+| `r.displacement.max_distance` | 25 | how far from the camera Displacement moves and subdivides the meshes, in metres (0–1000; 0 has no end); it fades before it ends, and a material can have a distance of its own |
 | `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |
 | `r.streaming.pool_mib` | 2048 | memory for the textures of the models, in MiB; when what is seen does not fit, the largest lose a mip first |
 | `r.streaming.upload_mib` | 16 | how much of the textures on their way is copied to the GPU in a frame, in MiB |
@@ -85,7 +86,7 @@ A game starts at **High**.
 | Group | Variables |
 |---|---|
 | `sg.overall` | sets all the groups below |
-| `sg.geometry` | `r.facet.pixel_error`, `r.displacement.max_triangles` |
+| `sg.geometry` | `r.facet.pixel_error`, `r.displacement.max_triangles`, `r.displacement.max_distance` |
 | `sg.shadows` | `r.shadows.*`, `r.facet.shadow_error`, `r.contact_shadows.enabled` |
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality`, `r.terrain.*` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
@@ -101,6 +102,7 @@ changes (a test checks it, variable by variable).
 |---|---|---|---|---|
 | `r.facet.pixel_error` | 3 | 2 | 1.5 | 1 |
 | `r.displacement.max_triangles` | 2000000 | 4000000 | 8000000 | 16000000 |
+| `r.displacement.max_distance` | 8 | 15 | 25 | 40 |
 | `r.shadows.directional_map_size` | 512 | 1024 | 2048 | 2048 |
 | `r.shadows.point_map_size` | 256 | 512 | 512 | 1024 |
 | `r.shadows.soft_sun` | 0 | 1 | 1 | 1 |

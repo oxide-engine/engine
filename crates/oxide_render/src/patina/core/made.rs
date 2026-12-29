@@ -84,6 +84,9 @@ pub trait Keep: Sync {
     fn put(&self, name: Name, bytes: &[u8]);
 }
 
+/// A mesh of more pieces than these has each worked out on one thread.
+const PIECES_WITH_PARALLEL_BRICKS: usize = 4;
+
 /// Distance field and cards of every piece of a mesh, in the units of the mesh. `None` if the
 /// mesh has no surface.
 pub fn make(mut positions: Vec<[f32; 3]>, indices: &[u32], want: Want, keep: &dyn Keep) -> Option<Vec<ChunkData>> {
@@ -94,7 +97,11 @@ pub fn make(mut positions: Vec<[f32; 3]>, indices: &[u32], want: Want, keep: &dy
     }
     // A tree is one piece: see `FOLIAGE`.
     let pieces = if want.foliage { vec![Chunk { positions, indices: indices.to_vec() }] } else { chunks::split(&positions, indices) };
-    let made: Option<Vec<ChunkData>> = pieces.par_iter().map(|piece| make_piece(piece, want.two_sided, pieces.len() > 1, &settings, keep)).collect();
+    let split = pieces.len() > 1;
+    // Many pieces keep the threads busy by themselves: a thread that waits for the bricks of
+    // one would begin another in the meantime, and another inside that one.
+    let parallel = pieces.len() <= PIECES_WITH_PARALLEL_BRICKS;
+    let made: Option<Vec<ChunkData>> = pieces.par_iter().map(|piece| make_piece(piece, want.two_sided, split, parallel, &settings, keep)).collect();
     let mut made = made.filter(|made| !made.is_empty())?;
     if want.unit != 1.0 {
         made.iter_mut().for_each(|piece| piece.rescale(1.0 / want.unit));
@@ -105,14 +112,15 @@ pub fn make(mut positions: Vec<[f32; 3]>, indices: &[u32], want: Want, keep: &dy
 /// `split`: the chunk comes from a split mesh. Those chunks are dense (arches,
 /// columns and walls together in 4 m): 12 cards are not enough to cover them and the points
 /// stay outside the card boxes, so they take up to 32.
-fn make_piece(Chunk { positions, indices }: &Chunk, two_sided: bool, split: bool, settings: &MeshSdfSettings, keep: &dyn Keep) -> Option<ChunkData> {
+/// `parallel`: its bricks too are divided among the threads.
+fn make_piece(Chunk { positions, indices }: &Chunk, two_sided: bool, split: bool, parallel: bool, settings: &MeshSdfSettings, keep: &dyn Keep) -> Option<ChunkData> {
     let max_cards = if split { cards::MAX_CARDS } else { cards::DEFAULT_MAX_CARDS };
     let field = mesh_sdf::content_key(positions, indices, settings);
     let card = field ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((max_cards as u64) << 40) ^ ((two_sided as u64) << 63);
     let sdf = match keep.get((field, false)).and_then(|bytes| MeshSdf::from_bytes(&bytes)) {
         Some(sdf) => sdf,
         None => {
-            let sdf = mesh_sdf::bake(positions, indices, settings)?;
+            let sdf = mesh_sdf::bake_on(positions, indices, settings, parallel)?;
             keep.put((field, false), &sdf.to_bytes());
             sdf
         }

@@ -28,6 +28,8 @@ pub struct QueryFilter {
     /// Ignores dynamic bodies: only the world that stays put (the bed under
     /// the water, the shore).
     pub exclude_dynamic: bool,
+    /// Ignores the kinematic bodies: doors, lifts, characters.
+    pub exclude_kinematic: bool,
 }
 
 impl QueryFilter {
@@ -50,6 +52,11 @@ impl QueryFilter {
         self
     }
 
+    /// Only what stands still: neither sensors nor bodies that move.
+    pub fn only_still(self) -> Self {
+        Self { exclude_kinematic: true, ..self.without_sensors().without_dynamic() }
+    }
+
     /// The engine's filter; the predicate for exclusions lives as long as `predicate`.
     /// `owner` tells the entity the game knows a collider by.
     fn with_engine<T>(&self, owner: &dyn Fn(Entity) -> Entity, run: impl FnOnce(rp::QueryFilter) -> T) -> T {
@@ -63,6 +70,9 @@ impl QueryFilter {
         }
         if self.exclude_dynamic {
             filter.flags |= bevy_rapier3d::pipeline::QueryFilterFlags::EXCLUDE_DYNAMIC;
+        }
+        if self.exclude_kinematic {
+            filter.flags |= bevy_rapier3d::pipeline::QueryFilterFlags::EXCLUDE_KINEMATIC;
         }
         if !self.exclude.is_empty() {
             filter = filter.predicate(&exclude);
