@@ -55,11 +55,14 @@ fn main() {
     let pool = ComputeTaskPool::get();
     println!("compute pool threads: {}", pool.thread_num());
 
-    for (size, boxes) in [(20.0, 20), (100.0, 400), (200.0, 1500)] {
+    for (size, boxes) in [(20.0, 20), (100.0, 400), (200.0, 1500), (1000.0, 37_500)] {
         let geometry = level(size, boxes);
         let settings = NavMeshSettings::default();
-        let _ = build(&geometry, &settings); // warm-up
-        let runs = 3;
+        // The largest takes long enough by itself.
+        let runs = if size > 500.0 { 1 } else { 3 };
+        if runs > 1 {
+            let _ = build(&geometry, &settings); // warm-up
+        }
         let started = Instant::now();
         let mut mesh = build(&geometry, &settings);
         for _ in 1..runs {

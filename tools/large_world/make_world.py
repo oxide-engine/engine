@@ -180,8 +180,9 @@ def city(level, ground, blocks, keep, rng, sizes):
             z = CITY_HEIGHT
             place = f"City/Block {bx:02}-{by:02}"
             level.model(f"Sidewalk_{bx:02}_{by:02}", "props/sidewalk", (x, y, z), folder=place)
-            level.model(f"Road_X_{bx:02}_{by:02}", "props/road", (x, y + PITCH / 2, z), folder=place)
-            level.model(f"Road_Y_{bx:02}_{by:02}", "props/road", (x + PITCH / 2, y, z + 0.004), math.pi / 2, folder=place)
+            # The model is long along Y once it is imported.
+            level.model(f"Road_X_{bx:02}_{by:02}", "props/road", (x, y + PITCH / 2, z), math.pi / 2, folder=place)
+            level.model(f"Road_Y_{bx:02}_{by:02}", "props/road", (x + PITCH / 2, y, z + 0.004), folder=place)
             z += 0.15
             count = 0
             for side, (dx, dy) in enumerate(sides):
