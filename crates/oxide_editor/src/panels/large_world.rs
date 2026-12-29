@@ -133,7 +133,41 @@ pub fn turn_on(cx: &mut App) {
 /// The open level goes back to be a single file, always loaded whole, with undo.
 pub fn turn_off(cx: &mut App) {
     let Some(entity) = settings_entity(cx) else { return };
-    Session::global(cx).update(cx, |session, cx| session.remove_component(entity, COMPONENT.to_owned(), cx));
+    Session::global(cx).update(cx, |session, cx| {
+        session.run_brp(
+            "Load This Level Whole",
+            cx,
+            move |client| Ok(only_large_world(&client.component_names(entity)?)),
+            move |session, only, cx| {
+                if only {
+                    session.delete(vec![entity], cx);
+                } else {
+                    session.remove_component(entity, COMPONENT.to_owned(), cx);
+                }
+            },
+        );
+    });
+}
+
+/// An object with these `components` is there only to say that the level is a large world, and
+/// goes away with that. The one with the music of the level stays.
+fn only_large_world(components: &[String]) -> bool {
+    /// What an object has that is nothing in particular.
+    const ANY_OBJECT: &[&str] = &[
+        "Name",
+        "Transform",
+        "GlobalTransform",
+        "TransformTreeChanged",
+        "Visibility",
+        "InheritedVisibility",
+        "ViewVisibility",
+        "EditorFolder",
+        "AlwaysLoaded",
+        "LevelObject",
+        "ObjectId",
+        "Signature",
+    ];
+    components.iter().all(|name| name == COMPONENT || ANY_OBJECT.contains(&name.rsplit("::").next().unwrap_or(name)))
 }
 
 /// `5,012 of 100,007 objects loaded`, for the open level.
@@ -497,6 +531,17 @@ mod tests {
         let zoomed = view.zoomed(0.5, at, area());
         assert_eq!(zoomed.scale, 1.0);
         assert_eq!(zoomed.to_world(at, area()), view.to_world(at, area()));
+    }
+
+    #[test]
+    fn what_is_more_than_a_large_world_stays_when_it_is_no_more_one() {
+        let has = |more: &[&str]| {
+            let mut names = vec!["bevy_ecs::name::Name", "bevy_transform::components::transform::Transform", "oxide_net::id::ObjectId", COMPONENT];
+            names.extend(more);
+            only_large_world(&names.into_iter().map(str::to_owned).collect::<Vec<_>>())
+        };
+        assert!(has(&[]) && has(&["oxide_runtime::folders::EditorFolder"]));
+        assert!(!has(&["oxide_audio::music::LevelMusic"]) && !has(&["bevy_ecs::hierarchy::Children"]));
     }
 
     #[test]

@@ -279,9 +279,13 @@ impl BrpClient {
         Ok(serde_json::from_value(self.call(oxide_protocol::material::methods::SLOTS, Some(serde_json::to_value(params)?))?)?)
     }
 
+    /// The full names of the components of an entity.
+    pub fn component_names(&self, entity: u64) -> Result<Vec<String>> {
+        Ok(serde_json::from_value(self.call("world.list_components", Some(json!({ "entity": entity })))?)?)
+    }
+
     pub fn entity_components(&self, entity: u64) -> Result<EntityComponents> {
-        let names = self.call("world.list_components", Some(json!({ "entity": entity })))?;
-        let mut names: Vec<String> = serde_json::from_value(names)?;
+        let mut names = self.component_names(entity)?;
         let all = names.len();
         // Long lists of colours, that the Vertex Paint panel shows: here only that they are there.
         names.retain(|name| name != oxide_protocol::paint::VERTEX_PAINT);
