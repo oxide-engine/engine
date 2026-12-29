@@ -186,6 +186,8 @@ struct Square {
     task: Option<Task<Answer>>,
     ground: u64,
     placed: Vec<Placed>,
+    /// What is in view, when that is something else than `placed`.
+    seen: Vec<Placed>,
     report: Vec<NodeReport>,
     /// What it has is not what is in view.
     undrawn: bool,
@@ -654,8 +656,10 @@ impl Procedural {
                             square.ground = ground;
                             square.report = made.report;
                             if square.placed != made.placed {
-                                square.placed = made.placed;
-                                square.undrawn = true;
+                                let before = std::mem::replace(&mut square.placed, made.placed);
+                                if !std::mem::replace(&mut square.undrawn, true) {
+                                    square.seen = before;
+                                }
                                 self.solid.changed(*entity);
                             }
                         }
@@ -753,9 +757,10 @@ impl Procedural {
                         return;
                     }
                     square.undrawn = false;
+                    let seen = std::mem::take(&mut square.seen);
                     if draws {
                         let drawn = std::mem::take(&mut square.drawn);
-                        square.drawn = draw_copies(world, *entity, &layer.models, &layer.looks, models, &square.placed, scale, drawn);
+                        square.drawn = draw_copies(world, *entity, &layer.models, &layer.looks, models, &square.placed, &seen, scale, drawn);
                     } else {
                         remove(world, std::mem::take(&mut square.drawn));
                         square.drawn = place_objects(world, *entity, &layer.models, &square.placed);
@@ -784,21 +789,29 @@ fn transform_of(placed: &Placed) -> Transform {
     Transform { translation: placed.point.position, rotation: placed.point.rotation, scale: placed.point.scale }
 }
 
+/// How far each thing has come from where it was `seen`: a point keeps its seed when the area is
+/// moved. What was not there has not moved.
+fn shifts(placed: &[Placed], seen: &[Placed]) -> Vec<Vec3> {
+    let was: HashMap<(usize, u64), Vec3> = seen.iter().map(|placed| ((placed.model, placed.point.seed), placed.point.position)).collect();
+    placed.iter().map(|placed| was.get(&(placed.model, placed.point.seed)).map_or(Vec3::ZERO, |before| placed.point.position - *before)).collect()
+}
+
 /// The lists of a square, in the entities it had where there are some.
 #[expect(clippy::too_many_arguments)]
-fn draw_copies(world: &mut World, content: Entity, models: &Models, looks: &[usize], pieces: &ModelPieces, placed: &[Placed], scale: f32, before: Vec<Drawn>) -> Vec<Drawn> {
+fn draw_copies(world: &mut World, content: Entity, models: &Models, looks: &[usize], pieces: &ModelPieces, placed: &[Placed], seen: &[Placed], scale: f32, before: Vec<Drawn>) -> Vec<Drawn> {
     let mut before: HashMap<(usize, usize), Entity> = before.into_iter().map(|drawn| ((drawn.model, drawn.piece), drawn.entity)).collect();
     let mut drawn = Vec::new();
+    let shifts = shifts(placed, seen);
     for (model, look) in looks.iter().enumerate() {
-        let places: Vec<Affine3A> = placed.iter().filter(|placed| placed.model == model).map(|placed| transform_of(placed).compute_affine()).collect();
+        let places: Vec<(Affine3A, Vec3)> = placed.iter().zip(&shifts).filter(|(placed, _)| placed.model == model).map(|(placed, shift)| (transform_of(placed).compute_affine(), *shift)).collect();
         if places.is_empty() {
             continue;
         }
         for (piece, shape) in pieces.of(*look).into_iter().flat_map(|pieces| pieces.iter()).enumerate() {
-            let copies = places.iter().map(|at| {
+            let copies = places.iter().map(|(at, shift)| {
                 let world_from_local = *at * shape.local;
                 let seen = if models.draw_distance > 0.0 { models.draw_distance * scale } else { shape.radius_at(&world_from_local) * SEEN };
-                BulkInstance { world_from_local, draw_distance: seen, foot: default() }
+                BulkInstance { world_from_local, draw_distance: seen, foot: default(), shift: *shift }
             });
             let list = shape.copies(copies.collect(), models.shadows);
             let entity = before.remove(&(model, piece)).filter(|entity| world.get_entity(*entity).is_ok());

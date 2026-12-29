@@ -712,7 +712,7 @@ fn update_cells(
                 .map(|plant| {
                     let world_from_local = plant.at * part.local;
                     let offset = Vec3::from(plant.at.translation - world_from_local.translation).truncate();
-                    BulkInstance { world_from_local, draw_distance: plant.reach, foot: Foot { offset, steep: plant.steep, tall: top * plant.at.z_axis.length() } }
+                    BulkInstance { world_from_local, draw_distance: plant.reach, foot: Foot { offset, steep: plant.steep, tall: top * plant.at.z_axis.length() }, shift: Vec3::ZERO }
                 })
                 .collect();
             let instances = FacetInstances {

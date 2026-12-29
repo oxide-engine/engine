@@ -935,15 +935,22 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
 /// Per instance: `clip_from_local` of the previous frame, without jitter (motion vectors).
 @group(0) @binding(29) var<storage, read> previous_clip_from_local: array<mat4x4<f32>>;
 
+/// How far one of the instances that stay (`bulk.rs`) has come since the previous frame: zero,
+/// but for the copies that somebody is moving.
+fn instance_shift(instance: Instance) -> vec3<f32> {
+    let m = instance.local_from_world;
+    return vec3(m[1].w, m[2].w, m[3].w);
+}
+
 /// Where the point was in the previous frame, in clip space. The first two entries
-/// are for the bulk instances, which do not move: the previous view and from
-/// which index the others start.
+/// are for the instances that stay: the previous view and from which index the others start.
 fn previous_clip(index: u32, instance: Instance, local: vec3<f32>) -> vec4<f32> {
     let first = u32(previous_clip_from_local[1][0].x);
     if index >= first {
         return previous_clip_from_local[2u + index - first] * vec4(local, 1.0);
     }
-    return previous_clip_from_local[0] * vec4(place_with(instance, local, wind_prev_phase(), wind_prev_state()), 1.0);
+    let now = place_with(instance, local, wind_prev_phase(), wind_prev_state());
+    return previous_clip_from_local[0] * vec4(now - instance_shift(instance), 1.0);
 }
 
 /// Deterministic per-instance foliage brightness and subtle warm/cool tint

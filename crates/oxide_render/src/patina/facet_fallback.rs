@@ -562,9 +562,9 @@ mod tests {
 
         // 3 trees casting shadows at 10m, 20m, 80m (only 10m and 20m are within 50m; cap=2).
         let tree_instances = vec![
-            BulkInstance { world_from_local: Affine3A::from_translation(Vec3::new(10.0, 0.0, 0.0)), draw_distance: 0.0, foot: default() },
-            BulkInstance { world_from_local: Affine3A::from_translation(Vec3::new(20.0, 0.0, 0.0)), draw_distance: 0.0, foot: default() },
-            BulkInstance { world_from_local: Affine3A::from_translation(Vec3::new(80.0, 0.0, 0.0)), draw_distance: 0.0, foot: default() },
+            BulkInstance { world_from_local: Affine3A::from_translation(Vec3::new(10.0, 0.0, 0.0)), draw_distance: 0.0, foot: default(), shift: Vec3::ZERO },
+            BulkInstance { world_from_local: Affine3A::from_translation(Vec3::new(20.0, 0.0, 0.0)), draw_distance: 0.0, foot: default(), shift: Vec3::ZERO },
+            BulkInstance { world_from_local: Affine3A::from_translation(Vec3::new(80.0, 0.0, 0.0)), draw_distance: 0.0, foot: default(), shift: Vec3::ZERO },
         ];
         app.world_mut().spawn((
             FacetInstances {
@@ -587,6 +587,7 @@ mod tests {
             world_from_local: Affine3A::from_scale_rotation_translation(Vec3::splat(0.45), Quat::IDENTITY, Vec3::new(5.0, 0.0, 0.0)),
             draw_distance: 40.0,
             foot: default(),
+            shift: Vec3::ZERO,
         }];
         app.world_mut().spawn((
             FacetInstances {

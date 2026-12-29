@@ -320,9 +320,12 @@ impl Settled {
                     let (low, high) = (low - margin, high + margin);
                     bounds = Some(bounds.map_or((low, high), |(a, b)| (a.min(low), b.max(high))));
                 }
+                let mut local_from_world = Mat4::from(still.world_from_local.inverse()).to_cols_array_2d();
+                // It does not move: that is where the shaders read by how much (`instance_shift`).
+                local_from_world[3][3] = 0.0;
                 *row = GpuInstance {
                     world_from_local: Mat4::from(still.world_from_local).to_cols_array_2d(),
-                    local_from_world: Mat4::from(still.world_from_local.inverse()).to_cols_array_2d(),
+                    local_from_world,
                     mesh: mesh.unwrap_or(NO_MESH),
                     _pad: [slot(still.material), 0, margin_flags(margin)],
                 };

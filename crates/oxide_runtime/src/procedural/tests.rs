@@ -125,6 +125,17 @@ fn a_wood_grows_around_who_looks() {
     assert!(app.world().resource::<Procedural>().contents.is_empty());
 }
 
+/// What is dragged along is told by how much, so that the picture has no trail of it.
+#[test]
+fn what_moves_with_its_object_says_how_far_it_has_come() {
+    let place = |model: usize, seed: u64, x: f32| Placed { model, point: oxide_procedural::Point::new(Vec3::new(x, 0.0, 1.0), seed) };
+    let seen = [place(0, 7, 10.0), place(0, 8, 20.0), place(1, 7, 30.0)];
+    // One stays, one has moved, one is new; the same number in another model is something else.
+    let placed = [place(0, 8, 20.0), place(0, 7, 12.5), place(1, 9, 5.0), place(1, 7, 29.0)];
+    assert_eq!(shifts(&placed, &seen), [Vec3::ZERO, Vec3::X * 2.5, Vec3::ZERO, Vec3::NEG_X]);
+    assert_eq!(shifts(&placed, &[]), [Vec3::ZERO; 4]);
+}
+
 #[test]
 fn what_a_graph_makes_becomes_objects() {
     let folder = Folder::new(&wood());

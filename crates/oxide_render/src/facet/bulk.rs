@@ -92,6 +92,10 @@ pub struct BulkInstance {
     /// Distance from the camera beyond which it is not drawn (0 = always).
     pub draw_distance: f32,
     pub foot: Foot,
+    /// How far it has come since it was last drawn, in metres: zero for what is where it was,
+    /// and for what is new. The frames before are found by this (motion vectors): without it
+    /// copies that are moved leave a trail.
+    pub shift: Vec3,
 }
 
 /// Where a copy that follows the relief of the ground stands ([`OnGround::relief`]).
@@ -137,6 +141,8 @@ struct Batch {
     max_draw_distance: f32,
     /// The World Position Offset margin of the material, to detect live edits.
     margin: f32,
+    /// Its instances have just come: [`BulkInstance::shift`] counts for one frame.
+    fresh: bool,
 }
 
 #[derive(Resource)]
@@ -146,6 +152,8 @@ pub(crate) struct BulkInstances {
     pub(crate) settled: Settled,
     /// Blocks to rewrite on the GPU.
     changed: Vec<Entity>,
+    /// Those that moved in the last frame, and stand still from the next.
+    shifted: Vec<Entity>,
     free: RangeAllocator,
     /// Copy in RAM of the part that stays, for when the buffer grows.
     mirror: Vec<GpuInstance>,
@@ -168,6 +176,7 @@ impl Default for BulkInstances {
             batches: default(),
             settled: default(),
             changed: default(),
+            shifted: default(),
             free: RangeAllocator::default(),
             mirror: vec![EMPTY],
             dirty: default(),
@@ -200,7 +209,9 @@ pub(crate) fn extract_bulk(
         }
     }
     for (entity, source, visibility, far) in &changed {
-        let range = bulk.batches.get(&entity).map_or(0..0, |b| b.range.clone());
+        let before = bulk.batches.get(&entity);
+        let range = before.map_or(0..0, |b| b.range.clone());
+        let fresh = before.is_none_or(|b| !Arc::ptr_eq(&b.source.instances, &source.instances));
         bulk.batches.insert(
             entity,
             Batch {
@@ -211,6 +222,7 @@ pub(crate) fn extract_bulk(
                 bounds: None,
                 max_draw_distance: 0.0,
                 margin: 0.0,
+                fresh,
             },
         );
         bulk.changed.push(entity);
@@ -298,6 +310,7 @@ impl BulkInstances {
             self.changed = self.batches.keys().copied().collect();
             self.settled.renumber();
         }
+        self.changed.append(&mut self.shifted);
         self.settled.follow_margins(extracted_materials);
         // Detect live edits to a graph material's margin so bounds and flags stay in sync.
         for (&id, batch) in &self.batches {
@@ -338,6 +351,7 @@ impl BulkInstances {
         for id in changed {
             let Some(batch) = self.batches.get_mut(&id) else { continue };
             let old = std::mem::replace(&mut batch.range, 0..0);
+            let fresh = std::mem::take(&mut batch.fresh);
             let source = batch.source.clone();
             let mesh = if batch.visible { gpu.mesh_index(source.asset.id(), source.mesh) } else { None };
             let count = if mesh.is_some() { source.instances.len() as u32 } else { 0 };
@@ -380,6 +394,7 @@ impl BulkInstances {
             let mut bmax = Vec3::splat(f32::NEG_INFINITY);
             let mut max_draw = 0.0f32;
             let mut unlimited = false;
+            let mut shifted = false;
             let rows = &mut self.mirror[range.start as usize..range.end as usize];
             for (row, instance) in rows.iter_mut().zip(source.instances.iter()) {
                 if instance.draw_distance <= 0.0 {
@@ -399,6 +414,11 @@ impl BulkInstances {
                 world_from_local[2][3] = instance.foot.steep;
                 let mut local_from_world = Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d();
                 local_from_world[0][3] = instance.foot.tall;
+                let shift = if fresh { instance.shift } else { Vec3::ZERO };
+                shifted |= shift != Vec3::ZERO;
+                for axis in 0..3 {
+                    local_from_world[axis + 1][3] = shift[axis];
+                }
                 *row = GpuInstance {
                     world_from_local,
                     local_from_world,
@@ -410,6 +430,9 @@ impl BulkInstances {
             let expand = Vec3::splat(moved + wind_margin);
             let bounds = bmin.is_finite().then_some((bmin - expand, bmax + expand));
             self.dirty.push(range.clone());
+            if shifted {
+                self.shifted.push(id);
+            }
             if let Some(batch) = self.batches.get_mut(&id) {
                 batch.range = range;
                 batch.bounds = bounds;
@@ -706,6 +729,7 @@ mod tests {
             bounds: Some((min, max)),
             max_draw_distance,
             margin: 0.0,
+            fresh: false,
         };
 
         let mut bulk = BulkInstances::default();

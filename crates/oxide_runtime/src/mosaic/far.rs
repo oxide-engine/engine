@@ -358,7 +358,7 @@ fn make(world: &mut World, far: &Far, block: &mut Block, placed: &[Placed]) {
                 Some((last, range)) if last == cell => range.end = place + 1,
                 _ => list.cells.push((*cell, place..place + 1)),
             }
-            list.copies.push(BulkInstance { world_from_local, draw_distance: radius * SEEN, foot: default() });
+            list.copies.push(BulkInstance { world_from_local, draw_distance: radius * SEEN, foot: default(), shift: Vec3::ZERO });
             list.numbers.push(*number);
             list.casts |= radius > SHADOW;
         }
