@@ -34,6 +34,11 @@ impl NavMesh {
     /// or just above within a step), then in rings of cells that get
     /// wider up to `max_distance`.
     pub fn nearest_node(&self, p: Vec3, max_distance: f32) -> Option<u32> {
+        self.nearest_node_where(p, max_distance, |_| true)
+    }
+
+    /// As [`NavMesh::nearest_node`], among the nodes that `fits` accepts.
+    pub fn nearest_node_where(&self, p: Vec3, max_distance: f32, fits: impl Fn(Vec3) -> bool) -> Option<u32> {
         let grid = self.grid?;
         let cx = ((p.x - grid.origin.x) / grid.cell).floor() as i64;
         let cy = ((p.y - grid.origin.y) / grid.cell).floor() as i64;
@@ -59,7 +64,7 @@ impl NavMesh {
                         let vertical = if h <= p.z + reach { (p.z - h).max(0.0) } else { (h - p.z) * 4.0 };
                         let at = self.node_position(node);
                         let d = Vec2::new(at.x - p.x, at.y - p.y).length() + vertical;
-                        if best.is_none_or(|(bd, _)| d < bd) {
+                        if best.is_none_or(|(bd, _)| d < bd) && fits(at) {
                             best = Some((d, node));
                         }
                     }
@@ -89,8 +94,18 @@ impl NavMesh {
     /// The path from `from` to `to`, already shortened. The first point is `from`
     /// brought onto the navmesh, the last `to` brought onto the navmesh.
     pub fn find_path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
+        self.find_path_from(from, to, |_| true)
+    }
+
+    /// As [`NavMesh::find_path`], for who can be off the navmesh, pressed against a wall or
+    /// the post of a door: the path begins from the nearest point that `reaches` accepts, and
+    /// not from one on the other side of the wall. If it accepts none, from the nearest.
+    pub fn find_path_from(&self, from: Vec3, to: Vec3, reaches: impl Fn(Vec3) -> bool) -> Option<Vec<Vec3>> {
         let snap = (self.settings.agent_radius * 4.0).max(2.0);
-        let start = self.nearest_node(from, snap)?;
+        let cell = self.grid.map_or(0.0, |grid| grid.cell);
+        // On the navmesh there is nothing in between.
+        let here = |node: Vec3| (node.x - from.x).abs().max((node.y - from.y).abs()) <= cell * 0.51;
+        let start = self.nearest_node_where(from, snap, |node| here(node) || reaches(node)).or_else(|| self.nearest_node(from, snap))?;
         let goal = self.nearest_node(to, snap)?;
         if self.regions.get(start as usize) != self.regions.get(goal as usize) {
             return None;

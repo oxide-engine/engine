@@ -10,6 +10,7 @@
 //! - sensor messages: [`TriggerEntered`], [`TriggerExited`];
 //! - the collision of imported models: [`ModelCollider`], [`NoCollision`];
 //! - queries: the `SystemParam` [`PhysicsQuery`];
+//! - where the world that stands still changed: [`StillChanged`];
 //! - kinematic character controller: [`CharacterController`];
 //! - global settings: the [`PhysicsSettings`] resource.
 //!
@@ -25,6 +26,7 @@ pub mod heightfield;
 pub mod model;
 pub mod query;
 pub mod replay;
+pub mod still;
 mod volumes;
 #[cfg(test)]
 mod tests;
@@ -54,6 +56,7 @@ pub use heightfield::{ColliderOf, Heightfield, HeightfieldCollider};
 pub use model::{ModelCollider, ModelCollision, ModelShape, NoCollision};
 pub use query::{PhysicsQuery, QueryFilter, RayHit, ShapeHit};
 pub use replay::{CharacterHistory, CharacterNow};
+pub use still::{StillBodies, StillChanged};
 
 /// Prefixes of the type paths of the engine's internal types. They must not be saved
 /// in scenes nor preserved by hot-restart: they are rebuilt from our
@@ -167,7 +170,8 @@ impl Plugin for OxidePhysicsPlugin {
             .add_systems(FixedUpdate, (|mut stepped: ResMut<SteppedSinceShown>| stepped.0 = true).in_set(rp::PhysicsSet::StepSimulation))
             .register_type::<PhysicsSettings>()
             .init_resource::<PhysicsSettings>()
-            .add_plugins((components::plugin, character::plugin, forces::plugin, volumes::plugin, replay::plugin))
+            .add_plugins((components::plugin, character::plugin, forces::plugin, volumes::plugin, replay::plugin, still::plugin))
+            .add_systems(FixedUpdate, still::find_changes.after(PhysicsSystems).run_if(everything_arrived))
             .add_systems(PreUpdate, apply_settings)
             // While the game is stopped (the editor between two Plays) or waits,
             // colliders still reach Rapier and the queries see them.
@@ -177,6 +181,7 @@ impl Plugin for OxidePhysicsPlugin {
                     bevy::transform::systems::mark_dirty_trees,
                     rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::SyncBackend),
                     show_to_queries,
+                    still::find_changes,
                 )
                     .chain()
                     .run_if(nothing_moves)

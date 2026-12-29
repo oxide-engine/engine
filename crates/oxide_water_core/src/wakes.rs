@@ -180,6 +180,19 @@ impl WakeGrid {
         self.depth.fill(f32::NAN);
     }
 
+    /// Forgets the depths under a part of the ground, in world metres.
+    pub fn forget_depths_in(&mut self, min: Vec2, max: Vec2) {
+        let blocks = self.blocks() as i32;
+        let size = self.settings.cell * BLOCK as f32;
+        let from = ((min - self.corner()) / size).floor().as_ivec2().max(IVec2::ZERO);
+        let to = ((max - self.corner()) / size).floor().as_ivec2().min(IVec2::splat(blocks - 1));
+        for y in from.y..=to.y {
+            for x in from.x..=to.x {
+                self.depth[(y * blocks + x) as usize] = f32::NAN;
+            }
+        }
+    }
+
     fn depth_of_cell(&self, x: usize, y: usize) -> f32 {
         let blocks = self.blocks();
         let d = self.depth[(y / BLOCK as usize) * blocks + x / BLOCK as usize];
@@ -433,6 +446,24 @@ mod tests {
         let mut calm = small();
         calm.advance(1.0, &[WakeSource { velocity: Vec3::ZERO, ..stuck }]);
         assert!(calm.height.iter().all(|h| *h == 0.0));
+    }
+
+    #[test]
+    fn only_the_depths_under_a_change_are_forgotten() {
+        let mut grid = small();
+        grid.recenter(Vec2::ZERO);
+        let all = grid.unknown_depths();
+        for (block, _) in &all {
+            grid.set_depth(*block, 5.0);
+        }
+        let size = grid.settings.cell * BLOCK as f32;
+        grid.forget_depths_in(Vec2::splat(-0.1 * size), Vec2::splat(0.1 * size));
+        let unknown = grid.unknown_depths();
+        assert!((1..=4).contains(&unknown.len()) && unknown.iter().all(|(_, at)| at.length() < size), "{unknown:?}");
+        grid.forget_depths_in(Vec2::splat(1e5), Vec2::splat(2e5));
+        assert_eq!(grid.unknown_depths().len(), unknown.len());
+        grid.forget_depths_in(Vec2::splat(-1e5), Vec2::splat(1e5));
+        assert_eq!(grid.unknown_depths().len(), all.len());
     }
 
     #[test]

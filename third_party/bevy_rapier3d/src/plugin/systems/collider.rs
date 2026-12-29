@@ -573,6 +573,63 @@ pub fn init_colliders(
     }
 }
 
+/// Oxide: a rigid-body can arrive after its colliders. Those of its entity, and those below it
+/// that no other body has, become its own: `init_colliders` looks for the body of a collider
+/// only when it creates the collider, and the body would have no shape and no mass.
+#[allow(clippy::type_complexity)]
+pub fn attach_colliders_to_new_bodies(
+    mut contexts: Query<(&mut RapierRigidBodySet, &mut RapierContextColliders)>,
+    new_bodies: Query<
+        (Entity, &RapierContextEntityLink, &RapierRigidBodyHandle),
+        (Added<RapierRigidBodyHandle>, With<crate::dynamics::RigidBody>),
+    >,
+    other_bodies: Query<(), With<RapierRigidBodyHandle>>,
+    colliders: Query<&RapierColliderHandle>,
+    children: Query<&Children>,
+    child_of_query: Query<&ChildOf>,
+    transform_query: Query<&Transform>,
+    mut mass_properties: Query<&mut ReadMassProperties>,
+) {
+    for (body_entity, link, body) in &new_bodies {
+        let Ok((mut rigidbody_set, mut context_colliders)) = contexts.get_mut(link.0) else {
+            continue;
+        };
+        let (rigidbody_set, context_colliders) = (&mut *rigidbody_set, &mut *context_colliders);
+        let mut attached = false;
+        let mut below = vec![body_entity];
+        while let Some(entity) = below.pop() {
+            if entity != body_entity && other_bodies.contains(entity) {
+                continue;
+            }
+            below.extend(children.get(entity).into_iter().flat_map(|c| c.iter()));
+            let Ok(handle) = colliders.get(entity) else {
+                continue;
+            };
+            let parent = context_colliders.colliders.get(handle.0).map(|co| co.parent());
+            if parent.is_none_or(|parent| parent == Some(body.0)) || is_deformable(context_colliders, handle) {
+                continue;
+            }
+            let (_, offset) = collider_offset(entity, rigidbody_set, &child_of_query, &transform_query);
+            context_colliders
+                .colliders
+                .set_parent(handle.0, Some(body.0), &mut rigidbody_set.bodies);
+            if let Some(co) = context_colliders.colliders.get_mut(handle.0) {
+                co.set_position_wrt_parent(utils::transform_to_iso(&offset));
+            }
+            attached = true;
+        }
+        if !attached {
+            continue;
+        }
+        if let Some(rb) = rigidbody_set.bodies.get_mut(body.0) {
+            rb.recompute_mass_properties_from_colliders(&context_colliders.colliders);
+            if let Ok(mut read) = mass_properties.get_mut(body_entity) {
+                read.set(MassProperties::from_rapier(rb.mass_properties().local_mprops));
+            }
+        }
+    }
+}
+
 /// System responsible for creating `Collider` components from `AsyncCollider` components if the
 /// corresponding mesh has become available.
 #[cfg(all(feature = "dim3", feature = "async-collider"))]

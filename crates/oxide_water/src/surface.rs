@@ -20,7 +20,7 @@ use bevy::mesh::MeshTag;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use oxide_physics::{PhysicsQuery, QueryFilter};
+use oxide_physics::{PhysicsQuery, QueryFilter, StillBodies, StillChanged};
 use oxide_remote::EditorOnly;
 use oxide_render::water::{self, WaterMaterial, WaterShader, WaterUniform, base_material, mode, ocean_patches, ocean_ranges};
 use oxide_render::zones::Zones;
@@ -331,95 +331,268 @@ type StaticMeshFilter = (
     Without<oxide_render::patina::surface_cache::PatinaInternal>,
 );
 
-/// Something that changes what lies under the water: a body, a static collider,
-/// or a static mesh came, went, or moved (a level opened, a rock moved in the editor).
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct WorldChanged<'w, 's> {
-    bodies: Query<'w, 's, (), Added<WaterBody>>,
-    gone_bodies: RemovedComponents<'w, 's, WaterBody>,
-    colliders: Query<
-        'w,
-        's,
-        (),
-        (
-            With<oxide_physics::Collider>,
-            Without<oxide_physics::Forces>,
-            Or<(Added<oxide_physics::Collider>, Changed<oxide_physics::Collider>, Changed<GlobalTransform>)>,
-        ),
-    >,
-    gone_colliders: RemovedComponents<'w, 's, oxide_physics::Collider>,
-    static_meshes: Query<'w, 's, (), (StaticMeshFilter, Or<(Added<Mesh3d>, Changed<GlobalTransform>, Changed<Aabb>)>)>,
-    gone_meshes: RemovedComponents<'w, 's, Mesh3d>,
+/// The bed around the camera as the rays found it, before it becomes the depths of [`Shore`].
+///
+/// Only the cells under what changed are measured again: in a match something moves in every
+/// frame, and the whole grid is 25,600 rays.
+#[derive(Default)]
+struct Bed {
+    origin: Vec2,
+    /// World height of the bed; none where there is nothing below.
+    heights: Vec<Option<f32>>,
+    /// The cells to measure, and how many they are.
+    unknown: Vec<bool>,
+    missing: usize,
 }
 
-impl WorldChanged<'_, '_> {
-    pub(crate) fn any(mut self) -> bool {
-        !self.bodies.is_empty()
-            || !self.colliders.is_empty()
-            || !self.static_meshes.is_empty()
-            || self.gone_bodies.read().count() > 0
-            || self.gone_colliders.read().count() > 0
-            || self.gone_meshes.read().count() > 0
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn update_shore(
-    mut shore: ResMut<Shore>,
-    cameras: Query<(&Camera, &GlobalTransform), crate::Viewers>,
-    oceans: Query<(&WaterBody, &GlobalTransform)>,
-    changed: Query<(), Or<(Changed<oxide_render::zones::Zone>, Changed<oxide_render::zones::ZoneSphere>, Changed<oxide_render::zones::ZoneRegion>)>>,
-    world_changed: WorldChanged,
-    static_meshes: Query<(&Aabb, &GlobalTransform, Option<&InheritedVisibility>), StaticMeshFilter>,
-    mut stale: Local<bool>,
-    zones: Zones,
-    physics: PhysicsQuery,
-    mut images: ResMut<Assets<Image>>,
-) {
-    // Colliders reach the physics at the end of the frame they appear in:
-    // the bed is measured again on the next one.
-    let measure_again = std::mem::replace(&mut *stale, world_changed.any());
-    let Some(camera) = main_camera(cameras.iter()) else { return };
-    let level = oceans.iter().find(|(body, _)| body.shape == WaterShape::Ocean).map(|(_, at)| at.translation().z);
-    let has_water = !oceans.is_empty();
-    if !has_water {
-        return;
-    }
-    let level = level.unwrap_or(camera.z);
-    let cell = Shore::cell();
-    let center = shore.origin + Vec2::splat(SHORE_SIZE * 0.5);
-    let moved = shore.scale.is_empty() || camera.truncate().distance(center) > SHORE_SIZE * 0.2 || (shore.level - level).abs() > 0.01;
-    if !moved && !shore.dirty && changed.is_empty() && !measure_again {
-        return;
-    }
-    // Snapped to the cells, so samples do not swim as the camera moves.
-    let origin = ((camera.truncate() - Vec2::splat(SHORE_SIZE * 0.5)) / cell).floor() * cell;
-    let n = SHORE_SAMPLES;
-    let mut scale = vec![1.0f32; n * n];
-    let mut depth = vec![MAX_SHORE_DEPTH; n * n];
-    // The bed and the shore, not what floats on the water.
-    let filter = QueryFilter::default().without_sensors().without_dynamic();
-    let top = level + 300.0;
-    for y in 0..n {
-        for x in 0..n {
-            let at = origin + (Vec2::new(x as f32, y as f32) + 0.5) * cell;
-            let i = y * n + x;
-            if !zones.is_empty() {
-                let mut target = WaterZoneTarget::default();
-                zones.resolve(ZONE_TARGET, &mut target, at.extend(level));
-                scale[i] = target.wave_scale.max(0.0);
+impl Bed {
+    /// Moves the grid, keeping what is still covered. Whether it is all new.
+    fn move_to(&mut self, origin: Vec2) -> bool {
+        const N: i32 = SHORE_SAMPLES as i32;
+        let cells = (N * N) as usize;
+        let shift = ((origin - self.origin) / Shore::cell()).round().as_ivec2();
+        let new = self.heights.len() != cells || shift.abs().max_element() >= N;
+        let (mut heights, mut unknown) = (vec![None; cells], vec![true; cells]);
+        if !new {
+            for y in 0..N {
+                for x in 0..N {
+                    let from = IVec2::new(x, y) + shift;
+                    if from.min_element() >= 0 && from.max_element() < N {
+                        let (to, from) = ((y * N + x) as usize, (from.y * N + from.x) as usize);
+                        (heights[to], unknown[to]) = (self.heights[from], self.unknown[from]);
+                    }
+                }
             }
-            if let Some(hit) = physics.raycast(at.extend(top), Dir3::NEG_Z, 600.0, &filter) {
-                depth[i] = (level - hit.point.z).clamp(-10.0, MAX_SHORE_DEPTH);
+        }
+        self.missing = unknown.iter().filter(|unknown| **unknown).count();
+        (self.origin, self.heights, self.unknown) = (origin, heights, unknown);
+        new
+    }
+
+    /// The bed changed in `area` (world metres).
+    fn forget(&mut self, area: Rect) {
+        if self.unknown.is_empty() {
+            return;
+        }
+        // The cells whose middle, where the ray goes down, is in the area or on its border.
+        let cell = Shore::cell();
+        let from = ((area.min - self.origin) / cell - 0.501).ceil().as_ivec2().max(IVec2::ZERO);
+        let to = ((area.max - self.origin) / cell - 0.499).floor().as_ivec2().min(IVec2::splat(SHORE_SAMPLES as i32 - 1));
+        for y in from.y..=to.y {
+            for x in from.x..=to.x {
+                let i = (y * SHORE_SAMPLES as i32 + x) as usize;
+                self.missing += usize::from(!std::mem::replace(&mut self.unknown[i], true));
             }
         }
     }
+
+    /// Measures up to `most` of the cells that are missing; how many.
+    fn measure(&mut self, most: usize, mut ray: impl FnMut(Vec2) -> Option<f32>) -> usize {
+        let most = most.min(self.missing);
+        let mut done = 0;
+        for i in 0..self.unknown.len() {
+            if done == most {
+                break;
+            }
+            if std::mem::take(&mut self.unknown[i]) {
+                let at = Vec2::new((i % SHORE_SAMPLES) as f32, (i / SHORE_SAMPLES) as f32) + 0.5;
+                self.heights[i] = ray(self.origin + at * Shore::cell());
+                done += 1;
+            }
+        }
+        self.missing -= done;
+        done
+    }
+}
+
+/// Which meshes without a collider are part of the shore.
+///
+/// One that moves counts for a second, as a rock dragged in the editor; then it is left out until
+/// it stops. The shots and the effects of a match would otherwise draw the shore at every frame.
+#[derive(Default)]
+struct Obstacles {
+    /// The world boxes of those that cross the water around the camera.
+    boxes: HashMap<Entity, (Vec3, Vec3)>,
+    moving: HashMap<Entity, Moving>,
+}
+
+struct Moving {
+    since: f32,
+    last: f32,
+    left_out: bool,
+}
+
+impl Obstacles {
+    /// A mesh came or changed: whether the shore is another. `bounds`: its box, if it crosses
+    /// the water.
+    fn changed(&mut self, mesh: Entity, bounds: Option<(Vec3, Vec3)>, now: f32) -> bool {
+        let before = match bounds {
+            Some(bounds) => self.boxes.insert(mesh, bounds),
+            None => self.boxes.remove(&mesh),
+        };
+        if before == bounds {
+            return false;
+        }
+        if before.is_none() {
+            return true;
+        }
+        let moving = self.moving.entry(mesh).or_insert(Moving { since: now, last: now, left_out: false });
+        moving.last = now;
+        let already_out = moving.left_out;
+        moving.left_out |= now - moving.since > ALWAYS_MOVING_SECS;
+        !already_out
+    }
+
+    /// Whether something that moved has stopped.
+    fn stopped(&mut self, now: f32) -> bool {
+        let mut back = false;
+        self.moving.retain(|_, moving| {
+            let moves = now - moving.last <= SETTLE_SECS;
+            back |= !moves && moving.left_out;
+            moves
+        });
+        back
+    }
+
+    fn gone(&mut self, mesh: Entity) -> bool {
+        self.moving.remove(&mesh);
+        self.boxes.remove(&mesh).is_some()
+    }
+
+    fn counts(&self, mesh: Entity) -> bool {
+        self.moving.get(&mesh).is_none_or(|moving| !moving.left_out)
+    }
+}
+
+/// Rays that measure the bed in a frame. The first time the whole grid is measured at once.
+const SHORE_RAYS_PER_FRAME: usize = 2048;
+/// The shore is drawn again at most this often, seconds.
+const SHORE_EVERY_SECS: f32 = 0.1;
+/// The most it waits for the bed to be all measured, when something always changes.
+const SHORE_LONGEST_WAIT_SECS: f32 = 0.5;
+/// A mesh that has been moving for this long is left out of the shore, until it is still for
+/// this long.
+const ALWAYS_MOVING_SECS: f32 = 1.0;
+const SETTLE_SECS: f32 = 0.25;
+
+/// What [`update_shore`] keeps between a frame and the next.
+#[derive(Default)]
+pub(crate) struct ShoreWork {
+    bed: Bed,
+    obstacles: Obstacles,
+    /// The shore has to be drawn again, since when.
+    since: Option<f32>,
+    drawn: f32,
+}
+
+/// The things without a collider that came, moved or went.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct MeshChanges<'w, 's> {
+    changed: Query<
+        'w,
+        's,
+        (Entity, &'static Aabb, &'static GlobalTransform),
+        (StaticMeshFilter, Or<(Added<Mesh3d>, Changed<GlobalTransform>, Changed<Aabb>)>),
+    >,
+    gone: RemovedComponents<'w, 's, Mesh3d>,
+}
+
+/// The zones and the bodies of water, whose changes draw the shore again.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct WaterChanges<'w, 's> {
+    zones: Query<'w, 's, (), Or<(Changed<oxide_render::zones::Zone>, Changed<oxide_render::zones::ZoneSphere>, Changed<oxide_render::zones::ZoneRegion>)>>,
+    bodies: Query<'w, 's, (), Added<WaterBody>>,
+    gone_bodies: RemovedComponents<'w, 's, WaterBody>,
+}
+
+/// Whether a box crosses the water around the camera, where a mesh makes foam.
+fn crosses_the_water(bounds: &(Vec3, Vec3), origin: Vec2, level: f32) -> bool {
+    let (min, max) = *bounds;
+    let far = origin + Vec2::splat(SHORE_SIZE);
+    max.z >= level - 1.5 && min.z <= level + 0.6 && max.x >= origin.x && min.x <= far.x && max.y >= origin.y && min.y <= far.y
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_shore(
+    mut shore: ResMut<Shore>,
+    cameras: Query<(&Camera, &GlobalTransform), crate::Viewers>,
+    oceans: Query<(&WaterBody, &GlobalTransform)>,
+    mut water_changes: WaterChanges,
+    mut bed_changes: MessageReader<StillChanged>,
+    mut mesh_changes: MeshChanges,
+    static_meshes: Query<(Entity, &Aabb, &GlobalTransform, Option<&InheritedVisibility>), StaticMeshFilter>,
+    still: StillBodies,
+    zones: Zones,
+    physics: PhysicsQuery,
+    time: Res<Time<Real>>,
+    mut work: Local<ShoreWork>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let ShoreWork { bed, obstacles, since, drawn } = &mut *work;
+    // Read in any case: what changed while there was no water has no weight later.
+    for change in bed_changes.read() {
+        bed.forget(change.0);
+    }
+    let Some(camera) = main_camera(cameras.iter()) else { return };
+    if oceans.is_empty() {
+        *bed = Bed::default();
+        return;
+    }
+    let level = oceans.iter().find(|(body, _)| body.shape == WaterShape::Ocean).map_or(camera.z, |(_, at)| at.translation().z);
+    let now = time.elapsed_secs();
+    let cell = Shore::cell();
+    let center = bed.origin + Vec2::splat(SHORE_SIZE * 0.5);
+    let first = shore.scale.is_empty() || bed.heights.is_empty();
+    let moved = first || camera.truncate().distance(center) > SHORE_SIZE * 0.2 || (shore.level - level).abs() > 0.01;
+    let mut all = first;
+    if moved {
+        // Snapped to the cells, so samples do not swim as the camera moves.
+        all |= bed.move_to(((camera.truncate() - Vec2::splat(SHORE_SIZE * 0.5)) / cell).floor() * cell);
+    }
+    let origin = bed.origin;
+    let mut again = moved || shore.dirty || !water_changes.zones.is_empty() || !water_changes.bodies.is_empty() || water_changes.gone_bodies.read().count() > 0;
+    for mesh in mesh_changes.gone.read() {
+        again |= obstacles.gone(mesh);
+    }
+    for (mesh, aabb, transform) in &mesh_changes.changed {
+        let bounds = world_box(aabb, transform).filter(|bounds| crosses_the_water(bounds, origin, level) && still.stands_still(mesh));
+        again |= obstacles.changed(mesh, bounds, now);
+    }
+    again |= obstacles.stopped(now);
+    // The bed and the shore: not what floats on the water, nor who walks on the beach.
+    let filter = QueryFilter::default().only_still();
+    let top = level + 300.0;
+    let rays = if all { SHORE_SAMPLES * SHORE_SAMPLES } else { SHORE_RAYS_PER_FRAME };
+    again |= bed.measure(rays, |at| Some(physics.raycast(at.extend(top), Dir3::NEG_Z, 600.0, &filter)?.point.z)) > 0;
+    if again {
+        since.get_or_insert(now);
+    }
+    let Some(waiting) = *since else { return };
+    if !all && (now - *drawn < SHORE_EVERY_SECS || (bed.missing > 0 && now - waiting < SHORE_LONGEST_WAIT_SECS)) {
+        return;
+    }
+    (*since, *drawn) = (None, now);
+
+    let n = SHORE_SAMPLES;
+    let mut scale = vec![1.0f32; n * n];
+    if !zones.is_empty() {
+        for (i, scale) in scale.iter_mut().enumerate() {
+            let at = origin + (Vec2::new((i % n) as f32, (i / n) as f32) + 0.5) * cell;
+            let mut target = WaterZoneTarget::default();
+            zones.resolve(ZONE_TARGET, &mut target, at.extend(level));
+            *scale = target.wave_scale.max(0.0);
+        }
+    }
+    let mut depth: Vec<f32> = bed.heights.iter().map(|bed| bed.map_or(MAX_SHORE_DEPTH, |bed| (level - bed).clamp(-10.0, MAX_SHORE_DEPTH))).collect();
     // Static meshes without physics colliders: rasterize their oriented world
     // bounds where they intersect the waterline so they also produce shoreline
     // wave damping and contact foam.
     let mut obstacle = vec![false; n * n];
-    for (aabb, transform, vis) in &static_meshes {
-        if vis.is_some_and(|v| !v.get()) {
+    obstacles.boxes.clear();
+    for (mesh, aabb, transform, vis) in &static_meshes {
+        let Some(bounds) = world_box(aabb, transform).filter(|bounds| crosses_the_water(bounds, origin, level)) else { continue };
+        obstacles.boxes.insert(mesh, bounds);
+        if vis.is_some_and(|v| !v.get()) || !obstacles.counts(mesh) || !still.stands_still(mesh) {
             continue;
         }
         rasterize_static_aabb(aabb, transform, origin, cell, n, level, &mut depth, &mut obstacle);
@@ -468,6 +641,19 @@ fn update_shore(
     shore.dirty = false;
 }
 
+/// The box of a mesh along the axes of the world; none for a mesh without a size.
+fn world_box(aabb: &Aabb, transform: &GlobalTransform) -> Option<(Vec3, Vec3)> {
+    let half = Vec3::from(aabb.half_extents);
+    if !half.is_finite() || half.max_element() <= 1e-4 {
+        return None;
+    }
+    let affine = transform.affine();
+    let center = affine.transform_point3(Vec3::from(aabb.center));
+    let m = affine.matrix3;
+    let reach = Vec3::from(m.x_axis.abs()) * half.x + Vec3::from(m.y_axis.abs()) * half.y + Vec3::from(m.z_axis.abs()) * half.z;
+    Some((center - reach, center + reach))
+}
+
 /// Rasterizes a static mesh's oriented bounding box where it intersects the
 /// waterline slab `[level - 1.5, level + 0.6]` into `depth` and `obstacle`.
 fn rasterize_static_aabb(
@@ -482,21 +668,8 @@ fn rasterize_static_aabb(
 ) {
     let center = Vec3::from(aabb.center);
     let half = Vec3::from(aabb.half_extents);
-    if !half.is_finite() || half.max_element() <= 1e-4 {
-        return;
-    }
+    let Some((world_min, world_max)) = world_box(aabb, transform) else { return };
     let affine = transform.affine();
-    let mut world_min = Vec3::splat(f32::INFINITY);
-    let mut world_max = Vec3::splat(f32::NEG_INFINITY);
-    for sx in [-1.0, 1.0] {
-        for sy in [-1.0, 1.0] {
-            for sz in [-1.0, 1.0] {
-                let p = affine.transform_point3(center + Vec3::new(sx * half.x, sy * half.y, sz * half.z));
-                world_min = world_min.min(p);
-                world_max = world_max.max(p);
-            }
-        }
-    }
     let slab_lo = level - 1.5;
     let slab_hi = level + 0.6;
     if world_max.z < slab_lo || world_min.z > slab_hi {
@@ -1018,6 +1191,61 @@ mod tests {
         assert_eq!(half_bits(0.0), 0);
         assert_eq!(half_bits(-2.0), 0xc000);
         assert_eq!(half_bits(1000.0), 0x63d0);
+    }
+
+    /// A flat bed whose rays are counted.
+    fn measured(bed: &mut Bed, most: usize, height: f32) -> usize {
+        bed.measure(most, |_| Some(height))
+    }
+
+    #[test]
+    fn the_bed_is_measured_again_only_where_it_changed() {
+        let n = SHORE_SAMPLES;
+        let mut bed = Bed::default();
+        assert!(bed.move_to(Vec2::new(-160.0, -160.0)));
+        assert_eq!(measured(&mut bed, n * n, -3.0), n * n);
+        assert_eq!(measured(&mut bed, n * n, -3.0), 0);
+        // A rock of 4 metres: two cells by two, twice the same is the same.
+        let rock = Rect::from_center_size(Vec2::new(10.0, 20.0), Vec2::splat(4.0));
+        bed.forget(rock);
+        bed.forget(rock);
+        assert_eq!((bed.missing, measured(&mut bed, n * n, 1.0)), (4, 4));
+        let at = |bed: &Bed, p: Vec2| {
+            let cell = ((p - bed.origin) / Shore::cell()).floor().as_uvec2();
+            bed.heights[cell.y as usize * n + cell.x as usize]
+        };
+        assert_eq!((at(&bed, Vec2::new(9.0, 19.0)), at(&bed, Vec2::new(13.0, 19.0))), (Some(1.0), Some(-3.0)));
+        // Far away, or larger than all of it.
+        bed.forget(Rect::from_center_size(Vec2::splat(900.0), Vec2::splat(50.0)));
+        assert_eq!(bed.missing, 0);
+        bed.forget(Rect::from_center_size(Vec2::ZERO, Vec2::splat(9000.0)));
+        assert_eq!(bed.missing, n * n);
+        assert_eq!((measured(&mut bed, 2048, -3.0), bed.missing), (2048, n * n - 2048));
+        measured(&mut bed, n * n, -3.0);
+        // The camera goes on: only the cells that come in, and the rest keeps its place.
+        bed.forget(rock);
+        measured(&mut bed, 4, 1.0);
+        assert!(!bed.move_to(Vec2::new(-150.0, -160.0)));
+        assert_eq!(bed.missing, 5 * n);
+        assert_eq!(at(&bed, Vec2::new(9.0, 19.0)), Some(1.0));
+        assert!(bed.move_to(Vec2::new(5000.0, 0.0)));
+    }
+
+    #[test]
+    fn a_mesh_that_never_stops_leaves_the_shore_alone() {
+        let mut obstacles = Obstacles::default();
+        let (rock, bird) = (Entity::from_raw_u32(1).unwrap(), Entity::from_raw_u32(2).unwrap());
+        let at = |x: f32| Some((Vec3::splat(x), Vec3::splat(x + 1.0)));
+        assert!(obstacles.changed(rock, at(0.0), 0.0) && !obstacles.changed(rock, at(0.0), 0.1));
+        assert!(!obstacles.changed(bird, None, 0.0), "one away from the water");
+        assert!(obstacles.changed(bird, at(0.0), 0.0));
+        // For a second it draws the shore again, then no more.
+        let draws = (1..200).filter(|k| obstacles.changed(bird, at(*k as f32), *k as f32 * 0.02)).count();
+        assert!((45..=60).contains(&draws), "{draws}");
+        assert!(!obstacles.counts(bird) && obstacles.counts(rock));
+        // It stops, and is part of the shore.
+        assert!(!obstacles.stopped(4.0) && obstacles.stopped(4.5) && obstacles.counts(bird));
+        assert!(obstacles.gone(bird) && !obstacles.gone(bird));
     }
 
     #[test]

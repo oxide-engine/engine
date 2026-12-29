@@ -1274,3 +1274,87 @@ fn a_copied_character_does_not_walk() {
     steps(&mut app, 30);
     assert_eq!(app.world().get::<Transform>(character).unwrap().translation, Vec3::new(0.0, 0.0, 3.0));
 }
+
+/// The game lets go of a crate that was only an obstacle (#153).
+#[test]
+fn a_body_added_after_its_collider_falls() {
+    let mut app = app();
+    floor(&mut app);
+    let crate_ = app.world_mut().spawn((Collider::Cuboid { size: Vec3::ONE }, Mass(20.0), Forces::default(), Transform::from_xyz(0.0, 0.0, 5.0))).id();
+    steps(&mut app, 10);
+    assert_eq!(app.world().get::<Transform>(crate_).unwrap().translation.z, 5.0);
+    app.world_mut().entity_mut(crate_).insert(RigidBody::Dynamic);
+    steps(&mut app, 180);
+    let world = app.world();
+    let (at, mass) = (world.get::<Transform>(crate_).unwrap().translation, world.get::<Forces>(crate_).unwrap().mass());
+    assert!(at.distance(UP * 0.5) < 0.05, "it lies on the floor: {at}");
+    assert!((mass - 20.0).abs() < 1e-3, "{mass}");
+}
+
+#[test]
+fn a_body_takes_the_colliders_below_it_and_leaves_those_of_others() {
+    let mut app = app();
+    floor(&mut app);
+    // A table of two legs, each beside the middle, and something with a body of its own on it.
+    let table = app.world_mut().spawn((Forces::default(), Transform::from_xyz(0.0, 0.0, 3.0))).id();
+    for y in [-1.0, 1.0] {
+        app.world_mut().spawn((Collider::Cuboid { size: Vec3::ONE }, Mass(5.0), Transform::from_xyz(0.0, y, 0.0), ChildOf(table)));
+    }
+    let fixed = (RigidBody::Static, Collider::Cuboid { size: Vec3::splat(0.2) }, Mass(100.0), Transform::from_xyz(0.0, 0.0, 9.0), ChildOf(table));
+    app.world_mut().spawn(fixed);
+    steps(&mut app, 5);
+    app.world_mut().entity_mut(table).insert(RigidBody::Dynamic);
+    steps(&mut app, 180);
+    let world = app.world();
+    let (at, mass) = (world.get::<Transform>(table).unwrap(), world.get::<Forces>(table).unwrap().mass());
+    assert!(at.translation.distance(UP * 0.5) < 0.05 && (at.rotation * UP).z > 0.999, "it stands on its legs: {at:?}");
+    assert!((mass - 10.0).abs() < 1e-3, "{mass}");
+}
+
+/// The bed under the water is measured again where a rock came or went, and not because
+/// somebody walks (#158).
+#[test]
+fn only_what_stands_still_changes_the_still_world() {
+    let mut app = app();
+    fn changes(app: &mut App, n: usize) -> Vec<Rect> {
+        // Read at every frame, as a system does: a message lasts two.
+        let mut all = Vec::new();
+        for _ in 0..n {
+            steps(app, 1);
+            all.extend(app.world_mut().resource_mut::<Messages<StillChanged>>().drain().map(|change| change.0));
+        }
+        all
+    }
+    let near = |rect: &Rect, center: Vec2, side: f32| rect.center().distance(center) < 0.01 && (rect.size() - Vec2::splat(side)).length() < 0.02;
+    floor(&mut app);
+    let cube = Collider::Cuboid { size: Vec3::ONE };
+    let rock = app.world_mut().spawn((cube, Transform::from_xyz(8.0, 0.0, 0.5))).id();
+    app.world_mut().spawn((RigidBody::Dynamic, cube, Transform::from_xyz(-4.0, 0.0, 6.0)));
+    let lift = app.world_mut().spawn((RigidBody::Kinematic, cube, Transform::from_xyz(-8.0, 0.0, 0.5))).id();
+    app.world_mut().spawn((Sensor, cube, Transform::from_xyz(-8.0, 8.0, 0.5)));
+    let arrived = changes(&mut app, 3);
+    assert!(arrived.iter().any(|rect| near(rect, Vec2::ZERO, 40.0)) && arrived.iter().any(|rect| near(rect, Vec2::new(8.0, 0.0), 1.0)), "{arrived:?}");
+    assert!(arrived.iter().all(|rect| rect.center().x > -1.0), "{arrived:?}");
+    // The crate falls and the lift goes up: nothing.
+    for _ in 0..20 {
+        app.world_mut().get_mut::<Transform>(lift).unwrap().translation.z += 0.05;
+        assert_eq!(changes(&mut app, 1), []);
+    }
+    // Written again where it was: nothing. Put elsewhere: here and there.
+    app.world_mut().get_mut::<Transform>(rock).unwrap().set_changed();
+    assert_eq!(changes(&mut app, 2), []);
+    app.world_mut().get_mut::<Transform>(rock).unwrap().translation.y = 5.0;
+    let moved = changes(&mut app, 2);
+    assert!(moved.iter().any(|rect| near(rect, Vec2::new(8.0, 0.0), 1.0)) && moved.iter().any(|rect| near(rect, Vec2::new(8.0, 5.0), 1.0)), "{moved:?}");
+    // Let go it is no longer part of the world that stands still, and neither when it falls.
+    app.world_mut().entity_mut(rock).insert(RigidBody::Dynamic);
+    let freed = changes(&mut app, 1);
+    assert!(freed.iter().any(|rect| near(rect, Vec2::new(8.0, 5.0), 1.0)), "{freed:?}");
+    assert_eq!(changes(&mut app, 10), []);
+    // While the game is stopped too, as in the editor.
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    let pier = app.world_mut().spawn((cube, Transform::from_xyz(3.0, 3.0, 0.5))).id();
+    assert!(changes(&mut app, 3).iter().any(|rect| near(rect, Vec2::splat(3.0), 1.0)));
+    app.world_mut().despawn(pier);
+    assert!(changes(&mut app, 3).iter().any(|rect| near(rect, Vec2::splat(3.0), 1.0)));
+}

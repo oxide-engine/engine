@@ -295,7 +295,17 @@ fn aim(query: PhysicsQuery, player: Single<(Entity, &Transform), With<Player>>) 
 ```
 
 Methods: `raycast`, `raycast_all`, `shape_cast`, `overlap` and `point`.
-`QueryFilter` has `layers`, `exclude` and `exclude_sensors`.
+`QueryFilter` has `layers`, `exclude`, `exclude_sensors`, `exclude_dynamic` and
+`exclude_kinematic`; `only_still()` is the last three together.
+
+Who measures the world once and keeps the result (the bed under the water) reads the
+message `StillChanged`: the part of the ground, in world X and Y, over which a collider that
+stands still came, went or changed. It arrives when rays already see the change, also while
+the game is stopped. What moves (dynamic and kinematic bodies, characters, what hangs from
+them) and sensors do not count: `StillBodies::stands_still` tells which.
+
+A `RigidBody` can be added after the colliders: it takes those of its entity and of the
+entities below it that have no body of their own.
 
 ### Character controller
 

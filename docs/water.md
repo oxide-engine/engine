@@ -234,6 +234,12 @@ which input wrote them. This is what lets the two systems be one water on screen
 - Waves fade with the depth of the bed, so they do not walk onto the beach at full
   height. Depth comes from the terrain heightfield and, where asked, from a top-down
   capture of static meshes (*Top-down capture* below).
+- That depth is a grid of 320 m around the camera, measured by rays on what stands still
+  (no characters, doors or loose bodies). Only the cells under what came, went or was moved
+  are measured again (`oxide_physics::StillChanged`), and those that come in as the camera
+  goes on: at most 2048 rays a frame, and the shore is drawn again at most ten times a
+  second. A mesh without a collider that has been moving for a second does not count until
+  it stops.
 - **Wind comes from the weather** ([weather.md](weather.md)): a body has
   `wind: FromWeather` by default, or its own values. A storm raises the sea by itself.
   The sea does not follow the wind at once: the spectrum moves towards the new wind over

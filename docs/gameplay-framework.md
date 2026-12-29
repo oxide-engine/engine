@@ -198,6 +198,7 @@ commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
 - **Paths.** `mesh.find_path(from, to)` can be called from any thread. It runs an 8-direction A\* on the surfaces and then shortens to straight lines where the navmesh allows. Two points in different regions are rejected immediately.
 - **Agents.** `NavAgent { speed, destination, arrive_distance, repath_secs, face_movement, height_offset }`.
   - Paths are computed in parallel (`par_iter_mut`) when the destination or the navmesh changes.
+  - An agent off the navmesh (pressed against a wall, in a narrow corner) starts from the nearest point with nothing that stands still in between, and goes back to it first. For your own paths there is `mesh.find_path_from(from, to, reaches)`.
   - If the entity has a character controller, the agent writes the velocity into its `CharacterInput`, and physics does the rest. Otherwise it moves the `Transform`.
   - `NavPath` shows points, state (`Following`, `Arrived`, `Unreachable`) and desired velocity.
 

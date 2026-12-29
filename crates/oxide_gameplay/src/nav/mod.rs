@@ -23,11 +23,10 @@ mod path;
 use std::sync::Arc;
 
 use bevy::ecs::entity::EntityHashMap;
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_axes::{UP, facing, ground, over_ground};
-use oxide_physics::{CharacterController, CharacterInput, Collider, HeightfieldCollider, ModelCollider, NoCollision, RigidBody, Sensor};
+use oxide_physics::{CharacterController, CharacterInput, Collider, HeightfieldCollider, ModelCollider, NoCollision, PhysicsQuery, QueryFilter, RigidBody, Sensor, StillBodies};
 
 pub use build::{NavCache, NavGeometry, NavShape};
 use build::Grid;
@@ -314,28 +313,6 @@ type Models<'w, 's> = Query<
     (Without<NavMeshIgnore>, Without<Sensor>, Without<CharacterController>, Without<Collider>, Without<NoCollision>),
 >;
 
-/// Which body a collider belongs to.
-#[derive(SystemParam)]
-struct Bodies<'w, 's> {
-    parents: Query<'w, 's, &'static ChildOf>,
-    bodies: Query<'w, 's, (Option<&'static RigidBody>, Has<CharacterController>)>,
-}
-
-impl Bodies<'_, '_> {
-    /// It is part of the level: neither it nor what it hangs from is a body that moves or
-    /// a character (a hat, a sword, the pieces of a mannequin).
-    fn stands_still(&self, collider: Entity) -> bool {
-        for entity in std::iter::once(collider).chain(self.parents.iter_ancestors(collider)) {
-            match self.bodies.get(entity) {
-                Ok((_, true)) => return false,
-                Ok((Some(body), _)) => return *body == RigidBody::Static,
-                _ => {}
-            }
-        }
-        true
-    }
-}
-
 /// Copies the geometry of the colliders that `in_map` takes (main thread).
 fn gather_geometry(
     colliders: &StaticColliders,
@@ -409,14 +386,14 @@ fn mesh_triangles(mesh: &Mesh, global: &GlobalTransform) -> Vec<[Vec3; 3]> {
         .collect()
 }
 
-/// What can be part of the map; whether it is depends on the body it belongs to ([`Bodies`]).
+/// What can be part of the map; whether it is depends on the body it belongs to ([`StillBodies`]).
 type InMap = (Without<NavMeshIgnore>, Without<Sensor>, Without<CharacterController>, Without<NoCollision>);
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn mark_dirty(
     time: Res<Time<Real>>,
     settings: Res<NavMeshSettings>,
-    bodies: Bodies,
+    bodies: StillBodies,
     changed: Query<(Entity, &GlobalTransform, Ref<Collider>, Option<Ref<RigidBody>>), (InMap, Or<(Changed<Collider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
     terrain: Query<(), Or<(Changed<HeightfieldCollider>, (With<HeightfieldCollider>, Changed<GlobalTransform>))>>,
     models: Query<(Entity, &GlobalTransform, Ref<ModelCollider>, Option<Ref<RigidBody>>), (InMap, Or<(Changed<ModelCollider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
@@ -486,7 +463,7 @@ fn start_build(
     colliders: StaticColliders,
     heightfields: Heightfields,
     models: Models,
-    bodies: Bodies,
+    bodies: StillBodies,
     meshes: Option<Res<Assets<Mesh>>>,
     mut build: ResMut<NavBuild>,
     mut status: ResMut<NavMeshStatus>,
@@ -538,10 +515,15 @@ fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>
 }
 
 /// Computes the paths of the agents that need them, in parallel.
-fn plan_paths(time: Res<Time>, mesh: Res<CurrentNavMesh>, mut agents: Query<(&NavAgent, &mut NavPath, &GlobalTransform)>) {
+fn plan_paths(
+    time: Res<Time>,
+    mesh: Res<CurrentNavMesh>,
+    physics: PhysicsQuery,
+    mut agents: Query<(Entity, &NavAgent, &mut NavPath, &GlobalTransform)>,
+) {
     let dt = time.delta_secs();
     let mesh = mesh.0.clone();
-    agents.par_iter_mut().for_each(|(agent, mut path, global)| {
+    agents.par_iter_mut().for_each(|(entity, agent, mut path, global)| {
         path.age_secs += dt;
         let Some(goal) = agent.destination else {
             if path.status != NavPathStatus::Idle {
@@ -560,14 +542,26 @@ fn plan_paths(time: Res<Time>, mesh: Res<CurrentNavMesh>, mut agents: Query<(&Na
             return;
         }
         let from = global.translation();
-        let found = mesh.find_path(from, goal);
+        // Nothing that stands still between the agent and the first point, at the height of what
+        // it cannot step over.
+        let lift = mesh.settings.step_height + 0.05;
+        let reaches = |node: Vec3| {
+            let to = node + UP * lift;
+            let eye = from.with_z(from.z.max(to.z));
+            let Ok((direction, distance)) = Dir3::new_and_length(to - eye) else { return true };
+            physics.raycast(eye, direction, distance, &QueryFilter::excluding([entity]).only_still()).is_none()
+        };
+        let found = mesh.find_path_from(from, goal, reaches);
         path.goal = goal;
         path.age_secs = 0.0;
         path.generation = mesh.generation;
         match found {
             Some(points) => {
+                // Who is off the navmesh goes back to it first: straight to the second point there
+                // can be the corner that keeps them off.
+                let off = ground(points[0] - from).length() > mesh.grid.map_or(0.0, |grid| grid.cell) * 0.75;
+                path.next = if off { 0 } else { 1.min(points.len() - 1) };
                 path.points = points;
-                path.next = 1.min(path.points.len() - 1);
                 path.status = NavPathStatus::Following;
             }
             None => {
@@ -696,6 +690,40 @@ mod tests {
         let at = *world.get::<Transform>(agent).unwrap();
         assert!(front(at.rotation).dot(first.normalize()) > 0.99 && (at.rotation * UP).z > 0.999, "{at:?}");
         assert!((at.translation.y + 5.0) > 2.0 && (at.translation.z - 0.5).abs() < 0.01, "{at:?}");
+    }
+
+    /// Two rooms with a thin wall between them, and an agent pressed against the wall in a
+    /// corner too narrow for the navmesh: the nearest point of it is in the other room.
+    #[test]
+    fn an_agent_against_a_wall_does_not_start_from_the_other_side() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, oxide_physics::OxidePhysicsPlugin))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+        plugin(&mut app);
+        let mut wall = |size: Vec3, at: Vec3| {
+            app.world_mut().spawn((Collider::Cuboid { size }, Transform::from_translation(at)));
+        };
+        wall(Vec3::new(20.0, 20.0, 1.0), Vec3::new(0.0, 0.0, -0.5));
+        // The wall along X, open at one end.
+        wall(Vec3::new(16.0, 0.05, 3.0), Vec3::new(-2.0, 0.0, 1.5));
+        // Beside the agent, two pieces of furniture that leave it a corner.
+        wall(Vec3::new(1.0, 1.4, 3.0), Vec3::new(-0.9, -0.75, 1.5));
+        wall(Vec3::new(1.0, 1.4, 3.0), Vec3::new(0.9, -0.75, 1.5));
+        run(&mut app, 1.0);
+        let goal = Vec3::new(0.0, -6.0, 0.0);
+        let agent = app.world_mut().spawn((NavAgent { destination: Some(goal), ..default() }, Transform::from_xyz(0.0, -0.3, 0.9))).id();
+        let (_, mesh) = map(&app);
+        let from = Vec3::new(0.0, -0.3, 0.9);
+        assert!(!mesh.is_on_mesh(from));
+        assert!(mesh.find_path(from, goal).unwrap()[0].y > 0.0, "the nearest point is behind the wall");
+        app.update();
+        app.update();
+        let path = app.world().get::<NavPath>(agent).unwrap();
+        assert!(path.status == NavPathStatus::Following && path.points.iter().all(|point| point.y < 0.0), "{path:?}");
+        assert_eq!(path.next, 0, "back to the navmesh first");
+        run(&mut app, 4.0);
+        let at = app.world().get::<Transform>(agent).unwrap().translation;
+        assert!(ground(at - goal).length() < 1.0, "it arrives: {at}");
     }
 
     fn nav_app() -> App {

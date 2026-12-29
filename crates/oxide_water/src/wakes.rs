@@ -19,7 +19,7 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::platform::collections::HashMap;
-use oxide_physics::{Collider, Forces, PhysicsQuery, QueryFilter};
+use oxide_physics::{Collider, Forces, PhysicsQuery, QueryFilter, StillChanged};
 use oxide_water_core::wakes::{TELEPORT_SPEED, WakeGrid, WakeSettings, WakeSource};
 
 use crate::body::WaterBody;
@@ -68,6 +68,8 @@ pub struct WakeInputs {
     sources: Vec<WakeSource>,
     /// World ground points of blocks and the water depth measured there.
     depths: Vec<(Vec2, f32)>,
+    /// `r.water.wakes` is off: nobody takes them.
+    off: bool,
 }
 
 /// Follows the camera, steps the grid, fills its texture.
@@ -76,22 +78,30 @@ pub(crate) fn step_wakes(
     mut inputs: ResMut<WakeInputs>,
     cameras: Query<(&Camera, &GlobalTransform), crate::Viewers>,
     bodies: Query<(), With<WaterBody>>,
-    world_changed: crate::surface::WorldChanged,
-    mut stale: Local<bool>,
+    new_bodies: Query<(), Added<WaterBody>>,
+    mut gone_bodies: RemovedComponents<WaterBody>,
+    mut bed_changes: MessageReader<StillChanged>,
     time: Res<Time<Real>>,
     mut images: ResMut<Assets<Image>>,
     scalability: Option<Res<oxide_render::scalability::RenderScalability>>,
 ) {
     // Turned off (`r.water.wakes`): nothing to draw or to feel.
-    if scalability.is_some_and(|s| !s.water.wakes) {
+    inputs.off = scalability.is_some_and(|s| !s.water.wakes);
+    if inputs.off {
         wakes.shown = false;
         inputs.sources.clear();
+        inputs.depths.clear();
+        // Turned on again they begin from a bed that nobody has followed.
+        bed_changes.clear();
+        wakes.grid.forget_depths();
         return;
     }
-    // The bed changed: measured again from the next frame, when the
-    // physics has the new colliders.
-    if std::mem::replace(&mut *stale, world_changed.any()) {
+    // Where the bed changed it is measured again, a few blocks at each frame.
+    if !new_bodies.is_empty() || gone_bodies.read().count() > 0 {
         wakes.grid.forget_depths();
+    }
+    for change in bed_changes.read() {
+        wakes.grid.forget_depths_in(change.0.min, change.0.max);
     }
     let Some(camera) = main_camera(cameras.iter()) else { return };
     if bodies.is_empty() {
@@ -239,8 +249,11 @@ pub(crate) fn gather_wakes(
         }
     }
     *last = seen;
+    if inputs.off {
+        return;
+    }
     // The bed under the blocks the grid does not know yet.
-    let filter = QueryFilter::default().without_sensors().without_dynamic();
+    let filter = QueryFilter::default().only_still();
     for (_, point) in wakes.grid.unknown_depths().into_iter().take(DEPTH_RAYS_PER_FRAME) {
         let depth = match water.at(point.extend(0.0)) {
             Some(hit) => {

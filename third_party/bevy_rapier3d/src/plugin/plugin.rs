@@ -160,6 +160,8 @@ where
                         systems::init_soft_bodies,
                         systems::init_soft_body_clusters,
                         systems::init_colliders,
+                        // Oxide: see OXIDE.md.
+                        systems::attach_colliders_to_new_bodies,
                         systems::init_joints,
                     )
                         .chain()
