@@ -8412,6 +8412,7 @@ dependencies = [
  "oxide_devloop",
  "oxide_import",
  "oxide_materia",
+ "oxide_procedural",
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
@@ -8617,6 +8618,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_procedural"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "oxide_platform",
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxide_project"
 version = "0.1.0"
 dependencies = [
@@ -8703,10 +8715,12 @@ dependencies = [
  "oxide_net",
  "oxide_physics",
  "oxide_platform",
+ "oxide_procedural",
  "oxide_project",
  "oxide_protocol",
  "oxide_remote",
  "oxide_render",
+ "oxide_spline",
  "oxide_tarsia",
  "oxide_terrain",
  "oxide_ui",
