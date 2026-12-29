@@ -848,7 +848,9 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
             .flatten()
             .context("the Project Browser window is closed")?
     } else {
-        crate::control::target_hwnd(params.get("window"), cx)?
+        // While a project opens the editor is still hidden: what one sees is the splash.
+        let hwnd = crate::control::target_hwnd(params.get("window"), cx)?;
+        if win32::is_visible(hwnd) { hwnd } else { crate::splash::hwnd(cx).context("the window is not on screen yet")? }
     };
     let path = match params.get("path").and_then(Value::as_str) {
         Some(path) => PathBuf::from(path),
