@@ -19,7 +19,7 @@ use crate::actors::ActorState;
 const SERVER_SAVES_EVERY: f32 = 5.0;
 
 pub(super) fn plugin(app: &mut App, launch: &LaunchArgs) {
-    let is_partial = |world: &World| world.contains_resource::<crate::mosaic::Mosaic>();
+    let is_partial = |world: &World| world.contains_resource::<crate::mosaic::names::Names>();
     let (from_away, away) = (crate::mosaic::names::from_a_save, crate::mosaic::names::in_a_save);
     app.insert_resource(WorldHooks { name, level, open, build, settle, is_partial, from_away, away });
     let mut policy = app.world_mut().get_resource_or_init::<SavePolicy>();
@@ -115,6 +115,7 @@ fn name(world: &mut World) {
         world.entity_mut(body).insert(Replicated);
     }
     super::name_all(world, &mut false);
+    crate::mosaic::hung::write_down(world);
     #[cfg(feature = "tarsia")]
     super::scripts::write_down(world, None);
 }

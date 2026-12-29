@@ -4,7 +4,7 @@
 //! The list only gets longer, and with it a coin more would send all the coins of a world: the
 //! server says to each client all of it once, and then what is new.
 
-use bevy::platform::collections::HashSet;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use oxide_net::id::ObjectIds;
 use oxide_net::online::replicon::prelude::*;
@@ -119,6 +119,26 @@ fn take_away(gone: Res<GoneObjects>, ids: Res<ObjectIds>, new: Query<(Entity, &O
     for (entity, _) in new.iter().filter(|(_, id)| known.contains(&id.0)) {
         commands.entity(entity).try_despawn();
     }
+}
+
+/// Actors of the level are back with all their pieces, as their files say: those that play had
+/// destroyed go again. `all` are the actors and the pieces.
+pub(crate) fn take_gone_pieces(world: &mut World, all: &mut Vec<Entity>) {
+    let Some(gone) = world.get_resource::<GoneObjects>().filter(|gone| !gone.objects.is_empty()) else { return };
+    // They are few, and what a long match has taken away can be a lot.
+    let pieces: HashMap<u64, Entity> = all.iter().filter(|entity| world.get::<ActorPart>(**entity).is_some()).filter_map(|entity| Some((world.get::<ObjectId>(*entity)?.0, *entity))).collect();
+    let gone: Vec<Entity> = gone.objects.iter().filter_map(|id| pieces.get(id).copied()).collect();
+    if gone.is_empty() {
+        return;
+    }
+    super::replacing(world, true);
+    for entity in gone {
+        if let Ok(entity) = world.get_entity_mut(entity) {
+            entity.despawn();
+        }
+    }
+    super::replacing(world, false);
+    all.retain(|entity| world.get_entity(*entity).is_ok());
 }
 
 #[cfg(test)]

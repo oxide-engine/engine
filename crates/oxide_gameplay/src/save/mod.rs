@@ -40,7 +40,7 @@ use oxide_net::{Role, has_authority};
 use serde::{Deserialize, Serialize};
 
 pub use file::{SaveFile, SavedEntity, SavedPlayer, SavedValues, SlotInfo, write_atomic};
-pub use left::{LeftBehind, arrive, leave, remembers};
+pub use left::{HangsFrom, LeftBehind, arrive, leave, remembers};
 pub use players::AwayPlayers;
 #[cfg(feature = "online")]
 pub(crate) use players::remember;

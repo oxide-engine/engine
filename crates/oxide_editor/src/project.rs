@@ -1111,6 +1111,14 @@ mod tests {
     }
 
     #[test]
+    fn a_large_world_is_its_file_and_its_tiles() {
+        let level = Path::new("C:\\game\\content\\levels\\city.scn.ron");
+        let of_level = |file: &str| is_of_level(&Path::new("C:\\game\\content").join(file), level);
+        assert!(of_level("levels/city.scn.ron") && of_level("levels/city.tiles/x0_y-256.oxtile"));
+        assert!(!of_level("levels/city 2.scn.ron") && !of_level("levels/city 2.tiles/x0_y0.oxtile") && !of_level("models/city.glb"));
+    }
+
+    #[test]
     fn kinds_round_trip() {
         for kind in ALL_KINDS {
             assert_eq!(parse_kind(kind_key(kind)), Some(kind));

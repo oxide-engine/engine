@@ -16,6 +16,8 @@ mod ground;
 pub(crate) mod level;
 pub(crate) mod methods;
 #[cfg(feature = "net")]
+pub(crate) mod hung;
+#[cfg(feature = "net")]
 pub(crate) mod names;
 #[cfg(feature = "net")]
 pub(crate) mod online;

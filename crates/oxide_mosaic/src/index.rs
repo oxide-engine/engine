@@ -20,7 +20,6 @@ pub const SHAPE: &str = "oxide_runtime::primitives::Shape";
 pub const COLLIDER: &str = "oxide_physics::components::Collider";
 pub const BODY: &str = "oxide_physics::components::RigidBody";
 pub const VISIBILITY: &str = "bevy_camera::visibility::Visibility";
-pub const SAVEABLE: &str = "oxide_gameplay::save::Saveable";
 /// The components that say what an object looks like: the first two draw it, the others are
 /// about how.
 pub const LOOK: [&str; 5] =
@@ -96,8 +95,6 @@ pub struct Object {
     pub collider: Option<u32>,
     /// Whether its body moves, if it has one.
     pub moves: Option<bool>,
-    /// The name of its own it has in a saved world, as one of the words.
-    pub called: Option<u32>,
     /// How far from its origin it goes at most, for a shape and a collider (m, not scaled).
     pub size: f32,
     /// The file it is in: `None` for the level itself, which is always loaded.
@@ -297,7 +294,6 @@ impl Index {
             shown: read.shown,
             collider: read.collider.map(|word| self.know(word)),
             moves: read.moves,
-            called: read.called.map(|word| self.know(&word)),
             size: read.size,
             tile,
             piece: None,
@@ -376,7 +372,6 @@ pub(crate) struct Read<'a> {
     shown: Option<bool>,
     collider: Option<&'a str>,
     moves: Option<bool>,
-    called: Option<String>,
     size: f32,
     body: Range<u32>,
 }
@@ -419,7 +414,6 @@ pub(crate) fn read<'a>(file: &'a str, block: &text::Block<'a>) -> Result<Read<'a
         shown: None,
         collider: None,
         moves: None,
-        called: None,
         size: 0.0,
         body: start as u32..(start + block.body.len()) as u32,
     };
@@ -446,7 +440,6 @@ pub(crate) fn read<'a>(file: &'a str, block: &text::Block<'a>) -> Result<Read<'a
             }
             COLLIDER => out.collider = Some(value),
             BODY => out.moves = Some(value.trim() != "Static"),
-            SAVEABLE => out.called = word(value, "id"),
             _ => {}
         }
         if SIZED.contains(&path) {
@@ -509,7 +502,7 @@ mod tests {
         let mut index = Index::default();
         let lamp = format!("\"{}\": (names: [\"Glass\"]), \"{MODEL}\": (path: \"lamp.gltf\")", LOOK[2]);
         let wall = format!("\"{COLLIDER}\": Cuboid(size: (1.0, 2.0, 3.0)), \"{BODY}\": Static, \"{VISIBILITY}\": Hidden");
-        let cart = format!("\"{BODY}\": Dynamic, \"{SAVEABLE}\": (id: \"the cart\"), \"{VISIBILITY}\": Inherited");
+        let cart = format!("\"{BODY}\": Dynamic, \"{VISIBILITY}\": Inherited");
         index.set(None, file(&[object(1, "A", [0.0; 3], &lamp), object(2, "B", [9.0; 3], &lamp), object(3, "C", [0.0; 3], &wall), object(4, "D", [0.0; 3], &cart)])).unwrap();
         let [a, b, c, d] = [1, 2, 3, 4].map(|number| index.get(number).unwrap());
         assert!(a.look.is_some() && a.look == b.look, "the same look, wherever they are");
@@ -517,7 +510,7 @@ mod tests {
         assert_eq!(look, [(LOOK[2], "(names: [\"Glass\"])"), (MODEL, "(path: \"lamp.gltf\")")]);
         assert_eq!((c.look, c.shown, c.moves), (None, Some(false), Some(false)));
         assert_eq!((index.word(c.collider.unwrap()), c.size), ("Cuboid(size: (1.0, 2.0, 3.0))", 3.0));
-        assert_eq!((d.shown, d.moves, index.word(d.called.unwrap())), (None, Some(true), "the cart"));
+        assert_eq!((d.shown, d.moves), (None, Some(true)));
     }
 
     #[test]

@@ -85,6 +85,7 @@ impl Plugin for NetGluePlugin {
             .share_made::<AssetInstance>()
             .share_made::<RigidBody>()
             .share_made::<Collider>()
+            .share_made::<oxide_gameplay::save::HangsFrom>()
             .share_too::<Visibility>()
             .share_too::<ActorPart>()
             .share_too::<ChildOf>()
@@ -246,7 +247,9 @@ fn name_all(world: &mut World, told: &mut bool) {
         let id = next_id(world);
         let actor = world.get::<Actor>(root).map(|actor| actor.actor.clone()).unwrap_or_default();
         let added = world.get::<AddedInLevel>(root).cloned().unwrap_or_default();
-        let made = MadeActor { actor, changes: crate::actors::changes(world, root), added, at: world.get::<Transform>(root).copied().unwrap_or_default() };
+        // A coin that floats comes back to where it was put.
+        let at = oxide_gameplay::mechanisms::rest(world, root).or_else(|| world.get::<Transform>(root).copied()).unwrap_or_default();
+        let made = MadeActor { actor, changes: crate::actors::changes(world, root), added, at };
         // What it names in the level is the same object for the others only if they are told
         // of it, also when nothing else of it is shared: a floor, a wall.
         let named = made.changes.iter().filter_map(|change| change.entity).chain(made.added.named.iter().map(|named| named.entity));
@@ -617,6 +620,7 @@ mod gone;
 mod saves;
 
 pub use gone::GoneObjects;
+pub(crate) use gone::take_gone_pieces;
 #[cfg(feature = "render")]
 mod world_times;
 

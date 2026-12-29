@@ -105,6 +105,32 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    /// The next thing that is written: a text, a word or a number, a sign. A comma before the
+    /// end of a list is nothing. `None`: it is over, or makes no sense.
+    fn token(&mut self) -> Option<&'a str> {
+        self.space().ok()?;
+        let start = self.at;
+        match self.peek()? {
+            b'"' => {
+                self.quoted().ok()?;
+            }
+            b',' => {
+                self.at += 1;
+                self.space().ok()?;
+                return if matches!(self.peek(), Some(b')' | b']' | b'}')) { self.token() } else { Some(",") };
+            }
+            b'(' | b')' | b'[' | b']' | b'{' | b'}' | b':' => self.at += 1,
+            b'r' if self.raw().ok()? => {}
+            b'\'' => self.character(),
+            _ => {
+                while self.peek().is_some_and(|byte| !b" \n\r\t\"(),:[]{}/".contains(&byte)) {
+                    self.at += 1;
+                }
+            }
+        }
+        Some(&self.text[start..self.at])
+    }
+
     fn eat(&mut self, byte: u8) -> Result<bool, Error> {
         self.space()?;
         let found = self.peek() == Some(byte);
@@ -157,6 +183,12 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    /// `'x'`, `'\''`, `'\u{1f600}'`.
+    fn character(&mut self) {
+        self.at += if self.bytes().get(self.at + 1) == Some(&b'\\') { 3 } else { 2 };
+        self.at = self.bytes()[self.at.min(self.text.len())..].iter().position(|b| *b == b'\'').map_or(self.text.len(), |to| self.at + to + 1);
+    }
+
     /// A value, whatever it is: it stops at the comma or at the bracket after it.
     fn value(&mut self) -> Result<&'a str, Error> {
         self.space()?;
@@ -172,11 +204,7 @@ impl<'a> Scanner<'a> {
                     self.quoted()?;
                 }
                 b'r' if !was_word && self.raw()? => word = false,
-                b'\'' => {
-                    // `'x'`, `'\''`, `'\u{1f600}'`.
-                    self.at += if self.bytes().get(self.at + 1) == Some(&b'\\') { 3 } else { 2 };
-                    self.at = self.text.as_bytes()[self.at.min(self.text.len())..].iter().position(|b| *b == b'\'').map_or(self.text.len(), |to| self.at + to + 1);
-                }
+                b'\'' => self.character(),
                 b'/' => {
                     self.comment()?;
                     continue;
@@ -249,6 +277,22 @@ impl<'a> Scanner<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether two objects are the same, however they are laid out: a file written by hand or by a
+/// script is not written again for its spaces.
+pub fn is_same(one: &str, other: &str) -> bool {
+    if one == other {
+        return true;
+    }
+    let (mut one, mut other) = (Scanner::new(one), Scanner::new(other));
+    loop {
+        match (one.token(), other.token()) {
+            (Some(a), Some(b)) if a == b => {}
+            (None, None) => return [one, other].iter().all(|scanner| scanner.at == scanner.text.len()),
+            _ => return false,
+        }
     }
 }
 
@@ -394,6 +438,23 @@ mod tests {
     ),
   },
 )"##;
+
+    #[test]
+    fn the_same_object_laid_out_in_another_way() {
+        let tall = split(LEVEL).unwrap().objects.iter().map(|object| object.body).collect::<Vec<_>>();
+        let short = [
+            r##"(components: {"bevy_ecs::name::Name": "A \"quoted\" (name, with] brackets", "game::Raw": r#"no "end" ) here"#, "game::Mark": ('(', '\'', '\u{29}'), "bevy_ecs::hierarchy::ChildOf": (77)})"##,
+            r#"(components:{"bevy_camera::projection::Projection":Perspective((fov:0.7853982)),"oxide_runtime::instances::AssetInstance":(path:"props/chair.gltf"),"game::Links":(to:[4294966459,12,77.5],other:Some(4294966459))})"#,
+        ];
+        for (tall, short) in tall.iter().zip(short) {
+            assert!(is_same(tall, short) && is_same(short, tall), "{short}");
+        }
+        let changes = [("\"no \"end\"", "\"no  \"end\""), ("'('", "'['"), ("(77)", "(78)"), ("(77)", "()"), ("name, with", "name,with"), ("\"game::Raw\"", "\"game::Row\"")];
+        for (from, to) in changes {
+            assert!(short[0].contains(from) && !is_same(tall[0], &short[0].replace(from, to)), "{from}");
+        }
+        assert!(!is_same(tall[0], &short[0][..60]) && !is_same("(a: \"b", "(a: \"c"), "what does not end is not the same");
+    }
 
     #[test]
     fn a_level_is_cut_in_its_objects_and_put_back() {

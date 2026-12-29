@@ -465,8 +465,11 @@ fn stop_puts_back_a_large_world() {
     look_from_player(app.world_mut(), 0.0);
     settle(&mut app);
     assert!(!is_there(&app, "Lamp 4"), "who was destroyed does not come back with its cell");
-    look_from_player(app.world_mut(), 600.0);
-    settle(&mut app);
+    for x in [3000.0, 0.0, 600.0] {
+        look_from_player(app.world_mut(), x);
+        settle(&mut app);
+        assert!(!is_there(&app, "Lamp 4"), "nor when the one that names it is back");
+    }
 
     crate::play::stop(app.world_mut()).unwrap();
     settle(&mut app);
@@ -477,6 +480,59 @@ fn stop_puts_back_a_large_world() {
     app.world_mut().get_mut::<Transform>(moved).unwrap().translation.z = 0.0;
     scene::save(app.world_mut(), &folder.level()).unwrap();
     assert_eq!(folder.files(), files, "nothing of the play is in the level");
+}
+
+/// Who lays a file out in their own way finds it so, but for what somebody changes.
+#[test]
+fn a_save_does_not_lay_out_again_what_is_the_same() {
+    let folder = town();
+    let tile = folder.0.join("city.tiles/x0_y0.oxtile");
+    let mut lines: Vec<String> = Vec::new();
+    for line in std::fs::read_to_string(&tile).unwrap().lines() {
+        // Each component on a line.
+        let goes_on = line.starts_with("          ") || line.starts_with("        )") || line.starts_with("        ]");
+        match lines.last_mut().filter(|_| goes_on) {
+            Some(last) => last.push_str(line.trim()),
+            None => lines.push(line.to_owned()),
+        }
+    }
+    let mine = lines.join("\n");
+    std::fs::write(&tile, &mine).unwrap();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let lamps: Vec<Entity> = (0..5).map(|i| object(&app, &format!("Lamp {i}")).1.unwrap()).collect();
+    for lamp in &lamps {
+        app.world_mut().get_mut::<Transform>(*lamp).unwrap().set_changed();
+    }
+    app.update();
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert!(std::fs::read_to_string(&tile).unwrap() == mine, "nothing changed");
+    app.world_mut().get_mut::<Transform>(lamps[2]).unwrap().translation.z = 4.0;
+    app.update();
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let now = std::fs::read_to_string(&tile).unwrap();
+    let lost = lines.iter().filter(|line| !now.contains(line.as_str())).count();
+    assert!((1..=4).contains(&lost), "{lost} lines are another way, and one lamp moved");
+}
+
+#[test]
+fn who_is_deleted_does_not_come_back_with_who_names_them() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let lamp = object(&app, "Lamp 4").1.unwrap();
+    app.world_mut().despawn(lamp);
+    for x in [3000.0, 0.0, 3000.0, 0.0] {
+        look_from(&mut app, x);
+        settle(&mut app);
+        assert!(app.world_mut().query::<&Name>().iter(app.world()).all(|name| name.as_str() != "Lamp 4"));
+        assert_eq!(is_there(&app, "Lamp 3"), x == 0.0);
+    }
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let files = folder.files();
+    assert!(files.values().any(|text| text.contains("\"Lamp 3\"")) && !files.values().any(|text| text.contains("\"Lamp 4\"")));
 }
 
 /// What arrived while playing and was destroyed is of the level too, and so is everything when
@@ -834,23 +890,21 @@ fn a_way_goes_through_where_nothing_is_loaded() {
     assert_eq!(settled(&mut app), before, "nothing was made again");
 }
 
-/// Boxes along a road: those that are not loaded are drawn all the same, those that are only by
-/// themselves, and what the editor changes is seen from afar too.
+/// The editor, that draws.
 #[cfg(feature = "render")]
-#[test]
-fn what_is_not_loaded_is_seen_from_afar() {
-    use crate::primitives::{BaseColor, Shape};
-    use oxide_render::facet::{FacetAsset, FacetInstances, FarCopies};
+fn that_draws() -> App {
+    let mut app = editor();
+    app.init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<oxide_render::facet::FacetAsset>>();
+    app.register_type::<crate::primitives::BaseColor>();
+    crate::primitives::plugin(&mut app);
+    app
+}
 
-    let folder = Folder::new();
-    let whole = || {
-        let mut app = editor();
-        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FacetAsset>>();
-        app.register_type::<BaseColor>();
-        crate::primitives::plugin(&mut app);
-        app
-    };
-    let mut maker = whole();
+/// Boxes along a road, one every 50 metres.
+#[cfg(feature = "render")]
+fn road(folder: &Folder) {
+    use crate::primitives::{BaseColor, Shape};
+    let mut maker = that_draws();
     let world = maker.world_mut();
     world.spawn((Name::new("World"), Transform::default(), LargeWorld::default()));
     for i in 0..60 {
@@ -860,28 +914,51 @@ fn what_is_not_loaded_is_seen_from_afar() {
     world.spawn((Name::new("Nobody"), Transform::from_xyz(900.0, 0.0, 0.0), Visibility::Hidden, Shape::Cuboid { size: Vec3::ONE }, BaseColor(Color::WHITE)));
     let (text, _) = scene::serialize(world).unwrap();
     std::fs::write(folder.level(), text).unwrap();
+}
 
-    let mut app = whole();
-    open(&mut app, &folder.level());
-    settle(&mut app);
-    /// Where the copies are that are drawn.
-    fn seen(app: &mut App) -> Vec<i32> {
-        let world = app.world_mut();
-        let mut seen = Vec::new();
-        for (list, far) in world.query::<(&FacetInstances, &FarCopies)>().iter(world) {
-            let is_hidden = |copy: usize| far.hidden.iter().any(|range| range.contains(&(copy as u32)));
-            seen.extend(list.instances.iter().enumerate().filter(|(copy, _)| !is_hidden(*copy)).map(|(_, copy)| copy.world_from_local.translation.x as i32));
-        }
-        seen.sort();
-        seen
+/// Where the copies are that are drawn.
+#[cfg(feature = "render")]
+fn seen(app: &mut App) -> Vec<i32> {
+    use oxide_render::facet::{FacetInstances, FarCopies};
+    let world = app.world_mut();
+    let mut seen = Vec::new();
+    for (list, far) in world.query::<(&FacetInstances, &FarCopies)>().iter(world) {
+        let is_hidden = |copy: usize| far.hidden.iter().any(|range| range.contains(&(copy as u32)));
+        seen.extend(list.instances.iter().enumerate().filter(|(copy, _)| !is_hidden(*copy)).map(|(_, copy)| copy.world_from_local.translation.x as i32));
     }
-    let far_from = |app: &App| -> Vec<i32> { (0..60).filter(|i| !is_there(app, &format!("Box {i}"))).map(|i| i * 50 + 5).collect() };
+    seen.sort();
+    seen
+}
+
+/// The boxes that are not there, where the level puts them.
+#[cfg(feature = "render")]
+fn far_from(app: &App) -> Vec<i32> {
+    (0..60).filter(|i| !is_there(app, &format!("Box {i}"))).map(|i| i * 50 + 5).collect()
+}
+
+#[cfg(feature = "render")]
+fn wait_to_see(app: &mut App) {
     let begun = Instant::now();
-    while seen(&mut app) != far_from(&app) {
+    while seen(app) != far_from(app) {
         app.update();
         breathe(Duration::from_millis(1));
-        assert!(begun.elapsed() < Duration::from_secs(30), "{:?} for {:?}", seen(&mut app), far_from(&app));
+        assert!(begun.elapsed() < Duration::from_secs(30), "{:?} for {:?}", seen(app), far_from(app));
     }
+}
+
+/// Those that are not loaded are drawn all the same, those that are only by themselves, and what
+/// the editor changes is seen from afar too.
+#[cfg(feature = "render")]
+#[test]
+fn what_is_not_loaded_is_seen_from_afar() {
+    use oxide_render::facet::FarCopies;
+
+    let folder = Folder::new();
+    road(&folder);
+    let mut app = that_draws();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    wait_to_see(&mut app);
     assert!((40..58).contains(&seen(&mut app).len()), "a few are near: {:?}", seen(&mut app));
     let lists = app.world_mut().query::<&FarCopies>().iter(app.world()).len();
     assert!(lists <= 7 * 2, "two shapes in seven squares: {lists}");
@@ -912,6 +989,80 @@ fn what_is_not_loaded_is_seen_from_afar() {
     let now = seen(&mut app);
     assert!(now.contains(&1512) && !now.contains(&1505), "{now:?}");
     assert_eq!(now.len(), far_from(&app).len());
+}
+
+/// What an edit has loaded without its cell, and what play has only turned, is seen once and as
+/// it is.
+#[cfg(feature = "render")]
+#[test]
+fn what_is_there_alone_is_not_seen_twice() {
+    let folder = Folder::new();
+    road(&folder);
+    let mut app = that_draws();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    wait_to_see(&mut app);
+    let alone = object(&app, "Box 40").1.unwrap();
+    let leaves = |app: &mut App| {
+        let begun = Instant::now();
+        while app.world().get::<Away>(alone).is_none() {
+            app.update();
+            breathe(Duration::from_millis(1));
+            assert!(begun.elapsed() < Duration::from_secs(30), "it stays for ever");
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+    };
+    // As a command does with objects in every corner of the world.
+    let bring = |app: &mut App| {
+        let world = app.world_mut();
+        let (number, mut mosaic) = (world.get::<LevelObject>(alone).unwrap().0, world.remove_resource::<Mosaic>().unwrap());
+        assert_eq!(stream::bring_alone(world, &mut mosaic, vec![number]).unwrap(), 1);
+        world.insert_resource(mosaic);
+    };
+    assert!(seen(&mut app).contains(&2005));
+    // Nobody keeps it there: one looks before it goes away again.
+    let begun = Instant::now();
+    loop {
+        bring(&mut app);
+        app.update();
+        if app.world().get::<Away>(alone).is_none() {
+            break;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(30), "it never stays");
+    }
+    assert!(!seen(&mut app).contains(&2005) && seen(&mut app).contains(&2055), "it is there, and what is beside it is not");
+    leaves(&mut app);
+    assert!(seen(&mut app).contains(&2005));
+    bring(&mut app);
+    app.world_mut().get_mut::<Transform>(alone).unwrap().translation.x = 2030.0;
+    leaves(&mut app);
+    let now = seen(&mut app);
+    assert!(now.contains(&2030) && !now.contains(&2005), "where it is now: {now:?}");
+    bring(&mut app);
+    app.world_mut().get_mut::<Transform>(alone).unwrap().translation.x = 2005.0;
+    leaves(&mut app);
+
+    // A door that play opens turns around where it stands: its copy does not show it.
+    app.init_resource::<oxide_remote::CurrentLevel>();
+    crate::play::start(app.world_mut()).unwrap();
+    look_from_player(app.world_mut(), 0.0);
+    settle(&mut app);
+    let is_as_placed = |app: &App, name: &str| far::is_as_placed(app.world(), app.world().resource::<Mosaic>(), object(app, name).0);
+    let door = object_in(app.world_mut(), "Box 2");
+    assert!(is_as_placed(&app, "Box 2"));
+    app.world_mut().get_mut::<Transform>(door).unwrap().rotate_z(1.0);
+    app.update();
+    assert!(!is_as_placed(&app, "Box 2") && is_as_placed(&app, "Box 1") && is_as_placed(&app, "Box 3"));
+    // Nothing is remembered here, there are no saves: once it has gone it is closed again.
+    look_from_player(app.world_mut(), 2500.0);
+    settle(&mut app);
+    assert!(app.world().get::<Away>(door).is_some());
+    wait_to_see(&mut app);
+    crate::play::stop(app.world_mut()).unwrap();
+    settle(&mut app);
+    wait_to_see(&mut app);
 }
 
 /// The names are those that the files of a level have.

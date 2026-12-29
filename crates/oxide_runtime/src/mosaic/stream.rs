@@ -139,6 +139,9 @@ pub(crate) struct Stream {
     pub(super) far: super::far::Far,
     #[cfg(feature = "net")]
     pub(super) told: super::online::Told,
+    /// What was made during play and hung from objects that are not there now.
+    #[cfg(feature = "net")]
+    pub(super) hung: Vec<Entity>,
 }
 
 impl Stream {
@@ -289,6 +292,16 @@ fn run(world: &mut World) {
         info!("{} is a level like the others again", mosaic.level);
         #[cfg(feature = "render")]
         super::far::clear(world);
+        #[cfg(feature = "net")]
+        super::names::forget(world);
+        // Everything around everybody is there.
+        #[cfg(feature = "physics")]
+        {
+            let held: Vec<Entity> = world.query_filtered::<Entity, With<oxide_physics::Held>>().iter(world).collect();
+            for entity in held {
+                world.entity_mut(entity).remove::<oxide_physics::Held>();
+            }
+        }
         return;
     }
     world.insert_resource(mosaic);
@@ -626,24 +639,16 @@ fn arrive(world: &mut World, mosaic: &mut Mosaic, end: Instant) {
     }
 }
 
-/// The entity of an object, loaded or not. `None`: there is no such object in the level.
-pub(crate) fn entity_of(world: &mut World, mosaic: &Mosaic, number: u64) -> Option<Entity> {
-    if let Some(entity) = world.resource::<LevelObjects>().entity(number) {
-        return Some(entity);
-    }
-    mosaic.index.get(number)?;
-    Some(world.spawn((LevelObject(number), Away)).id())
-}
-
 pub(super) fn put(world: &mut World, mosaic: &mut Mosaic, objects: Vec<Read>, kinds: &mut Kinds) {
     let mut map: EntityHashMap<Entity> = EntityHashMap::default();
     let mut scene = DynamicWorld::default();
+    let known = world.resource::<LevelObjects>();
     for (object, named) in objects {
-        for key in named.into_iter().chain([object.entity]) {
-            if let Some(entity) = entity_of(world, mosaic, key.to_bits()) {
-                map.insert(key, entity);
-            }
-        }
+        // One that is nobody any more was deleted, or destroyed by play: neither its cell nor
+        // who names it brings it back.
+        let Some(entity) = known.entity(object.entity.to_bits()) else { continue };
+        map.insert(object.entity, entity);
+        map.extend(named.into_iter().filter_map(|key| Some((key, known.entity(key.to_bits())?))));
         scene.entities.push(object);
     }
     let registry = world.resource::<AppTypeRegistry>().clone();
@@ -678,11 +683,18 @@ pub(super) fn put(world: &mut World, mosaic: &mut Mosaic, objects: Vec<Read>, ki
         #[cfg(feature = "net")]
         crate::net::name_parts(world);
         // What play did to them before they went away.
-        let all: Vec<Entity> = objects.iter().flat_map(|(_, entity)| with_its_pieces(world, *entity)).collect();
+        #[allow(unused_mut)]
+        let mut all: Vec<Entity> = objects.iter().flat_map(|(_, entity)| with_its_pieces(world, *entity)).collect();
+        #[cfg(feature = "net")]
+        if objects.iter().any(|(_, entity)| world.get::<crate::actors::Actor>(*entity).is_some()) {
+            crate::net::take_gone_pieces(world, &mut all);
+        }
         if oxide_gameplay::save::arrive(world, &all) > 0 {
             place(world, &objects);
         }
     }
+    #[cfg(feature = "net")]
+    super::hung::hang_back(world, &mut mosaic.stream.hung);
     mosaic.is_clean(world, objects, kinds);
 }
 
@@ -785,12 +797,18 @@ fn unload(world: &mut World, mosaic: &mut Mosaic, roots: &[u64]) {
             _ => true,
         }
     });
+    #[cfg(feature = "render")]
+    if played {
+        super::far::leave(world, mosaic, &roots);
+    }
     empty(world, mosaic, &roots, played);
     if played && !remembers(world) {
         // Nobody knows where they had gone: they are where the level has them, and there it
         // may be somebody's turn to see them.
         let mut there = HashSet::default();
         for root in roots {
+            #[cfg(feature = "render")]
+            mosaic.index.with_descendants(root).into_iter().for_each(|number| mosaic.stream.far.is_back(number));
             let Some(home) = mosaic.home_of(root).filter(|home| mosaic.cell_of.get(&root) != Some(home)) else { continue };
             mosaic.stands_in(root, home);
             if mosaic.stream.is_in(home) {
@@ -815,7 +833,7 @@ fn remembers(world: &World) -> bool {
 }
 
 /// These entities and all that hangs from them, each after the one it hangs from.
-fn with_all_below(world: &World, mut entities: Vec<Entity>) -> Vec<Entity> {
+pub(super) fn with_all_below(world: &World, mut entities: Vec<Entity>) -> Vec<Entity> {
     let mut next = 0;
     while next < entities.len() {
         entities.extend(world.get::<Children>(entities[next]).into_iter().flat_map(|children| children.iter()));
@@ -828,7 +846,12 @@ fn with_all_below(world: &World, mut entities: Vec<Entity>) -> Vec<Entity> {
 /// `remember`: what play did to them is kept for when they come back.
 pub(super) fn empty(world: &mut World, mosaic: &mut Mosaic, roots: &[u64], remember: bool) {
     let known = world.resource::<LevelObjects>();
-    let all = with_all_below(world, roots.iter().filter_map(|root| known.entity(*root)).collect());
+    #[allow(unused_mut)]
+    let mut all = with_all_below(world, roots.iter().filter_map(|root| known.entity(*root)).collect());
+    #[cfg(feature = "net")]
+    if remember {
+        super::hung::let_go(world, mosaic, &mut all);
+    }
     #[cfg(feature = "gameplay")]
     if remember {
         #[cfg(all(feature = "net", feature = "tarsia"))]
@@ -836,6 +859,8 @@ pub(super) fn empty(world: &mut World, mosaic: &mut Mosaic, roots: &[u64], remem
         oxide_gameplay::save::leave(world, &all);
     }
     let _ = remember;
+    #[cfg(feature = "render")]
+    let edited = is_edited(world);
     // The match does not take away what nobody is near.
     #[cfg(feature = "net")]
     crate::net::replacing(world, true);
@@ -851,6 +876,10 @@ pub(super) fn empty(world: &mut World, mosaic: &mut Mosaic, roots: &[u64], remem
                 mosaic.forget_clean(object.0);
                 if let Some(left) = &mut mosaic.stream.left {
                     left.insert(object.0);
+                }
+                #[cfg(feature = "render")]
+                if edited {
+                    mosaic.stream.far.is_back(object.0);
                 }
             }
             None => pieces.push(entity),
@@ -912,7 +941,7 @@ pub(crate) fn bring(world: &mut World, entities: &[Entity]) -> Result<usize, Str
 }
 
 /// Loads these hierarchies now, without the rest of their cells. How many objects.
-fn bring_alone(world: &mut World, mosaic: &mut Mosaic, roots: Vec<u64>) -> Result<usize, String> {
+pub(super) fn bring_alone(world: &mut World, mosaic: &mut Mosaic, roots: Vec<u64>) -> Result<usize, String> {
     let missing: Vec<u64> = roots.iter().flat_map(|root| mosaic.index.with_descendants(*root)).filter(|number| mosaic.is_missing(world, *number)).collect();
     let (registry, server) = (world.resource::<AppTypeRegistry>().clone(), world.get_resource::<AssetServer>().cloned());
     let texts: Vec<_> = missing.chunks(READ_TOGETHER).map(|numbers| (mosaic.text_of(numbers), numbers)).collect();
@@ -923,6 +952,9 @@ fn bring_alone(world: &mut World, mosaic: &mut Mosaic, roots: Vec<u64>) -> Resul
         }
     });
     mosaic.stream.strays.extend(roots);
+    // Their copies far away would stay where they were.
+    #[cfg(feature = "render")]
+    mosaic.stream.far.set_apart(missing.iter().copied());
     let mut kinds = Kinds::default();
     for objects in read {
         put(world, mosaic, objects?, &mut kinds);
@@ -963,6 +995,8 @@ pub(crate) fn play_stopped(world: &mut World, snapshot: &mut DynamicWorld) {
     };
     let before: EntityHashSet = snapshot.entities.iter().map(|object| object.entity).collect();
     mosaic.settle_all();
+    #[cfg(feature = "net")]
+    mosaic.stream.hung.clear();
     // Each by itself: play may have put them under others, or taken them from where they hung.
     let known = world.resource::<LevelObjects>();
     let came = |number: &u64| known.entity(*number).is_some_and(|entity| world.get::<Away>(entity).is_none() && (left.contains(number) || !before.contains(&entity)));
@@ -995,9 +1029,14 @@ pub(crate) fn is_as_before_play(world: &mut World) {
         mosaic.forget_clean(number);
         world.spawn((LevelObject(number), Away));
     }
-    #[cfg(feature = "render")]
-    mosaic.stream.far.all_back();
     look_again(world, &mut mosaic);
+    #[cfg(feature = "render")]
+    {
+        mosaic.stream.far.all_back();
+        // What an edit has loaded alone is still there without its cell.
+        let alone: Vec<u64> = mosaic.stream.strays.iter().flat_map(|root| mosaic.index.with_descendants(*root)).collect();
+        mosaic.stream.far.set_apart(alone);
+    }
     world.insert_resource(mosaic);
 }
 
@@ -1005,7 +1044,9 @@ pub(crate) fn is_as_before_play(world: &mut World) {
 /// not loaded; and from afar one does not see what is `gone`, hidden or elsewhere.
 #[cfg(feature = "net")]
 pub(crate) fn follow_what_was_left(world: &mut World, gone: &[u64]) {
+    let hung = super::hung::wait(world);
     let Some(mut mosaic) = world.remove_resource::<Mosaic>() else { return };
+    mosaic.stream.hung = hung;
     let mut apart = gone.to_vec();
     let mut moved: Vec<(u64, Vec2)> = Vec::new();
     for saved in world.resource::<oxide_gameplay::save::LeftBehind>().iter() {

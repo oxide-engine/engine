@@ -114,11 +114,11 @@ struct TheirWorld {
     generation: u32,
     cells: HashSet<Cell>,
     /// Those that went, and when.
-    went: Vec<(Cell, f32)>,
+    went: HashMap<Cell, f32>,
     /// Those that went and it was not told yet that it does not hear of them any more. If they
     /// come back before, what is in them is as in the level again: it has to be told anew.
     unsaid: HashSet<Cell>,
-    again: Vec<Cell>,
+    again: HashSet<Cell>,
     /// Whether it said that they are there.
     guests: HashMap<u64, bool>,
     around: Vec<[f32; 3]>,
@@ -129,20 +129,26 @@ struct TheirWorld {
 }
 
 impl TheirWorld {
+    /// Whatever it says costs little: who is at the other end can be anybody.
     fn hear(&mut self, have: &Have, now: f32) {
         if self.generation != have.generation {
             *self = Self { generation: have.generation, apart: self.apart, ..default() };
         }
         self.new = true;
-        for cell in &have.went {
-            self.again.retain(|other| other != cell);
-            if self.cells.remove(cell) {
-                self.went.push((*cell, now));
+        for cell in have.went.iter().take(MOST_CELLS) {
+            self.again.remove(cell);
+            if self.cells.remove(cell) && self.went.len() < MOST_CELLS {
+                self.went.insert(*cell, now);
                 self.unsaid.insert(*cell);
             }
         }
-        for cell in have.came.iter().take(MOST_CELLS.saturating_sub(self.cells.len())) {
-            if self.unsaid.contains(cell) { self.again.push(*cell) } else { self.come(*cell) }
+        let room = MOST_CELLS.saturating_sub(self.cells.len() + self.again.len());
+        for cell in have.came.iter().filter(|cell| cell.step <= Cell::LAST_STEP).take(room) {
+            if self.unsaid.contains(cell) {
+                self.again.insert(*cell);
+            } else {
+                self.come(*cell);
+            }
         }
         self.guests.extend(have.guests.iter().take(MOST_CELLS).map(|object| (*object, true)));
         if let Some(around) = &have.around {
@@ -152,7 +158,7 @@ impl TheirWorld {
 
     fn come(&mut self, cell: Cell) {
         self.cells.insert(cell);
-        self.went.retain(|(other, _)| *other != cell);
+        self.went.remove(&cell);
     }
 }
 
@@ -179,11 +185,17 @@ impl Near {
     }
 }
 
+/// Already before they are let in: who opens the level says what they have as they load it, and
+/// that can arrive before that they are ready.
 fn who_joins(joined: On<Add<ConnectedClient>>, mut commands: Commands) {
     commands.entity(joined.entity).insert(TheirWorld::default());
 }
 
-fn hear_what_they_have(have: On<FromClient<Have>>, time: Res<Time<Real>>, mut clients: Query<&mut TheirWorld>) {
+fn hear_what_they_have(have: On<FromClient<Have>>, time: Res<Time<Real>>, mosaic: Option<Res<Mosaic>>, mut clients: Query<&mut TheirWorld>) {
+    // Of a level like the others there is nothing to say.
+    if mosaic.is_none() {
+        return;
+    }
     if let Some(mut their) = have.client_id.entity().and_then(|client| clients.get_mut(client).ok()) {
         their.hear(&have.message, time.elapsed_secs());
     }
@@ -339,10 +351,10 @@ pub(super) fn kept(world: &mut World, mosaic: &Mosaic, now: f32) -> HashSet<Cell
         .collect();
     let (side, range) = (mosaic.settings.cell_size, mosaic.settings.loading_range.max(0.0));
     for (client, mut their) in world.query::<(Entity, &mut TheirWorld)>().iter_mut(world) {
-        their.went.retain(|(_, since)| (0.0..AFTERWARDS).contains(&(now - since)));
+        their.went.retain(|_, since| (0.0..AFTERWARDS).contains(&(now - *since)));
         let pawn = pawns.iter().find(|(peer, _)| *peer == client).map(|(_, at)| *at);
         let near = Near::new(&their, pawn, range);
-        let theirs = their.cells.iter().chain(&their.again).copied().chain(their.went.iter().map(|(cell, _)| *cell));
+        let theirs = their.cells.iter().chain(&their.again).chain(their.went.keys()).copied();
         kept.extend(theirs.filter(|cell| near.can_have(*cell, side)));
     }
     let elsewhere: Vec<Cell> = mosaic.moved.iter().filter(|(_, home)| kept.contains(*home)).filter_map(|(root, _)| mosaic.cell_of.get(root).copied()).collect();
@@ -567,7 +579,7 @@ mod tests {
         assert!(their.cells.contains(&cell(1)) && their.new);
         their.hear(&Have { went: vec![cell(1)], ..default() }, 2.0);
         their.hear(&Have { came: vec![cell(1)], ..default() }, 2.1);
-        assert!(!their.cells.contains(&cell(1)) && their.again == [cell(1)] && their.went == [(cell(1), 2.0)]);
+        assert!(!their.cells.contains(&cell(1)) && their.again.contains(&cell(1)) && their.went[&cell(1)] == 2.0);
         // And goes once more.
         their.hear(&Have { went: vec![cell(1)], ..default() }, 2.2);
         assert!(their.again.is_empty() && !their.cells.contains(&cell(1)));
@@ -575,6 +587,22 @@ mod tests {
         their.hear(&Have { generation: 1, came: vec![cell(7)], ..default() }, 3.0);
         assert_eq!(their.cells.iter().copied().collect::<Vec<_>>(), [cell(7)]);
         assert!(their.unsaid.is_empty() && their.went.is_empty());
+    }
+
+    /// Who wants to do harm says as much as fits in a message, many times.
+    #[test]
+    fn what_a_client_says_costs_little() {
+        let mut their = TheirWorld::default();
+        let many = |from: i32| (from..from + 200_000).map(cell).collect::<Vec<_>>();
+        let begun = std::time::Instant::now();
+        for time in 0..5 {
+            their.hear(&Have { came: many(0), ..default() }, time as f32);
+            their.hear(&Have { went: many(0), ..default() }, time as f32);
+        }
+        their.hear(&Have { came: vec![Cell { step: 200, x: 0, y: 0 }, cell(-1)], ..default() }, 9.0);
+        assert!(their.cells.len() + their.again.len() <= MOST_CELLS && their.went.len() <= MOST_CELLS);
+        assert!(their.cells.contains(&cell(-1)) && their.cells.iter().all(|cell| cell.step == 0), "a cell of no size is none");
+        assert!(begun.elapsed().as_secs_f32() < 1.0);
     }
 
     /// Whatever a client says, what it is told of is around who plays there and around a few

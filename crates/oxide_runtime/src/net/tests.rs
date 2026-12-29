@@ -40,6 +40,8 @@ struct Standing {
     #[entities]
     on: Option<Entity>,
     points: u32,
+    /// When somebody touched it.
+    touched: Step,
 }
 
 fn app() -> App {
@@ -226,7 +228,7 @@ fn everybody_has_the_character_of_the_level() {
     let usual = world.get::<ThirdPersonController>(hero).unwrap().clone();
     let run = usual.run_speed + 1.5;
     world.get_mut::<ThirdPersonController>(hero).unwrap().run_speed = run;
-    world.entity_mut(hero).insert((Name::new("Hero"), Standing { on: Some(floor), points: 7 }));
+    world.entity_mut(hero).insert((Name::new("Hero"), Standing { on: Some(floor), points: 7, ..default() }));
     let level = crate::scene::serialize(world).unwrap().0;
 
     let mut all = Match::in_level(level);
@@ -239,7 +241,7 @@ fn everybody_has_the_character_of_the_level() {
     for (_, controls) in all.server.world_mut().query::<(&PlayerState, &Controls)>().iter(all.server.world()).filter(|(_, controls)| controls.pawn() != Some(first)) {
         let pawn = all.server.world().entity(controls.pawn().unwrap());
         assert_eq!(pawn.get::<ThirdPersonController>().unwrap().run_speed, run);
-        assert_eq!(pawn.get::<Standing>(), Some(&Standing { on: Some(floor), points: 7 }));
+        assert_eq!(pawn.get::<Standing>(), Some(&Standing { on: Some(floor), points: 7, ..default() }));
         assert_eq!(pawn.get::<Name>().unwrap().as_str(), "Hero");
     }
     for client in &mut all.clients {
@@ -248,7 +250,7 @@ fn everybody_has_the_character_of_the_level() {
         let mine = client.world().entity(mine);
         assert_eq!(mine.get::<ThirdPersonController>().unwrap().run_speed, run);
         assert_eq!(mine.get::<ThirdPersonController>().unwrap().walk_speed, usual.walk_speed);
-        assert_eq!(mine.get::<Standing>(), Some(&Standing { on: Some(floor), points: 7 }));
+        assert_eq!(mine.get::<Standing>(), Some(&Standing { on: Some(floor), points: 7, ..default() }));
     }
 }
 
@@ -597,6 +599,10 @@ fn app_for_large_worlds() -> App {
 
 /// Two kilometres of road: at both ends a door, a crate, a coin and a script.
 fn large_world() -> String {
+    large_world_with(|_| ())
+}
+
+fn large_world_with(more: impl Fn(&mut World)) -> String {
     let mut app = app_for_large_worlds();
     let world = app.world_mut();
     world.spawn((Name::new("World"), Transform::default(), crate::mosaic::LargeWorld::default()));
@@ -620,6 +626,7 @@ fn large_world() -> String {
             Visibility::default(),
         ));
     }
+    more(world);
     crate::scene::serialize(world).unwrap().0
 }
 
@@ -683,7 +690,7 @@ fn a_large_world_remembers() {
     app.world_mut().entity_mut(coin).despawn();
     // With its pieces.
     let gone = app.world().resource::<GoneObjects>().objects.clone();
-    app.world_mut().entity_mut(statue).insert(Standing { on: Some(door), points: 7 });
+    app.world_mut().entity_mut(statue).insert(Standing { on: Some(door), points: 7, ..default() });
     #[cfg(feature = "tarsia")]
     let steps = |app: &mut App| {
         let watcher = the(app, "Near Watcher");
@@ -707,7 +714,8 @@ fn a_large_world_remembers() {
         assert!(named(app, "Near Coin").is_empty(), "{when}: it was taken away");
         assert_ne!(*app.world().get::<DoorState>(door).unwrap(), DoorState::default(), "{when}: it was opened");
         assert!(place(app, crate_).translation.distance(Vec3::new(-70.0, 6.0, 0.5)) < 0.05, "{when}: {}", place(app, crate_).translation);
-        assert_eq!(app.world().get::<Standing>(statue), Some(&Standing { on: Some(door), points: 7 }), "{when}");
+        let standing = app.world().get::<Standing>(statue).unwrap();
+        assert_eq!((standing.on, standing.points), (Some(door), 7), "{when}");
         #[cfg(feature = "tarsia")]
         assert!(steps(app) >= had, "{when}: the script goes on from where it was, {} and not {had}", steps(app));
         assert_eq!(app.world().resource::<GoneObjects>().objects, gone, "{when}");
@@ -735,6 +743,143 @@ fn a_large_world_remembers() {
     assert_eq!(ids(&capture(again.world_mut(), "island", "")), ids(&saved), "saved before going back it is the same world");
     go(&mut again, 0.0);
     check(&mut again, "another day");
+    let _ = std::fs::remove_file(&file);
+}
+
+/// What is destroyed is destroyed also when somebody names it, or when it is a piece of
+/// something; what was hung somewhere stays; of two things with one name each has its own; and
+/// a clock goes on from where it was.
+#[test]
+fn what_play_did_stays_done() {
+    use oxide_gameplay::save::{SaveFile, apply, capture};
+    let level = large_world_with(|world| {
+        for x in [12.0, 14.0] {
+            world.spawn((Name::new("Box"), Saveable::default(), Standing::default(), Transform::from_xyz(x, 9.0, 0.0), Visibility::default()));
+        }
+        world.spawn((Name::new("Bare"), Standing::default(), Transform::from_xyz(16.0, 9.0, 0.0), Visibility::default()));
+        let pad = world.spawn_actor("Jump Pad", Transform::from_xyz(18.0, 9.0, 0.0).with_rotation(Quat::from_rotation_z(1.0))).unwrap();
+        world.entity_mut(pad).insert(Name::new("Pad"));
+    });
+    let file = std::env::temp_dir().join(format!("oxide-done-{}.scn.ron", std::process::id()));
+    let is_there = |app: &mut App| named(app, "Near Statue").len() == 1 && named(app, "Box").len() == 2 && named(app, "Pad").len() == 1;
+    let mut app = alone_in(&level, &file);
+    wait_for(&mut app, is_there);
+    // In a match that has been going on for a while.
+    app.world_mut().resource_mut::<Step>().0 += 100_000;
+    let now = |app: &App| app.world().resource::<Step>().0;
+
+    let (statue, crate_, door, coin) = (the(&mut app, "Near Statue"), the(&mut app, "Near Crate"), the(&mut app, "Near Door"), the(&mut app, "Near Coin"));
+    let touched = now(&app);
+    app.world_mut().entity_mut(statue).insert(Standing { on: Some(crate_), points: 1, touched: Step(touched) });
+    app.world_mut().entity_mut(crate_).despawn();
+    app.world_mut().entity_mut(coin).despawn();
+    let pieces = |app: &mut App, name: &str| {
+        let root = the(app, name);
+        app.world_mut().query::<(&ActorPart, &Name)>().iter(app.world()).filter(|(part, _)| part.instance == root).map(|(_, name)| name.to_string()).collect::<Vec<_>>()
+    };
+    let whole = pieces(&mut app, "Near Door");
+    let piece = app.world_mut().query::<(Entity, &ActorPart)>().iter(app.world()).filter(|(entity, part)| part.instance == door && app.world().get::<Children>(*entity).is_none()).map(|(entity, _)| entity).next().unwrap();
+    app.world_mut().entity_mut(piece).despawn();
+    assert_eq!(pieces(&mut app, "Near Door").len(), whole.len() - 1);
+    let hangs = Transform::from_xyz(0.0, 0.5, 2.0);
+    let lamp = app.world_mut().spawn_actor("Pickup", hangs).unwrap();
+    app.world_mut().entity_mut(lamp).insert((Name::new("Lamp"), ChildOf(statue)));
+    let own = |app: &mut App| {
+        let mut points: Vec<(i32, u32)> = named(app, "Box").into_iter().map(|entity| (place(app, entity).translation.x as i32, app.world().get::<Standing>(entity).unwrap().points)).collect();
+        points.sort_unstable();
+        points
+    };
+    for (index, entity) in named(&mut app, "Box").into_iter().enumerate() {
+        app.world_mut().get_mut::<Standing>(entity).unwrap().points = 10 + index as u32;
+    }
+    let boxes = own(&mut app);
+    app.update();
+    let hung = |app: &App, lamp: Entity| app.world().get::<GlobalTransform>(lamp).unwrap().translation();
+    let on_the_statue = place(&app, statue).translation + hangs.translation;
+    // It floats a little up and down.
+    let is_at = |it: Vec3, there: Vec3| it.truncate().distance(there.truncate()) < 1e-3 && (it.z - there.z).abs() < 0.11;
+    assert!(is_at(hung(&app, lamp), on_the_statue));
+    // An arrow in a piece of something.
+    let pad = the(&mut app, "Pad");
+    let base = app.world_mut().query::<(Entity, &ActorPart, &Name)>().iter(app.world()).find(|(_, part, name)| part.instance == pad && name.as_str() == "Base").unwrap().0;
+    let arrow = app.world_mut().spawn_actor("Trigger Volume", hangs).unwrap();
+    app.world_mut().entity_mut(arrow).insert((Name::new("Arrow"), ChildOf(base)));
+    app.update();
+    let in_the_pad = hung(&app, arrow);
+
+    let check = |app: &mut App, when: &str, age: u32| {
+        assert!(named(app, "Near Crate").is_empty() && named(app, "Near Coin").is_empty(), "{when}: they were destroyed");
+        assert_eq!(pieces(app, "Near Door").len(), whole.len() - 1, "{when}: one was destroyed");
+        assert_eq!(own(app), boxes, "{when}: each has its own");
+        let (statue, lamp, bare) = (the(app, "Near Statue"), the(app, "Lamp"), the(app, "Bare"));
+        assert_eq!(app.world().get::<ChildOf>(lamp).map(|parent| parent.parent()), Some(statue), "{when}: it hangs there");
+        assert!(is_at(place(app, lamp).translation, hangs.translation) && is_at(hung(app, lamp), on_the_statue), "{when}: {}", hung(app, lamp));
+        let arrow = the(app, "Arrow");
+        let on = app.world().get::<ChildOf>(arrow).and_then(|parent| app.world().get::<ActorPart>(parent.parent())).map(|part| part.instance);
+        assert_eq!(on, Some(the(app, "Pad")), "{when}: it is where it hit");
+        assert!(hung(app, arrow).distance(in_the_pad) < 1e-3, "{when}: {}", hung(app, arrow));
+        let since = now(app).wrapping_sub(app.world().get::<Standing>(statue).unwrap().touched.0);
+        assert_eq!(since, age, "{when}: how long ago somebody touched the statue");
+        assert!(app.world().get::<Standing>(bare).is_none(), "{when}: it was taken away from there");
+    };
+    // At the end, when nobody has looked at it since it arrived.
+    go(&mut app, 2000.0);
+    go(&mut app, 0.0);
+    let bare = the(&mut app, "Bare");
+    app.world_mut().entity_mut(bare).remove::<Standing>();
+    for turn in 0..3 {
+        go(&mut app, 2000.0);
+        let lamp = the(&mut app, "Lamp");
+        assert!(app.world().get::<ChildOf>(lamp).is_none(), "{turn}: it hangs from nobody");
+        assert!(is_at(hung(&app, lamp), on_the_statue), "{turn}: it stays where it is, and not at {}", hung(&app, lamp));
+        let arrow = the(&mut app, "Arrow");
+        assert!(app.world().get::<ChildOf>(arrow).is_none() && hung(&app, arrow).distance(in_the_pad) < 1e-3, "{turn}: {}", hung(&app, arrow));
+        go(&mut app, 0.0);
+        let age = now(&app) - touched;
+        check(&mut app, &format!("back, {turn}"), age);
+    }
+    // Where the lamp hangs, and far from there.
+    let saved_there = capture(app.world_mut(), "island", "");
+    go(&mut app, 2000.0);
+    let saved_far = capture(app.world_mut(), "island", "");
+    drop(app);
+
+    // Another day, and one more after it: nobody went there in the meantime.
+    let again = |saved: &SaveFile| {
+        let saved: SaveFile = serde_json::from_str(&serde_json::to_string(saved).unwrap()).unwrap();
+        let mut app = alone_in(&level, &file);
+        let age = saved.step - touched;
+        let report = apply(app.world_mut(), &saved).unwrap();
+        assert!(report.skipped.is_empty(), "{report:?}");
+        let loaded = now(&app);
+        (app, loaded, age)
+    };
+    let (mut app, loaded, age) = again(&saved_there);
+    wait_for(&mut app, is_there);
+    app.update();
+    let since = now(&app).wrapping_sub(loaded);
+    check(&mut app, "saved there", age + since);
+    drop(app);
+
+    let (mut app, ..) = again(&saved_far);
+    wait_for(&mut app, |app| named(app, "Far Statue").len() == 1);
+    let second = capture(app.world_mut(), "island", "");
+    let (age, first) = (saved_far.step - touched, app.world().resource::<Step>().0);
+    drop(app);
+    assert_eq!(second.step, first);
+    let saved: SaveFile = serde_json::from_str(&serde_json::to_string(&second).unwrap()).unwrap();
+    let mut app = alone_in(&level, &file);
+    apply(app.world_mut(), &saved).unwrap();
+    let loaded = now(&app);
+    // The character is back where it was saved.
+    wait_for(&mut app, |app| named(app, "Far Statue").len() == 1);
+    go(&mut app, 0.0);
+    let since = now(&app).wrapping_sub(loaded);
+    // The second day began when the first save was opened, a few steps before it was saved.
+    let row = &saved.entities.iter().find(|row| row.later != 0).expect("nobody was near it").later;
+    let days = saved.step.wrapping_sub(row.wrapping_add(touched));
+    assert!(days >= age && days < age + 5_000, "{days} and {age}");
+    check(&mut app, "another day", days + since);
     let _ = std::fs::remove_file(&file);
 }
 
@@ -898,7 +1043,7 @@ fn there_and_back_at_once() {
     game.join();
     game.until("it has the start", |game| is_told_of(&mut game.clients[0], "Near Statue") && is_told_of(&mut game.clients[0], "Near Door"));
     let statue = the(&mut game.server, "Near Statue");
-    game.server.world_mut().entity_mut(statue).insert(Standing { on: None, points: 9 });
+    game.server.world_mut().entity_mut(statue).insert(Standing { on: None, points: 9, ..default() });
     let points = |app: &mut App| named(app, "Near Statue").first().and_then(|statue| app.world().get::<Standing>(*statue)).map(|standing| standing.points);
     for turn in 0..6 {
         game.put(0, 2000.0, -12.0);

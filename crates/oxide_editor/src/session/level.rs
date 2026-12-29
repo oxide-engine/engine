@@ -724,3 +724,19 @@ fn process_alive(pid: u32) -> bool {
         alive
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of a level in one file the copy is its text; of a large world, the texts of its files.
+    #[test]
+    fn a_copy_names_the_assets_as_they_are_now() {
+        let moved = [("models/car.glb".to_owned(), "cars/red.glb".to_owned())];
+        let text = r#"(model: "models/car.glb", part: "models/car.glb#Mesh0", other: "models/car.glb2")"#;
+        let now = r#"(model: "cars/red.glb", part: "cars/red.glb#Mesh0", other: "models/car.glb2")"#;
+        assert_eq!(follow_moves_in_copy(text, &moved), now);
+        let files = |text: &str| serde_json::to_string(&serde_json::json!({ "tiles": { "x0_y0": text } })).unwrap();
+        assert_eq!(follow_moves_in_copy(&files(text), &moved), files(now));
+    }
+}

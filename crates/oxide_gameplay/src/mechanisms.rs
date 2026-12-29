@@ -205,6 +205,19 @@ pub struct PickedUp {
 #[derive(Component, Clone, Copy)]
 struct Rest(Transform);
 
+/// Where something that moves by itself comes back to, in the space of what it hangs from: a
+/// platform, a coin. `None`: it does not, or has not begun.
+pub fn rest(world: &World, entity: Entity) -> Option<Transform> {
+    world.get::<Rest>(entity).map(|rest| rest.0)
+}
+
+/// It hangs from something else now: from here on what moves by itself comes back to `place`.
+pub fn rest_at(world: &mut World, entity: Entity, place: Transform) {
+    if let Some(mut rest) = world.get_mut::<Rest>(entity) {
+        rest.0 = place;
+    }
+}
+
 /// How far a [`Mover`] is. It changes only when the mover sets off or is held: where it is in
 /// between is a function of the step, on every machine.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]

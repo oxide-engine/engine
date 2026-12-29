@@ -284,6 +284,13 @@ impl Mosaic {
         self.clean.remove(&number);
     }
 
+    /// Where the level puts an object.
+    #[cfg(any(feature = "render", feature = "net"))]
+    pub(crate) fn place_of(&self, number: u64) -> Option<Transform> {
+        let place = self.index.place(self.index.get(number)?);
+        Some(Transform { translation: place.translation.into(), rotation: Quat::from_array(place.rotation).normalize(), scale: place.scale.into() })
+    }
+
     /// Whether an object is to be loaded with its cell. One that has no entity was destroyed.
     pub(crate) fn is_missing(&self, world: &World, number: u64) -> bool {
         world.resource::<LevelObjects>().entity(number).is_some_and(|entity| world.get::<Away>(entity).is_some())
@@ -594,7 +601,16 @@ pub(crate) fn name_away(world: &mut World, mosaic: &Mosaic, scene: &mut DynamicW
         });
     }
     let away = named.into_iter().filter(|key| mosaic.cell_of.contains_key(&mosaic.index.root_of(key.to_bits())));
-    away.filter_map(|key| Some((key, stream::entity_of(world, mosaic, key.to_bits())?))).collect()
+    away.filter_map(|key| Some((key, entity_of(world, mosaic, key.to_bits())?))).collect()
+}
+
+/// The entity of an object of a level that is being opened. `None`: there is no such object.
+fn entity_of(world: &mut World, mosaic: &Mosaic, number: u64) -> Option<Entity> {
+    if let Some(entity) = world.resource::<LevelObjects>().entity(number) {
+        return Some(entity);
+    }
+    mosaic.index.get(number)?;
+    Some(world.spawn((LevelObject(number), Away)).id())
 }
 
 /// The level is open and what is always there is in the world.
@@ -680,7 +696,7 @@ pub(crate) fn take_in(world: &mut World, mosaic: &mut Mosaic, only: Option<&[u64
         let (text, saved) = scene::write_entities(world, entities, &EntityHashSet::default(), scene::Keys::Numbers)?;
         skipped = saved.skipped_components;
         for block in text::split(&text).map_err(|err| err.to_string())?.objects {
-            if mosaic.index.get(block.number).is_none_or(|object| mosaic.index.body(object) != block.body) {
+            if mosaic.index.get(block.number).is_none_or(|object| !text::is_same(mosaic.index.body(object), block.body)) {
                 written.push((block.number, block.body.to_owned()));
             }
         }

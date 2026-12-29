@@ -7,7 +7,6 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use oxide_gameplay::save;
-use oxide_mosaic::index;
 use oxide_net::ObjectId;
 use oxide_net::id::ObjectIds;
 
@@ -15,32 +14,16 @@ use super::{Away, Mosaic};
 use crate::numbers::{LevelObject, LevelObjects};
 
 /// The objects of the large world that is being played.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub(crate) struct Names {
     level: String,
     numbers: HashMap<ObjectId, u64>,
-    /// Those that have a name of their own in a saved world
-    /// ([`Saveable`](oxide_gameplay::save::Saveable)), both ways.
-    called: HashMap<String, u64>,
-    own: HashMap<u64, String>,
 }
 
 /// The level is played from here on.
 pub(super) fn learn(world: &mut World, mosaic: &Mosaic) {
-    let index = mosaic.index();
-    let mut names = Names { level: mosaic.level.clone(), ..default() };
-    names.numbers = index.objects().map(|object| (ObjectId::placed(&mosaic.level, object.number), object.number)).collect();
-    let mut saveable: Vec<_> = index.objects().filter(|object| index.has(object, index::SAVEABLE)).collect();
-    // Of two with the same name it is always the same one.
-    saveable.sort_unstable_by_key(|object| object.number);
-    for object in saveable {
-        let name = object.called.map(|word| index.word(word)).or(object.name.as_deref()).unwrap_or_default();
-        if !name.is_empty() && !names.called.contains_key(name) {
-            names.own.insert(object.number, name.to_owned());
-            names.called.insert(name.to_owned(), object.number);
-        }
-    }
-    world.insert_resource(names);
+    let numbers = mosaic.index().objects().map(|object| (ObjectId::placed(&mosaic.level, object.number), object.number)).collect();
+    world.insert_resource(Names { level: mosaic.level.clone(), numbers });
 }
 
 pub(super) fn forget(world: &mut World) {
@@ -79,14 +62,10 @@ pub(crate) fn number_of(world: &World, id: ObjectId) -> Option<u64> {
 
 /// What an object that is not loaded is called in a saved world.
 pub(crate) fn in_a_save(world: &World, entity: Entity) -> Option<String> {
-    let names = world.get_resource::<Names>()?;
-    let number = number(world, entity)?;
-    Some(names.own.get(&number).cloned().unwrap_or_else(|| save::name_by_id(ObjectId::placed(&names.level, number))))
+    Some(save::name_by_id(ObjectId::placed(&world.get_resource::<Names>()?.level, number(world, entity)?)))
 }
 
 /// The object that is not loaded and has this name in a saved world.
 pub(crate) fn from_a_save(world: &World, name: &str) -> Option<Entity> {
-    let names = world.get_resource::<Names>()?;
-    let number = names.called.get(name).or_else(|| names.numbers.get(&save::id_by_name(name)?))?;
-    away(world, *number)
+    away(world, number_of(world, save::id_by_name(name)?)?)
 }

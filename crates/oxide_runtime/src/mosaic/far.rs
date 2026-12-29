@@ -106,7 +106,8 @@ pub(crate) struct Far {
     near: HashSet<Cell>,
     /// Since when the objects of a cell are there, and are not drawn yet.
     arrived: HashMap<Cell, f32>,
-    /// While playing: objects that are not where the level puts them, or not at all.
+    /// Objects that are not where the level puts them, or not at all: play did it, or an edit
+    /// has loaded them without the rest of their cell.
     apart: HashSet<u64>,
     /// What is hidden is to be looked at again everywhere.
     unsure: bool,
@@ -120,13 +121,19 @@ fn block_of(cell: Cell) -> Cell {
 impl Far {
     /// What stands in this cell changed.
     pub(crate) fn changed(&mut self, cell: Cell) {
-        self.stale.insert(block_of(cell));
+        let key = block_of(cell);
+        self.stale.insert(key);
+        // Also while its models are waited for.
+        if let Some(block) = self.blocks.get_mut(&key) {
+            block.placed = None;
+        }
     }
 
     /// Everything is made again: other cells, or models read again.
     pub(crate) fn again(&mut self, cells: impl IntoIterator<Item = Cell>) {
         self.stale.extend(self.blocks.keys().copied());
         self.stale.extend(cells.into_iter().map(block_of));
+        self.blocks.values_mut().for_each(|block| block.placed = None);
     }
 
     /// The game is over: every object is where the level puts it.
@@ -135,10 +142,16 @@ impl Far {
         self.unsure = true;
     }
 
-    /// The game changed these objects, and they are not loaded.
+    /// The game changed these objects, and they are not loaded; or they are, and their cell is
+    /// not.
     pub(crate) fn set_apart(&mut self, numbers: impl IntoIterator<Item = u64>) {
         self.apart.extend(numbers);
         self.unsure = true;
+    }
+
+    /// An object is where the level puts it, and is not loaded any more.
+    pub(crate) fn is_back(&mut self, number: u64) {
+        self.unsure |= self.apart.remove(&number);
     }
 
     /// How many objects are drawn from afar when they are not there.
@@ -177,9 +190,6 @@ pub(crate) fn models_changed(world: &mut World) {
     far.looks.clear();
     far.actors.clear();
     far.models = ModelPieces::default();
-    for block in far.blocks.values_mut() {
-        block.placed = None;
-    }
     far.again([]);
     for copy in copies {
         world.despawn(copy);
@@ -199,7 +209,9 @@ pub(crate) fn follow(world: &mut World, mosaic: &mut Mosaic) {
         return;
     }
     let now = world.resource::<Time<Real>>().elapsed_secs();
-    far.models.follow(world);
+    if far.models.follow(world) {
+        far.again([]);
+    }
     make_blocks(world, mosaic, &mut far);
     follow_cells(world, mosaic, &mut far, now);
     mosaic.stream.far = far;
@@ -259,8 +271,7 @@ fn gather(world: &mut World, mosaic: &Mosaic, far: &mut Far, cell: Cell) -> Vec<
         if (object.look.is_none() && object.actor.is_none()) || is_hidden(mosaic, object) {
             continue;
         }
-        let place = index.place(object);
-        let at = Transform { translation: place.translation.into(), rotation: Quat::from_array(place.rotation).normalize(), scale: place.scale.into() }.compute_affine();
+        let Some(at) = mosaic.place_of(number).map(|place| place.compute_affine()) else { continue };
         if let Some(word) = object.actor {
             for (look, local) in looks_of_actor(world, mosaic, far, word).iter() {
                 placed.push(Placed { cell, number, look: *look, at: at * *local });
@@ -448,26 +459,41 @@ fn is_drawn(world: &World, mosaic: &Mosaic, far: &Far, cell: Cell) -> bool {
     drawn >= copies
 }
 
-/// The objects of a cell that is about to go away and were changed by the game: what the level
-/// says of them is not true any more.
+/// The copies of a cell are about to be seen again. Of the objects that the game changed what
+/// the level says is not true any more; also of those that went to another cell.
 fn set_apart(world: &World, mosaic: &Mosaic, far: &mut Far, cell: Cell) {
-    let known = world.resource::<LevelObjects>();
-    for number in mosaic.objects_of(cell) {
-        let Some(object) = mosaic.index().get(number) else { continue };
-        if object.look.is_none() && object.actor.is_none() {
-            continue;
-        }
-        let place = mosaic.index().place(object);
-        let is_the_same = known.entity(number).and_then(|entity| world.get_entity(entity).ok()).is_some_and(|entity| {
-            let shown = entity.get::<Visibility>() != Some(&Visibility::Hidden);
-            shown && entity.get::<GlobalTransform>().is_some_and(|at| at.translation().distance(place.translation.into()) < 0.05)
-        });
-        if is_the_same {
-            far.apart.remove(&number);
-        } else {
-            far.apart.insert(number);
+    let Some(block) = far.blocks.get(&block_of(cell)) else { return };
+    let ranges = block.lists.values().flat_map(|list| list.cells.iter().filter(|(of, _)| *of == cell).map(|(_, range)| &list.numbers[range.start as usize..range.end as usize]));
+    let numbers: HashSet<u64> = ranges.flatten().copied().collect();
+    let (changed, same): (Vec<u64>, Vec<u64>) = numbers.into_iter().partition(|number| !is_as_placed(world, mosaic, *number));
+    same.iter().for_each(|number| {
+        far.apart.remove(number);
+    });
+    far.apart.extend(changed);
+}
+
+/// The game takes these hierarchies out of the world: from afar one sees those that are where
+/// the level puts them.
+pub(super) fn leave(world: &World, mosaic: &mut Mosaic, roots: &[u64]) {
+    for number in roots.iter().flat_map(|root| mosaic.index.with_descendants(*root)) {
+        if is_as_placed(world, mosaic, number) {
+            mosaic.stream.far.is_back(number);
+        } else if mosaic.stream.far.apart.insert(number) {
+            mosaic.stream.far.unsure = true;
         }
     }
+}
+
+/// Whether an object that is there is what its copy shows.
+pub(super) fn is_as_placed(world: &World, mosaic: &Mosaic, number: u64) -> bool {
+    let Some(place) = mosaic.place_of(number).map(|place| place.compute_affine()) else { return false };
+    let entity = world.resource::<LevelObjects>().entity(number).and_then(|entity| world.get_entity(entity).ok());
+    entity.is_some_and(|entity| {
+        let shown = entity.get::<Visibility>() != Some(&Visibility::Hidden);
+        // Also where a door that is open turns around its own origin.
+        let same = |at: Affine3A| at.translation.distance(place.translation) < 0.05 && at.matrix3.abs_diff_eq(place.matrix3, 0.02);
+        shown && entity.get::<GlobalTransform>().is_some_and(|at| same(at.affine()))
+    })
 }
 
 /// The object whose copy a ray meets first, and how far. So in the editor one selects, and
@@ -500,8 +526,6 @@ mod tests {
         assert_eq!(index::LOOK, [AssetInstance::type_path(), Shape::type_path(), ModelMaterials::type_path(), BaseColor::type_path(), GraphMaterial::type_path()]);
         assert!(index::LOOK.into_iter().all(is_of_the_look));
         assert_eq!(index::VISIBILITY, Visibility::type_path());
-        #[cfg(feature = "gameplay")]
-        assert_eq!(index::SAVEABLE, oxide_gameplay::save::Saveable::type_path());
         #[cfg(feature = "physics")]
         assert_eq!([index::COLLIDER, index::BODY], [oxide_physics::Collider::type_path(), oxide_physics::RigidBody::type_path()]);
     }
@@ -518,6 +542,21 @@ mod tests {
                 assert!((0..2).all(|axis| block_low[axis] <= low[axis] && high[axis] <= block_high[axis]), "{cell} in {block}");
             }
         }
+    }
+
+    #[test]
+    fn what_changes_while_its_models_arrive_is_looked_at_again() {
+        let cell = Cell { step: 0, x: 3, y: 1 };
+        let key = block_of(cell);
+        let mut far = Far::default();
+        let mut after = |change: &dyn Fn(&mut Far)| {
+            far.stale.clear();
+            far.blocks.insert(key, Block { placed: Some(Vec::new()), ..default() });
+            change(&mut far);
+            assert!(far.blocks[&key].placed.is_none() && far.stale.contains(&key));
+        };
+        after(&|far| far.changed(cell));
+        after(&|far| far.again([]));
     }
 
     #[test]
