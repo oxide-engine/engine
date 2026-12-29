@@ -74,14 +74,33 @@ pub enum AssetKind {
 /// The files that go with an asset, if its kind has any: the data of a
 /// terrain (`.oxterraindata`), the analysis of a music track (`.oxbeat`,
 /// `oxide_protocol::track::analysis_path`) and the edits of a clip
-/// (`.oxwave`, `oxide_protocol::wave::edit_path`). They move, are copied and
-/// are deleted with it.
+/// (`.oxwave`, `oxide_protocol::wave::edit_path`). Of a large world, the folder with its
+/// tiles (`docs/large-worlds.md`). They move, are copied and are deleted with it.
 pub fn companions(path: &str) -> Vec<String> {
     match AssetKind::from_path(path) {
+        Some(AssetKind::Scene) => vec![oxide_mosaic::grid::tiles_folder(path)],
         Some(AssetKind::Terrain) => vec![format!("{path}data")],
         Some(AssetKind::Audio) => vec![format!("{path}.oxbeat"), format!("{path}.oxwave")],
         _ => Vec::new(),
     }
+}
+
+/// [`companions`] that are there, as files: a folder is what is in it. `content` is the folder
+/// `path` starts from.
+pub fn companion_files(content: &std::path::Path, path: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    for companion in companions(path) {
+        let place = content.join(&companion);
+        if place.is_file() {
+            files.push(companion);
+        } else if let Ok(entries) = std::fs::read_dir(&place) {
+            let names = entries.flatten().filter(|entry| entry.path().is_file()).map(|entry| entry.file_name().to_string_lossy().into_owned());
+            // Not what a program that stopped while it was saving left behind.
+            files.extend(names.filter(|name| !name.ends_with(".new")).map(|name| format!("{companion}/{name}")));
+        }
+    }
+    files.sort();
+    files
 }
 
 impl AssetKind {

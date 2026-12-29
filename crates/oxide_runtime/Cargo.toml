@@ -74,6 +74,8 @@ ron = "0.12"
 # PNGs of the asset thumbnails (same version as Bevy).
 png = "0.18"
 oxide_project.workspace = true
+# Large worlds: the files of a level in tiles and the cells that are loaded.
+oxide_mosaic.workspace = true
 oxide_cvar.workspace = true
 oxide_net.workspace = true
 oxide_physics = { workspace = true, optional = true }

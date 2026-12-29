@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }` → PNG of the window.
+    /// "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -125,6 +125,13 @@ pub mod methods {
     pub const SCENE_SAVE: &str = "scene.save";
     /// `{ "path" }`: absolute, or relative to the Content folder.
     pub const SCENE_LOAD: &str = "scene.load";
+    /// `{ "preset"?: id, "force"? }`: a new level from a preset of `scene.presets`, the empty
+    /// one without `preset` (*File › New Scene*). An empty one is open when this answers; the
+    /// level of a template is copied into the project with the assets it needs, and opens when
+    /// they are imported: `{ "path": <level> }`, then `level.current`.
+    pub const SCENE_NEW: &str = "scene.new";
+    /// `{}`: what a new level can start from: `{ "presets": [{ "id", "name", "description" }] }`.
+    pub const SCENE_PRESETS: &str = "scene.presets";
 
     /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error",
     ///   "log"?: "editor" | "package" }`.
@@ -697,6 +704,20 @@ pub mod methods {
     /// `Spline` (`.points`, the outline of a region) and `Zone` (`.strength`,
     /// `.overrides`).
     pub const ZONE_STATE: &str = "zone.state";
+    /// `{ "cells"?: bool }`: the open level as a Large World (`oxide_protocol::mosaic::WorldState`):
+    /// how many objects it has and how many are loaded, what they are loaded around and, with
+    /// `cells`, every cell as `[x, y, side, "loaded" | "arriving" | "leaving" | "away", objects]`.
+    pub const WORLD_STATE: &str = "world.state";
+    /// `{ "on": bool }`: makes the open level a Large World (only what is around the player and
+    /// the camera is loaded; at the next save it becomes many files), or one loaded whole again.
+    pub const WORLD_SET: &str = "world.set";
+    /// `{ "entity": id }` or `{ "name": string }`: why an object is loaded, or is not.
+    pub const WORLD_WHY: &str = "world.why";
+    /// `{ "entities": [id] }`: loads the objects that are not, with what stands near them. Every
+    /// method that names an object does it by itself.
+    pub const WORLD_LOAD: &str = "world.load";
+    /// `{ "x", "y" }`: takes the camera of the viewport above a point of the level, in metres.
+    pub const WORLD_GO: &str = "world.go";
     /// The Camera Rails of the level (`entity.create kind=camera_rail`):
     /// `{ rails: [{ entity, name, playing, time, seconds, distance, length,
     /// position, rotation }] }`. The rail is the `Spline` of the entity above
@@ -1338,7 +1359,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1411,7 +1432,7 @@ pub mod methods {
         (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
         (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
         (LEVEL_CURRENT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" | "water" | "vertex_paint" | "players" | "ai_debugger" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" | "water" | "vertex_paint" | "players" | "ai_debugger" | "large_world" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -1436,6 +1457,8 @@ pub mod methods {
         (BRP, r#"{ "method": string, "params"?: <json>, "player"?: n }"#),
         (SCENE_SAVE, r#"{ "path": string }"#),
         (SCENE_LOAD, r#"{ "path": string }"#),
+        (SCENE_NEW, r#"{ "preset"?: "empty" | "empty_large_world" | <id from scene.presets>, "force"?: bool }"#),
+        (SCENE_PRESETS, "{}"),
         (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error", "log"?: "editor" | "package" }"#),
         (LOG_CLEAR, "{}"),
         (LOG_FILES, "{}"),
@@ -1631,6 +1654,11 @@ pub mod methods {
         (CAMERA_RAIL_SEEK, r#"{ "seconds": s, "entity"?: <id> | "name"?: string }"#),
         (CAMERA_VIEW, r#"{ "camera"?: <id> | "name"?: string, "transition"?: "glide" | "fade_to_black", "seconds"?: s, "curve"?: <preset> | "x1, y1, x2, y2" }"#),
         (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
+        (WORLD_STATE, r#"{ "cells"?: bool }"#),
+        (WORLD_SET, r#"{ "on": bool }"#),
+        (WORLD_WHY, r#"{ "entity": <id> } | { "name": string }"#),
+        (WORLD_LOAD, r#"{ "entities": [<id>] }"#),
+        (WORLD_GO, r#"{ "x": m, "y": m }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
         (WEATHER_STATE, r#"{ "position"?: [x, y, z] (default: the camera; `here` in the answer is the weather there, zones included) }"#),

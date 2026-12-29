@@ -543,10 +543,13 @@ pub enum EntityKind {
     /// The settings of the level (`LevelMusic`, and the level patches of
     /// the Live module): shown as Level Settings, not in the Outliner.
     LevelSettings,
+    /// The settings of a large world (`LargeWorld`): with them only what is around the player
+    /// is loaded. Shown in the Large World panel, not in the Outliner.
+    LargeWorld,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 42] = [
+    pub const ALL: [EntityKind; 43] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -589,6 +592,7 @@ impl EntityKind {
         Self::LaserZone,
         Self::GaussianSplat,
         Self::LevelSettings,
+        Self::LargeWorld,
     ];
 
     /// The English name, also used as the name of the new entity.
@@ -636,6 +640,7 @@ impl EntityKind {
             Self::LaserZone => "Laser Zone",
             Self::GaussianSplat => "Gaussian Splat",
             Self::LevelSettings => "Level Settings",
+            Self::LargeWorld => "Large World",
         }
     }
 
@@ -684,6 +689,7 @@ impl EntityKind {
             Self::LaserZone => "laser_zone",
             Self::GaussianSplat => "gaussian_splat",
             Self::LevelSettings => "level_settings",
+            Self::LargeWorld => "large_world",
         }
     }
 

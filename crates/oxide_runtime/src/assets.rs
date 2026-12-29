@@ -193,28 +193,32 @@ impl oxide_render::facet::FacetPageReader for ProjectPageReader {
     fn read_range(&self, path: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         let logical = strip_version(path);
         let texture = oxide_project::streamed_texture(logical);
-        let logical = texture.as_deref().unwrap_or(logical);
-        let not_found = || std::io::Error::new(std::io::ErrorKind::NotFound, logical.to_owned());
-        match &self.backend {
-            Backend::Loose { imported, manifest } => {
-                let blob = {
-                    let manifest = manifest.read().map_err(|_| std::io::Error::other("manifest"))?;
-                    manifest.get(logical).ok_or_else(not_found)?.blob.clone()
-                };
-                let file = std::fs::File::open(imported.join(blob))?;
-                let mut bytes = vec![0; len as usize];
-                let mut done = 0;
-                while done < bytes.len() {
-                    let n = oxide_project::pack::read_at(&file, &mut bytes[done..], offset + done as u64)?;
-                    if n == 0 {
-                        return Err(std::io::ErrorKind::UnexpectedEof.into());
-                    }
-                    done += n;
+        read_range(&self.backend, texture.as_deref().unwrap_or(logical), offset, len)
+    }
+}
+
+/// Some bytes of a file, without reading the rest of it.
+fn read_range(backend: &Backend, logical: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+    let not_found = || std::io::Error::new(std::io::ErrorKind::NotFound, logical.to_owned());
+    match backend {
+        Backend::Loose { imported, manifest } => {
+            let blob = {
+                let manifest = manifest.read().map_err(|_| std::io::Error::other("manifest"))?;
+                manifest.get(logical).ok_or_else(not_found)?.blob.clone()
+            };
+            let file = std::fs::File::open(imported.join(blob))?;
+            let mut bytes = vec![0; len as usize];
+            let mut done = 0;
+            while done < bytes.len() {
+                let n = oxide_project::pack::read_at(&file, &mut bytes[done..], offset + done as u64)?;
+                if n == 0 {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
-                Ok(bytes)
+                done += n;
             }
-            Backend::Pack(pack) => pack.read_range(pack.get(logical).ok_or_else(not_found)?, offset, len),
+            Ok(bytes)
         }
+        Backend::Pack(pack) => pack.read_range(pack.get(logical).ok_or_else(not_found)?, offset, len),
     }
 }
 
@@ -386,6 +390,11 @@ impl ProjectAssets {
     }
 
     /// `true` if the logical path is among the project's assets.
+    /// `len` bytes of a file from `offset`.
+    pub fn read_range(&self, logical: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        read_range(&self.backend, logical, offset, len)
+    }
+
     pub fn contains(&self, logical: &str) -> bool {
         match &self.backend {
             Backend::Loose { manifest, .. } => manifest.read().unwrap().get(logical).is_some(),

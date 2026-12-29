@@ -28,6 +28,7 @@ pub mod zones;
 pub mod water;
 pub mod stage;
 pub mod material;
+pub mod mosaic;
 pub mod net;
 pub mod render;
 pub mod terrain;
@@ -75,8 +76,8 @@ pub mod methods {
     pub const SCENE_SAVE: &str = "oxide.scene.save";
     /// Parameters: [`super::ScenePath`]. Replies with [`super::SceneLoaded`].
     pub const SCENE_LOAD: &str = "oxide.scene.load";
-    /// No parameters. Replaces the scene with an empty one, with a light
-    /// and a camera. Replies with [`super::SceneLoaded`].
+    /// Optional parameters: [`super::NewScene`]. Replaces the scene with an empty one, with a
+    /// light and a camera. Replies with [`super::SceneLoaded`].
     pub const SCENE_NEW: &str = "oxide.scene.new";
     /// Optional parameters: [`super::PhysicsDebugDraw`]; without parameters it
     /// toggles the state. Replies with [`super::PhysicsDebugDraw`]: whether the
@@ -246,6 +247,9 @@ pub struct EditorPoll {
     /// Grows when the set of entities changes (spawn, despawn, hierarchy,
     /// loading of a scene): the editor then re-reads the outliner.
     pub world_revision: u64,
+    /// The level is a large world, and how much of it is loaded.
+    #[serde(default)]
+    pub large_world: Option<mosaic::WorldPoll>,
     /// The whole selection of the viewport, main one included (last).
     #[serde(default)]
     pub selection: Vec<u64>,
@@ -320,6 +324,13 @@ pub struct ContextClick {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScenePath {
     pub path: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewScene {
+    /// Its objects come and go around who looks ([`mosaic`]).
+    #[serde(default)]
+    pub large_world: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

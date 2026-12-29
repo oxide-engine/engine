@@ -32,6 +32,17 @@ impl Default for Shape {
 const PLANE_THICKNESS: f32 = 0.02;
 
 impl Shape {
+    /// How far from its middle it goes at most.
+    pub fn reach(self) -> f32 {
+        match self {
+            Self::Cuboid { size } => size.length() / 2.0,
+            Self::Plane { size } => size.length() / 2.0,
+            Self::Sphere { radius } => radius,
+            Self::Cylinder { radius, height } => radius.hypot(height / 2.0),
+            Self::Capsule { radius, length } => radius + length / 2.0,
+        }
+    }
+
     /// The collider that has the same size as the shape.
     #[cfg(feature = "physics")]
     pub fn collider(self) -> oxide_physics::Collider {

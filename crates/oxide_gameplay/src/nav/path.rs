@@ -1,6 +1,11 @@
-//! Pathfinding on the navmesh: A* on the surfaces (8 directions),
-//! then shortening to a straight line where the navmesh allows it (paths
-//! do not follow the grid).
+//! Pathfinding on the navmesh.
+//!
+//! First from square to square, by the passages between them ([`super::tile::Outline`]): it
+//! says at once whether there is a way, and through where, also across kilometres of a world
+//! that nobody has loaded. Then, near who walks, A* on the surfaces (8 directions) inside the
+//! squares of that way, shortened to a straight line where the navmesh allows it (paths do
+//! not follow the grid). What is farther stays a line through the passages, and is looked at
+//! again when one gets there.
 //!
 //! The functions only read the [`NavMesh`], which is immutable and shared
 //! (`Arc`): they are called from several threads at once.
@@ -9,56 +14,189 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
-use super::build::DIRS;
-use super::{NO_LINK, NavMesh};
+use super::NavMesh;
+use super::tile::{self, DIRS, Ground, NONE, Passage, SIDE};
 
-/// Working memory of A*, one per thread and reused between searches: one
-/// cost and one parent per node, valid only if `stamp` is that of the
+/// A surface where one can stand, in the navmesh that said it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NavNode {
+    /// Which of the squares of the mesh, which of its columns, and which surface of that.
+    pub(super) square: u32,
+    column: u16,
+    layer: u8,
+}
+
+/// A way from a place to another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Route {
+    pub points: Vec<Vec3>,
+    /// How many of the points, from the first, are where one really walks: those after them only
+    /// say through where.
+    pub sure: usize,
+    /// The squares that the sure part goes through, and when they were made: as long as they
+    /// are the same, so is the way.
+    pub through: Vec<(IVec2, u64)>,
+}
+
+/// Squares that a way is made in all its steps for, at most.
+const IN_DETAIL: usize = 10;
+
+/// Passages looked at before saying that there is no way.
+const PATIENCE: usize = 200_000;
+
+/// What the search looks at next: the smallest estimate first.
+struct Open<T>(f32, T);
+
+impl<T> PartialEq for Open<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl<T> Eq for Open<T> {}
+impl<T> PartialOrd for Open<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<T> Ord for Open<T> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.0.total_cmp(&self.0)
+    }
+}
+
+/// Working memory of A*, one per thread and reused between searches: for each square it goes
+/// through, one cost and one parent per surface, valid only if `stamp` is that of the
 /// current search (so nothing is cleared between one search and the next).
 #[derive(Default)]
 struct Scratch {
-    cost: Vec<f32>,
-    parent: Vec<u32>,
-    stamp: Vec<u32>,
+    pages: Vec<Page>,
+    /// The page of each square of this search.
+    page_of: HashMap<u32, usize>,
     current: u32,
+}
+
+#[derive(Default)]
+struct Page {
+    cost: Vec<f32>,
+    parent: Vec<NavNode>,
+    stamp: Vec<u32>,
 }
 
 thread_local! {
     static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
 }
 
+impl Scratch {
+    fn start(&mut self) {
+        self.page_of.clear();
+        self.current = self.current.wrapping_add(1);
+        if self.current == 0 {
+            self.pages.iter_mut().for_each(|page| page.stamp.fill(0));
+            self.current = 1;
+        }
+    }
+
+    fn page(&mut self, square: u32, surfaces: usize) -> usize {
+        let next = self.page_of.len();
+        *self.page_of.entry(square).or_insert_with(|| {
+            if self.pages.len() == next {
+                self.pages.push(Page::default());
+            }
+            let page = &mut self.pages[next];
+            if page.stamp.len() < surfaces {
+                page.cost.resize(surfaces, 0.0);
+                page.parent.resize(surfaces, NavNode::default());
+                page.stamp.resize(surfaces, 0);
+            }
+            next
+        })
+    }
+}
+
 impl NavMesh {
+    /// The square and the column of a place.
+    fn column_at(&self, at: Vec2) -> (IVec2, usize) {
+        let cell = (at / self.cell()).floor().clamp(Vec2::splat(-1e9), Vec2::splat(1e9)).as_ivec2();
+        let side = IVec2::splat(SIDE as i32);
+        let (square, inside) = (cell.div_euclid(side), cell.rem_euclid(side));
+        (square, (inside.y * SIDE as i32 + inside.x) as usize)
+    }
+
+    fn ground(&self, node: NavNode) -> &Ground {
+        self.squares[node.square as usize].ground.as_ref().expect("it has a node")
+    }
+
+    fn index(&self, node: NavNode) -> usize {
+        self.ground(node).index(node.column as usize, node.layer)
+    }
+
+    fn height(&self, node: NavNode) -> f32 {
+        self.ground(node).heights[self.index(node)]
+    }
+
+    /// The cell of a node, from the origin of the world.
+    fn cell_of(&self, node: NavNode) -> IVec2 {
+        let column = node.column as i32;
+        self.squares[node.square as usize].at * SIDE as i32 + IVec2::new(column % SIDE as i32, column / SIDE as i32)
+    }
+
+    /// Centre of the node's cell, at the surface height.
+    pub fn node_position(&self, node: NavNode) -> Vec3 {
+        ((self.cell_of(node).as_vec2() + 0.5) * self.cell()).extend(self.height(node))
+    }
+
+    /// The surfaces of the column of a place, from the lowest.
+    fn nodes_at(&self, square: IVec2, column: usize) -> impl Iterator<Item = (NavNode, f32)> + '_ {
+        let slot = self.slots.get(&square).copied();
+        let ground = slot.and_then(|slot| self.squares[slot as usize].ground.as_ref());
+        let there = ground.into_iter().flat_map(move |ground| ground.heights[ground.column(column)].iter());
+        there.enumerate().map(move |(layer, height)| (NavNode { square: slot.unwrap_or_default(), column: column as u16, layer: layer as u8 }, *height))
+    }
+
+    /// The surface one goes on to from `node` in a direction.
+    fn next(&self, node: NavNode, direction: usize) -> Option<NavNode> {
+        let square = &self.squares[node.square as usize];
+        let ground = square.ground.as_ref()?;
+        let index = ground.index(node.column as usize, node.layer);
+        let layer = ground.links[index][direction];
+        if layer == NONE {
+            return None;
+        }
+        if let Some(column) = tile::beside(node.column as usize, direction) {
+            return Some(NavNode { column: column as u16, layer, ..node });
+        }
+        let slot = *self.slots.get(&(square.at + DIRS[direction]))?;
+        let column = tile::across(node.column as usize, direction);
+        let there = self.squares[slot as usize].ground.as_ref()?;
+        // One of the two may have been made before something changed on the border, and the
+        // other after: until the first is made again they do not agree.
+        let height = there.heights[there.column(column)].get(layer as usize)?;
+        let near = (height - ground.heights[index]).abs() <= self.settings.step_height.max(self.cell() * 2.0);
+        near.then_some(NavNode { square: slot, column: column as u16, layer })
+    }
+
     /// The node closest to `p`: first in its column (the surface below,
     /// or just above within a step), then in rings of cells that get
     /// wider up to `max_distance`.
-    pub fn nearest_node(&self, p: Vec3, max_distance: f32) -> Option<u32> {
-        let grid = self.grid?;
-        let cx = ((p.x - grid.origin.x) / grid.cell).floor() as i64;
-        let cy = ((p.y - grid.origin.y) / grid.cell).floor() as i64;
-        let rings = (max_distance / grid.cell).ceil() as i64;
+    pub fn nearest_node(&self, p: Vec3, max_distance: f32) -> Option<NavNode> {
+        let cell = self.cell();
+        let middle = (p.xy() / cell).floor();
+        let rings = (max_distance / cell).ceil() as i32;
         let reach = self.settings.step_height + self.settings.agent_height * 0.5;
-        let mut best: Option<(f32, u32)> = None;
+        let mut best: Option<(f32, NavNode)> = None;
         for ring in 0..=rings {
             for dy in -ring..=ring {
-                for dx in -ring..=ring {
-                    if dx.abs() != ring && dy.abs() != ring {
-                        continue;
-                    }
-                    let (x, y) = (cx + dx, cy + dy);
-                    if x < 0 || y < 0 || x as usize >= grid.width || y as usize >= grid.depth {
-                        continue;
-                    }
-                    for node in self.column_nodes(x as usize, y as usize) {
-                        if self.is_removed(node) {
-                            continue;
-                        }
-                        let h = self.heights[node as usize];
+                let sides = if dy.abs() == ring { 1 } else { (ring * 2).max(1) };
+                for dx in (-ring..=ring).step_by(sides as usize) {
+                    let at = (middle + Vec2::new(dx as f32, dy as f32) + 0.5) * cell;
+                    let (square, column) = self.column_at(at);
+                    for (node, h) in self.nodes_at(square, column) {
                         // Under the feet (or slightly above): preferred over any other.
                         let vertical = if h <= p.z + reach { (p.z - h).max(0.0) } else { (h - p.z) * 4.0 };
-                        let at = self.node_position(node);
-                        let d = Vec2::new(at.x - p.x, at.y - p.y).length() + vertical;
+                        let d = at.distance(p.xy()) + vertical;
                         if best.is_none_or(|(bd, _)| d < bd) {
                             best = Some((d, node));
                         }
@@ -66,142 +204,272 @@ impl NavMesh {
                 }
             }
             // Found something within this ring: later rings are farther.
-            if best.is_some_and(|(d, _)| d <= ring as f32 * grid.cell) {
+            if best.is_some_and(|(d, _)| d <= ring as f32 * cell) {
                 break;
             }
         }
         best.filter(|(d, _)| *d <= max_distance + self.settings.agent_height).map(|(_, n)| n)
     }
 
+    /// Is the surface under `p` on the navmesh?
+    pub fn is_on_mesh(&self, p: Vec3) -> bool {
+        self.nearest_node(p, 0.0).is_some()
+    }
+
     /// Where one can walk above or below `p`: the surface nearest in height, at most
     /// `up_down` metres away.
     pub fn surface_at(&self, p: Vec3, up_down: f32) -> Option<Vec3> {
-        let grid = self.grid?;
-        let (x, y) = (((p.x - grid.origin.x) / grid.cell).floor(), ((p.y - grid.origin.y) / grid.cell).floor());
-        if x < 0.0 || y < 0.0 || x as usize >= grid.width || y as usize >= grid.depth {
-            return None;
-        }
-        let heights = self.column_nodes(x as usize, y as usize).filter(|node| !self.is_removed(*node)).map(|node| self.heights[node as usize]);
-        let height = heights.min_by(|a, b| (a - p.z).abs().total_cmp(&(b - p.z).abs()))?;
+        let (square, column) = self.column_at(p.xy());
+        let height = self.nodes_at(square, column).map(|(_, height)| height).min_by(|a, b| (a - p.z).abs().total_cmp(&(b - p.z).abs()))?;
         ((height - p.z).abs() <= up_down).then(|| p.with_z(height))
     }
 
     /// The path from `from` to `to`, already shortened. The first point is `from`
     /// brought onto the navmesh, the last `to` brought onto the navmesh.
+    ///
+    /// Of a way of many hundred metres only the beginning is made of steps one can take: the rest
+    /// says through where it goes.
     pub fn find_path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
+        self.find_route(from, to).map(|route| route.points)
+    }
+
+    pub(crate) fn find_route(&self, from: Vec3, to: Vec3) -> Option<Route> {
         let snap = (self.settings.agent_radius * 4.0).max(2.0);
-        let start = self.nearest_node(from, snap)?;
-        let goal = self.nearest_node(to, snap)?;
-        if self.regions.get(start as usize) != self.regions.get(goal as usize) {
-            return None;
-        }
-        let nodes = self.astar(start, goal)?;
-        let nodes = self.smooth(&nodes);
-        let mut points: Vec<Vec3> = nodes.iter().map(|&n| self.node_position(n)).collect();
-        // Endpoints: the real positions at the navmesh height, if they fall
-        // in their node's cell (otherwise they are off the navmesh and the
-        // node's centre is kept).
-        let half = self.grid.map_or(0.0, |g| g.cell * 0.5);
-        let inside = |p: Vec3, node: u32| {
+        // The real place at the navmesh height, if it falls in the cell of its node: otherwise it
+        // is off the navmesh, and the middle of that cell is as near as one gets.
+        let brought = |p: Vec3, node: NavNode| {
             let at = self.node_position(node);
-            (p.x - at.x).abs() <= half && (p.y - at.y).abs() <= half
+            let inside = (p.xy() - at.xy()).abs().max_element() <= self.cell() * 0.5;
+            if inside { p.with_z(at.z) } else { at }
         };
-        if inside(from, start) {
-            points[0] = Vec3::new(from.x, from.y, self.heights[start as usize]);
+        let start = self.nearest_node(from, snap)?;
+        let goal = self.nearest_node(to, snap);
+        // Where the ground was let go, or never made, it is enough to know which part of the
+        // square it is.
+        let (goal_part, goal_at) = match goal {
+            Some(node) => ((node.square, self.region(node)), brought(to, node)),
+            None => (self.nearest_part(to)?, to),
+        };
+        let start_part = (start.square, self.region(start));
+        let steps = if start_part == goal_part { Vec::new() } else { self.find_passages(start_part, self.node_position(start), goal_part, goal_at)? };
+
+        // How far it can be followed step by step: to the last square whose ground is there.
+        let has_ground = |square: u32| self.squares[square as usize].ground.is_some();
+        let steady = steps.iter().take(IN_DETAIL).take_while(|(square, _)| has_ground(*square)).count();
+        let (target, rest) = match goal {
+            Some(goal) if steady == steps.len() => (goal, &steps[steps.len()..]),
+            _ => {
+                let last = steady.checked_sub(1)?;
+                (self.node_of_passage(steps[last].0, steps[last].1)?, &steps[last + 1..])
+            }
+        };
+        let within: HashSet<u32> = steps[..steps.len() - rest.len()]
+            .iter()
+            .map(|(square, _)| *square)
+            .chain([start.square, target.square])
+            .flat_map(|square| {
+                let at = self.squares[square as usize].at;
+                (-1..=1).flat_map(move |y| (-1..=1).map(move |x| at + IVec2::new(x, y)))
+            })
+            .filter_map(|at| self.slots.get(&at).copied())
+            .collect();
+
+        let nodes = self.astar(start, target, &within)?;
+        let mut through: Vec<(IVec2, u64)> = Vec::new();
+        for node in &nodes {
+            let square = &self.squares[node.square as usize];
+            if through.last().is_none_or(|(at, _)| *at != square.at) {
+                through.push((square.at, square.made));
+            }
         }
-        if inside(to, goal) {
-            let last = points.len() - 1;
-            points[last] = Vec3::new(to.x, to.y, self.heights[goal as usize]);
+        let mut points: Vec<Vec3> = self.smooth(&nodes).into_iter().map(|node| self.node_position(node)).collect();
+        let there = points.len() - 1;
+        if Some(target) == goal {
+            points[there] = goal_at;
         }
+        points[0] = brought(from, start);
         if points.len() == 1 {
             points.push(points[0]);
         }
-        Some(points)
+        let sure = points.len();
+        if Some(target) != goal {
+            points.extend(rest.iter().map(|(square, passage)| self.passage_place(*square, passage)));
+            points.push(goal_at);
+        }
+        Some(Route { points, sure, through })
     }
 
-    /// A* with 8 directions; diagonals only if both sides are free.
-    fn astar(&self, start: u32, goal: u32) -> Option<Vec<u32>> {
-        #[derive(PartialEq)]
-        struct Open(f32, u32);
-        impl Eq for Open {}
-        impl PartialOrd for Open {
-            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-                Some(self.cmp(other))
+    fn region(&self, node: NavNode) -> u16 {
+        self.ground(node).regions[self.index(node)]
+    }
+
+    /// The part of a square that a place without ground is most likely in: the one with the
+    /// nearest passage.
+    fn nearest_part(&self, at: Vec3) -> Option<(u32, u16)> {
+        let square = *self.slots.get(&self.square_of(at.xy()))?;
+        if self.squares[square as usize].ground.is_some() {
+            return None;
+        }
+        let passages = self.squares[square as usize].outline.passages.iter();
+        let nearest = passages.map(|passage| (self.passage_place(square, passage).distance_squared(at), passage.region));
+        nearest.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, region)| (square, region))
+    }
+
+    /// The middle of a passage, on this side.
+    fn passage_place(&self, square: u32, passage: &Passage) -> Vec3 {
+        let (x, y) = passage.middle();
+        let cell = self.squares[square as usize].at * SIDE as i32 + IVec2::new(x as i32, y as i32);
+        ((cell.as_vec2() + 0.5) * self.cell()).extend(passage.here)
+    }
+
+    fn node_of_passage(&self, square: u32, passage: &Passage) -> Option<NavNode> {
+        let (x, y) = passage.middle();
+        let away = |height: f32| (height - passage.here).abs();
+        let nodes = self.nodes_at(self.squares[square as usize].at, y * SIDE + x);
+        nodes.min_by(|a, b| away(a.1).total_cmp(&away(b.1))).map(|(node, _)| node)
+    }
+
+    /// The same passage in the square on its other side.
+    fn beyond(&self, square: u32, passage: &Passage) -> Option<(u32, &Passage)> {
+        let there = *self.slots.get(&(self.squares[square as usize].at + DIRS[passage.side as usize]))?;
+        let other = self.squares[there as usize].outline.passages.iter().find(|other| passage.meets(other))?;
+        Some((there, other))
+    }
+
+    /// Whether the part of the square `goal` is in is a small place, closed on all sides, that
+    /// `start` is not in: a room, the top of a wall. Most of the places one cannot reach are,
+    /// and the search from the other side would look everywhere before giving up.
+    fn is_shut(&self, goal: (u32, u16), start: (u32, u16)) -> bool {
+        const LARGE: usize = 64;
+        let mut seen = vec![goal];
+        let mut next = 0;
+        while let Some(&(square, region)) = seen.get(next) {
+            next += 1;
+            for passage in self.squares[square as usize].outline.passages.iter().filter(|passage| passage.region == region) {
+                let Some((there, other)) = self.beyond(square, passage) else { continue };
+                let part = (there, other.region);
+                if part == start || seen.len() >= LARGE {
+                    return false;
+                }
+                if !seen.contains(&part) {
+                    seen.push(part);
+                }
             }
         }
-        impl Ord for Open {
-            fn cmp(&self, other: &Self) -> Ordering {
-                other.0.total_cmp(&self.0).then(other.1.cmp(&self.1))
+        true
+    }
+
+    /// The passages from a part of a square to another: the square one leaves by each of them.
+    fn find_passages(&self, start: (u32, u16), from: Vec3, goal: (u32, u16), to: Vec3) -> Option<Vec<(u32, &Passage)>> {
+        if self.is_shut(goal, start) {
+            return None;
+        }
+        /// A passage, by its square and its place among those of the square.
+        type Key = (u32, u16);
+        const ARRIVED: Key = (u32::MAX, 0);
+        const LEFT: Key = (u32::MAX, 1);
+        let mut known: HashMap<Key, (f32, Key)> = HashMap::default();
+        let mut open: BinaryHeap<Open<(Key, f32)>> = BinaryHeap::new();
+        // From a place in a part of a square, to all the passages that leave it.
+        let go = |known: &mut HashMap<Key, (f32, Key)>, open: &mut BinaryHeap<Open<(Key, f32)>>, (square, region): (u32, u16), at: Vec3, cost: f32, parent: Key| {
+            let mut reach = |key: Key, cost: f32, left: f32| {
+                let better = known.get(&key).is_none_or(|(before, _)| cost < *before);
+                if better {
+                    known.insert(key, (cost, parent));
+                    open.push(Open(cost + left, (key, cost)));
+                }
+            };
+            if (square, region) == goal {
+                reach(ARRIVED, cost + at.distance(to), 0.0);
+            }
+            for (index, passage) in self.squares[square as usize].outline.passages.iter().enumerate().filter(|(_, passage)| passage.region == region) {
+                let place = self.passage_place(square, passage);
+                reach((square, index as u16), cost + at.distance(place), place.distance(to));
+            }
+        };
+        go(&mut known, &mut open, start, from, 0.0, LEFT);
+        for _ in 0..PATIENCE {
+            let Open(_, (key, cost)) = open.pop()?;
+            if known[&key].0 < cost {
+                continue;
+            }
+            if key == ARRIVED {
+                let mut way = Vec::new();
+                let mut at = known[&ARRIVED].1;
+                while at != LEFT {
+                    way.push((at.0, &self.squares[at.0 as usize].outline.passages[at.1 as usize]));
+                    at = known[&at].1;
+                }
+                way.reverse();
+                return Some(way);
+            }
+            let passage = &self.squares[key.0 as usize].outline.passages[key.1 as usize];
+            if let Some((there, other)) = self.beyond(key.0, passage) {
+                go(&mut known, &mut open, (there, other.region), self.passage_place(there, other), cost + self.cell(), key);
             }
         }
+        None
+    }
+
+    /// A* with 8 directions inside some squares; diagonals only if both sides are free.
+    fn astar(&self, start: NavNode, goal: NavNode, within: &HashSet<u32>) -> Option<Vec<NavNode>> {
+        let cell = self.cell();
         let goal_at = self.node_position(goal);
-        let heuristic = |node: u32| {
+        let heuristic = |node: NavNode| {
             let d = (self.node_position(node) - goal_at).abs();
             let (a, b) = (d.x.max(d.y), d.x.min(d.y));
             a + (std::f32::consts::SQRT_2 - 1.0) * b + d.z
         };
-        let cell = self.grid?.cell;
         SCRATCH.with_borrow_mut(|scratch| {
-            let count = self.heights.len();
-            if scratch.stamp.len() < count {
-                scratch.cost.resize(count, 0.0);
-                scratch.parent.resize(count, 0);
-                scratch.stamp.resize(count, 0);
-            }
-            scratch.current = scratch.current.wrapping_add(1);
-            if scratch.current == 0 {
-                scratch.stamp.fill(0);
-                scratch.current = 1;
-            }
+            scratch.start();
             let run = scratch.current;
-            let Scratch { cost, parent, stamp, .. } = scratch;
-            let known = |stamp: &[u32], node: u32| stamp[node as usize] == run;
-            let mut open = BinaryHeap::new();
-            cost[start as usize] = 0.0;
-            parent[start as usize] = start;
-            stamp[start as usize] = run;
-            open.push(Open(heuristic(start), start));
-            while let Some(Open(estimate, node)) = open.pop() {
-                let base = cost[node as usize];
+            let mut open: BinaryHeap<Open<(NavNode, f32)>> = BinaryHeap::new();
+            let place = |scratch: &mut Scratch, node: NavNode| (scratch.page(node.square, self.ground(node).heights.len()), self.index(node));
+            let (page, index) = place(scratch, start);
+            let first = &mut scratch.pages[page];
+            (first.cost[index], first.parent[index], first.stamp[index]) = (0.0, start, run);
+            open.push(Open(heuristic(start), (start, 0.0)));
+            while let Some(Open(_, (node, base))) = open.pop() {
+                let (page, index) = place(scratch, node);
                 // Stale entry: the node has already been reached with a lower cost.
-                if estimate - heuristic(node) > base + 1e-4 {
+                if base > scratch.pages[page].cost[index] {
                     continue;
                 }
                 if node == goal {
                     let mut path = vec![goal];
                     let mut at = goal;
                     while at != start {
-                        at = parent[at as usize];
+                        let (page, index) = place(scratch, at);
+                        at = scratch.pages[page].parent[index];
                         path.push(at);
                     }
                     path.reverse();
                     return Some(path);
                 }
-                let links = self.links[node as usize];
-                let mut visit = |next: u32, step: f32, open: &mut BinaryHeap<Open>| {
-                    let dz = (self.heights[next as usize] - self.heights[node as usize]).abs();
-                    let total = base + step * cell + dz;
-                    if !known(stamp, next) || total < cost[next as usize] {
-                        stamp[next as usize] = run;
-                        cost[next as usize] = total;
-                        parent[next as usize] = node;
-                        open.push(Open(total + heuristic(next), next));
+                let height = self.height(node);
+                let mut visit = |next: NavNode, step: f32| {
+                    if next.square != node.square && !within.contains(&next.square) {
+                        return;
+                    }
+                    let (page, index) = place(scratch, next);
+                    let total = base + step * cell + (self.height(next) - height).abs();
+                    let page = &mut scratch.pages[page];
+                    if page.stamp[index] != run || total < page.cost[index] {
+                        (page.cost[index], page.parent[index], page.stamp[index]) = (total, node, run);
+                        open.push(Open(total + heuristic(next), (next, total)));
                     }
                 };
-                for (dir, &next) in links.iter().enumerate() {
-                    if next == NO_LINK {
-                        continue;
-                    }
-                    visit(next, 1.0, &mut open);
-                    // Diagonal between `dir` and `dir + 1`, reachable from both sides.
-                    let side = links[(dir + 1) % 4];
-                    if side == NO_LINK {
-                        continue;
-                    }
-                    let a = self.links[next as usize][(dir + 1) % 4];
-                    let b = self.links[side as usize][dir];
-                    if a != NO_LINK && a == b {
-                        visit(a, std::f32::consts::SQRT_2, &mut open);
+                let beside = [0, 1, 2, 3].map(|direction| self.next(node, direction));
+                for (direction, next) in beside.into_iter().enumerate() {
+                    let Some(next) = next else { continue };
+                    visit(next, 1.0);
+                    // Diagonal between `direction` and the one after, reachable from both sides.
+                    let turn = (direction + 1) % 4;
+                    let Some(side) = beside[turn] else { continue };
+                    if let Some(corner) = self.next(next, turn)
+                        && self.next(side, direction) == Some(corner)
+                    {
+                        visit(corner, std::f32::consts::SQRT_2);
                     }
                 }
             }
@@ -210,77 +478,58 @@ impl NavMesh {
     }
 
     /// Removes the intermediate nodes visible in a straight line (greedy string pulling).
-    fn smooth(&self, nodes: &[u32]) -> Vec<u32> {
-        if nodes.len() <= 2 {
-            return nodes.to_vec();
-        }
+    fn smooth(&self, nodes: &[NavNode]) -> Vec<NavNode> {
         let mut out = vec![nodes[0]];
-        let mut anchor = 0;
-        while anchor < nodes.len() - 1 {
-            // The farthest node visible from the anchor.
-            let mut far = anchor + 1;
-            for candidate in (anchor + 2..nodes.len()).rev() {
-                if self.line_of_sight(nodes[anchor], nodes[candidate]) {
-                    far = candidate;
+        let (mut anchor, last) = (0, nodes.len() - 1);
+        while anchor < last {
+            // Farther and farther as long as one sees, then between the last that is seen and
+            // the first that is not: from the end backwards a long way costs too much.
+            let (mut seen, mut step) = (anchor + 1, 2);
+            let mut hidden = last + 1;
+            while seen < last {
+                let next = (anchor + step).min(last);
+                if !self.line_of_sight(nodes[anchor], nodes[next]) {
+                    hidden = next;
                     break;
                 }
+                (seen, step) = (next, step * 2);
             }
-            out.push(nodes[far]);
-            anchor = far;
+            while hidden <= last && hidden - seen > 1 {
+                let middle = (seen + hidden) / 2;
+                if self.line_of_sight(nodes[anchor], nodes[middle]) { seen = middle } else { hidden = middle }
+            }
+            out.push(nodes[seen]);
+            anchor = seen;
         }
         out
     }
 
     /// Can one go in a straight line from `a` to `b` staying on the navmesh?
     /// The segment is walked cell by cell following the links.
-    pub fn line_of_sight(&self, a: u32, b: u32) -> bool {
-        if a == b {
-            return true;
-        }
-        let Some(grid) = self.grid else { return false };
-        let owners_a = self.node_column(a);
-        let owners_b = self.node_column(b);
-        let (x0, y0) = (owners_a.0 as f32 + 0.5, owners_a.1 as f32 + 0.5);
-        let (x1, y1) = (owners_b.0 as f32 + 0.5, owners_b.1 as f32 + 0.5);
+    pub fn line_of_sight(&self, a: NavNode, b: NavNode) -> bool {
+        let (from, to) = (self.cell_of(a), self.cell_of(b));
+        let way = to - from;
         // Is the segment widened by the agent's radius? No: erosion
         // has already removed it from the navmesh. It is enough to stay on the linked cells.
-        let steps = ((x1 - x0).abs().max((y1 - y0).abs()) * 4.0).ceil() as usize;
-        let mut node = a;
-        let (mut cx, mut cy) = owners_a;
+        let steps = way.abs().max_element() * 4;
+        let (mut node, mut at) = (a, IVec2::ZERO);
         for i in 1..=steps {
-            let t = i as f32 / steps as f32;
-            let x = (x0 + (x1 - x0) * t).floor() as i64;
-            let y = (y0 + (y1 - y0) * t).floor() as i64;
-            let (dx, dy) = (x - cx as i64, y - cy as i64);
-            if dx == 0 && dy == 0 {
+            let next = (way.as_vec2() * (i as f32 / steps as f32) + 0.5).floor().as_ivec2();
+            let d = next - at;
+            if d == IVec2::ZERO {
                 continue;
             }
-            let dir = |dx: i64, dz: i64| DIRS.iter().position(|&(ddx, ddz)| ddx as i64 == dx && ddz as i64 == dz);
-            node = if dx != 0 && dy != 0 {
+            let go = |node: NavNode, way: IVec2| DIRS.iter().position(|direction| *direction == way).and_then(|direction| self.next(node, direction));
+            let there = if d.x != 0 && d.y != 0 {
                 // Corner: both passages are needed.
-                let (Some(dxi), Some(dyi)) = (dir(dx, 0), dir(0, dy)) else { return false };
-                let via_x = self.links[node as usize][dxi];
-                let via_y = self.links[node as usize][dyi];
-                if via_x == NO_LINK || via_y == NO_LINK {
-                    return false;
-                }
-                let n1 = self.links[via_x as usize][dyi];
-                let n2 = self.links[via_y as usize][dxi];
-                if n1 == NO_LINK || n1 != n2 {
-                    return false;
-                }
-                n1
+                let (along_x, along_y) = (IVec2::new(d.x, 0), IVec2::new(0, d.y));
+                let corner = go(node, along_x).and_then(|side| go(side, along_y));
+                corner.filter(|corner| go(node, along_y).and_then(|side| go(side, along_x)) == Some(*corner))
             } else {
-                let Some(d) = dir(dx, dy) else { return false };
-                let next = self.links[node as usize][d];
-                if next == NO_LINK {
-                    return false;
-                }
-                next
+                go(node, d)
             };
-            cx = x as usize;
-            cy = y as usize;
-            let _ = grid;
+            let Some(there) = there else { return false };
+            (node, at) = (there, next);
         }
         node == b
     }
@@ -289,7 +538,7 @@ impl NavMesh {
 #[cfg(test)]
 mod tests {
     use super::super::build::{NavGeometry, NavShape, build};
-    use super::super::NavMeshSettings;
+    use super::super::{NavMesh, NavMeshSettings};
     use bevy::prelude::*;
 
     fn settings() -> NavMeshSettings {
@@ -302,6 +551,10 @@ mod tests {
 
     fn init_pool() {
         bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    }
+
+    fn length(path: &[Vec3]) -> f32 {
+        path.windows(2).map(|w| w[0].distance(w[1])).sum()
     }
 
     #[test]
@@ -320,7 +573,7 @@ mod tests {
         // but it is an island: the wall is 2 m tall, higher than a step.
         let path = mesh.find_path(Vec3::new(0.0, -3.0, 0.0), Vec3::new(0.0, 3.0, 0.0)).expect("path");
         assert!(path.len() >= 3, "must go around the wall: {path:?}");
-        let detour = path.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+        let detour = length(&path);
         assert!(detour > 6.0 && detour < 14.0, "length {detour}");
         // No point inside the wall (grown by the radius).
         for p in &path {
@@ -357,5 +610,50 @@ mod tests {
         assert!(ramp_top.is_some_and(|p| p.z > 0.05), "the ramp is walkable: {ramp_top:?}");
         let steep_node = mesh.nearest_node(Vec3::new(3.0, -6.0, 0.5), 0.1).map(|n| mesh.node_position(n));
         assert!(steep_node.is_none_or(|p| p.z < 0.05), "the steep ramp is not: {steep_node:?}");
+    }
+
+    /// A town of blocks, across many squares: the way found by the passages first is as long as
+    /// the shortest one, or nearly, and there is one whenever there is a place to stand.
+    #[test]
+    fn a_way_across_many_squares_is_a_good_one() {
+        init_pool();
+        let mut shapes = vec![floor(120.0)];
+        for x in -5..=5 {
+            for y in -5..=5 {
+                let center = Vec3::new(x as f32 * 20.0 + (y % 2) as f32 * 5.0, y as f32 * 20.0, 3.0);
+                shapes.push(NavShape::Box { center, rotation: Quat::from_rotation_z(0.2 * x as f32), half: Vec3::new(6.0, 7.0, 3.0) });
+            }
+        }
+        let geometry = NavGeometry { shapes };
+        let mesh = build(&geometry, &settings());
+        assert_eq!(mesh.region_count(), 1 + 121, "the streets, and every roof");
+        let mut seed = 5u32;
+        let mut place = || {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            let along = |bits: u32| (bits % 2300) as f32 / 10.0 - 115.0;
+            Vec3::new(along(seed >> 4), along(seed >> 17), 0.0)
+        };
+        let mut ways = 0;
+        for _ in 0..150 {
+            let (from, to) = (place(), place());
+            let on_street = |mesh: &NavMesh, at: Vec3| mesh.surface_at(at, 0.5).is_some();
+            if !on_street(&mesh, from) || !on_street(&mesh, to) {
+                continue;
+            }
+            ways += 1;
+            let route = mesh.find_route(from, to).unwrap_or_else(|| panic!("from {from} to {to}"));
+            let straight = from.distance(to);
+            assert!(length(&route.points) < straight * 1.45 + 8.0, "{} for {straight}: {:?}", length(&route.points), route.points);
+            assert!(route.points[0].distance(from) < 0.01 && route.points.last().unwrap().distance(to) < 0.01);
+            assert!(route.sure == route.points.len() || straight > 150.0, "near enough to be sure of it all");
+            // Each step of the sure part stays on the mesh.
+            for pair in route.points[..route.sure].windows(2) {
+                let steps = (pair[0].distance(pair[1]) / 0.5).ceil() as usize;
+                assert!((0..=steps).all(|step| mesh.nearest_node(pair[0].lerp(pair[1], step as f32 / steps.max(1) as f32), 0.3).is_some()), "{pair:?}");
+            }
+        }
+        assert!(ways > 30, "{ways} pairs of places in the streets");
+        // Onto a roof there is no way, and it does not take long to know.
+        assert!(mesh.find_path(Vec3::new(10.0, 10.0, 0.0), Vec3::new(0.0, 0.0, 6.0)).is_none());
     }
 }

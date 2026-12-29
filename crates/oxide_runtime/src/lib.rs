@@ -21,6 +21,8 @@ mod window_icon;
 pub mod hot_restart;
 pub mod instances;
 pub mod level;
+pub mod mosaic;
+pub mod numbers;
 #[cfg(feature = "net")]
 pub mod net;
 pub mod used_assets;
@@ -184,7 +186,7 @@ impl PluginGroup for OxidePlugins {
         // Before LogPlugin: the file layer must find the file already open.
         diagnostics::init(&self.title, hosted || server);
         let remote = change_mesh::register(used_assets::register(recover::register(play::register(actors::methods::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch.clone()).closed_by_default(cvars::shipping())))))))));
-        let remote = level::register(remote);
+        let remote = mosaic::methods::register(level::register(remote));
         #[cfg(feature = "net")]
         let remote = net::register(remote);
         let remote = profiler::register(remote);
@@ -439,7 +441,7 @@ pub struct OxideCorePlugin;
 
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((change_mesh::plugin, primitives::plugin, instances::plugin, actors::plugin, folders::plugin, level::plugin));
+        app.add_plugins((numbers::plugin, mosaic::plugin, change_mesh::plugin, primitives::plugin, instances::plugin, actors::plugin, folders::plugin, level::plugin));
         #[cfg(feature = "physics")]
         app.add_plugins(collision::plugin);
         #[cfg(feature = "render")]
@@ -452,7 +454,6 @@ impl Plugin for OxideCorePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::entity::EntityHashMap;
 
     #[derive(Component, Reflect, Default, PartialEq, Debug)]
     #[reflect(Component, Default)]
@@ -465,7 +466,9 @@ mod tests {
             .register_type::<Shape>()
             .register_type::<BaseColor>()
             .register_type::<Name>()
-            .register_type::<EditorOnly>();
+            .register_type::<EditorOnly>()
+            .register_type::<Target>();
+        numbers::plugin(&mut app);
         std::mem::take(app.world_mut())
     }
 
@@ -488,8 +491,7 @@ mod tests {
         assert_eq!(saved.entities, 2, "the editor camera must not be saved");
 
         let mut target = world();
-        let scene = scene::deserialize(&target, &text).unwrap();
-        scene.write_to_world(&mut target, &mut EntityHashMap::default()).unwrap();
+        scene::spawn_from_text(&mut target, &text).unwrap();
 
         let mut query = target.query::<(&Name, &Transform, Option<&Spin>, Option<&ChildOf>)>();
         let mut rows: Vec<_> = query
@@ -513,5 +515,64 @@ mod tests {
         assert_eq!(children.len(), 1);
         let shape = target.query::<&Shape>().single(&target).unwrap();
         assert_eq!(*shape, Shape::Cuboid { size: Vec3::splat(2.0) });
+    }
+
+    #[derive(Component, Reflect, Default, PartialEq, Debug)]
+    #[reflect(Component, Default)]
+    struct Target {
+        #[entities]
+        entity: Option<Entity>,
+    }
+
+    fn named(world: &mut World, name: &str) -> Entity {
+        world.query::<(Entity, &Name)>().iter(world).find(|(_, n)| n.as_str() == name).unwrap_or_else(|| panic!("no {name}")).0
+    }
+
+    /// The same level saved from another process, where the entities are others, is the same
+    /// file.
+    #[test]
+    fn a_level_does_not_change_with_who_saves_it() {
+        let mut first = world();
+        let house = first.spawn((Name::new("House"), Transform::default())).id();
+        let door = first.spawn((Name::new("Door"), Transform::default(), ChildOf(house))).id();
+        first.spawn((Name::new("Bell"), Transform::default(), Target { entity: Some(door) }));
+        let (text, _) = scene::serialize(&mut first).unwrap();
+        assert!(!text.contains("Children") && !text.contains("LevelObject"), "{text}");
+        assert_eq!(scene::serialize(&mut first).unwrap().0, text);
+
+        let mut second = world();
+        // The entities of this one start from elsewhere.
+        for _ in 0..37 {
+            second.spawn_empty();
+        }
+        scene::replace_scene(&mut second, &text, "levels/town.scn.ron").unwrap();
+        assert_eq!(scene::serialize(&mut second).unwrap().0, text);
+        let (bell, door) = (named(&mut second, "Bell"), named(&mut second, "Door"));
+        assert_eq!(second.get::<Target>(bell).unwrap().entity, Some(door), "references find their object");
+        assert_eq!(second.get::<ChildOf>(door).map(ChildOf::parent), Some(named(&mut second, "House")));
+
+        // What is added comes besides what there was.
+        let house = named(&mut second, "House");
+        second.spawn((Name::new("Window"), Transform::default(), ChildOf(house)));
+        let (more, _) = scene::serialize(&mut second).unwrap();
+        let mut rest = more.lines();
+        assert!(text.lines().all(|line| rest.any(|other| other == line)), "only lines more: {more}");
+    }
+
+    /// Undo of a deletion gives back the object, a paste makes another.
+    #[test]
+    fn what_comes_back_is_the_same_object_and_a_copy_is_not() {
+        let mut world = world();
+        let lamp = world.spawn((Name::new("Lamp"), Transform::default())).id();
+        scene::serialize(&mut world).unwrap();
+        let number = world.get::<numbers::LevelObject>(lamp).unwrap().0;
+        let (copied, _) = scene::write_entities(&mut world, vec![lamp], &Default::default(), scene::Keys::Objects).unwrap();
+        let copy = scene::spawn_from_text(&mut world, &copied).unwrap()[&lamp];
+        assert!(world.get::<numbers::LevelObject>(copy).is_none());
+        world.despawn(lamp);
+        let back = scene::spawn_from_text(&mut world, &copied).unwrap()[&lamp];
+        assert_eq!(world.get::<numbers::LevelObject>(back).unwrap().0, number);
+        scene::serialize(&mut world).unwrap();
+        assert_ne!(world.get::<numbers::LevelObject>(copy).unwrap().0, number);
     }
 }

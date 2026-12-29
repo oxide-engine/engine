@@ -1,0 +1,801 @@
+use super::level::Mosaic;
+use super::*;
+use crate::numbers::{LevelObject, LevelObjects};
+use crate::scene;
+use bevy::time::TimeUpdateStrategy;
+use oxide_remote::editor::{EditorCamera, EditorState};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Points at another object, near or far.
+#[derive(Component, Reflect, Clone, Debug, PartialEq)]
+#[reflect(Component)]
+struct Points {
+    #[entities]
+    to: Option<Entity>,
+}
+
+/// A folder of its own for the test, and the level in it.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("oxide-mosaic-{}-{count}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        Self(folder)
+    }
+
+    fn level(&self) -> PathBuf {
+        self.0.join("city.scn.ron")
+    }
+
+    /// The files of the level and what is in them.
+    fn files(&self) -> std::collections::BTreeMap<String, String> {
+        let mut out = std::collections::BTreeMap::new();
+        for folder in [self.0.clone(), self.0.join("city.tiles")] {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|entry| entry.path().is_file()) {
+                out.insert(entry.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(entry.path()).unwrap());
+            }
+        }
+        out
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin)).insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(50)));
+    app.register_type::<Name>().register_type::<Visibility>().register_type::<crate::primitives::Shape>().register_type::<Points>().register_type::<crate::folders::EditorFolder>();
+    crate::numbers::plugin(&mut app);
+    crate::actors::plugin(&mut app);
+    plugin(&mut app);
+    // The tests do not wait for the clock.
+    app.world_mut().resource_mut::<stream::MosaicSettings>().budget_ms = 1000.0;
+    app.finish();
+    app.cleanup();
+    app
+}
+
+/// The same, as the editor has it: with its camera.
+fn editor() -> App {
+    let mut app = app();
+    app.init_resource::<EditorState>();
+    app.world_mut().spawn((EditorCamera::default(), Transform::default(), oxide_remote::EditorOnly));
+    app
+}
+
+/// Lamps every 50 m along X, up to 5 km from the origin; each points at the next one. A
+/// table with a cup on it stands at 1010 m.
+const LAMPS: usize = 100;
+
+fn street(app: &mut App, folder: &Folder) {
+    let world = app.world_mut();
+    world.spawn((Name::new("World"), Transform::default(), LargeWorld::default()));
+    world.spawn((Name::new("Sun"), Transform::from_xyz(3000.0, 0.0, 50.0), AlwaysLoaded));
+    let lamps: Vec<Entity> = (0..LAMPS).map(|i| world.spawn((Name::new(format!("Lamp {i}")), Transform::from_xyz(i as f32 * 50.0 + 5.0, 3.0, 0.0), Visibility::default())).id()).collect();
+    for (lamp, next) in lamps.iter().zip(lamps[1..].iter().map(Some).chain([None])) {
+        world.entity_mut(*lamp).insert(Points { to: next.copied() });
+    }
+    let table = world.spawn((Name::new("Table"), Transform::from_xyz(1010.0, 8.0, 0.0), Visibility::default())).id();
+    world.spawn((Name::new("Cup"), Transform::from_xyz(0.0, 0.5, 0.8), Visibility::default(), ChildOf(table)));
+    // One file: it is cut in tiles when it is saved as a large world.
+    let (text, _) = scene::serialize(world).unwrap();
+    std::fs::write(folder.level(), text).unwrap();
+}
+
+/// A street in tiles on disk.
+fn town() -> Folder {
+    let folder = Folder::new();
+    let mut maker = editor();
+    street(&mut maker, &folder);
+    open(&mut maker, &folder.level());
+    scene::save(maker.world_mut(), &folder.level()).unwrap();
+    folder
+}
+
+fn open(app: &mut App, level: &Path) {
+    scene::load(app.world_mut(), level).unwrap();
+}
+
+fn look_from(app: &mut App, x: f32) {
+    let world = app.world_mut();
+    if let Some(mut at) = world.query_filtered::<&mut Transform, With<EditorCamera>>().iter_mut(world).next() {
+        at.translation.x = x;
+        return;
+    }
+    let source = world.query_filtered::<Entity, With<Viewer>>().iter(world).next();
+    let source = source.unwrap_or_else(|| world.spawn((Viewer, StreamingSource::default(), oxide_remote::AssetPart { instance: Entity::PLACEHOLDER })).id());
+    world.entity_mut(source).insert(Transform::from_xyz(x, 0.0, 1.0));
+}
+
+/// Who the world is loaded around in the tests without an editor.
+#[derive(Component)]
+struct Viewer;
+
+/// The lines that are different, when some are.
+fn assert_same(files: &std::collections::BTreeMap<String, String>, before: &std::collections::BTreeMap<String, String>, why: &str) {
+    let mut lines = Vec::new();
+    for name in files.keys().chain(before.keys()).collect::<std::collections::BTreeSet<_>>() {
+        let (new, old) = (files.get(name).map_or("", String::as_str), before.get(name).map_or("", String::as_str));
+        lines.extend(old.lines().filter(|line| !new.lines().any(|other| other == *line)).map(|line| format!("{name} - {line}")));
+        lines.extend(new.lines().filter(|line| !old.lines().any(|other| other == *line)).map(|line| format!("{name} + {line}")));
+    }
+    lines.truncate(20);
+    assert!(files == before, "{why}:\n{}", lines.join("\n"));
+}
+
+/// Some time for the other threads: a sleep lasts much longer than it is asked to.
+fn breathe(time: Duration) {
+    let begun = Instant::now();
+    while begun.elapsed() < time {
+        std::thread::yield_now();
+    }
+}
+
+/// Until nothing arrives and nothing leaves.
+fn settle(app: &mut App) {
+    // Whoever moved is seen at the next frame, and the world is looked at ten times a second.
+    for _ in 0..4 {
+        app.update();
+    }
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(60) {
+        app.update();
+        let mosaic = app.world().resource::<Mosaic>();
+        let (_, arriving, leaving) = mosaic.stream.count();
+        if arriving + leaving == 0 && mosaic.stream.is_settled() {
+            return;
+        }
+        std::thread::yield_now();
+    }
+    panic!("it never ends: {:?}", app.world().resource::<Mosaic>().stream.count());
+}
+
+fn object(app: &App, name: &str) -> (u64, Option<Entity>) {
+    let mosaic = app.world().resource::<Mosaic>();
+    let number = mosaic.index().objects().find(|object| object.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no {name}")).number;
+    (number, app.world().resource::<LevelObjects>().entity(number))
+}
+
+fn is_there(app: &App, name: &str) -> bool {
+    object(app, name).1.is_some_and(|entity| app.world().get::<Transform>(entity).is_some())
+}
+
+fn lamps(app: &App) -> Vec<usize> {
+    (0..LAMPS).filter(|i| is_there(app, &format!("Lamp {i}"))).collect()
+}
+
+#[test]
+fn the_system_has_no_access_conflicts() {
+    let mut app = app();
+    app.update();
+    IntoSystem::into_system(level::keep_ticks).initialize(app.world_mut());
+}
+
+#[test]
+fn a_large_world_is_written_in_tiles() {
+    let folder = town();
+    let files = folder.files();
+    // 5 km in squares of 256 m.
+    assert_eq!(files.len(), 1 + 20, "{:?}", files.keys());
+    let whole = &files["city.scn.ron"];
+    assert!(whole.contains("LargeWorld") && whole.contains("Sun") && !whole.contains("Lamp"));
+    assert!(files["x0_y0.oxtile"].contains("\"Lamp 0\"") && files["x1024_y0.oxtile"].contains("\"Lamp 21\""));
+    let table = files.values().find(|text| text.contains("\"Table\"")).unwrap();
+    assert!(table.contains("\"Cup\""), "with what hangs from it");
+
+    // Opened by somebody else, who touches nothing: not a letter changes.
+    let mut other = editor();
+    open(&mut other, &folder.level());
+    look_from(&mut other, 1000.0);
+    settle(&mut other);
+    let stamp = |name: &str| std::fs::metadata(folder.0.join("city.tiles").join(name)).unwrap().modified().unwrap();
+    let before = stamp("x1024_y0.oxtile");
+    scene::save(other.world_mut(), &folder.level()).unwrap();
+    assert_eq!(folder.files(), files);
+    assert_eq!(stamp("x1024_y0.oxtile"), before, "a file that is the same is not written");
+}
+
+#[test]
+fn the_world_is_loaded_around_who_looks_at_it() {
+    let folder = town();
+    let mut app = app();
+    open(&mut app, &folder.level());
+    assert!(is_there(&app, "Sun") && lamps(&app).is_empty(), "at the start what is of the whole level");
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    let near = lamps(&app);
+    assert!(near.contains(&0) && near.contains(&5) && !near.contains(&10), "{near:?}");
+    // The next one is not there yet, but who it is is known.
+    let last = *near.last().unwrap();
+    let next = app.world().get::<Points>(object(&app, &format!("Lamp {last}")).1.unwrap()).unwrap().to.unwrap();
+    assert!(app.world().get::<Away>(next).is_some());
+    let first = object(&app, "Lamp 0").1.unwrap();
+
+    look_from(&mut app, 1000.0);
+    settle(&mut app);
+    let near = lamps(&app);
+    assert!(near.contains(&20) && !near.contains(&0) && !near.contains(&40), "{near:?}");
+    assert!(app.world().get::<Away>(first).is_some() && app.world().get::<Name>(first).is_none(), "nothing of it is left");
+    let (table, cup) = (object(&app, "Table").1.unwrap(), object(&app, "Cup").1.unwrap());
+    assert_eq!(app.world().get::<ChildOf>(cup).map(ChildOf::parent), Some(table));
+    assert_eq!(app.world().get::<GlobalTransform>(cup).unwrap().translation(), Vec3::new(1010.0, 8.5, 0.8));
+
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    assert_eq!(object(&app, "Lamp 0").1, Some(first), "it is the same entity");
+    assert_eq!(app.world().get::<Name>(first).unwrap().as_str(), "Lamp 0");
+    assert!(app.world().get_entity(cup).is_ok() && app.world().get::<Away>(cup).is_some());
+}
+
+#[test]
+fn who_goes_fast_finds_the_world_there() {
+    let folder = town();
+    let mut app = app();
+    open(&mut app, &folder.level());
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    // 200 m/s: 10 m for every frame of the test.
+    for step in 0..450 {
+        let x = step as f32 * 10.0;
+        look_from(&mut app, x);
+        app.update();
+        breathe(Duration::from_millis(2));
+        let here = ((x - 5.0) / 50.0).round().max(0.0) as usize;
+        assert!(step < 20 || is_there(&app, &format!("Lamp {here}")), "at {x} m there is no Lamp {here}");
+    }
+}
+
+#[test]
+fn a_change_outlives_the_cell_it_was_made_in() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let lamp = object(&app, "Lamp 2").1.unwrap();
+    let gone = object(&app, "Lamp 3").1.unwrap();
+    app.world_mut().get_mut::<Transform>(lamp).unwrap().translation.z = 7.0;
+    app.world_mut().despawn(gone);
+    let new = app.world_mut().spawn((Name::new("Bench"), Transform::from_xyz(40.0, 0.0, 0.0), Visibility::default())).id();
+    look_from(&mut app, 3000.0);
+    settle(&mut app);
+    assert!(app.world().get::<Away>(lamp).is_some());
+    assert_eq!(folder.files(), files, "nothing is written until the level is saved");
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    assert_eq!(app.world().get::<Transform>(lamp).unwrap().translation.z, 7.0);
+
+    look_from(&mut app, 3000.0);
+    settle(&mut app);
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let after = folder.files();
+    let changed: Vec<&String> = after.iter().filter(|(name, text)| files.get(*name) != Some(text)).map(|(name, _)| name).collect();
+    assert_eq!(changed, ["x0_y0.oxtile"], "only the file of what changed");
+    let text = &after["x0_y0.oxtile"];
+    assert!(text.contains("Bench") && !text.contains("\"Lamp 3\"") && text.contains("7.0"), "{text}");
+    // Now that it is saved the bench goes with its cell, far as it is.
+    settle(&mut app);
+    for _ in 0..10 {
+        app.update();
+    }
+    assert!(app.world().get::<Away>(new).is_some());
+}
+
+#[test]
+fn what_moves_far_changes_file() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let lamp = object(&app, "Lamp 1").1.unwrap();
+    app.world_mut().get_mut::<Transform>(lamp).unwrap().translation.x = 4000.0;
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let files = folder.files();
+    assert!(!files["x0_y0.oxtile"].contains("\"Lamp 1\"") && files["x3840_y0.oxtile"].contains("\"Lamp 1\""));
+    settle(&mut app);
+    for _ in 0..10 {
+        app.update();
+    }
+    assert!(!is_there(&app, "Lamp 1"), "it is loaded where it stands now");
+}
+
+/// Two people change two lamps of the same tile, and a third adds one.
+#[test]
+fn changes_to_different_objects_merge() {
+    if std::process::Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let folder = town();
+    let tile = folder.0.join("city.tiles").join("x0_y0.oxtile");
+    let base = std::fs::read_to_string(&tile).unwrap();
+    let edited = |change: &dyn Fn(&mut App)| {
+        std::fs::write(&tile, &base).unwrap();
+        let mut app = editor();
+        open(&mut app, &folder.level());
+        settle(&mut app);
+        change(&mut app);
+        scene::save(app.world_mut(), &folder.level()).unwrap();
+        std::fs::read_to_string(&tile).unwrap()
+    };
+    let lift = |app: &mut App, name: &str| {
+        let lamp = object(app, name).1.unwrap();
+        app.world_mut().get_mut::<Transform>(lamp).unwrap().translation.z = 9.0;
+    };
+    let ours = edited(&|app| lift(app, "Lamp 1"));
+    let theirs = edited(&|app| {
+        lift(app, "Lamp 3");
+        app.world_mut().spawn((Name::new("Bin"), Transform::from_xyz(30.0, 0.0, 0.0), Visibility::default()));
+    });
+    let paths = ["base", "ours", "theirs"].map(|name| folder.0.join(name));
+    for (path, text) in paths.iter().zip([&base, &ours, &theirs]) {
+        std::fs::write(path, text).unwrap();
+    }
+    let merged = std::process::Command::new("git").args(["merge-file", "-p"]).args([&paths[1], &paths[0], &paths[2]]).output().unwrap();
+    assert_eq!(merged.status.code(), Some(0), "conflicts: {}", String::from_utf8_lossy(&merged.stdout));
+    std::fs::write(&tile, &merged.stdout).unwrap();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    for name in ["Lamp 1", "Lamp 3"] {
+        assert_eq!(app.world().get::<Transform>(object(&app, name).1.unwrap()).unwrap().translation.z, 9.0);
+    }
+    assert!(is_there(&app, "Bin"));
+}
+
+#[test]
+fn a_tile_that_cannot_be_read_does_not_open_a_level_without_it() {
+    let folder = town();
+    let tile = folder.0.join("city.tiles").join("x512_y0.oxtile");
+    let text = std::fs::read_to_string(&tile).unwrap();
+    std::fs::write(&tile, format!("{}<<<<<<< HEAD\n", &text[..text.len() / 2])).unwrap();
+    let mut app = editor();
+    app.world_mut().spawn((Name::new("Here Before"), Transform::default()));
+    let err = scene::load(app.world_mut(), &folder.level()).unwrap_err();
+    assert!(err.contains("x512_y0.oxtile") && err.contains("line"), "{err}");
+    assert!(app.world_mut().query::<&Name>().iter(app.world()).any(|name| name.as_str() == "Here Before"), "what was open stays");
+}
+
+#[test]
+fn a_level_becomes_a_large_world_and_goes_back() {
+    let folder = Folder::new();
+    let mut app = editor();
+    let world = app.world_mut();
+    for i in 0..40 {
+        world.spawn((Name::new(format!("Lamp {i}")), Transform::from_xyz(i as f32 * 50.0, 0.0, 0.0), Visibility::default()));
+    }
+    scene::save(world, &folder.level()).unwrap();
+    let one = folder.files();
+    assert_eq!(one.len(), 1);
+    let settings = world.spawn((Name::new("Large World"), Transform::default(), LargeWorld::default())).id();
+    app.update();
+    settle(&mut app);
+    assert!(is_there(&app, "Lamp 1") && !is_there(&app, "Lamp 30"));
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_eq!(folder.files().len(), 1 + 8);
+
+    app.world_mut().despawn(settings);
+    for _ in 0..200 {
+        app.update();
+        breathe(Duration::from_millis(1));
+        if !app.world().contains_resource::<Mosaic>() {
+            break;
+        }
+    }
+    assert!(!app.world().contains_resource::<Mosaic>());
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let back = folder.files();
+    assert_eq!(back.keys().collect::<Vec<_>>(), one.keys().collect::<Vec<_>>());
+    assert_eq!(back, one, "the same file as before");
+}
+
+#[test]
+fn stop_puts_back_a_large_world() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    app.init_resource::<oxide_remote::CurrentLevel>();
+    settle(&mut app);
+    // Not saved, and still there after a Play.
+    let moved = object(&app, "Lamp 1").1.unwrap();
+    app.world_mut().get_mut::<Transform>(moved).unwrap().translation.z = 4.0;
+    crate::play::start(app.world_mut()).unwrap();
+    let world = app.world_mut();
+    let (pushed, broken) = (object_in(world, "Lamp 2"), object_in(world, "Lamp 4"));
+    world.get_mut::<Transform>(moved).unwrap().translation.z = 100.0;
+    world.get_mut::<Transform>(pushed).unwrap().translation.y = 30.0;
+    world.despawn(broken);
+    // Somebody plays, goes far and comes back.
+    look_from_player(world, 0.0);
+    settle(&mut app);
+    look_from_player(app.world_mut(), 3000.0);
+    settle(&mut app);
+    assert!(app.world().get::<Away>(moved).is_some());
+    look_from_player(app.world_mut(), 0.0);
+    settle(&mut app);
+    assert!(!is_there(&app, "Lamp 4"), "who was destroyed does not come back with its cell");
+    look_from_player(app.world_mut(), 600.0);
+    settle(&mut app);
+
+    crate::play::stop(app.world_mut()).unwrap();
+    settle(&mut app);
+    assert_eq!(app.world().get::<Transform>(moved).unwrap().translation.z, 4.0);
+    assert_eq!(app.world().get::<Transform>(pushed).unwrap().translation.y, 3.0);
+    assert!(is_there(&app, "Lamp 4"));
+    assert_eq!(lamps(&app), (0..=lamps(&app).len() - 1).collect::<Vec<_>>(), "around the camera of the editor");
+    app.world_mut().get_mut::<Transform>(moved).unwrap().translation.z = 0.0;
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_eq!(folder.files(), files, "nothing of the play is in the level");
+}
+
+/// What arrived while playing and was destroyed is of the level too, and so is everything when
+/// the game went to another level.
+#[test]
+fn a_play_takes_nothing_away_from_the_level() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    app.init_resource::<oxide_remote::CurrentLevel>();
+    settle(&mut app);
+    crate::play::start(app.world_mut()).unwrap();
+    look_from_player(app.world_mut(), 3000.0);
+    settle(&mut app);
+    let far = object_in(app.world_mut(), "Lamp 60");
+    app.world_mut().despawn(far);
+    crate::play::stop(app.world_mut()).unwrap();
+    settle(&mut app);
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_same(&folder.files(), &files, "a lamp that was broken while playing is still there");
+    look_from(&mut app, 3000.0);
+    settle(&mut app);
+    assert!(is_there(&app, "Lamp 60"));
+
+    // An edit that is not saved, and a game that opens another level.
+    let lamp = object(&app, "Lamp 60").1.unwrap();
+    app.world_mut().get_mut::<Transform>(lamp).unwrap().translation.z = 9.0;
+    crate::play::start(app.world_mut()).unwrap();
+    scene::replace_scene(app.world_mut(), "(resources: {}, entities: {})", "levels/cave.scn.ron").unwrap();
+    for _ in 0..5 {
+        app.update();
+    }
+    assert!(!app.world().contains_resource::<Mosaic>());
+    let back = crate::play::stop(app.world_mut()).unwrap();
+    settle(&mut app);
+    let (_, now) = object(&app, "Lamp 60");
+    assert_eq!(app.world().get::<Transform>(now.unwrap()).unwrap().translation.z, 9.0);
+    assert!(back.entities.contains(&(lamp.to_bits(), now.unwrap().to_bits())), "the editor knows who it is now");
+    app.world_mut().get_mut::<Transform>(now.unwrap()).unwrap().translation.z = 0.0;
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_same(&folder.files(), &files, "it is the level it was");
+}
+
+fn object_in(world: &mut World, name: &str) -> Entity {
+    world.query::<(Entity, &Name, &LevelObject)>().iter(world).find(|(_, n, _)| n.as_str() == name).unwrap().0
+}
+
+/// While playing the world is loaded around who plays, and not around the camera of the editor.
+fn look_from_player(world: &mut World, x: f32) {
+    let source = world.query_filtered::<Entity, With<Viewer>>().iter(world).next();
+    let source = source.unwrap_or_else(|| world.spawn((Viewer, StreamingSource::default())).id());
+    world.entity_mut(source).insert(Transform::from_xyz(x, 0.0, 1.0));
+}
+
+/// The game stops with changes that are not saved, near and far, and starts again.
+#[test]
+fn a_copy_puts_back_what_was_not_saved() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let (moved, gone) = (object(&app, "Lamp 1").1.unwrap(), object(&app, "Lamp 2").1.unwrap());
+    app.world_mut().get_mut::<Transform>(moved).unwrap().translation.z = 6.0;
+    app.world_mut().despawn(gone);
+    look_from(&mut app, 3000.0);
+    settle(&mut app);
+    let far = object(&app, "Lamp 60").1.unwrap();
+    app.world_mut().get_mut::<Transform>(far).unwrap().translation.x = 4500.0;
+    let copy = level::copy(app.world_mut()).unwrap();
+    assert!(copy.len() < files.values().map(String::len).sum::<usize>() / 2, "only what changed");
+
+    let mut again = editor();
+    let copy = level::LevelCopy::from_text(&copy).unwrap();
+    let map = level::recover(again.world_mut(), &copy).unwrap();
+    settle(&mut again);
+    assert_eq!(map[&moved], object(&again, "Lamp 1").1.unwrap());
+    assert_eq!(again.world().get::<Transform>(map[&moved]).unwrap().translation.z, 6.0);
+    assert!(again.world().get::<Away>(map[&far]).is_some());
+    assert!(again.world().resource::<Mosaic>().index().objects().all(|object| object.name.as_deref() != Some("Lamp 2")));
+    assert_eq!(folder.files(), files, "on disk nothing has changed");
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let saved = folder.files();
+    assert_ne!(saved, files);
+    scene::save(again.world_mut(), &folder.level()).unwrap();
+    assert_eq!(folder.files(), saved);
+}
+
+/// What is always there names an object that is far.
+#[test]
+fn what_is_always_there_can_name_what_is_far() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let far = object(&app, "Lamp 80").1.unwrap();
+    let sun = object(&app, "Sun").1.unwrap();
+    app.world_mut().entity_mut(sun).insert(Points { to: Some(far) });
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    for mut app in [editor(), self::app()] {
+        open(&mut app, &folder.level());
+        let named = app.world().get::<Points>(object(&app, "Sun").1.unwrap()).unwrap().to.unwrap();
+        assert!(app.world().get::<Away>(named).is_some());
+        look_from(&mut app, 4000.0);
+        settle(&mut app);
+        assert_eq!(app.world().get::<Name>(named).unwrap().as_str(), "Lamp 80");
+    }
+}
+
+#[test]
+fn an_edit_brings_the_object_it_is_about() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let far = object(&app, "Cup").1.unwrap();
+    assert!(app.world().get::<Away>(far).is_some());
+    assert!(stream::bring(app.world_mut(), &[far]).unwrap() >= 2);
+    assert_eq!(app.world().get::<Name>(far).unwrap().as_str(), "Cup");
+    app.world_mut().get_mut::<Transform>(far).unwrap().translation.z = 2.0;
+    // It leaves by itself when nobody has asked for it for a while.
+    for _ in 0..400 {
+        app.update();
+        breathe(Duration::from_millis(1));
+    }
+    assert!(app.world().get::<Away>(far).is_some());
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert!(folder.files().values().any(|text| text.contains("\"Cup\"") && text.contains("2.0")));
+}
+
+/// A body on a floor: it falls when what is around it is there, and stays where it is when what
+/// is under it is about to go.
+#[cfg(feature = "physics")]
+#[test]
+fn a_body_moves_when_what_is_around_it_is_there() {
+    use oxide_physics::{Collider, Held, RigidBody};
+
+    let folder = Folder::new();
+    let whole = || {
+        let mut app = app();
+        app.register_type::<Collider>().register_type::<RigidBody>();
+        app
+    };
+    let mut maker = whole();
+    let world = maker.world_mut();
+    world.spawn((Name::new("World"), Transform::default(), LargeWorld::default()));
+    for i in 0..60 {
+        world.spawn((Name::new(format!("Slab {i}")), Transform::from_xyz(i as f32 * 20.0, 0.0, -0.5), Collider::Cuboid { size: Vec3::new(20.0, 20.0, 1.0) }, RigidBody::Static));
+        world.spawn((Name::new(format!("Crate {i}")), Transform::from_xyz(i as f32 * 20.0, 0.0, 1.0), Collider::Cuboid { size: Vec3::ONE }, RigidBody::Dynamic));
+    }
+    let (text, _) = scene::serialize(world).unwrap();
+    std::fs::write(folder.level(), text).unwrap();
+
+    let mut app = whole();
+    open(&mut app, &folder.level());
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    /// The crates that are there, and whether each can move.
+    fn crates(app: &mut App) -> Vec<(usize, bool)> {
+        let world = app.world_mut();
+        let mut all: Vec<(usize, bool)> = world
+            .query_filtered::<(&Name, Has<Held>), With<RigidBody>>()
+            .iter(world)
+            .filter_map(|(name, held)| Some((name.as_str().strip_prefix("Crate ")?.parse().ok()?, !held)))
+            .collect();
+        all.sort();
+        all
+    }
+    for _ in 0..4 {
+        app.update();
+    }
+    let near = crates(&mut app);
+    let last = near.iter().map(|(i, _)| *i).max().unwrap();
+    assert!(last > 12 && last < 20, "{near:?}");
+    assert!(near.iter().filter(|(i, _)| i * 20 < 180).all(|(_, moves)| *moves), "{near:?}");
+    // The cells of the last ones have a neighbour that is not there.
+    assert!(near.iter().any(|(_, moves)| !moves) && !near.last().unwrap().1, "{near:?}");
+    assert!(!near.iter().any(|(i, _)| app.world().get::<Held>(object(&app, &format!("Slab {i}")).1.unwrap()).is_some()), "only what falls");
+
+    look_from(&mut app, 200.0);
+    settle(&mut app);
+    for _ in 0..4 {
+        app.update();
+    }
+    let further = crates(&mut app);
+    assert!(further.iter().filter(|(i, _)| i.abs_diff(10) < 9).all(|(_, moves)| *moves), "what was held moves when more has arrived: {further:?}");
+    // One that a player makes and leaves behind does not fall through what goes away.
+    let made = app.world_mut().spawn((Transform::from_xyz(0.0, 0.0, 1.0), Collider::Cuboid { size: Vec3::ONE }, RigidBody::Dynamic)).id();
+    app.update();
+    look_from(&mut app, 1100.0);
+    settle(&mut app);
+    for _ in 0..4 {
+        app.update();
+    }
+    assert!(!is_there(&app, "Slab 0") && app.world().get::<Held>(made).is_some());
+}
+
+/// A road of 2 km on slabs of 40 m, with a wall across it at 1200 m that leaves a gap at its
+/// left, and none of it loaded beyond the first hundreds of metres.
+#[cfg(feature = "gameplay")]
+#[test]
+fn a_way_goes_through_where_nothing_is_loaded() {
+    use oxide_gameplay::nav::{CurrentNavMesh, NavAgent, NavMeshStatus, NavPath, NavPathStatus};
+    use oxide_physics::{Collider, RigidBody};
+
+    let folder = Folder::new();
+    let whole = || {
+        let mut app = app();
+        app.register_type::<Collider>().register_type::<RigidBody>().init_resource::<crate::collision::ModelCollisions>();
+        oxide_gameplay::nav::plugin(&mut app);
+        app
+    };
+    let mut maker = whole();
+    let world = maker.world_mut();
+    world.spawn((Name::new("World"), Transform::default(), LargeWorld::default()));
+    for i in 0..50 {
+        let slab = Collider::Cuboid { size: Vec3::new(40.0, 20.0, 1.0) };
+        world.spawn((Name::new(format!("Slab {i}")), Transform::from_xyz(i as f32 * 40.0, 0.0, -0.5), slab, RigidBody::Static));
+    }
+    world.spawn((Name::new("Wall"), Transform::from_xyz(1200.0, 3.0, 1.5), Collider::Cuboid { size: Vec3::new(1.0, 17.0, 3.0) }, RigidBody::Static));
+    // It moves: it is not part of the ground.
+    world.spawn((Name::new("Lorry"), Transform::from_xyz(800.0, 0.0, 1.5), Collider::Cuboid { size: Vec3::new(1.0, 40.0, 3.0) }, RigidBody::Kinematic));
+    let (text, _) = scene::serialize(world).unwrap();
+    std::fs::write(folder.level(), text).unwrap();
+
+    let mut app = whole();
+    open(&mut app, &folder.level());
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    assert!(is_there(&app, "Slab 1") && !is_there(&app, "Slab 20") && !is_there(&app, "Wall"));
+    // Until it was told of everything that stands still.
+    let begun = Instant::now();
+    loop {
+        let status = app.world().resource::<NavMeshStatus>();
+        if status.shapes == 51 && !status.building {
+            break;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(30), "{status:?}");
+        app.update();
+        breathe(Duration::from_millis(1));
+    }
+    /// The way of somebody who stands at `from`, all of it, when it is made of steps at least
+    /// until `sure`: the ground around them takes a moment.
+    fn way(app: &mut App, from: f32, to: f32, sure: f32) -> NavPath {
+        let goal = Vec3::new(to, 0.0, 0.0);
+        let agent = app.world_mut().spawn((Transform::from_xyz(from, 0.0, 0.0), NavAgent { destination: Some(goal), speed: 0.0, ..default() })).id();
+        let begun = Instant::now();
+        loop {
+            app.update();
+            breathe(Duration::from_millis(1));
+            let is_it = |path: &&NavPath| {
+                path.status == NavPathStatus::Following && path.points.last().is_some_and(|last| last.x > to - 1.0) && path.points[..path.sure].iter().any(|point| point.x >= sure)
+            };
+            let path = app.world().get::<NavPath>(agent).filter(is_it);
+            if let Some(path) = path {
+                return path.clone();
+            }
+            assert!(begun.elapsed() < Duration::from_secs(30), "{:?}", app.world().get::<NavPath>(agent));
+        }
+    }
+    let far = way(&mut app, 0.0, 1900.0, 0.0);
+    assert!(far.sure < far.points.len(), "the end of it is only known roughly");
+    // Somebody who is nearer to the wall sees where it can be passed.
+    let near = way(&mut app, 1130.0, 1270.0, 1201.0);
+    assert!(!is_there(&app, "Wall"), "nobody loaded it to know");
+    let across = near.points.windows(2).find(|pair| pair[0].x <= 1200.0 && pair[1].x >= 1200.0).expect("it goes across the wall");
+    let at = across[0].lerp(across[1], (1200.0 - across[0].x) / (across[1].x - across[0].x));
+    assert!(at.y < -5.5 && at.y > -10.0, "through the gap: {at}");
+
+    // The objects come and go: the ground is the same.
+    let settled = |app: &mut App| {
+        for _ in 0..40 {
+            app.update();
+            breathe(Duration::from_millis(1));
+        }
+        app.world().resource::<CurrentNavMesh>().0.generation
+    };
+    let before = settled(&mut app);
+    look_from(&mut app, 1200.0);
+    settle(&mut app);
+    assert!(is_there(&app, "Wall") && !is_there(&app, "Slab 1"));
+    assert_eq!(settled(&mut app), before, "nothing was made again");
+}
+
+/// Boxes along a road: those that are not loaded are drawn all the same, those that are only by
+/// themselves, and what the editor changes is seen from afar too.
+#[cfg(feature = "render")]
+#[test]
+fn what_is_not_loaded_is_seen_from_afar() {
+    use crate::primitives::{BaseColor, Shape};
+    use oxide_render::facet::{FacetAsset, FacetInstances, FarCopies};
+
+    let folder = Folder::new();
+    let whole = || {
+        let mut app = editor();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FacetAsset>>();
+        app.register_type::<BaseColor>();
+        crate::primitives::plugin(&mut app);
+        app
+    };
+    let mut maker = whole();
+    let world = maker.world_mut();
+    world.spawn((Name::new("World"), Transform::default(), LargeWorld::default()));
+    for i in 0..60 {
+        let size = if i % 2 == 0 { Vec3::ONE } else { Vec3::splat(4.0) };
+        world.spawn((Name::new(format!("Box {i}")), Transform::from_xyz(i as f32 * 50.0 + 5.0, 0.0, 0.0), Visibility::default(), Shape::Cuboid { size }, BaseColor(Color::WHITE)));
+    }
+    world.spawn((Name::new("Nobody"), Transform::from_xyz(900.0, 0.0, 0.0), Visibility::Hidden, Shape::Cuboid { size: Vec3::ONE }, BaseColor(Color::WHITE)));
+    let (text, _) = scene::serialize(world).unwrap();
+    std::fs::write(folder.level(), text).unwrap();
+
+    let mut app = whole();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    /// Where the copies are that are drawn.
+    fn seen(app: &mut App) -> Vec<i32> {
+        let world = app.world_mut();
+        let mut seen = Vec::new();
+        for (list, far) in world.query::<(&FacetInstances, &FarCopies)>().iter(world) {
+            let is_hidden = |copy: usize| far.hidden.iter().any(|range| range.contains(&(copy as u32)));
+            seen.extend(list.instances.iter().enumerate().filter(|(copy, _)| !is_hidden(*copy)).map(|(_, copy)| copy.world_from_local.translation.x as i32));
+        }
+        seen.sort();
+        seen
+    }
+    let far_from = |app: &App| -> Vec<i32> { (0..60).filter(|i| !is_there(app, &format!("Box {i}"))).map(|i| i * 50 + 5).collect() };
+    let begun = Instant::now();
+    while seen(&mut app) != far_from(&app) {
+        app.update();
+        breathe(Duration::from_millis(1));
+        assert!(begun.elapsed() < Duration::from_secs(30), "{:?} for {:?}", seen(&mut app), far_from(&app));
+    }
+    assert!((40..58).contains(&seen(&mut app).len()), "a few are near: {:?}", seen(&mut app));
+    let lists = app.world_mut().query::<&FarCopies>().iter(app.world()).len();
+    assert!(lists <= 7 * 2, "two shapes in seven squares: {lists}");
+
+    // A click selects what is far too: Box 41, of 4 metres, from above.
+    let (_, far_box) = object(&app, "Box 41");
+    let ray = Ray3d::new(Vec3::new(2056.0, 1.0, 50.0), -Dir3::Z);
+    assert_eq!(super::far::cast(app.world(), ray), Some((far_box.unwrap(), 48.0)));
+    assert_eq!(super::far::cast(app.world(), Ray3d::new(Vec3::new(2060.0, 1.0, 50.0), -Dir3::Z)), None);
+
+    // Nobody waits for them to come and go.
+    look_from(&mut app, 1500.0);
+    settle(&mut app);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(is_there(&app, "Box 30"));
+    assert_eq!(seen(&mut app), far_from(&app));
+
+    // Moved while it was there.
+    let moved = object(&app, "Box 30").1.unwrap();
+    app.world_mut().get_mut::<Transform>(moved).unwrap().translation.x = 1512.0;
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    for _ in 0..3 {
+        app.update();
+    }
+    let now = seen(&mut app);
+    assert!(now.contains(&1512) && !now.contains(&1505), "{now:?}");
+    assert_eq!(now.len(), far_from(&app).len());
+}

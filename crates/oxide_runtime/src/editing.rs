@@ -339,6 +339,9 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
             #[cfg(feature = "audio")]
             entity.insert(oxide_audio::music::LevelMusic::default());
         }
+        EntityKind::LargeWorld => {
+            entity.insert((crate::mosaic::LargeWorld::default(), Name::new(EntityKind::LevelSettings.label())));
+        }
         // Without a document: it is chosen in the inspector (or an `.oxui` is dragged
         // from the Content Browser, which creates the root already with the document).
         EntityKind::UiRoot => {
@@ -588,7 +591,9 @@ pub fn serialize(world: &mut World, entities: &[Entity]) -> Result<SerializedEnt
     let all = with_descendants(world, &roots);
     let detach: EntityHashSet = roots.iter().copied().collect();
     let parts = instance_parts(world, &all);
-    let (data, _) = scene::serialize_entities(world, all, &detach)?;
+    // The objects of an actor open in its window have numbers of another kind.
+    let keys = if roots.iter().any(|root| is_asleep(world, *root)) { scene::Keys::Entities } else { scene::Keys::Objects };
+    let (data, _) = scene::write_entities(world, all, &detach, keys)?;
     let roots = roots
         .iter()
         .map(|root| RootInfo {

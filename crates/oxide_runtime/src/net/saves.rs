@@ -19,7 +19,9 @@ use crate::actors::ActorState;
 const SERVER_SAVES_EVERY: f32 = 5.0;
 
 pub(super) fn plugin(app: &mut App, launch: &LaunchArgs) {
-    app.insert_resource(WorldHooks { name, level, open, build, settle });
+    let is_partial = |world: &World| world.contains_resource::<crate::mosaic::Mosaic>();
+    let (from_away, away) = (crate::mosaic::names::from_a_save, crate::mosaic::names::in_a_save);
+    app.insert_resource(WorldHooks { name, level, open, build, settle, is_partial, from_away, away });
     let mut policy = app.world_mut().get_resource_or_init::<SavePolicy>();
     policy.exclude.extend(["oxide_runtime::net::scripts::ScriptFields", "oxide_runtime::net::world_times::WorldTimes", "oxide_runtime::actors::ActorPart"].map(str::to_owned));
     // The hour, the day and the weather go on from where they were.
@@ -114,7 +116,7 @@ fn name(world: &mut World) {
     }
     super::name_all(world, &mut false);
     #[cfg(feature = "tarsia")]
-    super::scripts::write_down(world);
+    super::scripts::write_down(world, None);
 }
 
 fn level(world: &World) -> String {
@@ -164,9 +166,11 @@ pub(super) fn mark(world: &mut World, root: Entity) {
 }
 
 fn settle(world: &mut World) {
-    let gone = world.resource::<GoneObjects>().objects.clone();
-    let gone: std::collections::HashSet<u64> = gone.into_iter().collect();
-    let away: Vec<Entity> = world.query::<(Entity, &ObjectId)>().iter(world).filter(|(_, id)| gone.contains(&id.0)).map(|(entity, _)| entity).collect();
+    use crate::mosaic::names;
+    let gone: Vec<ObjectId> = world.resource::<GoneObjects>().objects.iter().copied().map(ObjectId).collect();
+    let of_the_level: Vec<u64> = gone.iter().filter_map(|id| names::number_of(world, *id)).collect();
+    // Also those that are not loaded: they will not be.
+    let away: Vec<Entity> = gone.into_iter().filter_map(|id| names::with_id(world, id)).collect();
     super::replacing(world, true);
     for entity in away {
         if let Ok(entity) = world.get_entity_mut(entity) {
@@ -174,6 +178,7 @@ fn settle(world: &mut World) {
         }
     }
     super::replacing(world, false);
+    crate::mosaic::stream::follow_what_was_left(world, &of_the_level);
     #[cfg(feature = "tarsia")]
     super::scripts::read_systems(world);
 }

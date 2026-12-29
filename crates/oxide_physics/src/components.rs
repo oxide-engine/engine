@@ -6,6 +6,8 @@
 //! of this crate.
 
 use crate::character::CharacterController;
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TranslationInterpolation};
@@ -25,6 +27,22 @@ pub enum RigidBody {
     /// Moved by the game through the `Transform` (or the
     /// [`CharacterController`]); it pushes dynamic bodies but is not pushed by them.
     Kinematic,
+}
+
+/// A body that stays where it is, as if time had stopped for it alone: what it stands on may not
+/// be there. In a large world it is so where the part that is loaded ends.
+#[derive(Component, Clone, Copy, Debug, Default)]
+#[component(on_add = stop, on_remove = go)]
+pub struct Held;
+
+fn stop(mut world: DeferredWorld, context: HookContext) {
+    world.commands().entity(context.entity).try_insert(rp::RigidBodyDisabled);
+}
+
+fn go(mut world: DeferredWorld, context: HookContext) {
+    if let Ok(mut entity) = world.commands().get_entity(context.entity) {
+        entity.try_remove::<rp::RigidBodyDisabled>();
+    }
 }
 
 /// The shape used for collisions and queries, in the entity's local space

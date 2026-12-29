@@ -460,10 +460,18 @@ impl AssetDatabase {
             let text = std::fs::read_to_string(content.join(&path)).unwrap_or_default();
             let mut dependencies = Vec::new();
             let mut missing = Vec::new();
-            let targets = match kind {
+            let mut targets = match kind {
                 AssetKind::AnimGraph => anim_graph_dependencies(&text),
                 _ => named_assets(&text),
             };
+            // What stands in the tiles of a large world is of the level too.
+            if kind == AssetKind::Scene {
+                let mut known: HashSet<String> = targets.iter().cloned().collect();
+                for tile in crate::companion_files(content, &path) {
+                    let text = std::fs::read_to_string(content.join(&tile)).unwrap_or_default();
+                    targets.extend(named_assets(&text).into_iter().filter(|name| known.insert(name.clone())));
+                }
+            }
             for target in targets {
                 match self.by_path.get(&target) {
                     Some(dep) if *dep != guid && !dependencies.contains(dep) => dependencies.push(*dep),
@@ -669,6 +677,22 @@ mod tests {
         assert_eq!(level.missing, vec!["tex/gone.wav".to_string()]);
         // The package with only the level as its root also has the glTF, buffer and texture.
         assert_eq!(db.closure([level.guid]).len(), 4);
+    }
+
+    #[test]
+    fn a_level_in_tiles_carries_what_stands_in_them() {
+        let project = temp_project("tiles");
+        populate(&project);
+        let content = project.content_dir();
+        std::fs::create_dir_all(content.join("levels/main.tiles")).unwrap();
+        std::fs::write(content.join("levels/main.scn.ron"), "(entities: {})").unwrap();
+        std::fs::write(content.join("levels/main.tiles/x0_y0.oxtile"), r#"(entities: { 1: (components: { "AssetInstance": (path: "scene.gltf") }) })"#).unwrap();
+        std::fs::write(content.join("levels/main.tiles/x0_y0.new"), "half").unwrap();
+        let (db, _) = AssetDatabase::scan(&project).unwrap();
+        let level = db.by_path("levels/main.scn.ron").unwrap();
+        assert_eq!(level.dependencies, vec![db.by_path("scene.gltf").unwrap().guid]);
+        assert_eq!(crate::companion_files(&content, "levels/main.scn.ron"), ["levels/main.tiles/x0_y0.oxtile"]);
+        assert!(db.by_path("levels/main.tiles/x0_y0.oxtile").is_none(), "a tile is a piece of its level, not an asset");
     }
 
     #[test]

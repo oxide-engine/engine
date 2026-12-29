@@ -42,6 +42,34 @@ pub(crate) fn recheck(world: &mut World) {
     }
 }
 
+/// The collisions of these models are read now, before there is an instance of them: one that
+/// had to wait for its own would stop everybody.
+pub(crate) fn ahead(world: &mut World, models: impl IntoIterator<Item = String>) {
+    let Some(assets) = world.get_resource::<ProjectAssets>().cloned() else { return };
+    let Some(mut collisions) = world.get_resource_mut::<ModelCollisions>() else { return };
+    for model in models {
+        if let Some(blob) = assets.blob(&collision_path(&model)) {
+            collisions.read(&assets, blob, model);
+        }
+    }
+}
+
+impl ModelCollisions {
+    /// The collision of a model. `None`: it is still being read.
+    #[cfg(feature = "gameplay")]
+    pub(crate) fn of(&self, assets: &ProjectAssets, model: &str) -> Option<Option<Arc<ModelCollision>>> {
+        let Some(blob) = assets.blob(&collision_path(model)) else { return Some(None) };
+        self.ready.get(&blob).cloned()
+    }
+
+    fn read(&mut self, assets: &ProjectAssets, blob: String, model: String) {
+        if !self.ready.contains_key(&blob) && !self.loading.contains_key(&blob) {
+            let assets = assets.clone();
+            self.loading.insert(blob, AsyncComputeTaskPool::get().spawn(async move { load(&assets, &model).map(Arc::new) }));
+        }
+    }
+}
+
 /// Reads and prepares the collision of a model. `None` when it has none.
 pub(crate) fn load(assets: &ProjectAssets, model: &str) -> Option<ModelCollision> {
     let path = collision_path(model);
@@ -98,11 +126,7 @@ fn follow_models(
         match assets.blob(&collision_path(&instance.path)) {
             Some(blob) => {
                 collisions.wanted.insert(entity, blob.clone());
-                if !collisions.ready.contains_key(&blob) && !collisions.loading.contains_key(&blob) {
-                    let (assets, model) = (assets.clone(), instance.path.clone());
-                    let task = AsyncComputeTaskPool::get().spawn(async move { load(&assets, &model).map(Arc::new) });
-                    collisions.loading.insert(blob, task);
-                }
+                collisions.read(&assets, blob, instance.path.clone());
             }
             None => {
                 collisions.wanted.remove(&entity);

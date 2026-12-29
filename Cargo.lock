@@ -6541,6 +6541,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "large_world"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8451,6 +8460,7 @@ dependencies = [
  "oxide_axes",
  "oxide_beat",
  "oxide_build",
+ "oxide_mosaic",
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
@@ -8549,6 +8559,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_mosaic"
+version = "0.1.0"
+dependencies = [
+ "oxide_platform",
+ "postcard",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "oxide_net"
 version = "0.1.0"
 dependencies = [
@@ -8601,6 +8621,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "oxide_mosaic",
  "rusqlite",
  "serde",
  "serde_json",
@@ -8677,6 +8698,7 @@ dependencies = [
  "oxide_cvar",
  "oxide_gameplay",
  "oxide_live",
+ "oxide_mosaic",
  "oxide_net",
  "oxide_physics",
  "oxide_platform",

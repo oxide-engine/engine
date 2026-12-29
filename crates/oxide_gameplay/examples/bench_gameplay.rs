@@ -66,7 +66,6 @@ fn main() {
             mesh = build(&geometry, &settings);
         }
         let build_ms = started.elapsed().as_secs_f64() * 1000.0 / runs as f64;
-        let (w, d, _) = mesh.grid_size().unwrap();
 
         // Paths between random points.
         let mut rng = Rng(42);
@@ -88,9 +87,10 @@ fn main() {
         let parallel_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(found, found_par);
         println!(
-            "level {size}×{size} m, {boxes} obstacles: grid {w}×{d}, {} walkable surfaces, {} regions, \
+            "level {size}×{size} m, {boxes} obstacles: {} squares, {} walkable surfaces, {} regions, \
              build {build_ms:.1} ms; 1000 paths: {found} found, {serial_us:.0} µs each in series, \
              {parallel_ms:.1} ms all in parallel",
+            mesh.count(),
             mesh.walkable_nodes(),
             mesh.region_count(),
         );

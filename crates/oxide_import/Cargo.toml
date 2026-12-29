@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 oxide_axes.workspace = true
+# Large worlds as a packaged game reads them.
+oxide_mosaic.workspace = true
 oxide_project = { workspace = true, features = ["index"] }
 oxide_build.workspace = true
 oxide_protocol.workspace = true

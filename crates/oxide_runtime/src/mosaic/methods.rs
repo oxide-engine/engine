@@ -1,0 +1,194 @@
+//! The `oxide.mosaic.*` methods: what of a large world is loaded, where and why.
+
+use bevy::prelude::*;
+use bevy::remote::BrpResult;
+use oxide_mosaic::plan::{Rules, why};
+use oxide_protocol::editing::{EntityId, EntityList};
+use oxide_protocol::mosaic::{Brought, GoTo, CellPhase, CellState, LoadedAround, LoadedBecause, WhyLoaded, WorldObject, WorldObjects, WorldState, WorldStateParams, methods};
+use oxide_remote::editor::{EditorCamera, EditorState, SurfaceRaycasts};
+use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
+use serde_json::Value;
+
+use super::level::Mosaic;
+use super::{Away, stream};
+use crate::numbers::LevelObjects;
+
+pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
+    plugin
+        .with_method(methods::STATE, state_method)
+        .with_method(methods::OBJECTS, objects_method)
+        .with_method(methods::WHY, why_method)
+        .with_method(methods::BRING, bring_method)
+        .with_method(methods::GO, go_method)
+}
+
+fn json(value: impl serde::Serialize) -> BrpResult {
+    serde_json::to_value(value).map_err(|err| internal_error(err.to_string()))
+}
+
+fn state_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: WorldStateParams = if params.is_some() { parse_params(params)? } else { WorldStateParams::default() };
+    json(state(world, params.cells))
+}
+
+pub(crate) fn state(world: &mut World, cells: bool) -> WorldState {
+    let away = world.query_filtered::<(), With<Away>>().iter(world).len();
+    let Some(mosaic) = world.get_resource::<Mosaic>() else { return WorldState::default() };
+    let (cells_loaded, cells_arriving, cells_leaving) = mosaic.stream.count();
+    let phase = |cell| match mosaic.stream.state(cell) {
+        0 => CellPhase::Away,
+        1 => CellPhase::Arriving,
+        2 => CellPhase::Loaded,
+        _ => CellPhase::Leaving,
+    };
+    let side = mosaic.settings.cell_size;
+    let map = if cells {
+        mosaic.cells.iter().map(|(cell, roots)| CellState { at: cell.bounds(side).0, side: cell.side(side), phase: phase(*cell), objects: roots.len() }).collect()
+    } else {
+        Vec::new()
+    };
+    WorldState {
+        large_world: true,
+        revision: mosaic.revision,
+        objects: mosaic.index.len(),
+        loaded: world.resource::<LevelObjects>().len().saturating_sub(away),
+        cells: mosaic.cells.len(),
+        cells_loaded,
+        cells_arriving,
+        cells_leaving,
+        #[cfg(feature = "render")]
+        seen_from_afar: mosaic.stream.far.count(),
+        #[cfg(not(feature = "render"))]
+        seen_from_afar: 0,
+        opening: mosaic.stream.is_opening(),
+        range_scale: mosaic.stream.squeeze,
+        loading_range: mosaic.settings.loading_range,
+        cell_size: side,
+        tile_size: mosaic.settings.tile_size,
+        around: mosaic
+            .stream
+            .around
+            .iter()
+            .map(|around| LoadedAround {
+                entity: around.entity.to_bits(),
+                name: around.name.clone(),
+                at: around.source.at,
+                range: around.source.range,
+                speed: around.source.velocity[0].hypot(around.source.velocity[1]),
+            })
+            .collect(),
+        map,
+    }
+}
+
+/// How far above the ground the camera stops, and how much it looks down.
+const GO_HEIGHT: f32 = 40.0;
+const GO_PITCH: f32 = -0.45;
+
+/// The editor camera goes above a point of the map, looking where it was looking.
+fn go_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let GoTo { at: [x, y] } = parse_params(params)?;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(invalid_params("the point must be made of two numbers"));
+    }
+    const SKY: f32 = 100_000.0;
+    let down = Ray3d::new(Vec3::new(x, y, SKY), Dir3::NEG_Z);
+    let ground = SurfaceRaycasts::cast(world, down).map_or(0.0, |(_, distance)| SKY - distance);
+    let mut cameras = world.query::<(&mut Transform, &mut EditorCamera)>();
+    let (mut transform, mut camera) = cameras.single_mut(world).map_err(|_| internal_error("editor tools are not active"))?;
+    let (yaw, _) = oxide_axes::angles_of(transform.rotation);
+    // What was clicked is in the middle of the view, not under it.
+    let back = GO_HEIGHT / GO_PITCH.abs().tan();
+    let place = Vec3::new(x - yaw.cos() * back, y - yaw.sin() * back, ground + GO_HEIGHT);
+    camera.look_from(&mut transform, Transform::from_translation(place).with_rotation(oxide_axes::look_angles(yaw, GO_PITCH)));
+    Ok(Value::Null)
+}
+
+fn objects_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    json(objects(world))
+}
+
+fn objects(world: &World) -> WorldObjects {
+    let (Some(mosaic), Some(known)) = (world.get_resource::<Mosaic>(), world.get_resource::<LevelObjects>()) else { return WorldObjects::default() };
+    let index = mosaic.index();
+    let entity = |number: u64| known.entity(number).map(Entity::to_bits);
+    let mut objects: Vec<WorldObject> = index
+        .objects()
+        .filter_map(|object| {
+            Some(WorldObject {
+                entity: entity(object.number)?,
+                name: object.name.as_deref().map(str::to_owned),
+                parent: object.parent.and_then(entity),
+                kind: object.kind,
+                actor: object.actor,
+                folder: object.folder,
+                at: index.place(object).translation,
+            })
+        })
+        .collect();
+    objects.sort_unstable_by_key(|object| object.entity);
+    WorldObjects {
+        revision: mosaic.revision,
+        kinds: index.kinds().map(|kind| kind.iter().map(ToString::to_string).collect()).collect(),
+        words: index.words().map(str::to_owned).collect(),
+        objects,
+    }
+}
+
+fn entity_in(world: &World, bits: u64) -> Result<Entity, bevy::remote::BrpError> {
+    Entity::try_from_bits(bits).filter(|entity| world.get_entity(*entity).is_ok()).ok_or_else(|| invalid_params(format!("entity {bits} does not exist")))
+}
+
+fn why_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: EntityId = parse_params(params)?;
+    let entity = entity_in(world, request.entity)?;
+    json(why_loaded(world, entity))
+}
+
+pub(crate) fn why_loaded(world: &World, entity: Entity) -> WhyLoaded {
+    let loaded = world.get::<Away>(entity).is_none();
+    let Some(mosaic) = world.get_resource::<Mosaic>() else { return WhyLoaded { loaded, reasons: vec![LoadedBecause::NotLargeWorld] } };
+    let index = mosaic.index();
+    let Some(root) = stream::owner(world, entity).filter(|number| index.get(*number).is_some()).map(|number| index.root_of(number)) else {
+        return WhyLoaded { loaded, reasons: vec![LoadedBecause::NotSaved] };
+    };
+    if let Some((number, component)) = mosaic.whole_because(root) {
+        let object = index.get(number).and_then(|object| object.name.as_deref()).unwrap_or_default().to_owned();
+        return WhyLoaded { loaded, reasons: vec![LoadedBecause::OfTheLevel { object, component: component.to_owned() }] };
+    }
+    let Some(cell) = mosaic.cell_of.get(&root).copied() else { return WhyLoaded { loaded, reasons: Vec::new() } };
+    let rules = Rules { side: mosaic.settings.cell_size, ahead: mosaic.settings.look_ahead, ..Rules::default() };
+    let mut reasons: Vec<LoadedBecause> = Vec::new();
+    let mut nearest: Option<(f32, LoadedBecause)> = None;
+    for around in &mosaic.stream.around {
+        let (who, range) = (around.name.clone(), around.source.range);
+        if let Some(want) = why(cell, &[around.source], &rules) {
+            reasons.push(LoadedBecause::Near { who, distance: want.distance, range });
+            continue;
+        }
+        let distance = cell.distance(around.source.at, rules.side);
+        if nearest.as_ref().is_none_or(|(other, _)| distance < *other) {
+            nearest = Some((distance, LoadedBecause::Far { who, distance, range }));
+        }
+    }
+    let selected = world.get_resource::<EditorState>().is_some_and(|state| {
+        !state.playing && state.selection.iter().filter_map(|entity| stream::owner(world, *entity)).any(|number| mosaic.cell_of.get(&index.root_of(number)) == Some(&cell))
+    });
+    if selected {
+        reasons.push(LoadedBecause::Selected);
+    }
+    if mosaic.stream.is_pinned(cell) {
+        reasons.push(LoadedBecause::Asked);
+    }
+    if reasons.is_empty() {
+        reasons.extend(nearest.map(|(_, far)| far));
+    }
+    WhyLoaded { loaded, reasons }
+}
+
+fn bring_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: EntityList = parse_params(params)?;
+    let entities: Vec<Entity> = request.entities.iter().filter_map(|bits| entity_in(world, *bits).ok()).collect();
+    let objects = stream::bring(world, &entities).map_err(internal_error)?;
+    json(Brought { objects })
+}

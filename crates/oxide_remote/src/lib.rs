@@ -7,7 +7,12 @@
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
-use bevy::remote::builtin_methods::BRP_MUTATE_COMPONENTS_METHOD;
+use bevy::remote::builtin_methods::{
+    BRP_DESPAWN_COMPONENTS_METHOD, BRP_GET_COMPONENTS_METHOD, BRP_INSERT_COMPONENTS_METHOD, BRP_LIST_COMPONENTS_METHOD, BRP_MUTATE_COMPONENTS_METHOD,
+    BRP_REMOVE_COMPONENTS_METHOD, BRP_REPARENT_ENTITIES_METHOD, process_remote_despawn_entity_request, process_remote_get_components_request,
+    process_remote_insert_components_request, process_remote_list_components_request, process_remote_remove_components_request,
+    process_remote_reparent_entities_request,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::remote::http::RemoteHttpPlugin;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, error_codes};
@@ -24,7 +29,7 @@ pub mod host_window;
 mod keyboard;
 mod mutate;
 
-pub use editor::{AssetPart, EditorOnly, FramedWith};
+pub use editor::{AssetPart, Away, EditorOnly, FramedWith};
 
 type MethodRegistration = Box<dyn FnOnce(RemotePlugin) -> RemotePlugin + Send + Sync>;
 
@@ -43,6 +48,22 @@ impl CurrentLevel {
         self.path = path;
         self.generation += 1;
     }
+}
+
+/// Told the parameters of a request before who answers it. The objects of a large world that
+/// a request names and that are not loaded are loaded here: whoever reads or changes an object
+/// does not have to know that it may not be there.
+#[derive(Resource, Clone, Copy)]
+pub struct BeforeRequest(pub fn(&mut World, &Value));
+
+/// These name objects without needing what is in them.
+const ONLY_NAMES: [&str; 3] = [oxide_protocol::mosaic::methods::WHY, oxide_protocol::mosaic::methods::STATE, oxide_protocol::mosaic::methods::OBJECTS];
+
+pub(crate) fn before(In(params): In<Option<Value>>, world: &mut World) -> Option<Value> {
+    if let (Some(BeforeRequest(look)), Some(params)) = (world.get_resource::<BeforeRequest>().copied(), &params) {
+        look(world, params);
+    }
+    params
 }
 
 pub struct OxideRemotePlugin {
@@ -83,7 +104,9 @@ impl OxideRemotePlugin {
         self.extra_methods
             .lock()
             .unwrap()
-            .push(Box::new(move |plugin: RemotePlugin| plugin.with_method_main(name, handler)));
+            .push(Box::new(move |plugin: RemotePlugin| {
+                if ONLY_NAMES.contains(&name) { plugin.with_method_main(name, handler) } else { plugin.with_method_main(name, before.pipe(handler)) }
+            }));
         self
     }
 }
@@ -112,7 +135,13 @@ impl Plugin for OxideRemotePlugin {
         let mut remote = RemotePlugin::default()
             .with_method_main(methods::HELLO, hello)
             // In place of Bevy's.
-            .with_method_main(BRP_MUTATE_COMPONENTS_METHOD, mutate::mutate_components)
+            .with_method_main(BRP_MUTATE_COMPONENTS_METHOD, before.pipe(mutate::mutate_components))
+            .with_method_main(BRP_GET_COMPONENTS_METHOD, before.pipe(process_remote_get_components_request))
+            .with_method_main(BRP_LIST_COMPONENTS_METHOD, before.pipe(process_remote_list_components_request))
+            .with_method_main(BRP_INSERT_COMPONENTS_METHOD, before.pipe(process_remote_insert_components_request))
+            .with_method_main(BRP_REMOVE_COMPONENTS_METHOD, before.pipe(process_remote_remove_components_request))
+            .with_method_main(BRP_DESPAWN_COMPONENTS_METHOD, before.pipe(process_remote_despawn_entity_request))
+            .with_method_main(BRP_REPARENT_ENTITIES_METHOD, before.pipe(process_remote_reparent_entities_request))
             .with_method_main(methods::VIEWPORT_SET_BOUNDS, set_viewport_bounds)
             .with_method_main(methods::VIEWPORT_ATTACH, attach_viewport);
         remote = editor::register_methods(remote);

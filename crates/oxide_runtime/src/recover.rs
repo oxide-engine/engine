@@ -9,6 +9,7 @@
 //! or removed. It returns the mapping of the ids, with which the editor
 //! puts selection and undo back.
 
+use crate::mosaic::{Mosaic, level};
 use crate::{play, scene};
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
@@ -26,10 +27,14 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
 }
 
 fn copy_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let (data, _) = scene::serialize(world).map_err(internal_error)?;
+    let entities = scene::scene_entities(world);
+    let data = if world.contains_resource::<Mosaic>() {
+        level::copy(world).map_err(internal_error)?
+    } else {
+        scene::write_entities(world, entities.clone(), &EntityHashSet::default(), scene::Keys::Objects).map_err(internal_error)?.0
+    };
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::keep_copy(world, false);
-    let entities = scene::scene_entities(world);
     let parts = crate::editing::instance_parts(world, &entities);
     serde_json::to_value(SceneCopy { data, level: None, parts }).map_err(|err| internal_error(err.to_string()))
 }
@@ -38,7 +43,10 @@ fn recover_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     let request: SceneCopy = parse_params(params)?;
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::recover(world);
-    let map = recover(world, &request.data).map_err(internal_error)?;
+    let map = match level::LevelCopy::from_text(&request.data) {
+        Some(copy) => level::recover(world, &copy).map_err(internal_error)?,
+        None => recover(world, &request.data).map_err(internal_error)?,
+    };
     if let Some(level) = &request.level {
         let level = scene::content_path(world, level);
         world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(level));
@@ -220,7 +228,8 @@ mod tests {
         before.entity_mut(house).insert(Transform::from_xyz(7.0, 0.0, 0.0));
         before.entity_mut(trees[1]).despawn();
         let added = before.spawn((Name::new("Lamp"), Transform::from_xyz(0.0, 2.0, 0.0), Health(9.0), ChildOf(house))).id();
-        let (data, _) = scene::serialize(&mut before).unwrap();
+        let entities = scene::scene_entities(&mut before);
+        let (data, _) = scene::write_entities(&mut before, entities, &EntityHashSet::default(), scene::Keys::Objects).unwrap();
 
         let mut after = world();
         // The ids of the new process are different.

@@ -435,6 +435,9 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         crate::actors::definition::follow_moves(world, &request.moved);
     }
     crate::play::follow_moves(world, &request.moved);
+    if !request.moved.is_empty() {
+        crate::mosaic::level::follow_moves(world, &request.moved);
+    }
     if followed > 0 {
         info!("{} assets moved: {followed} entities of the level follow them", request.moved.len());
     }
@@ -473,6 +476,10 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     #[cfg(feature = "physics")]
     if manifest {
         crate::collision::recheck(world);
+    }
+    #[cfg(feature = "render")]
+    if manifest {
+        crate::mosaic::far::models_changed(world);
     }
     let server = world.resource::<AssetServer>().clone();
     let mut reloaded = Vec::new();

@@ -27,6 +27,12 @@ pub struct EditorCamera {
     speed_changed: bool,
 }
 
+impl Default for EditorCamera {
+    fn default() -> Self {
+        Self { yaw: 0.0, pitch: 0.0, speed: CameraSpeed::DEFAULT, speed_changed: false }
+    }
+}
+
 impl EditorCamera {
     #[cfg(test)]
     pub(super) fn still() -> Self {

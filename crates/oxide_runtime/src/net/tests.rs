@@ -44,7 +44,7 @@ struct Standing {
 
 fn app() -> App {
     let mut app = crate::actors::tests::app();
-    app.register_type::<Standing>();
+    app.share::<Standing>();
     app.add_plugins((bevy::state::app::StatesPlugin, bevy::input::InputPlugin, oxide_physics::OxidePhysicsPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 64.0)))
         .insert_resource(GameMode { start_in_menu: false, lives: 0, respawn_delay_secs: 0.2, ..default() })
@@ -65,8 +65,13 @@ fn app() -> App {
 }
 
 /// The text of a level: a floor, a crate, a door, a platform, coins, and a start whose
-/// actor everybody gets.
+/// actor everybody gets. It is one file: whoever opens it finds the same objects.
 fn level() -> String {
+    static LEVEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LEVEL.get_or_init(new_level).clone()
+}
+
+fn new_level() -> String {
     let mut app = app();
     let world = app.world_mut();
     world.spawn((Name::new("Floor"), RigidBody::Static, Collider::Cuboid { size: Vec3::new(80.0, 80.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5), Visibility::default()));
@@ -572,4 +577,149 @@ fn systems_have_no_access_conflicts() {
     initializes(name_objects);
     initializes(take_away_gone);
     initializes(follow_level);
+}
+
+/// Two kilometres of road: at both ends a door, a crate, a coin and a script.
+fn large_world() -> String {
+    let mut app = app();
+    crate::mosaic::plugin(&mut app);
+    let world = app.world_mut();
+    world.spawn((Name::new("World"), Transform::default(), crate::mosaic::LargeWorld::default()));
+    world.spawn((PlayerStart { actor: "Third Person Player".to_owned(), ..default() }, Name::new("Start"), Transform::from_xyz(0.0, 0.0, 0.92)));
+    for i in -2..52 {
+        let slab = Collider::Cuboid { size: Vec3::new(40.0, 60.0, 1.0) };
+        world.spawn((Name::new(format!("Slab {i}")), RigidBody::Static, slab, Transform::from_xyz(i as f32 * 40.0, 0.0, -0.5), Visibility::default()));
+    }
+    for (place, x) in [("Near", 0.0), ("Far", 2000.0)] {
+        let door = world.spawn_actor("Door", Transform::from_xyz(x + 4.0, 0.0, 0.0)).unwrap();
+        world.entity_mut(door).insert(Name::new(format!("{place} Door")));
+        let coin = world.spawn_actor("Pickup", Transform::from_xyz(x - 2.5, 0.0, 0.0)).unwrap();
+        world.entity_mut(coin).insert(Name::new(format!("{place} Coin")));
+        world.spawn((Name::new(format!("{place} Crate")), RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(x - 6.0, 6.0, 0.5), Visibility::default()));
+        world.spawn((Name::new(format!("{place} Statue")), Standing::default(), Transform::from_xyz(x + 8.0, 8.0, 0.0), Visibility::default()));
+        #[cfg(feature = "tarsia")]
+        world.spawn((
+            Name::new(format!("{place} Watcher")),
+            oxide_tarsia::bevy_runtime::TarsiaScript { script: "watcher.ox".to_owned(), component: "Watcher".to_owned(), enabled: true, overrides: Vec::new() },
+            Transform::from_xyz(x + 5.0, -8.0, 0.0),
+            Visibility::default(),
+        ));
+    }
+    crate::scene::serialize(world).unwrap().0
+}
+
+/// The game, alone, in a large world.
+fn alone_in(level: &str, file: &Path) -> App {
+    std::fs::write(file, level).unwrap();
+    let mut app = app();
+    crate::mosaic::plugin(&mut app);
+    open(app.world_mut(), file);
+    wait_for(&mut app, |app| my_pawn(app).is_some());
+    app
+}
+
+/// Until something is true, whatever the other threads take.
+fn wait_for(app: &mut App, is_so: impl Fn(&mut App) -> bool) {
+    let begun = std::time::Instant::now();
+    while !is_so(app) {
+        assert!(begun.elapsed() < Duration::from_secs(30), "it never happens");
+        app.update();
+        std::thread::yield_now();
+    }
+}
+
+/// The player goes there, and what is there arrives.
+fn go(app: &mut App, x: f32) {
+    let mine = my_pawn(app).unwrap();
+    app.world_mut().get_mut::<Transform>(mine).unwrap().translation = Vec3::new(x, -12.0, 0.92);
+    let mut waited = 0;
+    wait_for(app, |app| {
+        let place = if x < 1000.0 { ("Near Statue", "Far Statue") } else { ("Far Statue", "Near Statue") };
+        named(app, place.0).len() == 1 && named(app, place.1).is_empty()
+    });
+    while waited < 20 {
+        app.update();
+        waited += 1;
+    }
+}
+
+/// What the player did at a place is still so when they come back, and when they open the world
+/// that they saved from the other end of it.
+#[test]
+fn a_large_world_remembers() {
+    use oxide_gameplay::save::{LeftBehind, SaveFile, apply, capture};
+    let level = large_world();
+    let file = std::env::temp_dir().join(format!("oxide-large-{}.scn.ron", std::process::id()));
+    let mut app = alone_in(&level, &file);
+    wait_for(&mut app, |app| named(app, "Near Statue").len() == 1);
+    assert!(named(&mut app, "Far Door").is_empty());
+
+    // The player opens the door by standing there, pushes the crate a cell away, breaks the
+    // coin, and writes who is there on the statue.
+    let mine = my_pawn(&mut app).unwrap();
+    app.world_mut().get_mut::<Transform>(mine).unwrap().translation = Vec3::new(4.0, 0.6, 0.92);
+    for _ in 0..60 {
+        app.update();
+    }
+    let door = the(&mut app, "Near Door");
+    let open = *app.world().get::<DoorState>(door).unwrap();
+    assert_ne!(open, DoorState::default());
+    let (crate_, coin, statue) = (the(&mut app, "Near Crate"), the(&mut app, "Near Coin"), the(&mut app, "Near Statue"));
+    app.world_mut().get_mut::<Transform>(crate_).unwrap().translation = Vec3::new(-70.0, 6.0, 0.5);
+    app.world_mut().entity_mut(coin).despawn();
+    // With its pieces.
+    let gone = app.world().resource::<GoneObjects>().objects.clone();
+    app.world_mut().entity_mut(statue).insert(Standing { on: Some(door), points: 7 });
+    #[cfg(feature = "tarsia")]
+    let steps = |app: &mut App| {
+        let watcher = the(app, "Near Watcher");
+        match app.world().resource::<oxide_tarsia::bevy_runtime::TarsiaRuntime>().instances[&watcher].fields["steps"] {
+            oxide_tarsia::vm::Value::Int(steps) => steps,
+            _ => panic!("no steps"),
+        }
+    };
+    #[cfg(feature = "tarsia")]
+    let had = steps(&mut app);
+
+    go(&mut app, 2000.0);
+    assert!(named(&mut app, "Near Door").is_empty() && named(&mut app, "Near Crate").is_empty());
+    assert_eq!(app.world().resource::<GoneObjects>().objects, gone, "only the coin was taken away");
+    assert!(!app.world().resource::<LeftBehind>().is_empty());
+    let saved = capture(app.world_mut(), "island", "");
+    let saved: SaveFile = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+
+    let check = |app: &mut App, when: &str| {
+        let (door, crate_, statue) = (the(app, "Near Door"), the(app, "Near Crate"), the(app, "Near Statue"));
+        assert!(named(app, "Near Coin").is_empty(), "{when}: it was taken away");
+        assert_ne!(*app.world().get::<DoorState>(door).unwrap(), DoorState::default(), "{when}: it was opened");
+        assert!(place(app, crate_).translation.distance(Vec3::new(-70.0, 6.0, 0.5)) < 0.05, "{when}: {}", place(app, crate_).translation);
+        assert_eq!(app.world().get::<Standing>(statue), Some(&Standing { on: Some(door), points: 7 }), "{when}");
+        #[cfg(feature = "tarsia")]
+        assert!(steps(app) >= had, "{when}: the script goes on from where it was, {} and not {had}", steps(app));
+        assert_eq!(app.world().resource::<GoneObjects>().objects, gone, "{when}");
+        // Nothing is there twice.
+        for name in ["Near Door", "Near Crate", "Near Statue", "Slab 0"] {
+            assert_eq!(named(app, name).len(), 1, "{when}: {name}");
+        }
+    };
+    go(&mut app, 0.0);
+    check(&mut app, "back");
+    // Going away again without touching anything changes nothing.
+    go(&mut app, 2000.0);
+    let second = capture(app.world_mut(), "island", "");
+    let ids = |file: &SaveFile| file.entities.iter().map(|entity| entity.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&second), ids(&saved));
+    drop(app);
+
+    let mut again = alone_in(&level, &file);
+    let report = apply(again.world_mut(), &saved).unwrap();
+    assert!(report.skipped.is_empty(), "{report:?}");
+    wait_for(&mut again, |app| named(app, "Far Statue").len() == 1);
+    let mine = my_pawn(&mut again).unwrap();
+    assert!(place(&again, mine).translation.distance(Vec3::new(2000.0, -12.0, 0.92)) < 0.1, "where they were: {}", place(&again, mine).translation);
+    assert!(named(&mut again, "Near Door").is_empty() && named(&mut again, "Near Coin").is_empty());
+    assert_eq!(ids(&capture(again.world_mut(), "island", "")), ids(&saved), "saved before going back it is the same world");
+    go(&mut again, 0.0);
+    check(&mut again, "another day");
+    let _ = std::fs::remove_file(&file);
 }

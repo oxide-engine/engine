@@ -520,7 +520,7 @@ fn make(world: &mut World, work: &mut Work, asker: Entity, ask: &QueryAsk, gener
     let around: Vec<Spot> = generator.around().map(|around| spots(&work.around, around).to_vec()).unwrap_or_default();
     let mesh = work.navmesh.clone();
     let needs_mesh = matches!(generator, Generator::Grid { on_navmesh: true, .. } | Generator::Ring { on_navmesh: true, .. } | Generator::Navmesh { .. });
-    if needs_mesh && mesh.grid_size().is_none() {
+    if needs_mesh && mesh.is_empty() {
         work.problem = "there is no navmesh in this level".to_owned();
         return Vec::new();
     }

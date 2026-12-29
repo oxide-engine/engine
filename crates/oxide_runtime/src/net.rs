@@ -197,20 +197,21 @@ fn who_i_am(folder: &Path, launch: &LaunchArgs) -> WhoIAm {
 
 // ---- the same object everywhere
 
-/// The objects of a level that was just read: `entities` are the ids in the file and the
+/// The objects of a level that was just read: their numbers in the file and the
 /// entities they became. The match has not taken any away yet.
-pub(crate) fn name_level(world: &mut World, level: &str, entities: impl IntoIterator<Item = (Entity, Entity)>) {
-    let mut named = Vec::new();
-    for (in_file, entity) in entities {
-        named.push((entity, ObjectId::placed(level, in_file.to_bits())));
-    }
-    for (entity, id) in named {
-        if let Ok(mut entity) = world.get_entity_mut(entity) {
-            entity.insert(id);
-        }
-    }
+pub(crate) fn name_level(world: &mut World, level: &str, objects: impl IntoIterator<Item = (u64, Entity)>) {
+    name_objects_of_the_level(world, level, &objects.into_iter().collect::<Vec<_>>());
     if let Some(mut gone) = world.get_resource_mut::<GoneObjects>().filter(|gone| !gone.objects.is_empty()) {
         gone.objects.clear();
+    }
+}
+
+/// Some objects of a level that is open have arrived.
+pub(crate) fn name_objects_of_the_level(world: &mut World, level: &str, objects: &[(u64, Entity)]) {
+    for (number, entity) in objects {
+        if let Ok(mut entity) = world.get_entity_mut(*entity) {
+            entity.insert(ObjectId::placed(level, *number));
+        }
     }
 }
 
@@ -313,7 +314,7 @@ fn next_id(world: &mut World) -> ObjectId {
 }
 
 /// The pieces of an actor are named after it.
-fn name_parts(world: &mut World) {
+pub(crate) fn name_parts(world: &mut World) {
     let parts: Vec<(Entity, ObjectId, Option<AsMade>)> = world
         .query_filtered::<(Entity, &ActorPart), Without<ObjectId>>()
         .iter(world)
@@ -439,12 +440,13 @@ fn may_open(level: &MatchLevel, address: &str) -> bool {
 /// games, and they can join. Answers with where.
 pub(crate) fn open_play(world: &mut World, players: u32) -> Result<String, String> {
     let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone()).unwrap_or_else(|| "untitled".to_owned());
+    let (text, _) = crate::mosaic::level::text(world)?;
     let entities = crate::scene::scene_entities(world);
-    let (text, _) = crate::scene::serialize(world)?;
     let file = std::env::temp_dir().join(format!("oxide-play-{}.{}", oxide_platform::process_id(), crate::scene::SCENE_EXTENSION));
     std::fs::write(&file, text).map_err(|err| format!("{}: {err}", file.display()))?;
-    // In the text the entities have the numbers they have here.
-    name_level(world, &level, entities.into_iter().map(|entity| (entity, entity)));
+    let numbered = |entity: &Entity| Some((world.get::<crate::numbers::LevelObject>(*entity)?.0, *entity));
+    let objects: Vec<(u64, Entity)> = entities.iter().filter_map(numbered).collect();
+    name_level(world, &level, objects);
     world.insert_resource(PlayedLevel { level, file });
     let options = HostOptions { port: 0, max_players: players.max(2), this_machine_only: true, ..default() };
     let port = oxide_net::online::host_now(world, options)?;
@@ -653,7 +655,7 @@ fn kick_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 pub const DEFAULT_PORT: u16 = protocol::DEFAULT_PORT;
 
 #[cfg(feature = "tarsia")]
-mod scripts;
+pub(crate) mod scripts;
 mod saves;
 #[cfg(feature = "render")]
 mod world_times;

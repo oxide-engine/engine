@@ -54,6 +54,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
         return Err("already playing".to_owned());
     }
     crate::actors::instance::spawn_waiting(world);
+    crate::mosaic::level::play_started(world)?;
     let snapshot = snapshot(world);
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_started(world);
@@ -82,11 +83,17 @@ pub fn simulate(world: &mut World) -> Result<(), String> {
 
 /// Returns the new ids of the entities destroyed while playing and recreated.
 pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
-    let Some(PlaySnapshot(snapshot, selection, level)) = world.remove_resource::<PlaySnapshot>() else {
+    let Some(PlaySnapshot(mut snapshot, selection, level)) = world.remove_resource::<PlaySnapshot>() else {
         return Err("not playing".to_owned());
     };
     world.resource_mut::<Time<Virtual>>().pause();
-    let (restored, entities) = restore(world, snapshot)?;
+    let (restored, entities) = match crate::mosaic::level::reopen(world)? {
+        Some(entities) => (Restored { recreated: entities.len(), ..default() }, entities),
+        None => {
+            crate::mosaic::stream::play_stopped(world, &mut snapshot);
+            restore(world, snapshot)?
+        }
+    };
     #[cfg(feature = "net")]
     crate::net::close_play(world);
     // A level changed during Play: the scene is the editor's level again, so

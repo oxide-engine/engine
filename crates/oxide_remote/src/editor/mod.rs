@@ -58,6 +58,12 @@ pub use vertex_snap::{VertexSource, VertexSources};
 #[reflect(Component, Default)]
 pub struct EditorOnly;
 
+/// An object of the level that is not loaded: its entity is there, always the same, and empty.
+/// In a large world (`docs/large-worlds.md`) most of them are, and what an object was before it
+/// went is still true of it: it stands where it stood, and will be there again.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Away;
+
 /// Render layer of the editor's gizmos and grid: only the editor
 /// camera sees it, not the game's nor the renderer's internal cameras
 /// (reflection probe bakes, card capture).
@@ -107,6 +113,8 @@ pub struct EditorState {
     /// A right click on an entity that the editor has not read yet.
     pub context_click: Option<oxide_protocol::ContextClick>,
     pub world_revision: u64,
+    /// The level is a large world: written by who streams it.
+    pub large_world: Option<oxide_protocol::mosaic::WorldPoll>,
     /// Play-In-Editor in progress.
     pub playing: bool,
     pub play_revision: u64,
@@ -241,7 +249,8 @@ fn pause_simulation(mut time: ResMut<Time<Virtual>>) {
     time.pause();
 }
 
-fn drop_dead_selection(mut state: ResMut<EditorState>, entities: Query<(), With<Transform>>) {
+/// An object of a large world that is not loaded has no `Transform`, and can be selected.
+fn drop_dead_selection(mut state: ResMut<EditorState>, entities: Query<()>) {
     if state.selection.iter().any(|entity| entities.get(*entity).is_err()) {
         let alive: Vec<Entity> = state.selection.iter().copied().filter(|entity| entities.get(*entity).is_ok()).collect();
         state.select(alive);
@@ -285,11 +294,18 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
         .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
         .with_method_main(editing_methods::VIEW_CAMERA_SPEED, camera::set_speed)
-        .with_method_main(editing_methods::VIEW_FRAME, camera::frame)
-        .with_method_main(editing_methods::VIEW_LOOK_THROUGH, look_through::set)
+        .with_method_main(editing_methods::VIEW_FRAME, before_frame.pipe(camera::frame))
+        .with_method_main(editing_methods::VIEW_LOOK_THROUGH, crate::before.pipe(look_through::set))
         .with_method_main(editing_methods::STATS, stats)
         .with_method_main(editing_methods::PICK_VERTEX, vertex_snap::pick_method)
-        .with_method_main(editing_methods::ENTITY_BOUNDS, vertex_snap::bounds_method)
+        .with_method_main(editing_methods::ENTITY_BOUNDS, crate::before.pipe(vertex_snap::bounds_method))
+}
+
+/// What is selected is looked at: that has to be there too.
+fn before_frame(In(params): In<Option<Value>>, world: &mut World) -> Option<Value> {
+    let selected = world.get_resource::<EditorState>().map(|state| state.selection.iter().rev().take(64).map(|entity| entity.to_bits()).collect::<Vec<_>>());
+    crate::before(In(selected.map(Value::from)), world);
+    params
 }
 
 fn editor_state(state: Option<ResMut<EditorState>>) -> Result<ResMut<EditorState>, bevy::remote::BrpError> {
@@ -317,7 +333,7 @@ fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     })
 }
 
-fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, entities: Query<(), With<Transform>>) -> BrpResult {
+fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, entities: Query<()>) -> BrpResult {
     let selection: Selection = crate::parse_params(params)?;
     let mut state = editor_state(state)?;
     let ids = if selection.entities.is_empty() {
@@ -366,6 +382,7 @@ fn poll(
         gizmo_mode: state.gizmo_mode,
         paused: time.is_paused(),
         world_revision: state.world_revision,
+        large_world: state.large_world,
         selection: state.selection.iter().map(|entity| entity.to_bits()).collect(),
         playing: state.playing,
         play_revision: state.play_revision,
