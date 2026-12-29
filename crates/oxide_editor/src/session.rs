@@ -1476,7 +1476,7 @@ impl Session {
         );
     }
 
-    /// An empty scene, with a light and a camera; with `large_world`, one whose objects come
+    /// An empty scene, with a sky, its sun and a camera; with `large_world`, one whose objects come
     /// and go around who looks.
     pub fn new_scene(&mut self, large_world: bool, cx: &mut Context<Self>) {
         self.run_brp("New Scene", cx, move |client| client.new_scene(large_world), |this, _, cx| this.scene_was_renewed(cx));

@@ -22,7 +22,7 @@ use oxide_devloop::template;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-/// A level with a light and a camera.
+/// A level with a sky, its sun and a camera.
 pub const EMPTY: &str = "empty";
 /// The same, whose objects come and go around who looks.
 pub const EMPTY_LARGE_WORLD: &str = "empty_large_world";
@@ -51,14 +51,14 @@ pub fn presets() -> Result<Vec<Preset>> {
         Preset {
             id: EMPTY.into(),
             name: tr("Empty"),
-            description: tr("A light and a camera. For a room, an arena, a menu: the whole level is always loaded."),
+            description: tr("A sky, its sun and a camera. For a room, an arena, a menu: the whole level is always loaded."),
             preview: None,
             icon: "scene",
         },
         Preset {
             id: EMPTY_LARGE_WORLD.into(),
             name: tr("Empty Large World"),
-            description: tr("A light and a camera, for up to 8 × 8 km: what is around the player loads by itself, the rest is seen from afar."),
+            description: tr("A sky, its sun and a camera, for up to 8 × 8 km: what is around the player loads by itself, the rest is seen from afar."),
             preview: None,
             icon: "large-world",
         },

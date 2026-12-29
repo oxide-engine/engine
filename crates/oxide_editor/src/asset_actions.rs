@@ -83,7 +83,7 @@ impl NewAsset {
     /// Name and a line of explanation.
     pub fn describe(self) -> (&'static str, &'static str) {
         match self {
-            Self::Level => ("Level", "A new place to build: it starts with a light and a camera."),
+            Self::Level => ("Level", "A new place to build: it starts with a sky, its sun and a camera."),
             Self::Script => ("Tarsia Script", "Gameplay behavior, states and tasks (.ox)."),
             Self::Patch => ("Live Patch", "Turns the music, the clock and the controllers into values for the scene (.ox)."),
             Self::Material => ("Material", "How a surface looks, built by connecting nodes."),
