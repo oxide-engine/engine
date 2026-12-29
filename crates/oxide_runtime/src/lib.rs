@@ -68,6 +68,7 @@ pub mod thumbnails;
 pub mod scene;
 mod server;
 pub mod shader_screen;
+pub mod texture_filtering;
 mod threads;
 #[cfg(feature = "tarsia")]
 pub mod tarsia;
@@ -241,6 +242,10 @@ impl PluginGroup for OxidePlugins {
                 exit_condition: if server { bevy::window::ExitCondition::DontExit } else { bevy::window::ExitCondition::OnAllClosed },
                 ..default()
             })
+            // Textures without a sampler of their own, and those of the models.
+            .set(bevy::image::ImagePlugin { default_sampler: texture_filtering::sampler() })
+            .set(bevy::gltf::GltfPlugin { default_sampler: texture_filtering::sampler(), ..default() })
+            .add(texture_filtering::TextureFilteringPlugin)
             .add(remote)
             .add(OxideCorePlugin)
             .add(threads::ThreadsPlugin)

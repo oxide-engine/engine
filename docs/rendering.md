@@ -177,6 +177,8 @@ texture there is in a metre of it. The mip a texture needs is brought at once; o
 when the pool is full, after a second and a half without being seen. A texture of a material nobody measures (custom
 shaders, graphs) keeps all its mips.
 
+**Filtering.** A texture without a sampler of its own, and every texture of a model, is sampled with trilinear filtering and 8× anisotropy (`oxide_runtime::texture_filtering`), as Facet, the material graphs and the terrain layers already were: a floor seen at a grazing angle keeps its detail. A glTF texture whose sampler asks for nearest filtering (pixel art) keeps it, without anisotropy.
+
 **The pool** (`r.streaming.pool_mib`, from the quality `sg.textures`: 512 MiB at Low, 2 GiB at High, where a game starts, 3 GiB at Ultra) is the most those
 textures may take together. When what is seen does not fit, the largest textures give up a mip first, so a small card
 gets a softer picture instead of running out of memory.
