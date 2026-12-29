@@ -2,12 +2,12 @@
 the middle, houses around it, then woods and rocks to the border, on a terrain.
 
     python tools/large_world/make_world.py <project folder> [--objects 100000] [--size 8192]
-           [--seed 1] [--level main] [--one-file] [--no-models] [--no-terrain] [--shift 0]
+           [--seed 1] [--level main] [--one-file] [--only-level] [--no-terrain] [--shift 0]
 
 It is what docs/large-worlds.md measures with. The game is `games/large_world`. Everything is
 made here (CC0). The level is a large world, in tiles; `--one-file` makes one like the others,
 with everything always loaded. `--shift` puts the whole world that many metres away from the
-origin.
+origin. `--only-level` leaves the models and the heights of the terrain that are there already.
 Axes: X forward, Y right, Z up (docs/axes.md).
 """
 import argparse
@@ -316,7 +316,7 @@ def main():
     parser.add_argument("--level", default="main")
     parser.add_argument("--shift", type=float, default=0.0)
     parser.add_argument("--one-file", action="store_true")
-    parser.add_argument("--no-models", action="store_true")
+    parser.add_argument("--only-level", action="store_true")
     parser.add_argument("--no-terrain", action="store_true")
     options = parser.parse_args()
 
@@ -327,7 +327,7 @@ def main():
     if not project.exists():
         game = (ROOT / "games/large_world").as_posix()
         project.write_text(f'[project]\nname = "{name}"\nformat = 1\n\n[content]\ndir = "Content"\n\n[game]\ndir = "{game}"\nstart_level = "levels/{options.level}.scn.ron"\n')
-    if not options.no_models:
+    if not options.only_level:
         world_models.write_all(content)
 
     share = min(1.0, options.objects / 100_000)
@@ -337,7 +337,7 @@ def main():
     inner = blocks * PITCH / 2
     outer = min(options.size / 2 - 50, inner + 900 * math.sqrt(share))
     ground = Ground(options.size, inner + 30, options.seed)
-    if not options.no_terrain:
+    if not options.only_level and not options.no_terrain:
         ground.write(content / "terrains")
     level = Level(options.seed)
     sizes = [(14, 12, 4), (18, 14, 5), (22, 16, 7), (16, 16, 9), (24, 14, 6), (12, 12, 3), (20, 18, 11), (28, 16, 8), (15, 13, 6), (18, 18, 14), (26, 20, 5), (13, 15, 7)]
