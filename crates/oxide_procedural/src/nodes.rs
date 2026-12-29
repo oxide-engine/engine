@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use glam::{EulerRot, IVec2, Quat, Vec2, Vec3Swizzles};
 
-use crate::graph::Value;
+use crate::graph::{Parameter, Value};
 use crate::points::{Chance, Near, Point, REACH, mix, patches, scattered, spaced, squares, within};
 use crate::run::{Job, Values};
 use crate::shape::Shape;
@@ -521,8 +521,8 @@ fn spline_inside(values: &Values) -> Result<Shape, String> {
 }
 
 fn parameter(values: &Values) -> f32 {
-    let name = values.text("name");
-    values.setup.parameters.get(name.trim()).copied().unwrap_or_else(|| values.node.number("default"))
+    let parameter = Parameter::of(values.node);
+    parameter.value(values.setup.parameters.get(&parameter.name).copied())
 }
 
 fn math(values: &Values) -> f32 {

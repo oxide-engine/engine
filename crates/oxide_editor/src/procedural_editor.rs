@@ -305,6 +305,9 @@ impl ProceduralPanel {
 
     /// What was before can be undone from here on, and the file has what there is now.
     fn settle(&mut self, before: Graph, cx: &mut Context<Self>) {
+        if let Ok(graph) = &mut self.graph {
+            graph.mend_parameters(&before);
+        }
         if self.graph.as_ref().is_ok_and(|graph| *graph == before) {
             return;
         }

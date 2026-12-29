@@ -37,7 +37,8 @@ turns into fewer points: the number under each node is how many points come out 
 that are not there any more are gone.
 
 A **Parameter** is a number that the graph leaves to who uses it: the same wood can be thick in one
-place and thin in another.
+place and thin in another. It is always between its *Smallest* and its *Largest*, whoever writes it: a
+default beyond them becomes the nearest of the two.
 
 The file is text, one line for each node and one for each link, so two people who change different
 nodes do not meet in git:

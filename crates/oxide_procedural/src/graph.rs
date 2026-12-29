@@ -142,6 +142,22 @@ pub struct Parameter {
     pub max: f32,
 }
 
+impl Parameter {
+    pub(crate) fn of(node: &Node) -> Self {
+        Self { name: node.text("name").trim().to_owned(), default: node.number("default"), min: node.number("min"), max: node.number("max") }
+    }
+
+    /// The nearest number that it can have.
+    pub fn within(&self, value: f32) -> f32 {
+        if self.min <= self.max { value.clamp(self.min, self.max) } else { value }
+    }
+
+    /// What it is on an object that chose `own`, or nothing.
+    pub fn value(&self, own: Option<f32>) -> f32 {
+        self.within(own.unwrap_or(self.default))
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
     #[error("not a valid procedural graph: {0}")]
@@ -256,12 +272,30 @@ impl Graph {
     pub fn parameters(&self) -> Vec<Parameter> {
         let mut found: Vec<Parameter> = Vec::new();
         for node in self.nodes.iter().filter(|node| node.kind == nodes::PARAMETER) {
-            let name = node.text("name").trim().to_owned();
-            if !name.is_empty() && !found.iter().any(|parameter| parameter.name == name) {
-                found.push(Parameter { name, default: node.number("default"), min: node.number("min"), max: node.number("max") });
+            let parameter = Parameter::of(node);
+            if !parameter.name.is_empty() && !found.iter().any(|other| other.name == parameter.name) {
+                found.push(Parameter { default: parameter.value(None), ..parameter });
             }
         }
         found
+    }
+
+    /// After a change to what was `before`: the smallest number of a parameter is not more than
+    /// its largest, and its default is between the two. The one that was changed wins.
+    pub fn mend_parameters(&mut self, before: &Self) {
+        for node in self.nodes.iter_mut().filter(|node| node.kind == nodes::PARAMETER) {
+            let mut now = Parameter::of(node);
+            if now.min > now.max {
+                let smallest_changed = before.node(node.id).is_none_or(|old| old.number("min") != now.min);
+                let (name, value) = if smallest_changed { ("max", now.min) } else { ("min", now.max) };
+                node.set.insert(name.to_owned(), Value::Number(value));
+                (now.min, now.max) = (value, value);
+            }
+            let default = now.value(None);
+            if default != now.default {
+                node.set.insert("default".to_owned(), Value::Number(default));
+            }
+        }
     }
 
     pub fn from_ron(text: &str) -> Result<Self, FormatError> {
@@ -315,6 +349,44 @@ mod tests {
         graph.link((scatter, "points"), (vary, "points"));
         assert_eq!(graph.links.len(), 3);
         assert_eq!(graph.source_of(vary, "points"), Some(&PinRef::new(scatter, "points")));
+    }
+
+    #[test]
+    fn a_parameter_is_never_beyond_its_smallest_and_its_largest() {
+        let parameter = Parameter { name: "Spacing".into(), default: 5.0, min: 3.0, max: 12.0 };
+        assert_eq!([None, Some(0.0), Some(7.0), Some(40.0)].map(|own| parameter.value(own)), [5.0, 3.0, 7.0, 12.0]);
+        // What was written by hand is as good as it can be.
+        let odd = Parameter { min: 8.0, max: 2.0, ..parameter };
+        assert_eq!(odd.value(None), 5.0);
+        let mut graph = Graph::default();
+        let node = graph.add(nodes::PARAMETER, [0.0; 2]);
+        for (name, value) in [("default", 0.0), ("min", 3.0), ("max", 12.0)] {
+            graph.set(node, name, Value::Number(value));
+        }
+        graph.set(node, "name", Value::Text("Spacing".into()));
+        assert_eq!(graph.parameters()[0].default, 3.0);
+    }
+
+    /// Their parameters start from a number that they can have.
+    #[test]
+    fn the_graphs_of_the_templates_are_in_order() {
+        let mut open = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../templates"))];
+        let mut count = 0;
+        while let Some(folder) = open.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    open.push(path);
+                } else if path.extension().is_some_and(|extension| extension == crate::EXTENSION) {
+                    let graph = Graph::from_ron(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                    let mut mended = graph.clone();
+                    mended.mend_parameters(&graph);
+                    assert_eq!(mended, graph, "{}", path.display());
+                    count += 1;
+                }
+            }
+        }
+        assert!(count >= 3, "{count}");
     }
 
     #[test]

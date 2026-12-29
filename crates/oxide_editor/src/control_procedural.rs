@@ -138,6 +138,7 @@ fn apply(graph: &mut Graph, edits: Vec<Edit>) -> Result<HashMap<String, NodeId>>
     for (index, edit) in edits.into_iter().enumerate() {
         apply_one(&mut new, &mut names, edit).with_context(|| format!("edit {index}"))?;
     }
+    new.mend_parameters(graph);
     *graph = new;
     Ok(names)
 }
@@ -323,6 +324,23 @@ mod tests {
             assert!(error.contains(why), "{error}");
             assert_eq!(graph, before);
         }
+    }
+
+    #[test]
+    fn a_parameter_stays_between_its_smallest_and_its_largest() {
+        let mut graph = Graph::default();
+        let set = json!({ "name": "Between trees", "default": 5, "min": 3, "max": 12 });
+        let node = edit(&mut graph, json!([{ "add": { "kind": "parameter", "as": "p", "set": set } }])).unwrap()["p"];
+        let mut after = |set: Value| {
+            edit(&mut graph, json!([{ "set": set }])).unwrap();
+            ["default", "min", "max"].map(|name| graph.node(node).unwrap().number(name))
+        };
+        assert_eq!(after(json!({ "node": node.0, "default": 0 })), [3.0, 3.0, 12.0]);
+        assert_eq!(after(json!({ "node": node.0, "default": 40 })), [12.0, 3.0, 12.0]);
+        assert_eq!(after(json!({ "node": node.0, "max": 8 })), [8.0, 3.0, 8.0]);
+        // The one that was changed wins over the other.
+        assert_eq!(after(json!({ "node": node.0, "min": 10 })), [10.0, 10.0, 10.0]);
+        assert_eq!(after(json!({ "node": node.0, "max": 6 })), [6.0, 6.0, 6.0]);
     }
 
     #[test]
