@@ -133,7 +133,7 @@
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_render::settings::RenderSettings": (
-          tonemapping: TonyMcMapface,
+          tonemapping: AcesFitted,
           exposure: (
             mode: Auto,
             ev100: 9.7,
@@ -163,25 +163,25 @@
             temperature: 0.01111111,
             tint: 0.0,
             hue: 0.0,
-            post_saturation: 1.15,
+            post_saturation: 1.0,
             shadows: (
               saturation: 1.0,
               contrast: 1.0,
-              gamma: 0.9,
+              gamma: 1.0,
               gain: 1.0,
               lift: 0.0,
             ),
             midtones: (
               saturation: 1.0,
               contrast: 1.0,
-              gamma: 0.9,
+              gamma: 1.0,
               gain: 1.0,
               lift: 0.0,
             ),
             highlights: (
               saturation: 1.0,
               contrast: 1.0,
-              gamma: 0.9,
+              gamma: 1.0,
               gain: 1.0,
               lift: 0.0,
             ),

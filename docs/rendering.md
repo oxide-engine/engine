@@ -17,7 +17,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 
 | Group | Fields | Becomes in Bevy |
 |---|---|---|
-| `tonemapping` | `TonyMcMapface` (default), `AgX`, `AcesFitted`, `BlenderFilmic`, … | `Tonemapping` |
+| `tonemapping` | `AcesFitted` (default: filmic, with a toe that lets shadows go dark and more contrast than the scene around middle grey), `TonyMcMapface` (neutral, keeps hues, less contrast than the scene), `AgX`, `BlenderFilmic`, … | `Tonemapping` |
 | `exposure` | `mode` `Manual`/`Auto`, `ev100`, range, strength (1 = every picture equally bright, 0.5 = a wood stays darker than a meadow) and speed of the automatic one; with a Sky the automatic exposure starts from the light of the day | `Exposure`, `AutoExposure` |
 | `bloom` | `enabled`, `intensity`, `low_frequency_boost`, `threshold`, `threshold_softness`, `mode` | `Bloom` |
 | `ambient_occlusion` | `enabled`, `quality`, `radius`, `thickness` | `ScreenSpaceAmbientOcclusion` |
@@ -44,6 +44,7 @@ Notes:
 - TAA uses the motion vectors, including those written by Facet.
 - Bevy's `ColorGrading` cannot be saved (it contains a `Range`): `color_grading` is a copy of it with the same fields. Temperature is very sensitive: ±0.1 is already an obvious shift.
 - Everything works with the deferred path, Facet and Patina.
+- The default tone curve is the one a camera gets from a Sky alone, without Render Settings. A level that wants the hues of saturated lights kept as they are, or a night to stay readable (a stage, neon, a camp by a fire), chooses `TonyMcMapface`: the Live levels and the camp of the Co-op template do. With `tonemapping: None` the color grading does not act either.
 - Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass). Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
 - The editor view in Unlit and Wireframe turns off fogs and lens effects; with lower effects quality it reduces the steps of height fog, SSR and motion blur, and in Low it turns off SSR and contact shadows.
 - **Game scalability** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limits that apply to all cameras and never change the look chosen in the scene, only the cost ceiling. By default they remove nothing. With the editor view's limits, the lowest always applies. List and usage in [console-variables.md](console-variables.md).

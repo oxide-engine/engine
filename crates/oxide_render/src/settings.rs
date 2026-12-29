@@ -130,10 +130,16 @@ pub struct GlobalIlluminationSettings {
     pub quality: crate::patina::PatinaQuality,
 }
 
+/// The tone curve of a level that does not choose one: filmic, with a toe that lets
+/// shadows go dark and a slope above one around middle grey, so a picture keeps the
+/// contrast of its light instead of flattening it. The other curves stay a choice of the
+/// level (`tonemapping`).
+pub const DEFAULT_TONEMAPPING: Tonemapping = Tonemapping::AcesFitted;
+
 impl Default for RenderSettings {
     fn default() -> Self {
         Self {
-            tonemapping: Tonemapping::TonyMcMapface,
+            tonemapping: DEFAULT_TONEMAPPING,
             exposure: ExposureSettings::default(),
             bloom: BloomSettings::default(),
             ambient_occlusion: AmbientOcclusionSettings::default(),
