@@ -268,14 +268,18 @@ pub fn remember_layout(area: &Entity<DockArea>, kind: AssetKind, cx: &mut App) {
 /// Opens a scene of the Content in the level, like the double click on a map
 /// in another engine. With unsaved changes it first asks whether to save them.
 pub fn open_scene_in_level(path: &str, cx: &mut App) {
+    let path = path.to_owned();
+    let open = move |cx: &mut App| load_scene_in_level(&path, cx);
+    crate::workspace::unsaved::confirm_leaving(crate::workspace::unsaved::Leaving::Level, open, cx);
+}
+
+/// The same, whatever is not saved in the level that is open.
+pub fn load_scene_in_level(path: &str, cx: &mut App) {
     let Some(file) = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(path)) else {
         return;
     };
-    let open = move |cx: &mut App| {
-        Session::global(cx).update(cx, |session, cx| session.load_scene(file, cx));
-        Workspace::global(cx).update(cx, |workspace, cx| workspace.focus_document(None, cx));
-    };
-    crate::workspace::unsaved::confirm_leaving(crate::workspace::unsaved::Leaving::Level, open, cx);
+    Session::global(cx).update(cx, |session, cx| session.load_scene(file, cx));
+    Workspace::global(cx).update(cx, |workspace, cx| workspace.focus_document(None, cx));
 }
 
 macro_rules! document_panel {

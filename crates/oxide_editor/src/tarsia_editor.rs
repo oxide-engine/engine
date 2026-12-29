@@ -83,7 +83,7 @@ fn build_world_schema(cx: &App) -> WorldSchema {
         add_project_files(&mut schema, &open.content_dir());
     }
     let session = Session::global(cx).read(cx);
-    for row in &session.entities {
+    for row in session.entities.iter() {
         if let Some(name) = &row.name {
             if !name.is_empty() && !schema.scene_entities.contains(name) {
                 schema.scene_entities.push(name.clone());

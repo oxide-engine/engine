@@ -66,6 +66,8 @@ pub struct EntityRow {
     pub actor: Option<String>,
     /// The Outliner folder (`EditorFolder`), for the roots.
     pub folder: Option<String>,
+    /// An object of a large world that is not loaded, because nobody is near it.
+    pub away: bool,
 }
 
 /// The components of an entity, as BRP serves them.
@@ -202,8 +204,9 @@ impl BrpClient {
         Ok(())
     }
 
-    pub fn new_scene(&self) -> Result<SceneLoaded> {
-        Ok(serde_json::from_value(self.call(methods::SCENE_NEW, None)?)?)
+    pub fn new_scene(&self, large_world: bool) -> Result<SceneLoaded> {
+        let request = serde_json::to_value(oxide_protocol::NewScene { large_world })?;
+        Ok(serde_json::from_value(self.call(methods::SCENE_NEW, Some(request))?)?)
     }
 
     pub fn load_scene(&self, path: &str) -> Result<SceneLoaded> {
@@ -273,6 +276,34 @@ impl BrpClient {
             .collect();
         entities.sort_by_key(|row| row.id);
         Ok(entities)
+    }
+
+    /// The objects of a large world as its files say they are, loaded or not. `detect` as in
+    /// [`Self::list_entities`].
+    pub fn world_objects(&self, detect: &[(crate::icons::EntityIcon, String)]) -> Result<Vec<EntityRow>> {
+        let world: oxide_protocol::mosaic::WorldObjects = serde_json::from_value(self.call_level(oxide_protocol::mosaic::methods::OBJECTS, Value::Null)?)?;
+        let kinds: Vec<Vec<crate::icons::EntityIcon>> = world
+            .kinds
+            .iter()
+            .map(|types| detect.iter().filter(|(_, path)| types.contains(path)).map(|(kind, _)| *kind).collect())
+            .collect();
+        let word = |index: Option<u32>| world.words.get(index? as usize).cloned();
+        let mut rows: Vec<EntityRow> = world
+            .objects
+            .iter()
+            .map(|object| EntityRow {
+                id: object.entity,
+                name: object.name.clone(),
+                parent: object.parent,
+                kinds: kinds.get(object.kind as usize).cloned().unwrap_or_default(),
+                script: None,
+                actor: word(object.actor),
+                folder: word(object.folder).map(|path| crate::folders::normalize(&path)).filter(|path| !path.is_empty()),
+                away: true,
+            })
+            .collect();
+        rows.sort_by_key(|row| row.id);
+        Ok(rows)
     }
 
     /// The reflection schema of all the types registered in the game.
@@ -397,7 +428,20 @@ fn parse_row(row: &Value) -> Option<EntityRow> {
         .and_then(Value::as_str)
         .map(crate::folders::normalize)
         .filter(|path| !path.is_empty());
-    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, actor: None, folder })
+    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, actor: None, folder, away: false })
+}
+
+/// The rows of what is loaded and, for the rest, of what is known of it. Both by id.
+pub fn with_the_rest(live: Vec<EntityRow>, known: &[EntityRow]) -> Vec<EntityRow> {
+    let mut out = Vec::with_capacity(live.len().max(known.len()));
+    let mut known = known.iter().peekable();
+    for row in live {
+        out.extend(std::iter::from_fn(|| known.next_if(|other| other.id < row.id)).cloned());
+        known.next_if(|other| other.id == row.id);
+        out.push(row);
+    }
+    out.extend(known.cloned());
+    out
 }
 
 /// Label of an unnamed entity, in the Bevy format (`index v generation`).
@@ -428,11 +472,11 @@ mod tests {
         });
         assert_eq!(
             parse_row(&named),
-            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None, actor: None, folder: None })
+            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None, actor: None, folder: None, away: false })
         );
 
         let unnamed = json!({ "entity": 9, "components": {} });
-        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None, actor: None, folder: None }));
+        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None, actor: None, folder: None, away: false }));
     }
 
     #[test]

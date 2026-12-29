@@ -803,7 +803,7 @@ impl IndexJob {
                 path: record.path.clone(),
                 kind: record.kind,
                 dependencies: record.dependencies.iter().filter_map(|guid| self.db.get(*guid).map(|dep| dep.path.clone())).collect(),
-                text: names_assets(record.kind).then(|| std::fs::read_to_string(self.content.join(&record.path)).ok()).flatten(),
+                text: names_assets(record.kind).then(|| crate::asset_actions::whole_text(&self.content, &record.path)).flatten(),
             })
             .collect();
         let mut code = Vec::new();

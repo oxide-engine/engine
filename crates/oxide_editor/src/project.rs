@@ -300,6 +300,15 @@ struct ImportOutcome {
     scan_lines: Vec<String>,
 }
 
+/// An asset to open as soon as the project knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenWhenImported {
+    pub path: String,
+    /// A level asks first for the changes of the one that is open: not when the control API
+    /// opens it, which has nobody to ask.
+    pub ask: bool,
+}
+
 pub struct ProjectState {
     pub current: Option<OpenProject>,
     /// Scan and import in progress: what they started from.
@@ -327,7 +336,7 @@ pub struct ProjectState {
     /// in the subfolders.
     pub search: String,
     /// A newly created asset, to open when the import has seen it.
-    pub open_when_imported: Option<String>,
+    pub open_when_imported: Option<OpenWhenImported>,
     /// The last asset sought with "Show in Content Browser", numbered.
     pub revealed: Option<(String, u64)>,
     /// Type filters of the Content Browser: none is "All"; with Ctrl more
@@ -693,8 +702,11 @@ impl ProjectState {
         open.roles = Arc::new(outcome.roles);
         open.last_import = Some(summary);
         open.imported = true;
-        if let Some(path) = self.open_when_imported.take_if(|path| open.db.by_path(path).is_some()) {
-            cx.defer(move |cx| crate::asset_actions::open_asset(&path, cx));
+        if let Some(OpenWhenImported { path, ask }) = self.open_when_imported.take_if(|asset| open.db.by_path(&asset.path).is_some()) {
+            cx.defer(move |cx| match ask {
+                true => crate::asset_actions::open_asset(&path, cx),
+                false => crate::panels::asset_document::load_scene_in_level(&path, cx),
+            });
         }
         if let Some(selected) = &self.selected
             && open.db.by_path(selected).is_none()

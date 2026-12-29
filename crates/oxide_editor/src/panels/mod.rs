@@ -36,6 +36,7 @@ pub mod render_settings;
 pub mod track_timeline;
 pub mod vertex_paint;
 pub mod water;
+pub mod large_world;
 pub mod level_settings;
 pub mod viewport;
 
@@ -59,6 +60,7 @@ pub use profiler::ProfilerPanel;
 pub use reference_viewer::ReferenceViewerPanel;
 pub use render_settings::RenderSettingsPanel;
 pub use track_timeline::TrackTimelinePanel;
+pub use large_world::LargeWorldPanel;
 pub use level_settings::LevelSettingsPanel;
 pub use outliner::OutlinerPanel;
 pub use output_log::{LogView, OutputLogPanel};
@@ -90,10 +92,11 @@ pub enum PanelKind {
     VertexPaint,
     Players,
     AiDebugger,
+    LargeWorld,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 24] = [
+    pub const ALL: [PanelKind; 25] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -118,6 +121,7 @@ impl PanelKind {
         Self::VertexPaint,
         Self::Players,
         Self::AiDebugger,
+        Self::LargeWorld,
     ];
 
     /// Name in the saved layout. Once chosen it never changes.
@@ -147,6 +151,7 @@ impl PanelKind {
             Self::VertexPaint => "oxide.vertex_paint",
             Self::Players => "oxide.players",
             Self::AiDebugger => "oxide.ai_debugger",
+            Self::LargeWorld => "oxide.large_world",
         }
     }
 
@@ -176,6 +181,7 @@ impl PanelKind {
             Self::VertexPaint => "Vertex Paint",
             Self::Players => "Players",
             Self::AiDebugger => "AI Debugger",
+            Self::LargeWorld => "Large World",
         }
     }
 
@@ -206,6 +212,7 @@ impl PanelKind {
             Self::VertexPaint => "vertex-paint",
             Self::Players => "players",
             Self::AiDebugger => "ai-debugger",
+            Self::LargeWorld => "large-world",
         }
     }
 
@@ -240,6 +247,7 @@ pub struct Panels {
     pub vertex_paint: Entity<VertexPaintPanel>,
     pub players: Entity<PlayersPanel>,
     pub ai_debugger: Entity<AiDebuggerPanel>,
+    pub large_world: Entity<LargeWorldPanel>,
 }
 
 impl Global for Panels {}
@@ -271,6 +279,7 @@ impl Panels {
             vertex_paint: cx.new(VertexPaintPanel::new),
             players: cx.new(PlayersPanel::new),
             ai_debugger: cx.new(AiDebuggerPanel::new),
+            large_world: cx.new(LargeWorldPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -310,6 +319,7 @@ impl Panels {
             PanelKind::VertexPaint => panel_handle(panels.vertex_paint.clone()),
             PanelKind::Players => panel_handle(panels.players.clone()),
             PanelKind::AiDebugger => panel_handle(panels.ai_debugger.clone()),
+            PanelKind::LargeWorld => panel_handle(panels.large_world.clone()),
         }
     }
 
@@ -340,6 +350,7 @@ impl Panels {
             PanelKind::VertexPaint => panels.vertex_paint.entity_id(),
             PanelKind::Players => panels.players.entity_id(),
             PanelKind::AiDebugger => panels.ai_debugger.entity_id(),
+            PanelKind::LargeWorld => panels.large_world.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -446,6 +457,10 @@ impl Panels {
             }
             PanelKind::AiDebugger => {
                 let panel = panels.ai_debugger.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::LargeWorld => {
+                let panel = panels.large_world.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

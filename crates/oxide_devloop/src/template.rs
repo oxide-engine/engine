@@ -60,9 +60,35 @@ pub struct TemplateInfo {
     /// The console variables the project starts with (`[cvars]` of the project).
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub cvars: toml::Table,
+    /// Files of other templates that are part of this one too: what two templates have in
+    /// common is on disk once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<Shares>,
+    /// A project that exists already can have the level of this template too ([`add_level`]):
+    /// what *New Level* calls it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<LevelPreset>,
     /// The template folder (filled in when it is read).
     #[serde(skip_deserializing)]
     pub dir: PathBuf,
+}
+
+/// Folders and files of another template (`[[shares]]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shares {
+    /// Its id.
+    pub template: String,
+    /// Relative to its folder: `Content/foliage`.
+    pub paths: Vec<String>,
+}
+
+/// How a template's level is offered to a project that exists already (`[level]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelPreset {
+    pub name: String,
+    pub description: String,
 }
 
 impl TemplateInfo {
@@ -168,8 +194,7 @@ pub fn instantiate(new: &NewGame) -> Result<(String, TemplateInfo)> {
         ("{{bevy_version}}", BEVY_VERSION.to_owned()),
     ];
 
-    for relative in template_files(&template)? {
-        let from = template.dir.join(&relative);
+    for (from, relative) in all_files(&template, &templates)? {
         let to = new.dir.join(&relative);
         std::fs::create_dir_all(to.parent().expect("has a parent"))?;
         let bytes = std::fs::read(&from).with_context(|| format!("reading {}", from.display()))?;
@@ -190,6 +215,99 @@ pub fn instantiate(new: &NewGame) -> Result<(String, TemplateInfo)> {
         std::fs::copy(&lock, new.dir.join("Cargo.lock"))?;
     }
     Ok((name, template))
+}
+
+/// Everything a template copies into a project: from where, and where to in the project. The
+/// template's own files win over those it shares with another.
+fn all_files(template: &TemplateInfo, templates: &[TemplateInfo]) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let mut files: std::collections::BTreeMap<PathBuf, PathBuf> =
+        template_files(template)?.into_iter().map(|relative| (relative.clone(), template.dir.join(relative))).collect();
+    for shares in &template.shares {
+        let other = find_template(templates, Some(&shares.template)).with_context(|| format!("shared by `{}`", template.id))?;
+        let theirs = template_files(other)?;
+        for path in &shares.paths {
+            let mut found = theirs.iter().filter(|relative| relative.starts_with(path)).peekable();
+            if found.peek().is_none() {
+                bail!("the template `{}` shares {path} of `{}`, which has no such file", template.id, other.id);
+            }
+            for relative in found {
+                files.entry(relative.clone()).or_insert_with(|| other.dir.join(relative));
+            }
+        }
+    }
+    Ok(files.into_iter().map(|(relative, from)| (from, relative)).collect())
+}
+
+/// The templates whose level can be added to a project, as *New Level* shows them.
+pub fn level_presets(templates: &[TemplateInfo]) -> impl Iterator<Item = (&TemplateInfo, &LevelPreset)> {
+    templates.iter().filter(|template| template.start_level.is_some()).filter_map(|template| Some((template, template.level.as_ref()?)))
+}
+
+/// Puts the level of a template in a project that exists already, with what it is made of.
+/// Returns its path in the Content.
+///
+/// The level and its terrains are this project's own, under names nobody has. Models, textures
+/// and materials that are there already stay as they are: a second level of the same kind
+/// costs its level and its terrain.
+pub fn add_level(engine_root: &Path, id: &str, project: &oxide_project::Project) -> Result<String> {
+    let templates = engine_templates(engine_root)?;
+    let template = find_template(&templates, Some(id))?;
+    let (Some(level), Some(preset)) = (&template.start_level, &template.level) else {
+        bail!("the template `{id}` has no level for other projects");
+    };
+    let content = project.content_dir();
+    let mut own = vec![(level.clone(), free_name(&content, "levels", &crate_name(&preset.name), ".scn.ron"))];
+    let tiles = |level: &str| format!("{}.tiles/", level.trim_end_matches(".scn.ron"));
+    let (old_tiles, new_tiles) = (tiles(level), tiles(&own[0].1));
+
+    let mut files = Vec::new();
+    for (from, relative) in all_files(template, &templates)? {
+        let Ok(path) = relative.strip_prefix("Content") else { continue };
+        let path = path.to_string_lossy().replace('\\', "/");
+        if path.starts_with('.') {
+            continue;
+        }
+        if let Some(stem) = path.strip_prefix("terrains/").and_then(|path| path.strip_suffix(".oxterrain")) {
+            own.push((path.clone(), free_name(&content, "terrains", stem, ".oxterrain")));
+        }
+        files.push((from, path));
+    }
+    // A terrain is two files with the same name.
+    let terrains: Vec<(String, String)> = own.iter().skip(1).map(|(old, new)| (old.trim_end_matches(".oxterrain").to_owned(), new.trim_end_matches(".oxterrain").to_owned())).collect();
+    let place = |path: &str| -> Option<String> {
+        if let Some((_, new)) = own.iter().find(|(old, _)| old == path) {
+            return Some(new.clone());
+        }
+        if let Some(rest) = path.strip_prefix(&old_tiles) {
+            return Some(format!("{new_tiles}{rest}"));
+        }
+        terrains.iter().find_map(|(old, new)| path.strip_prefix(old.as_str()).filter(|rest| rest.starts_with('.')).map(|rest| format!("{new}{rest}")))
+    };
+    for (from, path) in files {
+        let mine = place(&path);
+        let to = content.join(mine.as_deref().unwrap_or(&path));
+        // Another level of the template, and what the project has already.
+        if mine.is_none() && (path.starts_with("levels/") || to.exists()) {
+            continue;
+        }
+        std::fs::create_dir_all(to.parent().expect("has a parent"))?;
+        let bytes = std::fs::read(&from).with_context(|| format!("reading {}", from.display()))?;
+        let bytes = match String::from_utf8(bytes) {
+            // The level names its terrain by path.
+            Ok(text) if mine.is_some() => own.iter().filter(|(old, new)| old != new).fold(text, |text, (old, new)| text.replace(&format!("\"{old}\""), &format!("\"{new}\""))).into_bytes(),
+            Ok(text) => text.into_bytes(),
+            Err(binary) => binary.into_bytes(),
+        };
+        std::fs::write(&to, bytes).with_context(|| format!("writing {}", to.display()))?;
+    }
+    Ok(own.swap_remove(0).1)
+}
+
+/// `levels/valley.scn.ron`, or `levels/valley_2.scn.ron` if there is one.
+fn free_name(content: &Path, folder: &str, stem: &str, extension: &str) -> String {
+    let names = std::iter::once(stem.to_owned()).chain((2..).map(|n| format!("{stem}_{n}")));
+    let mut paths = names.map(|name| format!("{folder}/{name}{extension}"));
+    paths.find(|path| !content.join(path).exists()).expect("there is always another number")
 }
 
 /// The files a template copies into a project, relative to its folder:
@@ -496,6 +614,54 @@ mod tests {
         let files = template_files(&list[0]).unwrap();
         assert_eq!(files, [PathBuf::from("src/main.rs")]);
         std::fs::remove_dir_all(&engine_copy).unwrap();
+    }
+
+    /// Two templates with the same trees, and a project that already has some of its own.
+    #[test]
+    fn a_level_is_added_to_a_project_that_exists() {
+        let dir = scratch("level");
+        let templates = dir.join("Engine/templates");
+        let write = |path: &str, text: &str| {
+            let path = templates.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("valley/template.toml", "id = \"valley\"\nname = \"Valley\"\ndescription = \"\"\nstart_level = \"levels/main.scn.ron\"\n[level]\nname = \"Valley Sample\"\ndescription = \"\"\n");
+        write("valley/Content/levels/main.scn.ron", "(\"terrains/valley.oxterrain\", \"foliage/pine.gltf\")");
+        write("valley/Content/terrains/valley.oxterrain", "heights");
+        write("valley/Content/terrains/valley.oxterraindata", "data");
+        write("valley/Content/foliage/pine.gltf", "pine");
+        write("valley/Content/foliage/oak.gltf", "oak");
+        write(
+            "island/template.toml",
+            "id = \"island\"\nname = \"Island\"\ndescription = \"\"\nstart_level = \"levels/main.scn.ron\"\n[[shares]]\ntemplate = \"valley\"\npaths = [\"Content/foliage\"]\n[level]\nname = \"Island\"\ndescription = \"\"\n",
+        );
+        write("island/Content/levels/main.scn.ron", "island");
+        write("island/Content/levels/main.tiles/x0_y0.oxtile", "a tile");
+        write("island/Content/foliage/oak.gltf", "an oak of its own");
+        let engine = dir.join("Engine");
+        let list = engine_templates(&engine).unwrap();
+        assert_eq!(level_presets(&list).map(|(_, level)| level.name.as_str()).collect::<Vec<_>>(), ["Island", "Valley Sample"]);
+        assert_eq!(all_files(&list[0], &list).unwrap().len(), 4, "with the pine of the other");
+
+        let project = oxide_project::Project::create(&dir.join("Game"), "Game").unwrap();
+        let content = project.content_dir();
+        std::fs::create_dir_all(content.join("foliage")).unwrap();
+        std::fs::write(content.join("foliage/pine.gltf"), "my pine").unwrap();
+        let read = |path: &str| std::fs::read_to_string(content.join(path)).unwrap_or_else(|err| panic!("{path}: {err}"));
+        assert_eq!(add_level(&engine, "valley", &project).unwrap(), "levels/valley_sample.scn.ron");
+        assert_eq!((read("foliage/pine.gltf").as_str(), read("foliage/oak.gltf").as_str()), ("my pine", "oak"));
+        assert_eq!(read("levels/valley_sample.scn.ron"), "(\"terrains/valley.oxterrain\", \"foliage/pine.gltf\")");
+        // A second one is another level, with a terrain of its own.
+        assert_eq!(add_level(&engine, "valley", &project).unwrap(), "levels/valley_sample_2.scn.ron");
+        assert_eq!(read("levels/valley_sample_2.scn.ron"), "(\"terrains/valley_2.oxterrain\", \"foliage/pine.gltf\")");
+        assert_eq!((read("terrains/valley_2.oxterrain").as_str(), read("terrains/valley_2.oxterraindata").as_str()), ("heights", "data"));
+
+        assert_eq!(add_level(&engine, "island", &project).unwrap(), "levels/island.scn.ron");
+        assert_eq!((read("levels/island.tiles/x0_y0.oxtile").as_str(), read("foliage/oak.gltf").as_str()), ("a tile", "oak"));
+        assert!(!content.join("levels/main.scn.ron").exists());
+        assert!(add_level(&engine, "nowhere", &project).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

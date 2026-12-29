@@ -495,7 +495,7 @@ impl EntityIcon {
             Self::LandscapePath => &["LandscapeSpline"],
             Self::QueryTester => &["AiQueryTester"],
             Self::UiRoot => &["UiRoot"],
-            Self::LevelSettings => &["LevelMusic", "LevelPatches"],
+            Self::LevelSettings => &["LevelMusic", "LevelPatches", "LargeWorld"],
             Self::Fixture => &["Fixture"],
             Self::Projector => &["Projector"],
             Self::Screen => &["Screen"],

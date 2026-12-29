@@ -210,6 +210,28 @@ impl Render for LevelSettingsPanel {
 
         let mut body = div().id("level-settings-body").size_full().flex().flex_col().pb_3();
 
+        // Large World.
+        let large = super::large_world::settings_entity(cx).is_some();
+        body = body.child(section(tr("Large World"))).child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .pt_2()
+                .child(
+                    Switch::new("level-large-world")
+                        .checked(large)
+                        .label(tr("Load only what is around the player"))
+                        .small()
+                        .tooltip(tr("For levels of kilometres, with many thousands of objects. On disk the level becomes many small files, at the next save"))
+                        .on_click(|checked: &bool, _, cx| if *checked { super::large_world::turn_on(cx) } else { super::large_world::turn_off(cx) }),
+                )
+                .child(div().flex_1())
+                .children(super::large_world::loaded_text(cx).filter(|_| large).map(|text| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(text)))
+                .child(ui::icon_button("level-large-world-map", "large-world", Some(tr("Map")), false, |_, _, cx| super::large_world::show(cx)).tooltip(ui::tooltip(tr("The level seen from above, with what of it is loaded")))),
+        );
+
         // Music.
         let has_music = Session::global(cx).read(cx).entities.iter().any(|row| Some(row.id) == entity) && self.music_present(cx);
         body = body.child(section(tr("Music")));
@@ -316,7 +338,7 @@ impl Render for LevelSettingsPanel {
 
         // The scripts on the objects of the level.
         let mut attached: Vec<(String, Vec<(u64, String)>)> = Vec::new();
-        for row in &Session::global(cx).read(cx).entities {
+        for row in Session::global(cx).read(cx).entities.iter() {
             let Some(script) = row.script.clone() else { continue };
             let script = script.trim_start_matches('/').to_owned();
             let name = row.name.clone().unwrap_or_else(|| format!("Entity {}", row.id));

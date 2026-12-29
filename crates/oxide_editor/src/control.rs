@@ -1271,6 +1271,33 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: None,
             })
         }
+        methods::WORLD_STATE => {
+            let client = client(cx)?;
+            let request = json!({ "cells": params.get("cells").and_then(Value::as_bool).unwrap_or(false) });
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::STATE, Some(request))), after: None })
+        }
+        methods::WORLD_SET => {
+            client(cx)?;
+            let on = params.get("on").and_then(Value::as_bool).context("`on` must be true or false")?;
+            if on { crate::panels::large_world::turn_on(cx) } else { crate::panels::large_world::turn_off(cx) }
+            done(json!({ "on": on }))
+        }
+        methods::WORLD_WHY => {
+            let entity = entity_param(&params, &Session::global(cx), cx)?;
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::WHY, Some(json!({ "entity": entity })))), after: None })
+        }
+        methods::WORLD_LOAD => {
+            let client = client(cx)?;
+            let request: oxide_protocol::editing::EntityList = serde_json::from_value(params.clone()).context("`entities` must be a list of ids")?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::BRING, Some(serde_json::to_value(request)?))), after: None })
+        }
+        methods::WORLD_GO => {
+            let client = client(cx)?;
+            let axis = |name: &str| params.get(name).and_then(Value::as_f64).map(|value| value as f32).with_context(|| format!("`{name}` must be a number of metres"));
+            let request = oxide_protocol::mosaic::GoTo { at: [axis("x")?, axis("y")?] };
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::GO, Some(serde_json::to_value(request)?))), after: None })
+        }
         methods::ZONE_ADD_OVERRIDE | methods::ZONE_REMOVE_OVERRIDE => {
             let client = client(cx)?;
             let mut request: oxide_protocol::zones::OverrideParams = serde_json::from_value(params.clone()).context("entity and field required")?;
@@ -1836,7 +1863,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint, players, ai_debugger")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint, players, ai_debugger, large_world")
         })
 }
 

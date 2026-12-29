@@ -119,6 +119,8 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             })
         })(),
         methods::PROJECT_TEMPLATES => project_browser::templates_json().map(Step::Done),
+        methods::SCENE_PRESETS => crate::new_scene::presets_json().map(Step::Done),
+        methods::SCENE_NEW => new_scene(params, cx),
         methods::PROJECT_BROWSER => {
             let text = |key: &str| params.get(key).and_then(Value::as_str);
             project_browser::fill_form(text("template"), text("name"), text("location"), cx).map(Step::Done)
@@ -826,6 +828,8 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
     let hwnd = if params.get("window").and_then(Value::as_str) == Some("import_dialog") {
         crate::import_dialog::hwnd(cx).context("no Import dialog is open")?
+    } else if params.get("window").and_then(Value::as_str) == Some("new_scene") {
+        crate::new_scene::hwnd(cx).context("the New Scene window is not open: command.run file.new_scene")?
     } else if params.get("window").and_then(Value::as_str) == Some("splash") {
         crate::splash::hwnd(cx).context("the splash screen is not showing (it shows while a project opens)")?
     } else if params.get("window").and_then(Value::as_str) == Some("preferences") {
@@ -856,6 +860,33 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
             Ok(json!({ "path": path, "width": width, "height": height }))
         }),
         after: None,
+    })
+}
+
+/// `scene.new`: what *File › New Scene* does, without its window.
+fn new_scene(params: &Value, cx: &mut App) -> Result<Step> {
+    use crate::new_scene::{self, EMPTY, EMPTY_LARGE_WORLD};
+    let preset = params.get("preset").and_then(Value::as_str).unwrap_or(EMPTY).to_owned();
+    let known: Vec<String> = new_scene::presets()?.into_iter().map(|preset| preset.id).collect();
+    anyhow::ensure!(known.contains(&preset), "there is no preset `{preset}` (presets: {})", known.join(", "));
+    if params.get("force").and_then(Value::as_bool) != Some(true) {
+        anyhow::ensure!(!crate::session::Session::global(cx).read(cx).has_unsaved_changes(), "the open level has unsaved changes: save them or pass force=true");
+    }
+    if preset != EMPTY && preset != EMPTY_LARGE_WORLD {
+        let copy = new_scene::copy(&preset, cx)?;
+        return Ok(Step::Finish {
+            work: Box::new(move || Ok(json!(copy()?))),
+            finish: Box::new(|path, cx| {
+                let path: String = serde_json::from_value(path)?;
+                new_scene::added_to_project(path.clone(), false, cx);
+                Ok(json!({ "path": path }))
+            }),
+        });
+    }
+    let client = crate::control::client(cx)?;
+    Ok(Step::Offload {
+        work: Box::new(move || Ok(serde_json::to_value(client.new_scene(preset == EMPTY_LARGE_WORLD)?)?)),
+        after: Some(Box::new(|_, cx| crate::session::Session::global(cx).update(cx, |session, cx| session.scene_was_renewed(cx)))),
     })
 }
 

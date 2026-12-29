@@ -361,7 +361,8 @@ pub fn files_at(content_path: &str, is_folder: bool, cx: &App) -> Vec<String> {
         if is_folder {
             return content_path.is_empty() || asset.strip_prefix(content_path).is_some_and(|rest| rest.starts_with('/'));
         }
-        asset == content_path || companions.iter().any(|companion| companion == asset)
+        // A companion can be a folder: the tiles of a large world.
+        asset == content_path || companions.iter().any(|companion| asset.strip_prefix(companion.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
     };
     git.status().map(|status| status.files.iter().map(|file| file.path.clone()).filter(|path| inside(path)).collect()).unwrap_or_default()
 }

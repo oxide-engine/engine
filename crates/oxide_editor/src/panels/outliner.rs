@@ -16,13 +16,54 @@ use crate::session::Session;
 use crate::ui;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*, px, rgb,
+    Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, WindowId, div, prelude::*, px, rgb, uniform_list,
 };
 use gpui_component::Sizable as _;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::dock::BasePanel;
 use gpui_component::input::{Input, InputEvent, InputState};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
+
+/// The height of a row: all the same, so that only those in view are made.
+const ROW: f32 = 26.;
+/// Rows of nothing after the last one: a place to drop what goes out of its parent.
+const BLANK_ROWS: usize = 3;
+/// From how many objects the tree is made on another thread.
+const MANY: usize = 5_000;
+
+/// What the rows come from.
+#[derive(Clone)]
+struct RowsFrom {
+    entities: Arc<Vec<EntityRow>>,
+    empty_folders: BTreeSet<String>,
+    collapsed: HashSet<u64>,
+    filter: String,
+}
+
+impl PartialEq for RowsFrom {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.entities, &other.entities) && self.empty_folders == other.empty_folders && self.collapsed == other.collapsed && self.filter == other.filter
+    }
+}
+
+impl RowsFrom {
+    /// The rows, and how many objects there are and are loaded.
+    fn make(&self) -> Made {
+        // The level's settings entity is the Level row, not a row of its own.
+        let shown: Vec<&EntityRow> = self.entities.iter().filter(|row| !row.kinds.contains(&crate::icons::EntityIcon::LevelSettings)).collect();
+        let folders = crate::session::folders::folders_of(&self.entities, &self.empty_folders);
+        Made { count: shown.len(), loaded: shown.iter().filter(|row| !row.away).count(), rows: flatten(&shown, &folders, &self.collapsed, &self.filter).into() }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Made {
+    rows: Arc<Vec<TreeRow>>,
+    count: usize,
+    loaded: usize,
+}
 
 /// Rows dragged in the Outliner.
 #[derive(Clone)]
@@ -84,7 +125,10 @@ pub struct OutlinerPanel {
     selected_folder: Option<String>,
     /// Rename of a folder requested but not started yet.
     folder_rename_request: Option<String>,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
+    made: Made,
+    made_from: Option<RowsFrom>,
+    making: Option<Task<()>>,
     /// An entity to bring into view (and blink, for "show in Outliner").
     reveal: Option<Reveal>,
     /// The primary selected entity the Outliner last followed: when the
@@ -127,6 +171,8 @@ pub struct TreeRow {
     pub actor: Option<String>,
     /// An Outliner folder (its path) instead of an entity.
     pub folder: Option<String>,
+    /// An object of a large world that is not loaded.
+    pub away: bool,
 }
 
 /// The parent of a tree row.
@@ -151,9 +197,13 @@ enum Node<'a> {
 /// folder (`folders` are all the folders, including empty ones). With a
 /// filter, the entities whose name contains it remain, with their ancestors and
 /// the folders that contain them, all open.
-pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &HashSet<u64>, filter: &str) -> Vec<TreeRow> {
+pub fn flatten(entities: &[&EntityRow], folders: &BTreeSet<String>, collapsed: &HashSet<u64>, filter: &str) -> Vec<TreeRow> {
     let ids: HashSet<u64> = entities.iter().map(|row| row.id).collect();
     let label = |row: &EntityRow| row.name.clone().unwrap_or_else(|| entity_label(row.id));
+    let by_name = |a: &EntityRow, b: &EntityRow| match (&a.name, &b.name) {
+        (Some(a), Some(b)) => crate::folders::natural_cmp(a, b),
+        _ => crate::folders::natural_cmp(&label(a), &label(b)),
+    };
     let parent_of = |row: &EntityRow| match row.parent.filter(|parent| ids.contains(parent)) {
         Some(parent) => Parent::Entity(parent),
         None => row.folder.clone().map_or(Parent::Root, Parent::Folder),
@@ -163,7 +213,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
         let parent = crate::folders::parent(folder).map_or(Parent::Root, |parent| Parent::Folder(parent.to_owned()));
         children.entry(parent).or_default().push(Node::Folder(folder));
     }
-    for row in entities {
+    for &row in entities {
         children.entry(parent_of(row)).or_default().push(Node::Entity(row));
     }
     for siblings in children.values_mut() {
@@ -171,17 +221,17 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
             (Node::Folder(a), Node::Folder(b)) => crate::folders::natural_cmp(a, b),
             (Node::Folder(_), Node::Entity(_)) => std::cmp::Ordering::Less,
             (Node::Entity(_), Node::Folder(_)) => std::cmp::Ordering::Greater,
-            (Node::Entity(a), Node::Entity(b)) => crate::folders::natural_cmp(&label(a), &label(b)).then(a.id.cmp(&b.id)),
+            (Node::Entity(a), Node::Entity(b)) => by_name(a, b).then(a.id.cmp(&b.id)),
         });
     }
 
     // With a filter: the entities found, their ancestors and their folders.
     let filter = filter.trim().to_lowercase();
     let visible: Option<(HashSet<u64>, HashSet<String>)> = (!filter.is_empty()).then(|| {
-        let rows: HashMap<u64, &EntityRow> = entities.iter().map(|row| (row.id, row)).collect();
+        let rows: HashMap<u64, &EntityRow> = entities.iter().map(|&row| (row.id, row)).collect();
         let mut shown = HashSet::new();
         let mut shown_folders = HashSet::new();
-        for row in entities.iter().filter(|row| label(row).to_lowercase().contains(&filter)) {
+        for &row in entities.iter().filter(|row| label(row).to_lowercase().contains(&filter)) {
             let mut current = Some(row);
             while let Some(row) = current {
                 if !shown.insert(row.id) {
@@ -232,6 +282,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
                 script: None,
                 actor: None,
                 folder: Some(path.to_owned()),
+                away: false,
             },
             Node::Entity(row) => TreeRow {
                 id,
@@ -249,6 +300,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
                 script: row.script.clone(),
                 actor: row.actor.clone(),
                 folder: None,
+                away: row.away,
             },
         });
         if visible.is_some() || !collapsed.contains(&id) {
@@ -348,10 +400,44 @@ impl OutlinerPanel {
             menu: None,
             selected_folder: None,
             folder_rename_request: None,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
+            made: Made::default(),
+            made_from: None,
+            making: None,
             reveal: None,
             followed: None,
         }
+    }
+
+    /// The rows of the tree. Those of a level with many objects are made on another thread:
+    /// until they are ready the ones of before stay.
+    fn rows(&mut self, filter: String, cx: &mut Context<Self>) -> Made {
+        let session = Session::global(cx).read(cx);
+        let from = RowsFrom { entities: session.entities.clone(), empty_folders: session.empty_folders.clone(), collapsed: self.collapsed.clone(), filter };
+        if self.made_from.as_ref() == Some(&from) || self.making.is_some() {
+            return self.made.clone();
+        }
+        if from.entities.len() < MANY {
+            self.made = from.make();
+            self.made_from = Some(from);
+            return self.made.clone();
+        }
+        self.making = Some(cx.spawn(async move |this, cx| {
+            let (made, from) = cx.background_executor().spawn(async move { (from.make(), from) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.made = made;
+                this.made_from = Some(from);
+                this.making = None;
+                cx.notify();
+            });
+        }));
+        self.made.clone()
+    }
+
+    /// The first row in view.
+    fn top_row(&self) -> usize {
+        let offset = self.scroll.0.borrow().base_handle.offset().y;
+        (-offset / px(ROW)).max(0.) as usize
     }
 
     /// Opens the parents and the folders of `entity`, so its row is in the tree.
@@ -581,6 +667,16 @@ impl OutlinerPanel {
                     Rc::new(move |_, _, cx| super::reference_viewer::show_entity_references(entity, name.clone(), cx)),
                     Some(tr("See which assets this entity uses, and who else uses them.")),
                 )));
+                if session.large_world.is_some() {
+                    let name = session.display_name(entity);
+                    items.push(Some((
+                        "large-world",
+                        tr("Why Is It Loaded?"),
+                        true,
+                        Rc::new(move |_, _, cx| super::large_world::explain(entity, name.clone(), cx)),
+                        Some(tr("In a Large World only what is around the player and the camera is loaded.")),
+                    )));
+                }
                 for path in crate::asset_actions::assets_of_selected(cx).into_iter().take(MENU_ASSETS) {
                     let name = crate::asset_picker::display_name(&path);
                     items.push(Some((
@@ -685,6 +781,212 @@ impl OutlinerPanel {
     }
 }
 
+/// What the rows look like now, besides what they say.
+struct Look {
+    selection: Rc<Vec<u64>>,
+    renaming: Option<(u64, Entity<InputState>)>,
+    reveal: Option<Reveal>,
+    instance: Option<u64>,
+    /// The level is the root of the tree.
+    rooted: bool,
+    lines: bool,
+}
+
+impl OutlinerPanel {
+    fn row(&self, rows: &Arc<Vec<TreeRow>>, index: usize, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let Look { selection, renaming, reveal, instance, rooted, lines } = look;
+        let Some(row) = rows.get(index) else { return div().h(px(ROW)).into_any_element() };
+        let id = row.id;
+        let folder = row.folder.clone();
+        let is_folder = folder.is_some();
+        let is_selected = match &folder {
+            Some(path) => self.selected_folder.as_ref() == Some(path),
+            // One of its objects, chosen in Details: the instance is what is selected.
+            None => selection.contains(&id) || *instance == Some(id),
+        };
+        let is_primary = folder.is_some() || selection.last() == Some(&id) || *instance == Some(id);
+        let icon = row_icon(row, cx);
+        let collapsed = self.collapsed.contains(&id);
+        let (drag_entities, drag_folders) = match &folder {
+            Some(path) => (Vec::new(), vec![path.clone()]),
+            None => (if is_selected { selection.to_vec() } else { vec![id] }, Vec::new()),
+        };
+        let drag_label: SharedString = if drag_entities.len() > 1 {
+            trf("{count} entities", &[("count", &drag_entities.len())]).into()
+        } else {
+            row.label.clone().into()
+        };
+        let label: AnyElement = match renaming {
+            Some((renamed, input)) if *renamed == id => {
+                div().flex_1().child(Input::new(input).xsmall()).into_any_element()
+            }
+            _ => div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        // An instance of an actor stands out among the objects of the level.
+                        .when(row.actor.is_some() && !is_selected, |name| name.text_color(rgb(crate::icons::ACTOR_NAME_COLOR)))
+                        .when(row.away, |name| name.opacity(0.5))
+                        .child(row.label.clone()),
+                )
+                // The Tarsia script, in view: whoever runs it is recognized at once.
+                .when_some(row.script.clone(), |this, script| {
+                    let name = script.rsplit('/').next().unwrap_or(&script).trim_end_matches(".ox").to_owned();
+                    this.child(
+                        div()
+                            .id(("outliner-script", id))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_1()
+                            .rounded(px(3.))
+                            .bg(ui::with_alpha(crate::icons::SCRIPT_COLOR, 0.14))
+                            .text_xs()
+                            .text_color(rgb(crate::icons::SCRIPT_COLOR))
+                            .child(crate::icons::icon("script", crate::icons::SCRIPT_COLOR, 11.))
+                            .child(name)
+                            .tooltip(ui::tooltip(trf("Runs the Tarsia script {script}", &[("script", &script)]))),
+                    )
+                })
+                .into_any_element(),
+        };
+        let depth = row.depth + usize::from(*rooted);
+        let row_guides = if *rooted { &row.guides[..] } else { &row.guides[row.guides.len().min(1)..] };
+        let guides = if *lines { tree_guides(depth, row.has_children, row.is_last, row_guides) } else { Vec::new() };
+        div()
+            .id(("outliner-row", id))
+            .relative()
+            // What is under it, the empty space, is not clicked with it.
+            .block_mouse_except_scroll()
+            .flex()
+            .items_center()
+            .h(px(ROW))
+            .pl(px(6. + depth as f32 * INDENT))
+            .pr_2()
+            .text_sm()
+            .cursor_pointer()
+            .when(is_selected, |style| {
+                style.bg(rgb(if is_primary { ui::SELECTED } else { 0x1f4670 })).text_color(rgb(0xffffff))
+            })
+            .when(!is_selected, |style| style.hover(|style| style.bg(rgb(ui::ROW_HOVER))))
+            .children(guides)
+            .child(
+                div()
+                    .id(("outliner-toggle", id))
+                    .w(px(14.))
+                    .text_xs()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .when(row.has_children, |toggle| {
+                        toggle.child(if collapsed { "▶" } else { "▼" }).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if !this.collapsed.remove(&id) {
+                                    this.collapsed.insert(id);
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            },
+                        ))
+                    }),
+            )
+            .when_some(folder.clone(), |this, _| {
+                this.child(
+                    div()
+                        .id(("outliner-folder-icon", id))
+                        .mr(px(6.))
+                        .flex()
+                        .items_center()
+                        .child(crate::icons::icon(if collapsed || !row.has_children { "folder" } else { "folder-open" }, FOLDER_COLOR, 14.))
+                        .tooltip(ui::tooltip(tr("Folder: only for keeping the level tidy, it does not change the game"))),
+                )
+            })
+            .when(folder.is_none(), |this| this.child({
+                let kind = row.icon;
+                let tip: Vec<String> =
+                    std::iter::once(kind).chain(row.extras.iter().copied()).map(|k| tr(k.label()).to_string()).collect();
+                let tip = match &row.actor {
+                    Some(actor) => crate::actors::describe(actor, cx).to_string(),
+                    None => tip.join(" · "),
+                };
+                div()
+                    .id(("outliner-icon", id))
+                    .mr(px(6.))
+                    .flex()
+                    .items_center()
+                    .child(crate::icons::icon(icon, kind.color(), 14.))
+                    .when(row.away, |icon| icon.opacity(0.5))
+                    .tooltip(ui::tooltip(if row.away { format!("{tip} · {}", tr("Not loaded: it is far from the camera. Select it to load it.")) } else { tip }))
+            }))
+            .child(label)
+            // Badges of the entity's other types (a cube with a sound).
+            .children(row.extras.iter().map(|extra| {
+                div().ml_1().flex().items_center().opacity(0.8).child(crate::icons::icon(extra.svg_name(), extra.color(), 11.))
+            }))
+            .on_click(cx.listener({
+                let (folder, rows) = (folder.clone(), rows.clone());
+                move |this, event: &gpui::ClickEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                if let Some(path) = &folder {
+                    if event.click_count() >= 2 {
+                        this.begin_folder_rename(path.clone(), window, cx);
+                    } else {
+                        this.select_folder(Some(path.clone()), cx);
+                    }
+                    return;
+                }
+                this.selected_folder = None;
+                if event.click_count() >= 2 {
+                    this.begin_rename(id, window, cx);
+                    return;
+                }
+                let modifiers = event.modifiers();
+                let session = Session::global(cx);
+                let current = session.read(cx).selection.clone();
+                let order: Vec<u64> = if modifiers.shift { rows.iter().filter(|row| row.folder.is_none()).map(|row| row.id).collect() } else { Vec::new() };
+                let selection = click_selection(&current, &order, id, this.anchor, modifiers.control, modifiers.shift);
+                if !modifiers.shift {
+                    this.anchor = Some(id);
+                }
+                session.update(cx, |session, cx| session.set_selection(selection, cx));
+            }}))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let target = match &folder {
+                        Some(path) => MenuTarget::Folder(path.clone()),
+                        None => MenuTarget::Entity(id),
+                    };
+                    move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_menu(event.position, target.clone(), window, cx);
+                    }
+                }),
+            )
+            .on_drag(
+                OutlinerDrag {
+                    entities: drag_entities,
+                    folders: drag_folders,
+                    label: drag_label,
+                },
+                |drag: &OutlinerDrag, _, _, cx| cx.new(|_| DragPreview(drag.label.clone())),
+            )
+            .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
+            .on_drop(cx.listener(move |this, drag: &OutlinerDrag, _, cx| {
+                drop_on(this, drag, folder.clone(), Some(id), cx);
+            }))
+            .children(reveal.filter(|reveal| !is_folder && reveal.entity == id).map(|reveal| ui::flash("outliner-flash", reveal.serial)))
+            .into_any_element()
+    }
+}
+
 /// How many of the entity's assets the menu lists.
 const MENU_ASSETS: usize = 5;
 
@@ -732,23 +1034,21 @@ impl Render for OutlinerPanel {
 
         let session = Session::global(cx);
         let filter = self.filter(cx);
-        let (rows, selection, count) = {
+        let selection: Rc<Vec<u64>> = {
             let state = session.read(cx);
             // A row still to bring into view may have arrived since the request
             // (an entity just created): its parents open now.
             if let Some(reveal) = self.reveal.filter(|reveal| reveal.scroll) {
                 self.expand_to(reveal.entity, state);
             }
-            // The level's settings entity is the Level row, not a row of its own.
-            let shown: Vec<EntityRow> = state.entities.iter().filter(|row| !row.kinds.contains(&crate::icons::EntityIcon::LevelSettings)).cloned().collect();
-            let count = shown.len();
-            (flatten(&shown, &state.all_folders(), &self.collapsed, &filter), state.selection.clone(), count)
+            state.selection.clone().into()
         };
+        let Made { rows, count, loaded } = self.rows(filter, cx);
         let lines = crate::settings::Settings::global(cx).outliner_tree_lines;
         let level_row = level_row(self.level_collapsed, lines, !rows.is_empty(), cx);
         // The level is the root of the tree: every row hangs one step under it.
         let rooted = level_row.is_some();
-        let rows = if rooted && self.level_collapsed { Vec::new() } else { rows };
+        let rows = if rooted && self.level_collapsed { Arc::default() } else { rows };
         // A chosen folder that no longer exists (renamed from outside, undo).
         if self.selected_folder.as_ref().is_some_and(|path| !rows.iter().any(|row| row.folder.as_ref() == Some(path))) {
             self.selected_folder = None;
@@ -757,21 +1057,20 @@ impl Render for OutlinerPanel {
         if !selection.is_empty() {
             self.selected_folder = None;
         }
-        let order: Vec<u64> = rows.iter().filter(|row| row.folder.is_none()).map(|row| row.id).collect();
         // A revealed entity: scroll its row into view once.
         if let Some(reveal) = self.reveal.filter(|reveal| reveal.scroll)
             && let Some(index) = rows.iter().position(|row| row.folder.is_none() && row.id == reveal.entity)
         {
             // Its pinned parents would cover it: they come into view above it.
             let pinned = if crate::settings::Settings::global(cx).outliner_sticky_parents { sticky_chain(&rows, index).len() } else { 0 };
-            self.scroll.scroll_to_item(index.saturating_sub(pinned));
+            self.scroll.scroll_to_item_with_offset(index, ScrollStrategy::Center, pinned);
             self.reveal = Some(Reveal { scroll: false, ..reveal });
         }
         let reveal = self.reveal.filter(|reveal| reveal.flash);
         // The open parents of the first row in view stay pinned at the top
         // while their children scroll under them (as VS Code's sticky scroll).
         let pin = crate::settings::Settings::global(cx).outliner_sticky_parents;
-        let sticky: Vec<StickyRow> = (if pin { sticky_chain(&rows, self.scroll.top_item()) } else { Vec::new() })
+        let sticky: Vec<StickyRow> = (if pin { sticky_chain(&rows, self.top_row()) } else { Vec::new() })
             .into_iter()
             .map(|index| {
                 let row = &rows[index];
@@ -781,196 +1080,17 @@ impl Render for OutlinerPanel {
         let renaming = self.renaming.as_ref().map(|(id, input, _)| (*id, input.clone()));
 
         let instance = Session::global(cx).read(cx).details.as_ref().and_then(|details| details.components.actor.as_ref()).map(|tree| tree.root);
-        let items: Vec<AnyElement> = rows
-            .into_iter()
-            .map(|row| {
-                let id = row.id;
-                let folder = row.folder.clone();
-                let is_folder = folder.is_some();
-                let is_selected = match &folder {
-                    Some(path) => self.selected_folder.as_ref() == Some(path),
-                    // One of its objects, chosen in Details: the instance is what is selected.
-                    None => selection.contains(&id) || instance == Some(id),
-                };
-                let is_primary = folder.is_some() || selection.last() == Some(&id) || instance == Some(id);
-                let icon = row_icon(&row, cx);
-                let collapsed = self.collapsed.contains(&id);
-                let order = order.clone();
-                let (drag_entities, drag_folders) = match &folder {
-                    Some(path) => (Vec::new(), vec![path.clone()]),
-                    None => (if is_selected { selection.clone() } else { vec![id] }, Vec::new()),
-                };
-                let drag_label: SharedString = if drag_entities.len() > 1 {
-                    trf("{count} entities", &[("count", &drag_entities.len())]).into()
-                } else {
-                    row.label.clone().into()
-                };
-                let label: AnyElement = match &renaming {
-                    Some((renamed, input)) if *renamed == id => {
-                        div().flex_1().child(Input::new(input).xsmall()).into_any_element()
-                    }
-                    _ => div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                // An instance of an actor stands out among the objects of the level.
-                                .when(row.actor.is_some() && !is_selected, |name| name.text_color(rgb(crate::icons::ACTOR_NAME_COLOR)))
-                                .child(row.label.clone()),
-                        )
-                        // The Tarsia script, in view: whoever runs it is recognized at once.
-                        .when_some(row.script.clone(), |this, script| {
-                            let name = script.rsplit('/').next().unwrap_or(&script).trim_end_matches(".ox").to_owned();
-                            this.child(
-                                div()
-                                    .id(("outliner-script", id))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_1()
-                                    .rounded(px(3.))
-                                    .bg(ui::with_alpha(crate::icons::SCRIPT_COLOR, 0.14))
-                                    .text_xs()
-                                    .text_color(rgb(crate::icons::SCRIPT_COLOR))
-                                    .child(crate::icons::icon("script", crate::icons::SCRIPT_COLOR, 11.))
-                                    .child(name)
-                                    .tooltip(ui::tooltip(trf("Runs the Tarsia script {script}", &[("script", &script)]))),
-                            )
-                        })
-                        .into_any_element(),
-                };
-                let depth = row.depth + usize::from(rooted);
-                let row_guides = if rooted { &row.guides[..] } else { &row.guides[row.guides.len().min(1)..] };
-                let guides = if lines { tree_guides(depth, row.has_children, row.is_last, row_guides) } else { Vec::new() };
-                div()
-                    .id(("outliner-row", id))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .min_h(px(22.))
-                    .py(px(2.))
-                    .pl(px(6. + depth as f32 * INDENT))
-                    .pr_2()
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(is_selected, |style| {
-                        style.bg(rgb(if is_primary { ui::SELECTED } else { 0x1f4670 })).text_color(rgb(0xffffff))
-                    })
-                    .when(!is_selected, |style| style.hover(|style| style.bg(rgb(ui::ROW_HOVER))))
-                    .children(guides)
-                    .child(
-                        div()
-                            .id(("outliner-toggle", id))
-                            .w(px(14.))
-                            .text_xs()
-                            .text_color(rgb(ui::TEXT_DIM))
-                            .when(row.has_children, |toggle| {
-                                toggle.child(if collapsed { "▶" } else { "▼" }).on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if !this.collapsed.remove(&id) {
-                                            this.collapsed.insert(id);
-                                        }
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    },
-                                ))
-                            }),
-                    )
-                    .when_some(folder.clone(), |this, _| {
-                        this.child(
-                            div()
-                                .id(("outliner-folder-icon", id))
-                                .mr(px(6.))
-                                .flex()
-                                .items_center()
-                                .child(crate::icons::icon(if collapsed || !row.has_children { "folder" } else { "folder-open" }, FOLDER_COLOR, 14.))
-                                .tooltip(ui::tooltip(tr("Folder: only for keeping the level tidy, it does not change the game"))),
-                        )
-                    })
-                    .when(folder.is_none(), |this| this.child({
-                        let kind = row.icon;
-                        let tip: Vec<String> =
-                            std::iter::once(kind).chain(row.extras.iter().copied()).map(|k| tr(k.label()).to_string()).collect();
-                        let tip = match &row.actor {
-                            Some(actor) => crate::actors::describe(actor, cx).to_string(),
-                            None => tip.join(" · "),
-                        };
-                        div()
-                            .id(("outliner-icon", id))
-                            .mr(px(6.))
-                            .flex()
-                            .items_center()
-                            .child(crate::icons::icon(icon, kind.color(), 14.))
-                            .tooltip(ui::tooltip(tip.clone()))
-                    }))
-                    .child(label)
-                    // Badges of the entity's other types (a cube with a sound).
-                    .children(row.extras.iter().map(|extra| {
-                        div().ml_1().flex().items_center().opacity(0.8).child(crate::icons::icon(extra.svg_name(), extra.color(), 11.))
-                    }))
-                    .on_click(cx.listener({
-                        let folder = folder.clone();
-                        move |this, event: &gpui::ClickEvent, window, cx| {
-                        window.focus(&this.focus, cx);
-                        if let Some(path) = &folder {
-                            if event.click_count() >= 2 {
-                                this.begin_folder_rename(path.clone(), window, cx);
-                            } else {
-                                this.select_folder(Some(path.clone()), cx);
-                            }
-                            return;
-                        }
-                        this.selected_folder = None;
-                        if event.click_count() >= 2 {
-                            this.begin_rename(id, window, cx);
-                            return;
-                        }
-                        let modifiers = event.modifiers();
-                        let session = Session::global(cx);
-                        let current = session.read(cx).selection.clone();
-                        let selection = click_selection(&current, &order, id, this.anchor, modifiers.control, modifiers.shift);
-                        if !modifiers.shift {
-                            this.anchor = Some(id);
-                        }
-                        session.update(cx, |session, cx| session.set_selection(selection, cx));
-                    }}))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener({
-                            let target = match &folder {
-                                Some(path) => MenuTarget::Folder(path.clone()),
-                                None => MenuTarget::Entity(id),
-                            };
-                            move |this, event: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.open_menu(event.position, target.clone(), window, cx);
-                            }
-                        }),
-                    )
-                    .on_drag(
-                        OutlinerDrag {
-                            entities: drag_entities,
-                            folders: drag_folders,
-                            label: drag_label,
-                        },
-                        |drag: &OutlinerDrag, _, _, cx| cx.new(|_| DragPreview(drag.label.clone())),
-                    )
-                    .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
-                    .on_drop(cx.listener(move |this, drag: &OutlinerDrag, _, cx| {
-                        drop_on(this, drag, folder.clone(), Some(id), cx);
-                    }))
-                    .children(reveal.filter(|reveal| !is_folder && reveal.entity == id).map(|reveal| ui::flash("outliner-flash", reveal.serial)))
-                    .into_any_element()
-            })
-            .collect();
+        let look = Look { selection, renaming, reveal, instance, rooted, lines };
+        let list = uniform_list(
+            "outliner-rows",
+            rows.len() + BLANK_ROWS,
+            cx.processor({
+                let rows = rows.clone();
+                move |this, range: std::ops::Range<usize>, _, cx| range.map(|index| this.row(&rows, index, &look, cx)).collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .size_full();
 
         let search = self.search.as_ref().map(|(input, _)| input.clone()).expect("created above");
         let menu = self.menu.as_ref().map(ContextMenu::render);
@@ -996,7 +1116,11 @@ impl Render for OutlinerPanel {
                     .border_b_1()
                     .border_color(rgb(ui::BORDER))
                     .child(div().flex_1().child(Input::new(&search).xsmall()))
-                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} entities", &[("count", &count)])))
+                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if loaded < count {
+                        trf("{loaded} of {count} entities loaded", &[("loaded", &loaded), ("count", &count)])
+                    } else {
+                        trf("{count} entities", &[("count", &count)])
+                    }))
                     .child(
                         ui::icon_button("outliner-tree-lines", "tree-lines", None, lines, |_, _, cx| {
                             crate::settings::update(cx, |settings| settings.outliner_tree_lines ^= true);
@@ -1018,22 +1142,28 @@ impl Render for OutlinerPanel {
             .children(level_row)
             .child(
                 div().relative().flex_1().min_h(px(0.)).flex().flex_col().child(
-                ui::scroll_column("outliner-rows", &self.scroll, |this| this
-                    .children(items)
-                    // Click in the empty space: no selection; drop in the empty
-                    // space: the dragged rows become roots.
-                    .child(
-                        div()
-                            .id("outliner-empty")
-                            .min_h(px(60.))
-                            .on_click(cx.listener(|this, _, _, cx| this.select_folder(None, cx)))
-                            .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
-                            .on_drop(cx.listener(|this, drag: &OutlinerDrag, _, cx| drop_on(this, drag, None, None, cx))),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| this.open_menu(event.position, MenuTarget::Empty, window, cx)),
-                    )))
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h(px(0.))
+                        // Click in the empty space: no selection; drop in the empty
+                        // space: the dragged rows become roots.
+                        .child(
+                            div()
+                                .id("outliner-empty")
+                                .absolute()
+                                .inset_0()
+                                .on_click(cx.listener(|this, _, _, cx| this.select_folder(None, cx)))
+                                .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2a3a2e)))
+                                .on_drop(cx.listener(|this, drag: &OutlinerDrag, _, cx| drop_on(this, drag, None, None, cx))),
+                        )
+                        .child(list)
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| this.open_menu(event.position, MenuTarget::Empty, window, cx)),
+                        )
+                        .vertical_scrollbar(&self.scroll),
+                )
                 .when(!sticky.is_empty(), |this| this.child(sticky_rows(sticky, cx))),
             )
             .children(menu)
@@ -1183,8 +1313,7 @@ fn sticky_rows(rows: Vec<StickyRow>, cx: &mut Context<OutlinerPanel>) -> AnyElem
                 .id(("outliner-sticky", id))
                 .flex()
                 .items_center()
-                .min_h(px(22.))
-                .py(px(2.))
+                .h(px(ROW))
                 .pl(px(6. + row.depth as f32 * INDENT))
                 .pr_2()
                 .text_sm()
@@ -1196,7 +1325,7 @@ fn sticky_rows(rows: Vec<StickyRow>, cx: &mut Context<OutlinerPanel>) -> AnyElem
                 .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(row.label))
                 .tooltip(ui::tooltip(tr("Scroll to this parent")))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.scroll.scroll_to_item(index);
+                    this.scroll.scroll_to_item_strict(index, ScrollStrategy::Top);
                     cx.notify();
                 }))
         }))
@@ -1336,6 +1465,7 @@ mod tests {
             script: None,
             actor: None,
             folder: None,
+            away: false,
         };
         // 0 House, 1 Wall, 2 Window, 3 Pane, 4 Door, 5 Garden
         let rows: Vec<TreeRow> = [0, 1, 2, 3, 1, 0].into_iter().map(tree).collect();
@@ -1355,7 +1485,12 @@ mod tests {
             script: None,
             actor: None,
             folder: None,
+            away: false,
         }
+    }
+
+    fn tree(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &HashSet<u64>, filter: &str) -> Vec<TreeRow> {
+        flatten(&entities.iter().collect::<Vec<_>>(), folders, collapsed, filter)
     }
 
     fn in_folder(id: u64, name: &str, folder: &str) -> EntityRow {
@@ -1371,7 +1506,7 @@ mod tests {
             row(4, "Arm", Some(2)),
         ];
         let folders: BTreeSet<String> = ["Enemies", "Enemies/Guards", "Empty"].map(String::from).into();
-        let rows = flatten(&entities, &folders, &HashSet::new(), "");
+        let rows = tree(&entities, &folders, &HashSet::new(), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth, r.folder.is_some())).collect();
         assert_eq!(
             view,
@@ -1386,16 +1521,16 @@ mod tests {
             ]
         );
         // A closed folder hides its content; the filter opens and keeps the folders that are needed.
-        let closed = flatten(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "");
+        let closed = tree(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "");
         assert_eq!(closed.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Empty", "Enemies", "Cube"]);
-        let found = flatten(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "arm");
+        let found = tree(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "arm");
         assert_eq!(found.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Enemies", "Guards", "Guard", "Arm"]);
     }
 
     #[test]
     fn builds_a_sorted_tree() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(3, "Ground", None), row(4, "Arm", Some(1))];
-        let rows = flatten(&entities, &BTreeSet::new(), &HashSet::new(), "");
+        let rows = tree(&entities, &BTreeSet::new(), &HashSet::new(), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth)).collect();
         assert_eq!(view, [("Cube", 0), ("Antenna", 1), ("Arm", 1), ("Ground", 0)]);
         assert!(rows[0].has_children);
@@ -1404,7 +1539,7 @@ mod tests {
     #[test]
     fn collapsed_nodes_hide_children_and_orphans_become_roots() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(5, "Orphan", Some(99))];
-        let rows = flatten(&entities, &BTreeSet::new(), &HashSet::from([1]), "");
+        let rows = tree(&entities, &BTreeSet::new(), &HashSet::from([1]), "");
         let view: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.depth)).collect();
         assert_eq!(view, [("Cube", 0), ("Orphan", 0)]);
     }
@@ -1413,7 +1548,7 @@ mod tests {
     fn filter_keeps_matches_and_their_ancestors() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(3, "Ground", None)];
         // Even if the cube is closed, the child that was found is shown.
-        let rows = flatten(&entities, &BTreeSet::new(), &HashSet::from([1]), "ANT");
+        let rows = tree(&entities, &BTreeSet::new(), &HashSet::from([1]), "ANT");
         let view: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(view, ["Cube", "Antenna"]);
     }
@@ -1426,5 +1561,21 @@ mod tests {
         assert_eq!(click_selection(&[1, 3], &rows, 3, Some(1), true, false), vec![1]);
         assert_eq!(click_selection(&[2], &rows, 4, Some(2), false, true), vec![2, 3, 4]);
         assert_eq!(click_selection(&[4], &rows, 1, Some(4), false, true), vec![2, 3, 4, 1]);
+    }
+
+    /// A hundred thousand objects, most of them not loaded.
+    #[test]
+    fn a_large_level_makes_its_rows_in_time() {
+        let entities: Vec<EntityRow> = (0..100_000)
+            .map(|id| EntityRow { away: id % 10 != 0, folder: Some(format!("District {}/Block {}", id % 20, id % 300)), ..row(id, &format!("House {}", (id * 7919) % 100_000), None) })
+            .collect();
+        let from = RowsFrom { entities: Arc::new(entities), empty_folders: BTreeSet::new(), collapsed: HashSet::new(), filter: String::new() };
+        let begun = std::time::Instant::now();
+        let made = from.make();
+        let took = begun.elapsed();
+        assert_eq!((made.count, made.loaded), (100_000, 10_000));
+        assert_eq!(made.rows.len(), 100_000 + 20 + 300);
+        println!("rows of 100,000 objects: {took:?}");
+        assert!(took.as_secs_f32() < 5.0, "{took:?}");
     }
 }

@@ -86,6 +86,7 @@ mod settings;
 mod splash;
 mod strings;
 mod model_viewer;
+mod new_scene;
 mod model_collision;
 mod model_options;
 mod patch_doc;

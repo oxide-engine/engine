@@ -145,7 +145,7 @@ mod tests {
     fn everything_that_can_be_added_is_in_the_menu() {
         for kind in EntityKind::ALL {
             let times = FAMILIES.iter().flat_map(|(_, _, kinds)| *kinds).filter(|listed| **listed == kind).count();
-            let wanted = usize::from(!matches!(kind, EntityKind::Empty | EntityKind::LevelSettings));
+            let wanted = usize::from(!matches!(kind, EntityKind::Empty | EntityKind::LevelSettings | EntityKind::LargeWorld));
             assert_eq!(times, wanted, "{kind:?}");
         }
         for (name, icon, _) in FAMILIES {

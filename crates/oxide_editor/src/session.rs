@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-mod folders;
+pub mod folders;
 pub mod players;
 pub mod pivot;
 pub mod level;
@@ -215,7 +215,16 @@ pub struct Session {
     generation: u64,
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
-    pub entities: Vec<EntityRow>,
+    /// The objects of the level, also those of a large world that are not loaded.
+    pub entities: Arc<Vec<EntityRow>>,
+    /// The large world that is open, and how much of it is loaded.
+    pub large_world: Option<oxide_protocol::mosaic::WorldPoll>,
+    /// Its objects as its files say, and the revision they were read at.
+    known_objects: Option<(u64, Arc<Vec<EntityRow>>)>,
+    /// When the objects were asked for, and whether they are to be asked for again.
+    entities_read: Option<Instant>,
+    entities_stale: bool,
+    entities_reading: bool,
     /// The actors that can be placed: files and code (`crate::actors`).
     pub actors: Vec<oxide_protocol::actors::ActorEntry>,
     /// Edit Pivot in progress ([`pivot`]).
@@ -315,6 +324,8 @@ pub struct Session {
     play_revision: Option<u64>,
     last_stats: Instant,
     world_revision: Option<u64>,
+    /// The changes there were when the objects were last asked for.
+    entities_seen_changes: u64,
     /// Reads of the entities that failed in a row.
     failed_reads: u32,
     poll_in_flight: bool,
@@ -510,6 +521,8 @@ const QUIET_READS: u32 = 4;
 
 const TICK: Duration = Duration::from_millis(100);
 const DETAILS_REFRESH: Duration = Duration::from_millis(400);
+/// How often the objects are read again while those of a large world come and go.
+const STREAMED_ENTITIES: Duration = Duration::from_millis(700);
 const STATS_REFRESH: Duration = Duration::from_millis(1000);
 
 /// The engine protocol used by the game, if it is not that of this editor.
@@ -553,7 +566,12 @@ impl Session {
                 generation: 0,
                 output: None,
                 log: LogBuffer::on_disk("Editor"),
-                entities: Vec::new(),
+                entities: Arc::default(),
+                large_world: None,
+                known_objects: None,
+                entities_read: None,
+                entities_stale: false,
+                entities_reading: false,
                 actors: Vec::new(),
                 pivot_edit: None,
                 compile_toast: None,
@@ -604,6 +622,7 @@ impl Session {
                 play_revision: None,
                 last_stats: Instant::now(),
                 world_revision: None,
+                entities_seen_changes: 0,
                 failed_reads: 0,
                 poll_in_flight: false,
                 details_in_flight: false,
@@ -647,7 +666,12 @@ impl Session {
     /// The level of a freshly opened project: nothing from before is valid any more.
     pub fn open_level(&mut self, cx: &mut Context<Self>) {
         self.drop_process();
-        self.entities.clear();
+        self.entities = Arc::default();
+        self.large_world = None;
+        self.known_objects = None;
+        self.entities_read = None;
+        self.entities_stale = false;
+        self.entities_reading = false;
         self.empty_folders.clear();
         self.selected = None;
         self.selection.clear();
@@ -1114,8 +1138,20 @@ impl Session {
             self.refresh_details(cx);
             changed = true;
         }
-        if self.world_revision != Some(poll.world_revision) {
+        let known = |world: &Option<oxide_protocol::mosaic::WorldPoll>| world.map(|world| world.revision);
+        if self.world_revision != Some(poll.world_revision) || known(&self.large_world) != known(&poll.large_world) {
             self.world_revision = Some(poll.world_revision);
+            self.entities_stale = true;
+        }
+        if self.large_world != poll.large_world {
+            self.large_world = poll.large_world;
+            changed = true;
+        }
+        // While the camera goes through a large world its objects come and go all the time.
+        let edited = self.entities_seen_changes != self.undo.changes();
+        let soon = self.large_world.is_some() && !edited && self.entities_read.is_some_and(|read| read.elapsed() < STREAMED_ENTITIES);
+        if self.entities_stale && !soon && !self.entities_reading {
+            self.entities_seen_changes = self.undo.changes();
             self.refresh_entities(cx);
         }
         if self.gizmo_mode != poll.gizmo_mode
@@ -1150,14 +1186,31 @@ impl Session {
     pub fn refresh_entities(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
         let generation = self.generation;
+        self.entities_stale = false;
+        self.entities_reading = true;
+        self.entities_read = Some(Instant::now());
+        let revision = self.large_world.map(|world| world.revision);
+        let known = self.known_objects.clone().filter(|(at, _)| Some(*at) == revision);
         let detect = crate::icons::detection_types(self.schema.component_paths());
         let folders = self.schema.component_paths().any(|path| path == crate::brp::EDITOR_FOLDER);
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.list_entities(&detect, folders) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let live = client.list_entities(&detect, folders)?;
+                    let Some(revision) = revision else { return anyhow::Ok((Arc::new(live), None)) };
+                    let known = match known {
+                        Some((_, known)) => known,
+                        None => Arc::new(client.world_objects(&detect)?),
+                    };
+                    Ok((Arc::new(brp::with_the_rest(live, &known)), Some((revision, known))))
+                })
+                .await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
+                this.entities_reading = false;
                 // A game that has just loaded a level may be busy for seconds: the next
                 // poll asks again, and only a game that keeps not answering is said.
                 if result.is_ok() {
@@ -1174,8 +1227,11 @@ impl Session {
                     cx.notify();
                 }
                 match result {
-                    Ok(entities) => {
-                        this.entities = entities;
+                    Ok((entities, known)) => {
+                        // The old list is long to free: not here.
+                        let old = std::mem::replace(&mut this.entities, entities);
+                        let known = std::mem::replace(&mut this.known_objects, known);
+                        cx.background_executor().spawn(async move { drop((old, known)) }).detach();
                         if let Some(selected) = this.selected
                             && !this.entities.iter().any(|row| row.id == selected)
                         {
@@ -1389,18 +1445,22 @@ impl Session {
         );
     }
 
-    /// An empty scene, with a light and a camera.
-    pub fn new_scene(&mut self, cx: &mut Context<Self>) {
-        self.run_brp("New Scene", cx, |client| client.new_scene(), |this, _, cx| {
-            this.log.editor(Level::Info, tr("New scene").to_string());
-            this.scene_is_new();
-            this.empty_folders.clear();
-            this.saved_changes = this.undo.changes();
-            this.scene_touched();
-            this.set_selection(Vec::new(), cx);
-            this.forget_world(cx);
-            cx.notify();
-        });
+    /// An empty scene, with a light and a camera; with `large_world`, one whose objects come
+    /// and go around who looks.
+    pub fn new_scene(&mut self, large_world: bool, cx: &mut Context<Self>) {
+        self.run_brp("New Scene", cx, move |client| client.new_scene(large_world), |this, _, cx| this.scene_was_renewed(cx));
+    }
+
+    /// The game has a new scene, which has no file yet.
+    pub fn scene_was_renewed(&mut self, cx: &mut Context<Self>) {
+        self.log.editor(Level::Info, tr("New scene").to_string());
+        self.scene_is_new();
+        self.empty_folders.clear();
+        self.saved_changes = self.undo.changes();
+        self.scene_touched();
+        self.set_selection(Vec::new(), cx);
+        self.forget_world(cx);
+        cx.notify();
     }
 
     /// The editor camera frames the selection. While playing the view belongs to the game.
