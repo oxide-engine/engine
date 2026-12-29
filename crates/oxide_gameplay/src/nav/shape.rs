@@ -1,5 +1,6 @@
-//! What the navmesh is made from: shapes that stand still, and what each of them takes of the
-//! vertical through a point.
+//! What the navmesh is made from: shapes that stand still, what each of them takes of the
+//! vertical through a point ([`Span`]), and what of it stands between two of those points
+//! ([`Crossing`]): a wall thinner than a cell can be there and on no vertical.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -124,8 +125,41 @@ impl NavShape {
         }
     }
 
-    /// What the shape takes of the verticals through `columns`.
-    pub(super) fn spans(&self, columns: &Columns, out: &mut Vec<Span>, hits: &mut Vec<Hit>) {
+    /// What the shape takes of the verticals through `columns`, and what of it is between them.
+    pub(super) fn take(&self, columns: &Columns, taken: &mut Taken) {
+        let (spans, crossings) = (taken.spans.len(), taken.crossings.len());
+        self.spans(columns, &mut taken.spans, &mut taken.hits);
+        let mut cross = |triangle: [Vec3; 3]| cross(triangle, columns, &mut taken.crossings);
+        match self {
+            Self::Triangles(triangles) => triangles.iter().for_each(|triangle| cross(*triangle)),
+            Self::Model { model, world_from_local } => {
+                model.faces().iter().for_each(|triangle| cross(triangle.map(|point| world_from_local.transform_point3(point))));
+            }
+            // What is thick is on some vertical wherever it stands.
+            Self::Box { center, rotation, half } if half.min_element() * 2.0 < columns.cell * 1.5 => box_faces(*center, *rotation, *half).for_each(cross),
+            Self::Cylinder { center, rotation, half_height, radius } if radius * 2.0 < columns.cell * 1.5 => {
+                box_faces(*center, *rotation, Vec3::new(*radius, *radius, *half_height)).for_each(cross);
+            }
+            Self::Capsule { a, b, radius } if radius * 2.0 < columns.cell * 1.5 => {
+                let way = *b - *a;
+                let turned = way.try_normalize().map_or(Quat::IDENTITY, |way| Quat::from_rotation_arc(Vec3::Z, way));
+                box_faces((*a + *b) / 2.0, turned, Vec3::new(*radius, *radius, way.length() / 2.0 + radius)).for_each(cross);
+            }
+            _ => {}
+        }
+        // A post can stand among four verticals and touch no line between them.
+        if taken.spans.len() == spans && taken.crossings.len() == crossings {
+            let (low, high) = self.aabb();
+            let middle = (low + high) / 2.0;
+            if (high - low).xy().max_element() < columns.cell && high.z - low.z > columns.step
+                && let Some(column) = columns.under(middle.xy())
+            {
+                taken.spans.push(Span { column, bottom: low.z, top: high.z, up: 0.0 });
+            }
+        }
+    }
+
+    fn spans(&self, columns: &Columns, out: &mut Vec<Span>, hits: &mut Vec<Hit>) {
         match self {
             Self::Triangles(triangles) => triangles.iter().for_each(|triangle| hit(*triangle, columns, hits)),
             Self::Model { model, world_from_local } => {
@@ -263,9 +297,17 @@ pub(super) struct Columns {
     pub side: usize,
     /// The side of a cell, in metres.
     pub cell: f32,
+    /// How high one steps, in metres: what is lower stops nobody.
+    pub step: f32,
 }
 
 impl Columns {
+    /// The one whose cell a place is in.
+    fn under(&self, at: Vec2) -> Option<u32> {
+        let cell = (at / self.cell).floor().as_ivec2() - self.first;
+        (cell.cmpge(IVec2::ZERO).all() && cell.cmplt(IVec2::splat(self.side as i32)).all()).then(|| self.index(cell.x as usize, cell.y as usize))
+    }
+
     pub fn index(&self, x: usize, y: usize) -> u32 {
         (y * self.side + x) as u32
     }
@@ -290,6 +332,86 @@ pub(super) struct Span {
     pub bottom: f32,
     pub top: f32,
     pub up: f32,
+}
+
+/// What stands on the line from a vertical to the next one, along X or along Y.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Crossing {
+    /// The first of the two columns, and the way to the other: `column * 2`, and 1 along Y.
+    pub link: u32,
+    pub bottom: f32,
+    pub top: f32,
+    /// Where it begins and ends on the way, from 0 to 1.
+    pub from: f32,
+    pub to: f32,
+}
+
+/// What the shapes take of a square, with room to work.
+#[derive(Default)]
+pub(super) struct Taken {
+    pub spans: Vec<Span>,
+    pub crossings: Vec<Crossing>,
+    pub hits: Vec<Hit>,
+}
+
+/// The triangles of the sides of a box.
+fn box_faces(center: Vec3, rotation: Quat, half: Vec3) -> impl Iterator<Item = [Vec3; 3]> {
+    const FACES: [[usize; 4]; 6] = [[0, 2, 1, 3], [4, 5, 6, 7], [0, 1, 4, 5], [2, 6, 3, 7], [0, 4, 2, 6], [1, 3, 5, 7]];
+    let corner = move |i: usize| center + rotation * Vec3::select(BVec3::new(i & 1 == 0, i & 2 == 0, i & 4 == 0), -half, half);
+    FACES.into_iter().flat_map(|[a, b, c, d]| [[a, b, c], [c, b, d]]).map(move |corners| corners.map(corner))
+}
+
+/// Where a triangle crosses the lines between the verticals: those of each row, then those of
+/// each column. Seen along one of them the triangle is a segment, and each link has a piece of it.
+fn cross(triangle: [Vec3; 3], columns: &Columns, out: &mut Vec<Crossing>) {
+    let (low, high) = (triangle[0].min(triangle[1]).min(triangle[2]), triangle[0].max(triangle[1]).max(triangle[2]));
+    // Flat ground is most of what there is, and stands between nobody and anything.
+    if high.z - low.z < 1e-3 {
+        return;
+    }
+    for axis in 0..2 {
+        let side = 1 - axis;
+        for row in columns.between(low[side], high[side], side) {
+            let line = (columns.first[side] as f32 + row as f32 + 0.5) * columns.cell;
+            let mut ends: [Option<(f32, f32)>; 2] = [None; 2];
+            let mut meet = |at: f32, height: f32| match &mut ends {
+                [first @ None, _] => *first = Some((at, height)),
+                // Of the three sides two meet the line, or at a corner all of them: the farthest.
+                [Some(first), second] => {
+                    if second.is_none_or(|other| (at - first.0).abs() + (height - first.1).abs() > (other.0 - first.0).abs() + (other.1 - first.1).abs()) {
+                        *second = Some((at, height));
+                    }
+                }
+            };
+            for i in 0..3 {
+                let (a, b) = (triangle[i], triangle[(i + 1) % 3]);
+                let (from, to) = (a[side] - line, b[side] - line);
+                if from == to {
+                    continue;
+                }
+                let part = from / (from - to);
+                if (0.0..=1.0).contains(&part) {
+                    meet(a[axis] + (b[axis] - a[axis]) * part, a.z + (b.z - a.z) * part);
+                }
+            }
+            let [Some(a), Some(b)] = ends else { continue };
+            // In links from the first column.
+            let place = |at: f32| at / columns.cell - 0.5 - columns.first[axis] as f32;
+            let ((a, a_height), (b, b_height)) = if a.0 <= b.0 { ((place(a.0), a.1), (place(b.0), b.1)) } else { ((place(b.0), b.1), (place(a.0), a.1)) };
+            let last = columns.side as f32 - 2.0;
+            if b < 0.0 || a >= last + 1.0 {
+                continue;
+            }
+            for link in a.floor().max(0.0) as usize..=b.floor().min(last) as usize {
+                let start = link as f32;
+                let (from, to) = (a.max(start), b.min(start + 1.0));
+                let height = |at: f32| if b - a < 1e-5 { a_height } else { a_height + (b_height - a_height) * (at - a) / (b - a) };
+                let (one, other) = if b - a < 1e-5 { (a_height, b_height) } else { (height(from), height(to)) };
+                let column = if axis == 0 { columns.index(link, row) } else { columns.index(row, link) };
+                out.push(Crossing { link: column * 2 + axis as u32, bottom: one.min(other), top: one.max(other), from: from - start, to: to - start });
+            }
+        }
+    }
 }
 
 /// Where a vertical meets a triangle.
@@ -388,7 +510,7 @@ mod tests {
         let faces = [[0, 2, 1, 3], [4, 5, 6, 7], [0, 1, 4, 5], [2, 6, 3, 7], [0, 4, 2, 6], [1, 3, 5, 7]];
         let triangles = faces.iter().flat_map(|[a, b, c, d]| [[*a, *b, *c], [*c, *b, *d]]).map(|corners| corners.map(corner)).collect();
         let shapes = [NavShape::Triangles(triangles), NavShape::Box { center: Vec3::new(12.2, -7.7, 1.0), rotation: Quat::from_rotation_z(0.6), half }];
-        let columns = Columns { first: IVec2::new(40, -40), side: 24, cell: 0.25 };
+        let columns = Columns { first: IVec2::new(40, -40), side: 24, cell: 0.25, step: 0.3 };
         let [mesh, solid] = shapes.map(|shape| {
             let mut spans = Vec::new();
             shape.spans(&columns, &mut spans, &mut Vec::new());
@@ -397,6 +519,26 @@ mod tests {
             spans.into_iter().map(|span| span.column).collect::<Vec<_>>()
         });
         assert!(solid.len() > 40 && mesh == solid, "{} and {}", mesh.len(), solid.len());
+    }
+
+    /// A sheet that stands at 0.6 of the way from a column to the next.
+    #[test]
+    fn what_is_between_two_columns_says_where() {
+        let columns = Columns { first: IVec2::ZERO, side: 8, cell: 1.0, step: 0.3 };
+        let x = 2.5 + 0.6;
+        let corners = [Vec3::new(x, 1.0, 0.0), Vec3::new(x, 4.0, 0.0), Vec3::new(x, 4.0, 2.0), Vec3::new(x, 1.0, 2.0)];
+        let sheet = NavShape::Triangles(vec![[corners[0], corners[1], corners[2]], [corners[0], corners[2], corners[3]]]);
+        let mut taken = Taken::default();
+        sheet.take(&columns, &mut taken);
+        assert!(taken.spans.is_empty());
+        // The rows at 1.5, 2.5 and 3.5; along the sheet nothing is crossed.
+        for row in 1..=3 {
+            let here: Vec<_> = taken.crossings.iter().filter(|crossing| crossing.link == columns.index(2, row) * 2).collect();
+            assert!(here.iter().all(|crossing| (crossing.from - 0.6).abs() < 1e-4 && (crossing.to - 0.6).abs() < 1e-4), "{here:?}");
+            let (low, high) = here.iter().fold((f32::MAX, f32::MIN), |(low, high), crossing| (low.min(crossing.bottom), high.max(crossing.top)));
+            assert!(low.abs() < 1e-4 && (high - 2.0).abs() < 1e-4, "{low} {high}");
+        }
+        assert!(taken.crossings.iter().all(|crossing| crossing.link % 2 == 0 && (1..=3).contains(&(crossing.link / 2 / 8))), "{:?}", taken.crossings);
     }
 
     #[test]

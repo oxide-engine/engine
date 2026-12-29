@@ -192,7 +192,7 @@ commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
   - `debug_draw`.
 - **Generation.** The navmesh is made of squares of 128 × 128 cells, 32 m at the usual size (`nav/tile.rs`). The game does nothing:
   1. the main thread only writes down which static colliders came, changed or went away, and so which squares they touch (`nav/register.rs`);
-  2. the squares are made aside, in parallel, the nearest to who walks first (`nav/build.rs`);
+  2. the squares are made aside, in parallel, the nearest to who walks first (`nav/build.rs`). A shape is on a cell when it is on the vertical through its middle; what stands between two of those, a wall thinner than a cell, takes away the link between them and is as far from the agents as any other wall (`shape::cross`);
   3. it follows the static colliders by itself, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame; when the changes never stop it waits 2 s at most (0.5 s for the first map of a level);
   4. the `RebuildNavMesh` message makes all of it again;
   5. until the new squares are ready, the old ones apply.

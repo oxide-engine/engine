@@ -8,7 +8,8 @@
 //!    slope is within `max_slope_degrees` and above it there is room for the agent
 //!    (`agent_height`). A column can have several surfaces (bridges, floors).
 //! 3. **Links**: two surfaces in neighbouring columns are linked if the
-//!    height difference does not exceed `step_height`.
+//!    height difference does not exceed `step_height` and nothing stands between them: a wall
+//!    thinner than a cell can be on no column.
 //! 4. **Erosion**: surfaces closer than `agent_radius` to an
 //!    edge (wall, cliff) are removed, so the agent's centre can be anywhere
 //!    something is left.
@@ -28,7 +29,7 @@ use std::sync::{Arc, OnceLock};
 
 use bevy::prelude::*;
 
-use super::shape::{Columns, Hit, NavShape, Span};
+use super::shape::{Columns, Crossing, NavShape, Span, Taken};
 use super::{NavMeshSettings, NavPolygon};
 
 /// Columns on the side of a square: 32 metres with cells of a quarter of a metre.
@@ -143,12 +144,13 @@ pub(super) struct Outline {
 pub(super) fn build(at: IVec2, shapes: &[Arc<NavShape>], settings: &NavMeshSettings) -> (Outline, Ground) {
     let border = border(settings);
     let side = SIDE + 2 * border;
-    let columns = Columns { first: at * SIDE as i32 - border as i32, side, cell: cell(settings) };
+    let columns = Columns { first: at * SIDE as i32 - border as i32, side, cell: cell(settings), step: settings.step_height };
 
-    let (mut spans, mut hits): (Vec<Span>, Vec<Hit>) = (Vec::with_capacity(side * side * 2), Vec::new());
+    let mut taken = Taken { spans: Vec::with_capacity(side * side * 2), ..default() };
     for shape in shapes {
-        shape.spans(&columns, &mut spans, &mut hits);
+        shape.take(&columns, &mut taken);
     }
+    let Taken { mut spans, mut crossings, .. } = taken;
     if !settings.auto_bounds {
         let inside = |column: u32| {
             let at = columns.middle(column as usize % side, column as usize / side);
@@ -156,7 +158,7 @@ pub(super) fn build(at: IVec2, shapes: &[Arc<NavShape>], settings: &NavMeshSetti
         };
         spans.retain(|span| inside(span.column));
     }
-    let wide = Wide::new(&mut spans, &columns, settings);
+    let wide = Wide::new(&mut spans, &mut crossings, &columns, settings);
     let kept = wide.keep(settings);
     wide.cut(&kept, border)
 }
@@ -168,17 +170,20 @@ struct Wide {
     first: Vec<u32>,
     heights: Vec<f32>,
     links: Vec<[u8; 4]>,
+    /// Surfaces beside something that stands between two columns, and how far from it they are,
+    /// in cells from half a cell away: as the distances of [`Wide::keep`] are.
+    beside_thin: Vec<(usize, f32)>,
 }
 
 /// The surfaces that are left: the layer that each has among those of its column, or [`NONE`].
 type Kept = Vec<u8>;
 
 impl Wide {
-    fn new(spans: &mut [Span], columns: &Columns, settings: &NavMeshSettings) -> Self {
+    fn new(spans: &mut [Span], crossings: &mut [Crossing], columns: &Columns, settings: &NavMeshSettings) -> Self {
         let side = columns.side;
         spans.sort_unstable_by(|a, b| a.column.cmp(&b.column).then(a.bottom.total_cmp(&b.bottom)));
         let flat = settings.max_slope_degrees.to_radians().cos();
-        let mut wide = Self { side, cell: columns.cell, first: Vec::with_capacity(side * side + 1), heights: Vec::with_capacity(side * side), links: Vec::new() };
+        let mut wide = Self { side, cell: columns.cell, first: Vec::with_capacity(side * side + 1), heights: Vec::with_capacity(side * side), links: Vec::new(), beside_thin: Vec::new() };
         for of_one in spans.chunk_by(|a, b| a.column == b.column) {
             let start = wide.heights.len();
             wide.first.resize(of_one[0].column as usize + 1, start as u32);
@@ -221,7 +226,55 @@ impl Wide {
                 }
             }
         }
+        wide.stop_at(crossings, step, settings.agent_height);
         wide
+    }
+
+    /// Takes away the links that something stands across, between the height of a step and that
+    /// of a head.
+    fn stop_at(&mut self, crossings: &mut [Crossing], step: f32, tall: f32) {
+        crossings.sort_unstable_by_key(|crossing| crossing.link);
+        // The surface, the direction, and how far the obstacle is, in cells.
+        let mut stopped: Vec<(usize, usize, f32)> = Vec::new();
+        for of_one in crossings.chunk_by(|a, b| a.link == b.link) {
+            let (column, direction) = ((of_one[0].link / 2) as usize, (of_one[0].link % 2) as usize);
+            let Some(next) = self.beside(column, direction) else { continue };
+            for node in self.column(column) {
+                let layer = self.links[node][direction];
+                if layer == NONE {
+                    continue;
+                }
+                let other = self.first[next] as usize + layer as usize;
+                let floor = self.heights[node].max(self.heights[other]);
+                let in_the_way = of_one.iter().filter(|crossing| crossing.top > floor + step + 1e-3 && crossing.bottom < floor + tall - 1e-3);
+                let near = in_the_way.fold(None, |near: Option<(f32, f32)>, crossing| {
+                    let (from, to) = near.unwrap_or((1.0, 0.0));
+                    Some((from.min(crossing.from), to.max(crossing.to)))
+                });
+                if let Some((from, to)) = near {
+                    stopped.push((node, direction, from));
+                    stopped.push((other, direction + 2, 1.0 - to));
+                }
+            }
+        }
+        for &(node, direction, _) in &stopped {
+            self.links[node][direction] = NONE;
+        }
+        // Whichever of the two links was the nearest from the other side.
+        for index in 0..stopped.len() {
+            let (node, direction, away) = stopped[index];
+            self.beside_thin.push((node, away - 0.5));
+            // Where it ends, the post of a door: that is as near as half a cell aside.
+            let column = self.first.partition_point(|first| *first as usize <= node) - 1;
+            for aside in [(direction + 1) % 4, (direction + 3) % 4] {
+                let layer = self.links[node][aside];
+                let Some(there) = self.beside(column, aside).filter(|_| layer != NONE) else { continue };
+                let there = self.first[there] as usize + layer as usize;
+                if self.links[there][direction] != NONE {
+                    self.beside_thin.push((there, away.hypot(0.5) - 0.5));
+                }
+            }
+        }
     }
 
     fn stand_on(&mut self, span: Span, ceiling: f32, flat: f32, tall: f32, start: usize) {
@@ -283,12 +336,19 @@ impl Wide {
             }
         }
         let mut heap = BinaryHeap::new();
+        // From beside something thin it is measured from there, and not from half a cell away.
+        let thin: std::collections::HashMap<usize, f32> = self.beside_thin.iter().fold(default(), |mut all: std::collections::HashMap<usize, f32>, (node, away)| {
+            all.entry(*node).and_modify(|before| *before = before.min(*away)).or_insert(*away);
+            all
+        });
         for column in 0..self.side * self.side {
             for node in self.column(column) {
                 // Edge: a link is missing (wall, cliff). Where nothing is known there is none.
-                if (0..4).any(|direction| self.links[node][direction] == NONE && self.beside(column, direction).is_some()) {
-                    far[node] = 0.0;
-                    heap.push(Item(0.0, node as u32, column as u32));
+                let is_thin = thin.get(&node).copied();
+                let is_edge = is_thin.is_none() && (0..4).any(|direction| self.links[node][direction] == NONE && self.beside(column, direction).is_some());
+                if let Some(away) = is_thin.or(is_edge.then_some(0.0)) {
+                    far[node] = away;
+                    heap.push(Item(away, node as u32, column as u32));
                 }
             }
         }

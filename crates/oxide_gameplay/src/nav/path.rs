@@ -619,6 +619,95 @@ mod tests {
         assert_eq!(straight.len(), 2, "{straight:?}");
     }
 
+    /// A box as a level can have it: a shape, or the triangles of a model.
+    fn as_triangles(center: Vec3, rotation: Quat, half: Vec3) -> NavShape {
+        let corner = |i: usize| center + rotation * Vec3::select(BVec3::new(i & 1 == 0, i & 2 == 0, i & 4 == 0), -half, half);
+        let faces = [[0, 2, 1, 3], [4, 5, 6, 7], [0, 1, 4, 5], [2, 6, 3, 7], [0, 4, 2, 6], [1, 3, 5, 7]];
+        NavShape::Triangles(faces.iter().flat_map(|[a, b, c, d]| [[*a, *b, *c], [*c, *b, *d]]).map(|corners| corners.map(corner)).collect())
+    }
+
+    /// Every way to say the same wall.
+    fn walls(center: Vec3, turn: f32, half: Vec3) -> [NavShape; 2] {
+        let rotation = Quat::from_rotation_z(turn);
+        [NavShape::Box { center, rotation, half }, as_triangles(center, rotation, half)]
+    }
+
+    /// Wherever it stands: also between the middles of two cells, where no column meets it.
+    #[test]
+    fn a_wall_thinner_than_a_cell_is_a_wall() {
+        init_pool();
+        let mut open = Vec::new();
+        for turn in [0.0f32, 0.3, std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_2] {
+            let across = Vec3::new(-turn.sin(), turn.cos(), 0.0);
+            for thickness in [0.12f32, 0.02] {
+                for step in 0..6 {
+                    let at = across * (step as f32 * 0.05);
+                    for (kind, wall) in walls(at.with_z(1.0), turn, Vec3::new(20.0, thickness / 2.0, 1.0)).into_iter().enumerate() {
+                        let mesh = build(&NavGeometry { shapes: vec![floor(8.0), wall] }, &settings());
+                        if let Some(path) = mesh.find_path(at - across * 3.0, at + across * 3.0) {
+                            open.push((turn, thickness, step, kind, path.len()));
+                        }
+                        // It takes away what is near it and no more: 0.4 m on each side.
+                        let near = |away: f32| [1.0, -1.0].map(|side| mesh.surface_at(at + across * (away + thickness / 2.0) * side, 0.1).is_some());
+                        assert_eq!(near(0.95), [true; 2], "{turn} {thickness} {step} {kind}");
+                    }
+                }
+            }
+        }
+        assert!(open.is_empty(), "{} walls of 96 are not there: {open:?}", open.len());
+    }
+
+    /// A door of 90 cm in a thin wall is a way for who is 80 cm wide, and it goes through the
+    /// middle of it, not along the post.
+    #[test]
+    fn a_door_in_a_thin_wall_is_a_way() {
+        init_pool();
+        for step in 0..6 {
+            for slide in 0..5 {
+                let (y, x) = (step as f32 * 0.05, slide as f32 * 0.05);
+                let mut shapes = vec![floor(8.0)];
+                for side in [-1.0, 1.0] {
+                    let half = Vec3::new(5.0, 0.06, 1.0);
+                    shapes.push(NavShape::Box { center: Vec3::new(x + side * (half.x + 0.5), y, 1.0), rotation: Quat::IDENTITY, half });
+                }
+                let mesh = build(&NavGeometry { shapes }, &NavMeshSettings { agent_radius: 0.35, ..settings() });
+                let path = mesh.find_path(Vec3::new(3.0, -3.0, 0.0), Vec3::new(3.0, 3.0, 0.0)).unwrap_or_else(|| panic!("no way with the wall at {y} and the door at {x}"));
+                for pair in path.windows(2) {
+                    for part in 0..=50 {
+                        let at = pair[0].lerp(pair[1], part as f32 / 50.0);
+                        if (at.y - y).abs() < 0.1 {
+                            assert!((at.x - x).abs() < 0.3, "beside the post: {at} with the door at {x}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What one steps over is no wall, what hangs above the head neither; a post is there.
+    #[test]
+    fn thin_things_that_are_no_walls() {
+        init_pool();
+        for step in 0..6 {
+            let y = step as f32 * 0.05;
+            let way = |low: f32, high: f32| {
+                let middle = Vec3::new(0.0, y, (low + high) / 2.0);
+                walls(middle, 0.0, Vec3::new(20.0, 0.06, (high - low) / 2.0)).map(|thing| {
+                    let mesh = build(&NavGeometry { shapes: vec![floor(8.0), thing] }, &settings());
+                    mesh.find_path(Vec3::new(0.0, -3.0, 0.0), Vec3::new(0.0, 3.0, 0.0)).is_some()
+                })
+            };
+            assert_eq!((way(0.0, 0.15), way(2.2, 3.0), way(0.8, 1.0)), ([true; 2], [true; 2], [false; 2]), "a sill, a lintel, a rail at {y}");
+            let post = |shape: NavShape| {
+                let mesh = build(&NavGeometry { shapes: vec![floor(8.0), shape] }, &settings());
+                !mesh.is_on_mesh(Vec3::new(0.03, y, 0.0))
+            };
+            let at = Vec3::new(0.03, y, 1.0);
+            assert!(post(NavShape::Cylinder { center: at, rotation: Quat::IDENTITY, half_height: 1.0, radius: 0.05 }), "a pole at {y}");
+            assert!(walls(at, 0.0, Vec3::new(0.05, 0.05, 1.0)).into_iter().all(post), "a post at {y}");
+        }
+    }
+
     #[test]
     fn steps_slopes_and_islands() {
         init_pool();
