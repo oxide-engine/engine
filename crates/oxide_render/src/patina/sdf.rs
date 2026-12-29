@@ -365,6 +365,9 @@ pub(super) fn bake_again(library: &mut MeshSdfLibrary, id: AssetId<Mesh>, level:
     true
 }
 
+/// A mesh of more chunks than these bakes each on one thread.
+const CHUNKS_WITH_PARALLEL_BRICKS: usize = 4;
+
 /// Distance field and cards of a mesh, in the background.
 fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) -> Bake {
     let Kind { unit, two_sided, foliage } = kind;
@@ -381,9 +384,12 @@ fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) 
             } else {
                 chunks::split(&positions, &indices)
             };
+            // Many chunks keep the threads busy by themselves: a thread that waits for the
+            // bricks of one would begin another in the meantime, and another inside that one.
+            let parallel = parts.len() <= CHUNKS_WITH_PARALLEL_BRICKS;
             let baked: Option<Vec<ChunkData>> = parts
                 .par_iter()
-                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1, &settings))
+                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1, parallel, &settings))
                 .collect();
             baked.filter(|c| !c.is_empty()).map(|mut chunks| {
                 if unit != 1.0 {
@@ -406,11 +412,13 @@ fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) 
 /// `split`: the chunk comes from a split mesh. Those chunks are dense (arches,
 /// columns and walls together in 4 m): 12 cards are not enough to cover them and the points
 /// stay outside the card boxes, so they take up to 32.
+/// `parallel`: its bricks too are divided among the threads.
 fn bake_chunk(
     positions: &[[f32; 3]],
     indices: &[u32],
     two_sided: bool,
     split: bool,
+    parallel: bool,
     sdf_settings: &MeshSdfSettings,
 ) -> Option<ChunkData> {
     let max_cards = if split { cards::MAX_CARDS } else { cards::DEFAULT_MAX_CARDS };
@@ -425,7 +433,7 @@ fn bake_chunk(
     let sdf = match cached_sdf {
         Some(sdf) => sdf,
         None => {
-            let sdf = mesh_sdf::bake(positions, indices, sdf_settings)?;
+            let sdf = mesh_sdf::bake_on(positions, indices, sdf_settings, parallel)?;
             write_cache(sdf_path.as_deref(), &sdf.to_bytes());
             sdf
         }

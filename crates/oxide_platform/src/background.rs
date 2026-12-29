@@ -51,7 +51,9 @@ impl Pool {
         system::Pool::new(name, threads).map(Self)
     }
 
-    /// The parallel iterators of rayon inside `work` use the threads of this pool.
+    /// The parallel iterators of rayon inside `work` use the threads of this pool. At most as
+    /// many pieces of work as there are threads are open at once, the others wait in the order
+    /// they were given.
     pub fn spawn<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Pending<T> {
         Pending(self.0.spawn(work))
     }
@@ -85,9 +87,11 @@ impl<T> Pending<T> {
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::Lost;
+    use std::collections::VecDeque;
     use std::io;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
     pub(super) struct Workers<Job, Done> {
         jobs: Sender<Job>,
@@ -135,19 +139,64 @@ mod desktop {
         }
     }
 
-    pub(super) struct Pool(rayon::ThreadPool);
+    /// The stack of a thread of a [`Pool`].
+    ///
+    /// Inside rayon a thread that waits for the parts of its work does other work in the
+    /// meantime, on top of its own stack: that of the pieces open at once, at most as many as
+    /// the threads. Only what is touched takes memory.
+    const POOL_STACK: usize = 8 << 20;
+
+    pub(super) struct Pool(Arc<Crew>);
+
+    struct Crew {
+        threads: rayon::ThreadPool,
+        turns: Mutex<Turns>,
+    }
+
+    /// Who waits for a turn, and how many are at work.
+    ///
+    /// They wait here and not in the queue of rayon: from there a thread that waits for its own
+    /// parts would take whole pieces of work, one inside the other, until its stack is full.
+    #[derive(Default)]
+    struct Turns {
+        waiting: VecDeque<Box<dyn FnOnce() + Send>>,
+        working: usize,
+    }
+
+    impl Crew {
+        fn turns(&self) -> MutexGuard<'_, Turns> {
+            self.turns.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// Gives a turn to who waits, as long as there is a thread for it.
+        fn next(self: &Arc<Self>) {
+            let mut turns = self.turns();
+            while turns.working < self.threads.current_num_threads() {
+                let Some(work) = turns.waiting.pop_front() else { break };
+                turns.working += 1;
+                let crew = self.clone();
+                self.threads.spawn(move || {
+                    // Work that panics is lost, and only that: rayon would close the program.
+                    let _ = catch_unwind(AssertUnwindSafe(work));
+                    crew.turns().working -= 1;
+                    crew.next();
+                });
+            }
+        }
+    }
 
     impl Pool {
         pub(super) fn new(name: &'static str, threads: usize) -> io::Result<Self> {
-            let threads = rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(move |k| format!("{name}-{k}"));
-            threads.build().map(Self).map_err(io::Error::other)
+            let threads = rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(POOL_STACK).thread_name(move |k| format!("{name}-{k}"));
+            Ok(Self(Arc::new(Crew { threads: threads.build().map_err(io::Error::other)?, turns: Mutex::default() })))
         }
 
         pub(super) fn spawn<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Pending<T> {
             let (sender, receiver) = channel();
-            self.0.spawn(move || {
+            self.0.turns().waiting.push_back(Box::new(move || {
                 let _ = sender.send(work());
-            });
+            }));
+            self.0.next();
             Pending(Mutex::new(receiver))
         }
     }
@@ -426,6 +475,42 @@ mod tests {
         });
         let names = names.wait().unwrap();
         assert!(names.iter().all(|name| name.starts_with("test-pool-")), "{names:?}");
+    }
+
+    /// A thread that waits for the parts of its work does other work meanwhile, on the same
+    /// stack: a level with thousands of meshes filled it, and closed the game (#154).
+    #[test]
+    fn much_work_does_not_pile_up_on_one_thread() {
+        use rayon::prelude::*;
+        use std::cell::Cell;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        thread_local!(static OPEN: Cell<usize> = const { Cell::new(0) });
+        const THREADS: usize = 4;
+        let deepest = std::sync::Arc::new(AtomicUsize::new(0));
+        let pool = Pool::new("test-pile", THREADS).unwrap();
+        let work: Vec<_> = (0..2000)
+            .map(|job| {
+                let deepest = deepest.clone();
+                pool.spawn(move || {
+                    OPEN.set(OPEN.get() + 1);
+                    deepest.fetch_max(OPEN.get(), Ordering::Relaxed);
+                    let sum: u64 = (0..64u64).into_par_iter().map(|k| (0..500).fold(k, |a, b| std::hint::black_box(a ^ b))).sum();
+                    OPEN.set(OPEN.get() - 1);
+                    std::hint::black_box(sum);
+                    job
+                })
+            })
+            .collect();
+        assert!(work.into_iter().map(|work| work.wait().unwrap()).eq(0..2000));
+        let deepest = deepest.load(Ordering::Relaxed);
+        assert!((1..=THREADS).contains(&deepest), "{deepest} one inside the other");
+    }
+
+    #[test]
+    fn work_that_panics_in_a_pool_does_not_stop_the_others() {
+        let pool = Pool::new("test-pool-panic", 1).unwrap();
+        let (bad, good) = (pool.spawn(|| -> u32 { panic!("on purpose") }), pool.spawn(|| 3));
+        assert_eq!((bad.wait(), good.wait()), (Err(Lost), Ok(3)));
     }
 }
 
