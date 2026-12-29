@@ -46,6 +46,11 @@ pub(crate) struct Route {
 /// Squares that a way is made in all its steps for, at most.
 const IN_DETAIL: usize = 10;
 
+/// How much more what is left of a way counts than what is behind. With 1 the way is the
+/// shortest, and among many obstacles nearly every place is looked at to be sure of it: over
+/// 300 m, 30 ms. So it takes a seventh of the time, and is 2 % longer (`bench_gameplay`).
+const HURRY: f32 = 1.2;
+
 /// Passages looked at before saying that there is no way.
 const PATIENCE: usize = 200_000;
 
@@ -448,7 +453,7 @@ impl NavMesh {
         let heuristic = |node: NavNode| {
             let d = (self.node_position(node) - goal_at).abs();
             let (a, b) = (d.x.max(d.y), d.x.min(d.y));
-            a + (std::f32::consts::SQRT_2 - 1.0) * b + d.z
+            (a + (std::f32::consts::SQRT_2 - 1.0) * b + d.z) * HURRY
         };
         SCRATCH.with_borrow_mut(|scratch| {
             scratch.start();
