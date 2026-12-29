@@ -8461,6 +8461,7 @@ dependencies = [
  "oxide_beat",
  "oxide_build",
  "oxide_mosaic",
+ "oxide_platform",
  "oxide_project",
  "oxide_protocol",
  "oxide_render",

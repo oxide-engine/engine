@@ -28,6 +28,8 @@ pub const PACK_ALIGN: u64 = 4096;
 /// and in the archive.
 pub const SHADERS_FILE: &str = "shaders.oxshaders";
 pub const SHADERS_ASSET: &str = "oxide/shaders.oxshaders";
+/// The distance fields of the models, for the global light (`docs/patina.md`).
+pub const FIELDS_ASSET: &str = "oxide/patina.oxfields";
 const HEADER_SIZE: u64 = 32;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

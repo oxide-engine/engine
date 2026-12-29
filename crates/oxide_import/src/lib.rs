@@ -9,6 +9,7 @@ pub mod axes;
 pub mod collision;
 pub mod displacement;
 pub mod facet;
+mod fields;
 pub mod fbx;
 pub mod import;
 pub mod lights;

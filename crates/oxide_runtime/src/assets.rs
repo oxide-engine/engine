@@ -175,6 +175,10 @@ impl Plugin for ProjectAssetsPlugin {
             shaders: self.shaders.clone(),
         });
         #[cfg(feature = "render")]
+        if let Some(fields) = ready_fields(&self.backend) {
+            app.insert_resource(fields);
+        }
+        #[cfg(feature = "render")]
         app.insert_resource(facet_sources(&self.backend)).insert_resource(oxide_render::facet::FacetPageSource(
             std::sync::Arc::new(ProjectPageReader { backend: self.backend.clone() }),
         ));
@@ -229,6 +233,16 @@ fn facet_sources(backend: &Backend) -> oxide_render::facet::FacetSources {
     oxide_render::facet::FacetSources(
         processed_paths(backend).iter().filter_map(|p| p.strip_suffix(".facet")).map(str::to_owned).collect(),
     )
+}
+
+/// The distance fields of the models that came with a packaged game.
+#[cfg(feature = "render")]
+fn ready_fields(backend: &Backend) -> Option<oxide_render::patina::sdf::ReadyFields> {
+    let Backend::Pack(pack) = backend else { return None };
+    let entry = pack.get(oxide_project::pack::FIELDS_ASSET)?.clone();
+    let pack = pack.clone();
+    let book = oxide_render::patina::core::made::Book::open(move |at, len| pack.read_range(&entry, at, len).ok())?;
+    Some(oxide_render::patina::sdf::ReadyFields(Arc::new(book)))
 }
 
 /// The textures whose large levels the import cut into tiles.

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use oxide_build::package::{AssetContext, AssetPackager, AssetReport};
 use oxide_project::manifest::MANIFEST_FILE;
-use oxide_project::pack::{PackIndex, PackInput, PackStats, SHADERS_ASSET, SHADERS_FILE, write_pack};
+use oxide_project::pack::{FIELDS_ASSET, PackIndex, PackInput, PackStats, SHADERS_ASSET, SHADERS_FILE, write_pack};
 use oxide_project::{AssetDatabase, Manifest, Project};
 
 use crate::{ImportOptions, import};
@@ -30,6 +30,8 @@ pub struct PackSummary {
     pub write_time: Duration,
     /// The large worlds, as the game reads them.
     pub worlds: Vec<crate::worlds::World>,
+    /// The meshes whose distance fields are in the package.
+    pub fields: usize,
     pub warnings: Vec<String>,
 }
 
@@ -99,6 +101,10 @@ pub fn pack_project(
         .map(|(path, entry)| (path.clone(), imported.join(&entry.blob), entry.source))
         .collect();
     files.extend(summary.worlds.iter().map(|world| (world.path.clone(), world.file.clone(), world.source)));
+    if let Some(fields) = crate::fields::make(project, &db, &closure, &manifest)? {
+        files.push((FIELDS_ASSET.to_owned(), fields.file, oxide_project::AssetGuid::new()));
+        summary.fields = fields.meshes;
+    }
     // The shaders the game asked for while it was developed: the player waits less.
     let shaders = project.shaders_dir().join(SHADERS_FILE);
     if shaders.is_file() {

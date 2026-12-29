@@ -13,7 +13,6 @@ use bevy::asset::{AssetId, AssetServer};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
-use super::core::mesh_sdf::MeshSdfSettings;
 use super::scene::SdfSceneSnapshot;
 use super::sdf::{MeshData, MeshSdfLibrary, bake_again};
 use crate::facet::FacetMesh3d;
@@ -32,14 +31,6 @@ pub(super) fn capacity(scalability: Option<&RenderScalability>) -> (u32, u32) {
     // 2 MiB a layer; the side of a volume texture has at most 2048 texels.
     let layers = mib.div_ceil(2);
     (layers * 2 * BRICKS_PER_MIB, layers)
-}
-
-pub(super) fn coarser(settings: MeshSdfSettings, level: u8) -> MeshSdfSettings {
-    MeshSdfSettings {
-        voxels_per_meter: settings.voxels_per_meter / (1 << level) as f32,
-        max_voxels_per_axis: settings.max_voxels_per_axis >> level,
-        ..settings
-    }
 }
 
 /// The bricks of a mesh at each level: those that have been counted, and a guess for the

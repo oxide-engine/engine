@@ -154,17 +154,53 @@ pub fn joint_count(doc: &Value) -> u32 {
 /// The box around the first scene of a model, in the axes of the file: the corner with the
 /// smallest coordinates and the opposite one. `None` when it has no meshes.
 pub fn bounds(doc: &Value) -> Option<([f32; 3], [f32; 3])> {
-    type Matrix = [[f32; 4]; 4];
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    each_placed_mesh(doc, |mesh, place| {
+        for primitive in doc["meshes"][mesh]["primitives"].as_array().into_iter().flatten() {
+            let Some(accessor) = primitive["attributes"]["POSITION"].as_u64().map(|index| &doc["accessors"][index as usize]) else { continue };
+            let (Some(min), Some(max)) = (numbers::<3>(&accessor["min"]), numbers::<3>(&accessor["max"])) else { continue };
+            for corner in 0..8 {
+                let point: [f32; 3] = std::array::from_fn(|axis| if corner >> axis & 1 == 0 { min[axis] } else { max[axis] });
+                for axis in 0..3 {
+                    let at = (0..3).map(|i| place[i][axis] * point[i]).sum::<f32>() + place[3][axis];
+                    low[axis] = low[axis].min(at);
+                    high[axis] = high[axis].max(at);
+                }
+            }
+        }
+    });
+    (low[0] <= high[0]).then_some((low, high))
+}
+
+/// The largest scale that every mesh of the scene has in it, for a model of scale one. 0 for a
+/// mesh that is not in the scene.
+pub fn mesh_scales(doc: &Value) -> Vec<f32> {
+    let mut scales = vec![0.0f32; doc["meshes"].as_array().map_or(0, Vec::len)];
+    each_placed_mesh(doc, |mesh, place| {
+        let sides = place[..3].iter().map(|axis| axis[..3].iter().map(|x| x * x).sum::<f32>().sqrt());
+        if let Some(scale) = scales.get_mut(mesh) {
+            *scale = sides.fold(*scale, f32::max);
+        }
+    });
+    scales
+}
+
+type Matrix = [[f32; 4]; 4];
+
+fn numbers<const N: usize>(value: &Value) -> Option<[f32; N]> {
+    let list = value.as_array()?;
+    let mut out = [0.0; N];
+    for (out, value) in out.iter_mut().zip(list) {
+        *out = value.as_f64()? as f32;
+    }
+    (list.len() == N).then_some(out)
+}
+
+/// Every mesh of the scene, as many times as it is in it, and where.
+fn each_placed_mesh(doc: &Value, mut visit: impl FnMut(usize, &Matrix)) {
     fn times(a: &Matrix, b: &Matrix) -> Matrix {
         std::array::from_fn(|column| std::array::from_fn(|row| (0..4).map(|i| a[i][row] * b[column][i]).sum()))
-    }
-    fn numbers<const N: usize>(value: &Value) -> Option<[f32; N]> {
-        let list = value.as_array()?;
-        let mut out = [0.0; N];
-        for (out, value) in out.iter_mut().zip(list) {
-            *out = value.as_f64()? as f32;
-        }
-        (list.len() == N).then_some(out)
     }
     fn matrix(node: &Value) -> Matrix {
         if let Some(m) = numbers::<16>(&node["matrix"]) {
@@ -181,8 +217,6 @@ pub fn bounds(doc: &Value) -> Option<([f32; 3], [f32; 3])> {
         ]
     }
     let scene = doc["scene"].as_u64().unwrap_or(0) as usize;
-    let mut low = [f32::INFINITY; 3];
-    let mut high = [f32::NEG_INFINITY; 3];
     let identity: Matrix = std::array::from_fn(|column| std::array::from_fn(|row| f32::from(u8::from(column == row))));
     let children = |node: &Value| -> Vec<usize> { node.as_array().into_iter().flatten().filter_map(|index| Some(index.as_u64()? as usize)).collect() };
     let mut stack: Vec<(usize, Matrix, u32)> = children(&doc["scenes"][scene]["nodes"]).into_iter().map(|node| (node, identity, 0)).collect();
@@ -190,25 +224,13 @@ pub fn bounds(doc: &Value) -> Option<([f32; 3], [f32; 3])> {
         let node = &doc["nodes"][index];
         let place = times(&above, &matrix(node));
         if let Some(mesh) = node["mesh"].as_u64() {
-            for primitive in doc["meshes"][mesh as usize]["primitives"].as_array().into_iter().flatten() {
-                let Some(accessor) = primitive["attributes"]["POSITION"].as_u64().map(|index| &doc["accessors"][index as usize]) else { continue };
-                let (Some(min), Some(max)) = (numbers::<3>(&accessor["min"]), numbers::<3>(&accessor["max"])) else { continue };
-                for corner in 0..8 {
-                    let point: [f32; 3] = std::array::from_fn(|axis| if corner >> axis & 1 == 0 { min[axis] } else { max[axis] });
-                    for axis in 0..3 {
-                        let at = (0..3).map(|i| place[i][axis] * point[i]).sum::<f32>() + place[3][axis];
-                        low[axis] = low[axis].min(at);
-                        high[axis] = high[axis].max(at);
-                    }
-                }
-            }
+            visit(mesh as usize, &place);
         }
         // A file whose nodes hang from each other in a circle does not hang us.
         if depth < 256 {
             stack.extend(children(&node["children"]).into_iter().map(|child| (child, place, depth + 1)));
         }
     }
-    (low[0] <= high[0]).then_some((low, high))
 }
 
 /// Role of every image, from the materials that use it.

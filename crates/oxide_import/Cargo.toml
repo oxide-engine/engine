@@ -11,6 +11,8 @@ oxide_axes.workspace = true
 oxide_mosaic.workspace = true
 oxide_project = { workspace = true, features = ["index"] }
 oxide_build.workspace = true
+# The folder where the games on this machine keep the distance fields.
+oxide_platform.workspace = true
 oxide_protocol.workspace = true
 oxide_tarsia.workspace = true
 oxide_beat.workspace = true
