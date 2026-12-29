@@ -28,6 +28,7 @@ also = [
 fixed = [
     "In a level with thousands of objects the viewport no longer stutters when one is added or removed, and the Outliner lists levels of any size.",
     "Saving during Play no longer writes in the level what the game did: the editor offers to stop the game and save.",
+    "The camera of a saved level follows Screen Percentage and TSR again, and saving no longer changes it because your window has another shape.",
     "Characters sent to a place they cannot reach, or that moves away, no longer slow the game down looking for a path.",
     "Opening another level, the view starts from its camera instead of staying where it was in the one before.",
     "A click in the viewport selects the models with Virtual Geometry too, and a material can be dropped on them.",
