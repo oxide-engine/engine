@@ -9,6 +9,18 @@ pub mod methods {
     /// object for each model that the graph makes in all its area. Answers with
     /// [`crate::actors::Replaced`].
     pub const CONVERT: &str = "oxide.procedural.convert";
+    /// Parameters: [`super::ShowPoints`]. The points of a node are drawn in the viewport, in the
+    /// place of those of another node of the graph.
+    pub const SHOW: &str = "oxide.procedural.show";
+}
+
+/// Which points are drawn in the viewport: around where one looks, for each object with the graph.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ShowPoints {
+    /// The path of the graph.
+    pub graph: String,
+    /// What comes out of this node; of one that places models, what goes in. `None`: none any more.
+    pub node: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

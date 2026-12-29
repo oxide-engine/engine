@@ -818,6 +818,10 @@ pub mod methods {
     /// `{ "entity" }`: Convert to Objects, with undo: in the place of an object with a graph an
     /// ordinary object for each model that the graph puts in its area. Answers at once.
     pub const PROCEDURAL_CONVERT: &str = "procedural.convert";
+    /// `{ "path", "node" }`: Show Points: the points that come out of a node of a graph are drawn
+    /// in the level, around where the camera looks; of a node that places models, those it puts
+    /// them on. Without a `node` they go away.
+    pub const PROCEDURAL_SHOW: &str = "procedural.show";
     /// `{ "path" }`: an AI query (`.oxquery`, `docs/ai.md`): `{ query, text }`, as JSON and
     /// as the text of its file.
     pub const AI_QUERY_GET: &str = "ai.query.get";
@@ -1703,6 +1707,7 @@ pub mod methods {
         (PROCEDURAL_EDIT, r#"{ "path": <.oxproc>, "edits": [{ "add": { "kind": "scatter", "as"?: name, "at"?: [x, y], "set"?: { "spacing": 6 } } } | { "set": { "node": n | name, "spacing": 6 } } | { "reset": { "node", "name" } } | { "link": { "from", "to", "output"?, "input"? } } | { "unlink": { "node", "input" } } | { "remove": { "node" } } | { "move": { "node", "to": [x, y] } } | { "describe": { "text" } }] }"#),
         (PROCEDURAL_STATE, "{}"),
         (PROCEDURAL_CONVERT, r#"{ "entity": id }"#),
+        (PROCEDURAL_SHOW, r#"{ "path": <.oxproc>, "node": n | null }"#),
         (AI_QUERY_GET, r#"{ "path": <.oxquery> }"#),
         (AI_QUERY_SET, r#"{ "path": <.oxquery>, "query": <text of the file> | { "generators": […], "tests": […], "pick": "Best" } }"#),
         (AI_QUERY_RUN, r#"{ "path"?: <.oxquery>, "query"?: <text> | {…}, "entity"?: id (default: the selected one), "at"?: [x, y, z], "target"?: id, "limit"?: n }"#),

@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_protocol::actors::Replaced;
 use oxide_protocol::editing::EntityId;
-use oxide_protocol::procedural::{ContentState, NodeState, ProblemState, ProceduralState, methods};
+use oxide_protocol::procedural::{ContentState, NodeState, ProblemState, ProceduralState, ShowPoints, methods};
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use oxide_spline::Spline;
 use oxide_terrain::TerrainQuery;
@@ -13,7 +13,15 @@ use serde_json::Value;
 use super::{Procedural, ProceduralContent, objects, report_of};
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
-    plugin.with_method(methods::STATE, state).with_method(methods::CONVERT, convert)
+    plugin.with_method(methods::STATE, state).with_method(methods::CONVERT, convert).with_method(methods::SHOW, show)
+}
+
+fn show(In(params): In<Option<Value>>, procedural: Option<ResMut<Procedural>>) -> BrpResult {
+    let asked: ShowPoints = parse_params(params)?;
+    if let Some(mut procedural) = procedural {
+        procedural.show(asked);
+    }
+    Ok(Value::Null)
 }
 
 fn convert(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {

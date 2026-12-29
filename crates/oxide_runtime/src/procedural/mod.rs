@@ -35,6 +35,7 @@ use crate::mosaic::stream;
 
 pub(crate) mod methods;
 mod objects;
+mod points;
 mod solid;
 #[cfg(test)]
 mod tests;
@@ -110,7 +111,7 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<Procedural>()
         .init_resource::<ProceduralSettings>()
         .register_cvars::<ProceduralSettings>("procedural")
-        .add_systems(PostUpdate, ((notice, follow).chain(), outline.before(VolumeSystems)).after(TransformSystems::Propagate));
+        .add_systems(PostUpdate, ((notice, follow, points::draw_points.run_if(resource_exists::<EditorState>)).chain(), outline.before(VolumeSystems)).after(TransformSystems::Propagate));
     app.world_mut().get_resource_or_init::<oxide_remote::editor::SurfaceRaycasts>().0.push(cast);
 }
 
@@ -200,6 +201,9 @@ struct Layer {
 
 struct Content {
     source: Source,
+    /// What its plans were made from.
+    setup: Option<Arc<Setup>>,
+    graph: Option<Arc<Graph>>,
     /// The corners of the area.
     bounds: Area,
     height: f32,
@@ -247,6 +251,8 @@ pub(crate) struct Procedural {
     /// `None`: not asked yet.
     draws: Option<bool>,
     solid: solid::Solid,
+    /// The points that are shown, by the graph of their node.
+    looked: BTreeMap<String, points::Looked>,
     /// Squares that were worked out since the game began.
     worked: usize,
 }
@@ -296,6 +302,7 @@ fn follow(world: &mut World) {
         procedural.start(world);
         procedural.draw(world);
     }
+    procedural.look_at_points(world);
     procedural.follow_solid(world);
     world.insert_resource(procedural);
 }
@@ -406,7 +413,7 @@ impl Procedural {
                 (Shape::Rect { center: center.truncate(), half, turn }, Area::new(center.truncate() - around, center.truncate() + around))
             }
         };
-        let mut content = Content { bounds, height: source.at.translation.z, layers: Vec::new(), problems: Vec::new(), found: Vec::new(), waits: false, source };
+        let mut content = Content { bounds, height: source.at.translation.z, layers: Vec::new(), problems: Vec::new(), found: Vec::new(), waits: false, setup: None, graph: None, source };
         let problem = |text: String| Problem { node: None, text };
         if content.source.content.graph.trim().is_empty() {
             content.problems.push(problem("No graph was chosen".to_owned()));
@@ -429,8 +436,10 @@ impl Procedural {
             splines: splines_of(world, &graph),
             own,
         };
-        let (plans, problems) = Plan::all(&graph, &Arc::new(setup));
+        let setup = Arc::new(setup);
+        let (plans, problems) = Plan::all(&graph, &setup);
         content.problems = problems;
+        (content.setup, content.graph) = (Some(setup), Some(graph));
         for plan in plans {
             let models = plan.models().cloned().expect("it is of a Place Models node");
             let looks = models.models.iter().map(|model| self.look(world, &model.model)).collect();

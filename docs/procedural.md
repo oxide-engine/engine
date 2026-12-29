@@ -124,6 +124,11 @@ points come out of it in the open level, and a node with something wrong is red 
 input that needs something, a spline that the level does not have, a layer that the landscape does
 not have.
 
+**Show Points** (P) draws in the level the points that come out of the selected node: a pin for
+each, with a line towards where it faces, in the 256 metres around what the camera looks at. Select
+one node after the other to see which of them takes away the trees that are missing. For this it
+helps to have the graph in a window of its own, beside the viewport (the button on its tab).
+
 ## From the command line
 
 | Method | What it does |
@@ -134,6 +139,7 @@ not have.
 | `procedural.edit { path, edits }` | Adds, sets, links, moves and removes nodes: all of them or none |
 | `procedural.state` | What every object made: models, squares that wait, problems, points and time of each node |
 | `procedural.convert { entity }` | Convert to Objects |
+| `procedural.show { path, node }` | Show Points: those that come out of a node; without a node they go away |
 
 A wood in one call:
 

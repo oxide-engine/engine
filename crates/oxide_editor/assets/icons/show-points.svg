@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>show-points</title>
+  <path d="M5 44 L32 32 L59 44 L32 57 Z" fill="#ffffff" fill-opacity="0.22" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M19 43 V21 M33 50 V25 M45 43 V14" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="19" cy="17" r="6" fill="#ffffff"/>
+  <circle cx="33" cy="22" r="6" fill="#ffffff"/>
+  <circle cx="45" cy="11" r="6" fill="#ffffff"/>
+</svg>

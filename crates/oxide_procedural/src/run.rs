@@ -347,9 +347,12 @@ impl Plan {
         (plans, problems)
     }
 
-    /// A plan for the points that come out of a node, to look at them.
+    /// A plan for the points that come out of a node, to look at them. Out of one that places
+    /// models comes nothing: it is about those that go in.
     pub fn of_node(graph: &Graph, setup: &Arc<Setup>, node: NodeId) -> Result<Self, Vec<Problem>> {
         let mut reader = Reader::new(graph, setup);
+        let places_models = graph.node(node).and_then(|node| nodes::find(&node.kind)).is_some_and(|def| matches!(def.run, Run::Models));
+        let node = graph.source_of(node, "points").filter(|_| places_models).map_or(node, |source| source.node);
         match reader.out_of(node) {
             Some(Out::Step(last)) => Ok(reader.plan(setup, last, None)),
             Some(_) => Err(vec![Problem { node: Some(node), text: "No points come out of this node".to_owned() }]),
@@ -598,6 +601,8 @@ mod tests {
         let trees = made(&graph, setup(), AREA)[0].len();
         assert_eq!(points(6), Ok(trees));
         assert!(points(1).unwrap() > trees);
+        let models = graph.nodes.iter().find(|node| node.kind == "models").unwrap().id.0;
+        assert_eq!(points(models), Ok(trees), "what it puts the models on");
         assert!(points(2).unwrap_err()[0].text.contains("No points"));
     }
 

@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -19,8 +20,9 @@ use oxide_procedural::nodes::{self, Initial, NodeDef, PinDef, PinType, PropDef};
 use oxide_procedural::{Comment, Graph, Node, NodeId, PinRef, Problem, Value, WeightedModel};
 use oxide_project::AssetKind;
 use oxide_protocol::icon_colors::PROCEDURAL;
-use oxide_protocol::procedural::{ProceduralState, methods};
+use oxide_protocol::procedural::{ProceduralState, ShowPoints, methods};
 
+use crate::brp::BrpClient;
 use crate::i18n::{tr, tr_dyn, trf};
 use crate::material::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions, format_number};
 use crate::node_canvas::{self, Camera, Decoration, Hit, MenuItem, Overlay, Point, Scene, SceneComment, SceneNode, ScenePin, SceneWire, SearchMenu};
@@ -177,6 +179,8 @@ pub struct ProceduralPanel {
     /// What is wrong with it in any level.
     problems: Vec<Problem>,
     level: InLevel,
+    /// The points of the selected node are drawn in the level.
+    shows_points: bool,
     scroll: ScrollHandle,
     _project: Subscription,
 }
@@ -184,8 +188,23 @@ pub struct ProceduralPanel {
 impl ProceduralPanel {
     pub fn new(path: String, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
+            // The game that draws points for this window, and those.
+            let mut showing: Option<(Arc<BrpClient>, ShowPoints)> = None;
             loop {
-                let Ok(client) = this.update(cx, |_: &mut Self, cx| Session::global(cx).read(cx).client()) else { return };
+                let asked = this.update(cx, |this: &mut Self, cx| (Session::global(cx).read(cx).client(), this.points_to_show()));
+                let Ok((client, points)) = asked else {
+                    // The window was closed: its points go with it.
+                    if let Some((client, points)) = showing {
+                        cx.background_executor().spawn(async move { show(&client, ShowPoints { node: None, ..points }) }).await;
+                    }
+                    return;
+                };
+                let before = std::mem::replace(&mut showing, client.clone().zip(points));
+                // Again and again: a game that was compiled in the meantime does not know.
+                let told = showing.clone().or(before.map(|(client, points)| (client, ShowPoints { node: None, ..points })));
+                if let Some((client, points)) = told {
+                    cx.background_executor().spawn(async move { show(&client, points) }).await;
+                }
                 let state = match client {
                     Some(client) => cx.background_executor().spawn(async move { client.call(methods::STATE, None) }).await.ok(),
                     None => None,
@@ -223,11 +242,22 @@ impl ProceduralPanel {
             menu: None,
             problems: Vec::new(),
             level: InLevel::default(),
+            shows_points: false,
             scroll: ScrollHandle::new(),
             _project: project,
         };
         panel.read(cx);
         panel
+    }
+
+    /// Which points the level shows, when it does.
+    fn points_to_show(&self) -> Option<ShowPoints> {
+        self.shows_points.then(|| ShowPoints { graph: self.path.clone(), node: self.selection.last().map(|node| node.0) })
+    }
+
+    fn toggle_points(&mut self, cx: &mut Context<Self>) {
+        self.shows_points = !self.shows_points;
+        cx.notify();
     }
 
     /// Takes what is in the file, if it is not what is here.
@@ -714,6 +744,7 @@ impl ProceduralPanel {
             (false, "delete" | "backspace") => self.remove_selection(cx),
             (false, "f") => self.frame(),
             (false, "c") => self.add_comment(cx),
+            (false, "p") => self.toggle_points(cx),
             (false, "escape") => self.selection.clear(),
             (true, "a") => self.selection = self.graph.as_ref().map(|graph| graph.nodes.iter().map(|node| node.id).collect()).unwrap_or_default(),
             (true, "c") => self.copy(cx),
@@ -1065,6 +1096,8 @@ impl ProceduralPanel {
     fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let undo = icon_action("procedural-undo".into(), "undo", actions::tip(&tr("Undo"), "edit.undo", cx), cx.listener(|this, _, _, cx| this.step(true, cx)));
         let redo = icon_action("procedural-redo".into(), "redo", actions::tip(&tr("Redo"), "edit.redo", cx), cx.listener(|this, _, _, cx| this.step(false, cx)));
+        let points = ui::icon_button("procedural-points", "show-points", None, self.shows_points, cx.listener(|this, _, _, cx| this.toggle_points(cx)))
+            .tooltip(ui::tooltip(tr("Show Points: the points that come out of the selected node are drawn in the level, around where the camera looks (P)")));
         let place = Button::new("procedural-place")
             .label(tr("Put in the Level"))
             .icon(icons::component("procedural-graph"))
@@ -1088,11 +1121,17 @@ impl ProceduralPanel {
             .child(icons::icon("procedural-graph", PROCEDURAL, 18.))
             .child(div().flex_1().min_w(px(60.)).overflow_hidden().whitespace_nowrap().text_sm().child(name))
             .when(!self.level.objects.is_empty(), |bar| bar.child(div().flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).child(made)))
+            .child(points)
             .child(undo)
             .child(redo)
             .child(ui::with_tooltip("procedural-place-tip", place, tr("Adds an object that uses this graph, in the middle of the view. Its size is the area that is filled")))
             .into_any_element()
     }
+}
+
+fn show(client: &BrpClient, points: ShowPoints) {
+    // The game that is started now does not answer yet: it is asked again.
+    let _ = client.call(methods::SHOW, serde_json::to_value(points).ok());
 }
 
 /// Nodes from another graph, around a place, with numbers of their own.

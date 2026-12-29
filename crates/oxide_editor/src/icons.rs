@@ -183,6 +183,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("vertex-paint", include_bytes!("../assets/icons/vertex-paint.svg")),
     ("erase", include_bytes!("../assets/icons/erase.svg")),
     ("show-volumes", include_bytes!("../assets/icons/show-volumes.svg")),
+    ("show-points", include_bytes!("../assets/icons/show-points.svg")),
     ("axes-world", include_bytes!("../assets/icons/axes-world.svg")),
     ("axes-local", include_bytes!("../assets/icons/axes-local.svg")),
     ("scale-lock", include_bytes!("../assets/icons/scale-lock.svg")),

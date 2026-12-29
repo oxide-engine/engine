@@ -8,7 +8,7 @@ use gpui::App;
 use oxide_procedural::nodes::{self, Initial, NodeDef, PinType};
 use oxide_procedural::{EXTENSION, Graph, NodeId, PinRef, Value as Set, WeightedModel};
 use oxide_protocol::editor_control::methods;
-use oxide_protocol::procedural::methods as game;
+use oxide_protocol::procedural::{ShowPoints, methods as game};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -46,6 +46,11 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             let entity = params.get("entity").and_then(Value::as_u64).context("`entity`: the object with the graph")?;
             Session::global(cx).update(cx, |session, cx| session.convert_procedural(entity, cx));
             Ok(Step::Done(json!({ "entity": entity })))
+        })(),
+        methods::PROCEDURAL_SHOW => (|| {
+            let points = ShowPoints { graph: path_of(params)?.to_owned(), node: params.get("node").and_then(Value::as_u64) };
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || client.call(game::SHOW, Some(serde_json::to_value(points)?))), after: None })
         })(),
         methods::PROCEDURAL_STATE => client(cx).map(|client| Step::Offload { work: Box::new(move || client.call(game::STATE, None)), after: None }),
         _ => return None,

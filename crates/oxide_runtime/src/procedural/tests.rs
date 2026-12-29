@@ -80,6 +80,7 @@ fn made(app: &App) -> [Vec<Placed>; 2] {
 fn systems_have_no_access_conflicts() {
     IntoSystem::into_system(notice).initialize(&mut World::new());
     IntoSystem::into_system(outline).initialize(&mut World::new());
+    IntoSystem::into_system(points::draw_points).initialize(&mut World::new());
 }
 
 #[test]
@@ -147,6 +148,36 @@ fn what_a_graph_makes_becomes_objects() {
     app.world_mut().get_mut::<ProceduralContent>(wood).unwrap().size = Vec2::splat(8000.0);
     app.update();
     assert!(objects::make(app.world_mut(), wood).unwrap_err().contains("20,000"));
+}
+
+#[test]
+fn the_points_of_a_node_are_shown_where_one_looks() {
+    let graph = wood();
+    let folder = Folder::new(&graph);
+    let mut app = app(&folder);
+    let view = Transform::from_xyz(0.0, 0.0, 40.0).looking_to(Vec3::new(1.0, 0.0, -0.4), Vec3::Z);
+    app.world_mut().spawn((Camera3d::default(), oxide_remote::editor::EditorCamera::default(), view));
+    let content = ProceduralContent { graph: "wood.oxproc".into(), size: Vec2::splat(1500.0), ..default() };
+    app.world_mut().spawn((content, Transform::default()));
+    settle(&mut app);
+    let [trees, _] = made(&app);
+    let shown = |app: &mut App, node: Option<u64>| {
+        app.world_mut().resource_mut::<Procedural>().show(oxide_protocol::procedural::ShowPoints { graph: "wood.oxproc".into(), node });
+        for _ in 0..400 {
+            app.update();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.world().resource::<Procedural>().looked.values().next().map(|looked| looked.points.clone()).unwrap_or_default()
+    };
+    // The middle of the view is on the ground, a hundred metres ahead.
+    let points = shown(&mut app, Some(1));
+    assert!((300..700).contains(&points.len()), "{} points", points.len());
+    assert!(points.iter().all(|point| (point.position.x - 100.0).abs() < 140.0 && point.position.y.abs() < 140.0));
+    let stands = |point: &oxide_procedural::Point| trees.binary_search_by_key(&point.seed, |tree| tree.point.seed).is_ok_and(|tree| trees[tree].point == *point);
+    assert!(points.iter().all(stands), "where the trees are");
+    assert_eq!(shown(&mut app, Some(2)), points, "and the node that places them is about the same");
+    assert!(shown(&mut app, Some(3)).len() > points.len(), "the bushes are more");
+    assert_eq!(shown(&mut app, None), []);
 }
 
 #[test]
