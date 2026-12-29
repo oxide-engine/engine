@@ -7,7 +7,7 @@ import bevy_render::view::View;
 
 struct CompositeParams {
     // x: 1 = split screen (left half without Patina); y: 1 = the view has
-    // screen-space ambient occlusion.
+    // the short-range occlusion.
     flags: vec4<u32>,
     // x: pre-exposure of the cache; y: maximum roughness with traced
     // reflections; z: intensity of the view's environment map (0: none, or
@@ -31,8 +31,9 @@ struct CompositeParams {
 @group(0) @binding(7) var sky_irradiance: texture_cube<f32>;
 @group(0) @binding(8) var sky_radiance: texture_cube<f32>;
 @group(0) @binding(9) var sky_sampler: sampler;
-// Screen-space ambient occlusion, as Bevy lights with it (see `flags.y`).
-@group(0) @binding(10) var screen_occlusion: texture_2d<f32>;
+// Short-range occlusion (`short_range_occlusion.wesl`): how much of the light from all
+// around gets to each pixel, before the average over its pattern (see `flags.y`).
+@group(0) @binding(10) var short_range_occlusion: texture_2d<f32>;
 // Bevy's table of the reflectance: by N·V and roughness, scale and bias of F0.
 @group(0) @binding(11) var reflectance_table: texture_2d<f32>;
 
@@ -89,6 +90,33 @@ fn specular_visible(visible: f32, roughness: f32, n_dot_v: f32) -> f32 {
     return saturate(pow(max(n_dot_v, 0.0001) + visible, exp2(-16.0 * roughness * roughness - 1.0)) - 1.0 + visible);
 }
 
+// The short-range occlusion of a pixel: the average of the 4×4 pixels around it that are on
+// its surface. The pass looks along two directions per pixel, turned by a pattern that
+// repeats every four pixels: the average is that of all the directions.
+fn short_range_open(pixel: vec2<i32>, p: vec3<f32>, n: vec3<f32>, size: vec2<f32>) -> f32 {
+    let distance = max(length(view.world_position - p), 1e-4);
+    var open = 0.0;
+    var total = 0.0;
+    for (var i = 0; i < 16; i++) {
+        let t = pixel + vec2(i % 4, i / 4) - 2;
+        if any(t < vec2(0)) || any(vec2<f32>(t) >= size) {
+            continue;
+        }
+        let depth = textureLoad(depth_buffer, t, 0);
+        if depth <= 0.0 {
+            continue;
+        }
+        let uv = (vec2<f32>(t) + 0.5) / size;
+        let w = view.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+        // On the plane of the pixel, within a hundredth of its distance.
+        let off = dot(w.xyz / w.w - p, n) / distance;
+        let weight = exp2(-10000.0 * off * off);
+        open += textureLoad(short_range_occlusion, t, 0).r * weight;
+        total += weight;
+    }
+    return saturate(select(textureLoad(short_range_occlusion, pixel, 0).r, open / total, total > 1e-3));
+}
+
 struct FullscreenInput {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -131,9 +159,21 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let rough_specular = e / 3.14159265;
     let reflected = textureLoad(reflections, pixel, 0);
     let ambient = ambient_of(base, metallic, reflectance, roughness, n_dot_v);
-    let specular = mix(rough_specular, reflected.rgb, traced) * ambient.mirrored;
+    // How much of the light from all around gets to the surface. The occlusion of the
+    // material (the inside of a crown, the foot of a tuft) and the short-range one of the
+    // screen say it, the darker of the two: on what the surface scatters, less on a bright
+    // one (the bounces between its own sides fill a crease in), and on what a rough surface
+    // mirrors. Not on a traced reflection, whose rays already stop at what is in the way.
+    var open_diffuse = vec3(occlusion);
+    var open_specular = specular_visible(occlusion, roughness, n_dot_v);
+    if params.flags.y == 1u {
+        let open = short_range_open(pixel, p, n, size);
+        open_diffuse = min(open_diffuse, ssao_multibounce(open, base));
+        open_specular = min(open_specular, specular_visible(open, roughness, n_dot_v));
+    }
+    let specular = mix(rough_specular * open_specular, reflected.rgb, traced) * ambient.mirrored;
     // From the fixed pre-exposure of the cache to the exposure of the view.
-    var radiance = (e * diffuse / 3.14159265 * occlusion + specular) / params.values.x * view.exposure;
+    var radiance = (e * diffuse / 3.14159265 * open_diffuse + specular) / params.values.x * view.exposure;
     // The sky. Bevy lights every surface with the whole sky of the view's
     // environment map, the same in a meadow and under a tree. The gather knows
     // how much of the sky each surface sees: the hidden share of what Bevy added
@@ -143,19 +183,14 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let hidden = (1.0 - saturate(textureLoad(gather_frames, pixel, 0).g)) * params.values.w * 0.9;
     // The share of what the surface mirrors that a traced reflection covers.
     let covered = traced * saturate(reflected.a);
-    if params.values.z > 0.0 && (hidden > 0.0 || covered > 0.0) {
-        // How much of the sky Bevy added (as in its deferred lighting), and how
-        // much has to stay. The occlusion of the screen and the gather see the
-        // same leaves: the darker of the two counts, not their product.
-        var added_diffuse = vec3(occlusion);
-        var added_specular = specular_visible(occlusion, roughness, n_dot_v);
-        if params.flags.y == 1u {
-            let visible = textureLoad(screen_occlusion, vec2<i32>(in.position.xy - view.viewport.xy), 0).r;
-            added_diffuse = min(added_diffuse, ssao_multibounce(visible, base));
-            added_specular = min(added_specular, specular_visible(visible, roughness, n_dot_v));
-        }
-        let taken_diffuse = max(added_diffuse - occlusion * (1.0 - hidden), vec3(0.0));
-        let taken_specular = max(added_specular - specular_visible(occlusion, roughness, n_dot_v) * (1.0 - hidden), 0.0);
+    if params.values.z > 0.0 && (hidden > 0.0 || covered > 0.0 || params.flags.y == 1u) {
+        // How much of the sky Bevy added (as in its deferred lighting, which has the
+        // occlusion of the material and not the short-range one), and how much has to
+        // stay: what the scene and the short-range occlusion both leave of it.
+        let added_diffuse = vec3(occlusion);
+        let added_specular = specular_visible(occlusion, roughness, n_dot_v);
+        let taken_diffuse = max(added_diffuse - open_diffuse * (1.0 - hidden), vec3(0.0));
+        let taken_specular = max(added_specular - open_specular * (1.0 - hidden), 0.0);
         // Diffuse: the irradiance map along the normal.
         let sky_diffuse = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * ambient.scattered * taken_diffuse;
         // Specular: the radiance map along the reflection, blurred by the

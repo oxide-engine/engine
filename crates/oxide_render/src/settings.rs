@@ -261,18 +261,22 @@ pub enum AmbientOcclusionQuality {
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct AmbientOcclusionSettings {
+    /// On by default: it is what ties small things to what they stand on.
     pub enabled: bool,
     pub quality: AmbientOcclusionQuality,
-    /// Maximum distance of the samples, in metres.
+    /// Maximum distance of the samples, in metres. On a camera with Patina the occlusion is
+    /// short-range ([`crate::patina::ShortRangeOcclusion`]): never farther than the spacing
+    /// of the screen probes either, whatever this says.
     pub radius: f32,
-    /// Estimated thickness of the objects, in metres.
+    /// Estimated thickness of the objects, in metres (Bevy's occlusion only: a camera
+    /// without Patina).
     pub thickness: f32,
 }
 
 impl Default for AmbientOcclusionSettings {
     fn default() -> Self {
         let bevy = ScreenSpaceAmbientOcclusion::default();
-        Self { enabled: false, quality: AmbientOcclusionQuality::High, radius: bevy.radius, thickness: bevy.constant_object_thickness }
+        Self { enabled: true, quality: AmbientOcclusionQuality::High, radius: bevy.radius, thickness: bevy.constant_object_thickness }
     }
 }
 
@@ -968,7 +972,7 @@ fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
 
 /// Removes everything [`apply`] can add (Hdr, Msaa and the prepasses stay).
 fn clear(camera: &mut EntityCommands) {
-    camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, AnyAntiAliasing)>();
+    camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, crate::patina::ShortRangeOcclusion, AnyAntiAliasing)>();
     camera.remove::<(DistanceFog, VolumetricFog, AtmosphereSettings, AtmosphereEnvironmentMapLight)>();
     camera.insert((Tonemapping::default(), Exposure::default(), ColorGrading::default()));
     post::clear(camera);
@@ -996,14 +1000,16 @@ fn apply(
         if needs_hdr {
             camera.insert(Hdr);
         }
-        // SSAO and TAA want the camera without MSAA (the deferred ones already are).
-        let needs_no_msaa = s.ambient_occlusion.enabled || s.anti_aliasing.is_temporal();
+        // SSAO and TAA want the camera without MSAA (the deferred ones already are, and
+        // those with Patina among them, which do not get Bevy's SSAO).
+        let needs_no_msaa = (s.ambient_occlusion.enabled && patina.is_none()) || s.anti_aliasing.is_temporal();
         if needs_no_msaa && msaa.is_none_or(|m| *m != Msaa::Off) {
             camera.insert(Msaa::Off);
         }
         set_anti_aliasing(camera, s.anti_aliasing);
     }
-    post::apply(camera, s, deferred, patina.is_some());
+    let with_patina = patina.is_some();
+    post::apply(camera, s, deferred, with_patina);
     camera.insert((s.tonemapping, s.color_grading.to_bevy(), Exposure { ev100: s.exposure.ev100 }));
     match patina {
         Some(patina) => camera.insert(patina),
@@ -1031,7 +1037,17 @@ fn apply(
             ..Bloom::NATURAL
         });
     }
-    if s.ambient_occlusion.enabled {
+    // With Patina the occlusion is its own, short-range and on its light alone: Bevy's reaches
+    // as far as the radius says, and there the gather has already put the shade.
+    if s.ambient_occlusion.enabled && with_patina {
+        let (slices, steps) = match s.ambient_occlusion.quality {
+            AmbientOcclusionQuality::Low => (1, 3),
+            AmbientOcclusionQuality::Medium => (2, 3),
+            AmbientOcclusionQuality::High => (2, 4),
+            AmbientOcclusionQuality::Ultra => (3, 6),
+        };
+        camera.insert(crate::patina::ShortRangeOcclusion { radius: s.ambient_occlusion.radius.max(1e-3), slices, steps });
+    } else if s.ambient_occlusion.enabled {
         camera.insert(ScreenSpaceAmbientOcclusion {
             quality_level: match s.ambient_occlusion.quality {
                 AmbientOcclusionQuality::Low => ScreenSpaceAmbientOcclusionQualityLevel::Low,
@@ -1223,6 +1239,24 @@ mod tests {
             assert_eq!(camera.contains::<MipBias>(), temporal, "sharper textures without the frames to blend");
             assert_eq!(camera.contains::<SuperResolution>(), wanted == AntiAliasing::Tsr);
             assert_eq!(camera.contains::<Fxaa>(), wanted == AntiAliasing::Fxaa);
+        }
+    }
+
+    /// With Patina the ambient occlusion is Patina's short-range one, without it Bevy's.
+    #[test]
+    fn ambient_occlusion_follows_who_lights_the_shade() {
+        use crate::patina::{Patina, ShortRangeOcclusion};
+        let mut world = World::new();
+        let camera = world.spawn_empty().id();
+        let mut settings = RenderSettings::default();
+        assert!(settings.ambient_occlusion.enabled, "on by default");
+        for (patina, enabled) in [(true, true), (false, true), (true, false), (true, true)] {
+            settings.ambient_occlusion.enabled = enabled;
+            apply(&mut world.commands().entity(camera), &settings, None, false, true, patina.then(Patina::default), true, default());
+            world.flush();
+            let camera = world.entity(camera);
+            assert_eq!(camera.contains::<ShortRangeOcclusion>(), enabled && patina, "Patina {patina}, enabled {enabled}");
+            assert_eq!(camera.contains::<ScreenSpaceAmbientOcclusion>(), enabled && !patina, "Patina {patina}, enabled {enabled}");
         }
     }
 

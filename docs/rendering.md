@@ -20,7 +20,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 | `tonemapping` | `AcesFitted` (default: filmic, with a toe that lets shadows go dark and more contrast than the scene around middle grey), `TonyMcMapface` (neutral, keeps hues, less contrast than the scene), `AgX`, `BlenderFilmic`, … | `Tonemapping` |
 | `exposure` | `mode` `Manual`/`Auto`, `ev100`, range, strength (1 = every picture equally bright, 0.5 = a wood stays darker than a meadow) and speed of the automatic one; with a Sky the automatic exposure starts from the light of the day. At full strength the average of a picture ends at `settings::exposure_key`: 0.26 in the linear values of the scene under `AcesFitted`, which that curve shows as middle grey (measured on the Landscape template at full strength: the median of four views ends at code 97 to 108 of 255); under the other curves the 1.0 of Bevy's meter, which their levels were tuned with | `Exposure`, `AutoExposure` |
 | `bloom` | `enabled`, `intensity`, `low_frequency_boost`, `threshold`, `threshold_softness`, `mode` | `Bloom` |
-| `ambient_occlusion` | `enabled`, `quality`, `radius`, `thickness` | `ScreenSpaceAmbientOcclusion` |
+| `ambient_occlusion` | `enabled` (on by default), `quality`, `radius`, `thickness` | On a camera with Patina its short-range occlusion (`patina::ShortRangeOcclusion`, see [patina.md](patina.md)); on the others `ScreenSpaceAmbientOcclusion` |
 | `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa`, `Tsr` (temporal super resolution: fewer pixels, and the frames before fill in the rest) | `Fxaa`, `Smaa`, `TemporalAntiAliasing`; `Tsr` adds `view_resolution::SuperResolution` |
 | `color_grading` | exposure, temperature, tint, hue, saturation; saturation, contrast, gamma, gain and lift for shadows, midtones and highlights | `ColorGrading` |
 | `sky` | `mode` `None`/`Atmosphere`, ground color, sun disk, ambient light from the sky | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
@@ -41,6 +41,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 
 Notes:
 - Bloom, automatic exposure and physical sky turn on the camera's HDR; SSAO and TAA turn off MSAA (deferred cameras already are).
+- Ambient occlusion is on by default. With Patina it dims only the ambient light (Patina's and what is left of the sky), and only at the scale the final gather cannot see (never farther than the 16 pixels between its probes, and never farther than `radius`): `thickness` is not used there. Bevy's SSAO, which a camera without Patina gets, reaches as far as `radius` says and takes about a tenth of the ambient light off open flat surfaces too.
 - TAA uses the motion vectors, including those written by Facet.
 - Bevy's `ColorGrading` cannot be saved (it contains a `Range`): `color_grading` is a copy of it with the same fields. Temperature is very sensitive: ±0.1 is already an obvious shift.
 - Everything works with the deferred path, Facet and Patina.
