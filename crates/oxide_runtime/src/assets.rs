@@ -403,12 +403,22 @@ impl ProjectAssets {
         read_whole(&self.backend, Path::new(logical)).map_err(|error| anyhow::anyhow!("{logical}: {error}"))
     }
 
-    /// `true` if the logical path is among the project's assets.
     /// `len` bytes of a file from `offset`.
     pub fn read_range(&self, logical: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         read_range(&self.backend, logical, offset, len)
     }
 
+    /// The text of a level. In a project it is the file in the Content, where its tiles are read
+    /// too, and not its last import: after a `git pull` the two would not go together.
+    pub fn read_level(&self, level: &str) -> anyhow::Result<String> {
+        let bytes = match &self.content {
+            Some(content) => std::fs::read(content.join(level)).map_err(|error| anyhow::anyhow!("{level}: {error}"))?,
+            None => self.read(level)?,
+        };
+        Ok(String::from_utf8(bytes)?)
+    }
+
+    /// `true` if the logical path is among the project's assets.
     pub fn contains(&self, logical: &str) -> bool {
         match &self.backend {
             Backend::Loose { manifest, .. } => manifest.read().unwrap().get(logical).is_some(),
@@ -578,6 +588,33 @@ mod tests {
     fn the_textures_of_a_model_are_the_assets_they_come_from() {
         assert_eq!(logical(Path::new("@3/props/oak.stream.ktx2")), "props/oak.ktx2");
         assert_eq!(logical(Path::new("props\\oak.ktx2")), "props/oak.ktx2");
+    }
+
+    /// The level was imported, then Git brought another one: its tiles are those of now, and so
+    /// is it.
+    #[test]
+    fn a_level_is_read_where_its_tiles_are() {
+        let folder = std::env::temp_dir().join(format!("oxide-read-level-{}", std::process::id()));
+        let (imported, content) = (folder.join("imported"), folder.join("Content"));
+        std::fs::create_dir_all(&imported).unwrap();
+        std::fs::create_dir_all(content.join("levels")).unwrap();
+        std::fs::write(imported.join("city.ron"), "imported").unwrap();
+        std::fs::write(content.join("levels/city.scn.ron"), "pulled").unwrap();
+        let mut manifest = Manifest::new();
+        let entry = oxide_project::manifest::ManifestEntry { source: default(), blob: "city.ron".into(), size: 8 };
+        manifest.entries.insert("levels/city.scn.ron".into(), entry);
+        let assets = ProjectAssets {
+            backend: Backend::Loose { imported, manifest: Arc::new(RwLock::new(manifest)) },
+            versions: default(),
+            content: Some(content),
+            start_level: None,
+            compile_shaders_first: false,
+            shaders: None,
+        };
+        assert_eq!(assets.read("levels/city.scn.ron").unwrap(), b"imported");
+        assert_eq!(assets.read_level("levels/city.scn.ron").unwrap(), "pulled");
+        assert!(assets.read_level("levels/none.scn.ron").unwrap_err().to_string().contains("none.scn.ron"));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

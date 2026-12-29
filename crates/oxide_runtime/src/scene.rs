@@ -577,7 +577,7 @@ impl Plugin for StartLevelPlugin {
 pub(crate) fn load_start_level(world: &mut World) {
     let Some(assets) = world.get_resource::<crate::assets::ProjectAssets>().cloned() else { return };
     let Some(level) = assets.start_level().map(str::to_owned) else { return };
-    let text = match assets.read(&level).and_then(|bytes| Ok(String::from_utf8(bytes)?)) {
+    let text = match assets.read_level(&level) {
         Ok(text) => text,
         Err(error) => {
             error!("cannot read the start level {level}: {error:#}");

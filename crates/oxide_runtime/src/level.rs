@@ -118,7 +118,7 @@ pub(crate) fn process_level_requests(world: &mut World) {
 /// Replaces the entities of the level now. Returns how many were created.
 pub fn open_level(world: &mut World, path: &str) -> Result<usize, String> {
     let text = match world.get_resource::<crate::assets::ProjectAssets>() {
-        Some(assets) => assets.read(path).map_err(|err| format!("{err:#}")).and_then(|bytes| String::from_utf8(bytes).map_err(|err| err.to_string()))?,
+        Some(assets) => assets.read_level(path).map_err(|err| format!("{err:#}"))?,
         None => std::fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?,
     };
     let count = crate::scene::replace_scene(world, &text, path)?;
