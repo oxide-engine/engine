@@ -91,15 +91,18 @@ fn go_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if !x.is_finite() || !y.is_finite() {
         return Err(invalid_params("the point must be made of two numbers"));
     }
-    const SKY: f32 = 100_000.0;
-    let down = Ray3d::new(Vec3::new(x, y, SKY), Dir3::NEG_Z);
-    let ground = SurfaceRaycasts::cast(world, down).map_or(0.0, |(_, distance)| SKY - distance);
+    // Over any mountain, and not farther than a ray against the ground goes.
+    const SKY: f32 = 10_000.0;
+    let ground = |world: &World, at: Vec2| SurfaceRaycasts::cast(world, Ray3d::new(at.extend(SKY), Dir3::NEG_Z)).map_or(0.0, |(_, distance)| SKY - distance);
+    let there = ground(world, Vec2::new(x, y));
     let mut cameras = world.query::<(&mut Transform, &mut EditorCamera)>();
-    let (mut transform, mut camera) = cameras.single_mut(world).map_err(|_| internal_error("editor tools are not active"))?;
-    let (yaw, _) = oxide_axes::angles_of(transform.rotation);
-    // What was clicked is in the middle of the view, not under it.
+    let yaw = cameras.single(world).map(|(transform, _)| oxide_axes::angles_of(transform.rotation).0).map_err(|_| internal_error("editor tools are not active"))?;
+    // What was clicked is in the middle of the view, not under it; and the camera is not in
+    // the side of the hill in front of it.
     let back = GO_HEIGHT / GO_PITCH.abs().tan();
-    let place = Vec3::new(x - yaw.cos() * back, y - yaw.sin() * back, ground + GO_HEIGHT);
+    let above = Vec2::new(x, y) - Vec2::from_angle(yaw) * back;
+    let place = above.extend(there.max(ground(world, above)) + GO_HEIGHT);
+    let (mut transform, mut camera) = cameras.single_mut(world).map_err(|_| internal_error("editor tools are not active"))?;
     camera.look_from(&mut transform, Transform::from_translation(place).with_rotation(oxide_axes::look_angles(yaw, GO_PITCH)));
     Ok(Value::Null)
 }

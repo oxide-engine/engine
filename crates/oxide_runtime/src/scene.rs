@@ -55,8 +55,14 @@ fn load_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
     forget_terrains(world);
     let loaded = load(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
-    let path = content_path(world, &request.path);
-    world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(path));
+    let path = Some(content_path(world, &request.path));
+    let mut level = world.get_resource_or_init::<oxide_remote::CurrentLevel>();
+    // The view of the first one is of whoever started the game: the editor puts back its own.
+    let another = level.generation > 0 && level.path != path;
+    level.changed_to(path);
+    if another {
+        oxide_remote::editor::look_from_the_level(world);
+    }
     serde_json::to_value(loaded).map_err(|err| internal_error(err.to_string()))
 }
 
@@ -224,8 +230,11 @@ pub fn write_entities(world: &mut World, mut entities: Vec<Entity>, detach: &Ent
         // The children of an asset instance are the pieces of the glTF, which are not
         // saved: their list would point to entities that do not exist.
         let mut instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
-        if let Some(path) = reloadable.get(&entity.entity) {
+        let reloaded = reloadable.get(&entity.entity);
+        if instance || reloaded.is_some() {
             entity.components.retain(|component| !component.represents::<ImportedScene>());
+        }
+        if let Some(path) = reloaded {
             entity.components.push(Box::new(ImportedScene { path: path.clone() }));
             instance = true;
         }

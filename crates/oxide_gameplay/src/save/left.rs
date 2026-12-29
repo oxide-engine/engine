@@ -44,10 +44,15 @@ impl LeftBehind {
     }
 }
 
+/// Whether this game keeps what happened to what goes away: one without saves does not.
+pub fn remembers(world: &World) -> bool {
+    world.contains_resource::<Memory>() && world.contains_resource::<LeftBehind>()
+}
+
 /// These objects of the level, with their pieces, are about to go away: what play changed of
 /// them stays here.
 pub fn leave(world: &mut World, entities: &[Entity]) {
-    if !world.contains_resource::<Memory>() || !world.contains_resource::<LeftBehind>() {
+    if !remembers(world) {
         return;
     }
     let saved = world.resource_scope(|world, mut memory: Mut<Memory>| memory.leave(world, entities));
@@ -58,7 +63,7 @@ pub fn leave(world: &mut World, entities: &[Entity]) {
 /// These objects have arrived, with their pieces and as the level says: they get back what
 /// play had changed. Returns of how many there was something.
 pub fn arrive(world: &mut World, entities: &[Entity]) -> usize {
-    if !world.contains_resource::<Memory>() || !world.contains_resource::<LeftBehind>() {
+    if !remembers(world) {
         return 0;
     }
     world.resource_scope(|world, mut memory: Mut<Memory>| memory.arrive(world, entities));

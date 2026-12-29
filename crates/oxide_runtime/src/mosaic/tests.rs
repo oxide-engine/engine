@@ -254,6 +254,48 @@ fn who_goes_fast_finds_the_world_there() {
     }
 }
 
+/// In play, what goes along with a player where the level has nothing does not vanish on the
+/// way. Left there alone it goes, and it is there when somebody comes back.
+#[test]
+fn what_goes_along_stays() {
+    let folder = town();
+    let mut app = app();
+    open(&mut app, &folder.level());
+    look_from(&mut app, 1000.0);
+    settle(&mut app);
+    let table = object(&app, "Table").1.unwrap();
+    let go = |app: &mut App, y: f32| {
+        let world = app.world_mut();
+        let viewer = world.query_filtered::<Entity, With<Viewer>>().single(world).unwrap();
+        world.get_mut::<Transform>(viewer).unwrap().translation = Vec3::new(1000.0, y, 1.0);
+    };
+    for step in 1..=90 {
+        let y = step as f32 * 10.0;
+        go(&mut app, y);
+        app.world_mut().get_mut::<Transform>(table).unwrap().translation.y = y + 8.0;
+        app.update();
+        breathe(Duration::from_millis(1));
+        assert!(app.world().get::<Name>(table).is_some(), "at {y} m the table is not there any more");
+    }
+    settle(&mut app);
+    assert!(is_there(&app, "Table") && is_there(&app, "Cup") && lamps(&app).is_empty());
+
+    // In a game that saves nothing it is then where the level has it, once somebody is there.
+    let world = app.world_mut();
+    let viewer = world.query_filtered::<Entity, With<Viewer>>().single(world).unwrap();
+    world.get_mut::<Transform>(viewer).unwrap().translation = Vec3::new(3000.0, 900.0, 1.0);
+    settle(&mut app);
+    assert!(!is_there(&app, "Table") && !is_there(&app, "Cup"));
+    go(&mut app, 900.0);
+    settle(&mut app);
+    assert!(!is_there(&app, "Table"));
+    go(&mut app, 0.0);
+    settle(&mut app);
+    assert!(is_there(&app, "Table") && lamps(&app).contains(&20));
+    assert!(app.world().get::<Transform>(table).unwrap().translation.y < 100.0);
+    assert_eq!(app.world().get::<ChildOf>(object(&app, "Cup").1.unwrap()).map(ChildOf::parent), Some(table));
+}
+
 #[test]
 fn a_change_outlives_the_cell_it_was_made_in() {
     let folder = town();
@@ -522,6 +564,37 @@ fn a_copy_puts_back_what_was_not_saved() {
     assert_ne!(saved, files);
     scene::save(again.world_mut(), &folder.level()).unwrap();
     assert_eq!(folder.files(), saved);
+}
+
+/// Play with several players: the others open the world that the editor has, with what was not
+/// saved, and nothing twice.
+#[cfg(feature = "net")]
+#[test]
+fn the_others_of_a_play_have_the_same_world() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let (moved, gone) = (object(&app, "Lamp 1"), object(&app, "Lamp 2").1.unwrap());
+    app.world_mut().get_mut::<Transform>(moved.1.unwrap()).unwrap().translation.z = 6.0;
+    app.world_mut().despawn(gone);
+    let made = app.world_mut().spawn((Name::new("New Lamp"), Transform::from_xyz(20.0, 3.0, 0.0), Visibility::default())).id();
+    let written = folder.0.join("play.txt");
+    crate::net::write_played(app.world_mut(), &written).unwrap();
+    let whole: usize = folder.files().iter().filter(|(name, _)| *name != "play.txt").map(|(_, text)| text.len()).sum();
+    assert!(std::fs::metadata(&written).unwrap().len() < whole as u64 / 2, "only what changed");
+
+    let mut other = self::app();
+    crate::net::open_played(other.world_mut(), &written, "city").unwrap();
+    look_from(&mut other, 0.0);
+    settle(&mut other);
+    assert_eq!(other.world().resource::<Mosaic>().index().len(), app.world().resource::<Mosaic>().index().len());
+    let (number, entity) = object(&other, "Lamp 1");
+    assert_eq!(number, moved.0, "the same object");
+    assert_eq!(other.world().get::<Transform>(entity.unwrap()).unwrap().translation.z, 6.0);
+    assert_eq!(object(&other, "New Lamp").0, app.world().get::<LevelObject>(made).unwrap().0);
+    let twice = |app: &mut App, name: &str| app.world_mut().query::<&Name>().iter(app.world()).filter(|other| other.as_str() == name).count();
+    assert_eq!((twice(&mut other, "Lamp 1"), twice(&mut other, "Lamp 2"), twice(&mut other, "New Lamp")), (1, 0, 1));
 }
 
 /// What is always there names an object that is far.
@@ -798,4 +871,31 @@ fn what_is_not_loaded_is_seen_from_afar() {
     let now = seen(&mut app);
     assert!(now.contains(&1512) && !now.contains(&1505), "{now:?}");
     assert_eq!(now.len(), far_from(&app).len());
+}
+
+/// The names are those that the files of a level have.
+#[test]
+fn some_things_belong_to_the_whole_level() {
+    let whole = [
+        "oxide_runtime::mosaic::LargeWorld",
+        "oxide_runtime::mosaic::AlwaysLoaded",
+        "bevy_camera::components::Camera3d",
+        "bevy_light::directional_light::DirectionalLight",
+        #[cfg(feature = "render")]
+        "oxide_render::sky::Sky",
+        #[cfg(feature = "render")]
+        "oxide_render::settings::RenderSettings",
+        #[cfg(feature = "terrain")]
+        "oxide_terrain::Terrain",
+        #[cfg(feature = "terrain")]
+        "oxide_terrain::LandscapeSpline",
+        #[cfg(feature = "gameplay")]
+        "oxide_gameplay::camera_rail::CameraRail",
+        #[cfg(feature = "gameplay")]
+        "oxide_gameplay::flow::PlayerStart",
+    ];
+    for path in whole {
+        assert!(super::belongs_to_the_level(path), "{path}");
+    }
+    assert!(!super::belongs_to_the_level("bevy_light::point_light::PointLight"));
 }

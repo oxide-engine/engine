@@ -10,7 +10,7 @@
 //! commands.spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.0)));
 //! ```
 
-use crate::components::{Collider, CollisionLayers, RigidBody};
+use crate::components::{Collider, CollisionLayers, Held, RigidBody};
 use bevy::prelude::*;
 use bevy::shape::Aabb3d;
 use bevy_rapier3d::parry::bounding_volume::BoundingVolume;
@@ -405,7 +405,7 @@ fn request_movement(
             &mut rp::KinematicCharacterController,
             Option<&CharacterSync>,
         ),
-        Without<Copied>,
+        (Without<Copied>, Without<Held>),
     >,
 ) {
     let dt = time.delta_secs();
@@ -551,7 +551,7 @@ pub(crate) fn read_results(
             Option<&rp::RapierColliderHandle>,
             Option<&mut CharacterSync>,
         ),
-        Without<Copied>,
+        (Without<Copied>, Without<Held>),
     >,
 ) {
     let dt = time.delta_secs();

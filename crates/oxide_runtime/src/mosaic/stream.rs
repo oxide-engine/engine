@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::reflect::PartialReflect;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use bevy::world_serialization::{DynamicEntity, DynamicWorld, WorldInstance, WorldInstanceSpawner};
-use oxide_cvar::CvarAppExt;
+use oxide_cvar::{CvarAppExt, CvarHelp};
 use oxide_mosaic::plan::{Cells, Rules, Source, Want, plan, why};
 use oxide_mosaic::{Cell, grid};
 use oxide_remote::EditorOnly;
@@ -39,15 +39,21 @@ pub enum MosaicSystems {
 #[derive(Resource, Reflect, Clone, Debug)]
 #[reflect(Resource)]
 pub struct MosaicSettings {
-    /// Milliseconds of every frame for the objects that arrive and leave.
+    /// Milliseconds of every frame for the objects that arrive and leave. A tenth of the
+    /// frame when that is more: where frames are long the world does not come slower.
+    #[reflect(@CvarHelp("Milliseconds of every frame for the objects of a large world that arrive and leave (a tenth of the frame, when that is more)."))]
     pub budget_ms: f32,
     /// Loaded objects beyond which the range is made shorter.
+    #[reflect(@CvarHelp("Loaded objects of a large world beyond which less is loaded around the players; 0 for no limit."))]
     pub max_objects: u32,
     /// How far the editor loads around its camera, in metres; 0 as far as the game.
+    #[reflect(@CvarHelp("How far the editor loads a large world around its camera, in metres; 0: as far as the game."))]
     pub editor_range: f32,
     /// How many cells are read at the same time.
+    #[reflect(@CvarHelp("How many cells of a large world are read at the same time."))]
     pub readers: u32,
     /// What is not loaded is drawn all the same, from afar.
+    #[reflect(@CvarHelp("Draws what a large world has not loaded, as it is seen from afar."))]
     pub far: bool,
 }
 
@@ -72,6 +78,8 @@ pub(crate) fn plugin(app: &mut App) {
 const EVERY: f32 = 0.1;
 /// How long what an edit asked for stays, although nobody is near (s).
 const PINNED: f32 = 10.0;
+/// The most that a long frame gives to what arrives and leaves (ms).
+const MOST_MS: f32 = 8.0;
 /// The milliseconds of a frame while the level opens: nobody plays yet.
 const OPENING_MS: f32 = 40.0;
 /// Cells that stay because something in them is selected: who selects the whole world does not
@@ -81,9 +89,9 @@ const SELECTED: usize = 64;
 const AT_ONCE: usize = 8;
 
 /// An object read from its text, and the numbers of the others it names.
-type Read = (DynamicEntity, Vec<Entity>);
+pub(super) type Read = (DynamicEntity, Vec<Entity>);
 
-enum State {
+pub(super) enum State {
     Reading(Task<Result<Vec<Read>, String>>),
     Arriving(std::vec::IntoIter<Read>),
     In,
@@ -101,7 +109,7 @@ pub(crate) struct Around {
 
 #[derive(Default)]
 pub(crate) struct Stream {
-    states: HashMap<Cell, State>,
+    pub(super) states: HashMap<Cell, State>,
     pub(crate) around: Vec<Around>,
     /// Where the sources were, and how fast they went.
     was: EntityHashMap<(Vec3, Vec2)>,
@@ -127,6 +135,8 @@ pub(crate) struct Stream {
     pub(super) untold: super::ground::Untold,
     #[cfg(feature = "render")]
     pub(super) far: super::far::Far,
+    #[cfg(feature = "net")]
+    pub(super) told: super::online::Told,
 }
 
 impl Stream {
@@ -141,7 +151,7 @@ impl Stream {
         self.squeeze = 1.0;
     }
 
-    #[cfg(feature = "render")]
+    #[cfg(any(feature = "render", feature = "net"))]
     pub(super) fn those_in(&self) -> impl Iterator<Item = Cell> {
         self.states.iter().filter(|(_, state)| matches!(state, State::In)).map(|(cell, _)| *cell)
     }
@@ -247,7 +257,8 @@ fn run(world: &mut World) {
     make_plan(world, &mut mosaic, now, settings.is_none());
     let begun = Instant::now();
     let limits = world.resource::<MosaicSettings>().clone();
-    let budget = if mosaic.stream.opening { OPENING_MS } else { limits.budget_ms.max(0.1) };
+    let frame = world.resource::<Time<Real>>().delta_secs() * 1000.0;
+    let budget = if mosaic.stream.opening { OPENING_MS } else { limits.budget_ms.max(0.1).max((frame / 10.0).min(MOST_MS)) };
     let end = begun + Duration::from_secs_f32(budget / 1000.0);
     read(world, &mut mosaic, limits.readers.max(1) as usize);
     arrive(world, &mut mosaic, end);
@@ -255,6 +266,8 @@ fn run(world: &mut World) {
     #[cfg(feature = "render")]
     super::far::follow(world, &mut mosaic);
     leave(world, &mut mosaic, end);
+    #[cfg(feature = "net")]
+    super::online::follow(world, &mut mosaic);
     if mosaic.stream.opening && mosaic.stream.planned.is_some() && !mosaic.stream.around.is_empty() && mosaic.stream.wanted.is_empty() && mosaic.stream.count().1 == 0 {
         mosaic.stream.opening = false;
         info!("large world: the cells around the player are there ({})", mosaic.stream.count().0);
@@ -337,7 +350,8 @@ fn find_around(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
         #[cfg(feature = "gameplay")]
         found.extend(
             world
-                .query_filtered::<(Entity, &GlobalTransform, Option<&Name>), With<oxide_gameplay::flow::PlayerPawn>>()
+                // Of those who play at another machine that one takes care, and the server.
+                .query_filtered::<(Entity, &GlobalTransform, Option<&Name>), (With<oxide_gameplay::flow::PlayerPawn>, Without<oxide_net::Copied>)>()
                 .iter(world)
                 .map(|(entity, at, called)| (entity, name(called, "Player"), at.translation(), range)),
         );
@@ -442,16 +456,22 @@ fn make_plan(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
         }
         kept.extend(selected);
     }
+    #[cfg(feature = "net")]
+    kept.extend(super::online::kept(world, mosaic, now));
     for cell in &kept {
         if mosaic.cells.contains_key(cell) && !loaded.contains_key(cell) && !plan.load.iter().any(|(other, _)| other == cell) {
-            plan.load.push((*cell, Want { source: 0, distance: 0.0, urgency: 0.0 }));
+            // After what is near somebody.
+            plan.load.push((*cell, Want { source: 0, distance: 0.0, urgency: f32::MAX }));
         }
     }
     plan.unload.retain(|cell| !kept.contains(cell));
     // A cell that is no longer in the level: its objects moved or were deleted.
     let gone: Vec<Cell> = loaded.keys().filter(|cell| !mosaic.cells.contains_key(*cell)).copied().collect();
     for cell in plan.unload.into_iter().chain(gone) {
-        let roots = mosaic.cells.get(&cell).cloned().unwrap_or_default();
+        #[allow(unused_mut)]
+        let mut roots = mosaic.cells.get(&cell).cloned().unwrap_or_default();
+        #[cfg(feature = "net")]
+        super::online::keep_guests(world, mosaic, &mut roots);
         mosaic.stream.states.insert(cell, State::Leaving(roots));
     }
     mosaic.stream.wanted = plan.load;
@@ -516,7 +536,7 @@ fn read(world: &World, mosaic: &mut Mosaic, readers: usize) {
 }
 
 /// `order`: each object after the one it hangs from.
-fn read_objects(world: &World, text: level::TextOf, order: Vec<u64>) -> Task<Result<Vec<Read>, String>> {
+pub(super) fn read_objects(world: &World, text: level::TextOf, order: Vec<u64>) -> Task<Result<Vec<Read>, String>> {
     let (registry, server) = (world.resource::<AppTypeRegistry>().clone(), world.get_resource::<AssetServer>().cloned());
     AsyncComputeTaskPool::get().spawn(async move { read_text(&registry, server, &text.get()?, &order) })
 }
@@ -595,7 +615,7 @@ pub(crate) fn entity_of(world: &mut World, mosaic: &Mosaic, number: u64) -> Opti
     Some(world.spawn((LevelObject(number), Away)).id())
 }
 
-fn put(world: &mut World, mosaic: &mut Mosaic, objects: Vec<Read>, kinds: &mut Kinds) {
+pub(super) fn put(world: &mut World, mosaic: &mut Mosaic, objects: Vec<Read>, kinds: &mut Kinds) {
     let mut map: EntityHashMap<Entity> = EntityHashMap::default();
     let mut scene = DynamicWorld::default();
     for (object, named) in objects {
@@ -619,7 +639,8 @@ fn put(world: &mut World, mosaic: &mut Mosaic, objects: Vec<Read>, kinds: &mut K
     #[cfg(feature = "physics")]
     for (_, entity) in &objects {
         // What it stands on may come after it.
-        if world.get::<oxide_physics::RigidBody>(*entity) == Some(&oxide_physics::RigidBody::Dynamic) {
+        let moves = world.get::<oxide_physics::RigidBody>(*entity) == Some(&oxide_physics::RigidBody::Dynamic);
+        if moves || world.get::<oxide_physics::CharacterController>(*entity).is_some() {
             world.entity_mut(*entity).insert(oxide_physics::Held);
         }
     }
@@ -693,6 +714,13 @@ fn leave(world: &mut World, mosaic: &mut Mosaic, end: Instant) {
 
 /// Takes these hierarchies out of the world. In the editor their changes stay.
 fn unload(world: &mut World, mosaic: &mut Mosaic, roots: &[u64]) {
+    // Of a match that is somebody else's nothing is remembered: the server says how it is when
+    // one is back.
+    #[cfg(feature = "net")]
+    if super::online::is_a_client(world) {
+        empty(world, mosaic, roots, false);
+        return;
+    }
     let mut roots = roots.to_vec();
     if is_edited(world) {
         let numbers: Vec<u64> = roots.iter().flat_map(|root| mosaic.index.with_descendants(*root)).collect();
@@ -714,15 +742,54 @@ fn unload(world: &mut World, mosaic: &mut Mosaic, roots: &[u64]) {
             }
         }
     }
-    // What is in a cell that is there stays there.
-    roots.retain(|root| mosaic.cell_of.get(root).is_some_and(|cell| !matches!(mosaic.stream.states.get(cell), Some(State::In | State::Arriving(_) | State::Reading(_)))));
+    // What is in a cell that is there stays there, and what somebody is near to stays with them
+    // also where the level has nothing: its cell comes now.
     let played = !is_edited(world);
+    let (rules, sources) = (rules(mosaic), mosaic.stream.around.iter().map(|around| around.source).collect::<Vec<_>>());
+    let stream = &mut mosaic.stream;
+    roots.retain(|root| {
+        let Some(cell) = mosaic.cell_of.get(root) else { return false };
+        match stream.states.get(cell) {
+            Some(State::In | State::Arriving(_) | State::Reading(_)) => false,
+            None if played && why(*cell, &sources, &rules).is_some() => {
+                stream.strays.push(*root);
+                false
+            }
+            _ => true,
+        }
+    });
     empty(world, mosaic, &roots, played);
+    if played && !remembers(world) {
+        // Nobody knows where they had gone: they are where the level has them, and there it
+        // may be somebody's turn to see them.
+        let mut there = HashSet::default();
+        for root in roots {
+            let Some(home) = mosaic.home_of(root).filter(|home| mosaic.cell_of.get(&root) != Some(home)) else { continue };
+            mosaic.stands_in(root, home);
+            if mosaic.stream.is_in(home) {
+                there.insert(home);
+            }
+        }
+        if let (_, Some(err)) = bring_cells(world, mosaic, there) {
+            error!("large world: some objects are not back in their place: {err}");
+        }
+    }
+}
+
+/// Whether what play did to an object that leaves is there when it comes back.
+fn remembers(world: &World) -> bool {
+    #[cfg(feature = "gameplay")]
+    return oxide_gameplay::save::remembers(world);
+    #[cfg(not(feature = "gameplay"))]
+    {
+        let _ = world;
+        false
+    }
 }
 
 /// These hierarchies are not there any more: of each of their objects the entity stays.
 /// `remember`: what play did to them is kept for when they come back.
-fn empty(world: &mut World, mosaic: &mut Mosaic, roots: &[u64], remember: bool) {
+pub(super) fn empty(world: &mut World, mosaic: &mut Mosaic, roots: &[u64], remember: bool) {
     let known = world.resource::<LevelObjects>();
     let mut all: Vec<Entity> = roots.iter().filter_map(|root| known.entity(*root)).collect();
     let mut next = 0;
@@ -803,24 +870,32 @@ pub(crate) fn bring(world: &mut World, entities: &[Entity]) -> Result<usize, Str
     let Some(mut mosaic) = world.remove_resource::<Mosaic>() else { return Ok(0) };
     let now = world.resource::<Time<Real>>().elapsed_secs();
     let cells: HashSet<Cell> = away.iter().filter_map(|number| mosaic.cell_of.get(&mosaic.index.root_of(*number)).copied()).collect();
+    for cell in &cells {
+        mosaic.stream.pin(*cell, now + PINNED);
+    }
+    let (count, failed) = bring_cells(world, &mut mosaic, cells);
+    world.insert_resource(mosaic);
+    failed.map_or(Ok(count), Err)
+}
+
+/// Loads what is missing of these cells, now. How many objects, and what went wrong.
+fn bring_cells(world: &mut World, mosaic: &mut Mosaic, cells: HashSet<Cell>) -> (usize, Option<String>) {
     let mut count = 0;
     let mut failed = None;
     let mut kinds = Kinds::default();
     for cell in cells {
-        mosaic.stream.pin(cell, now + PINNED);
         let missing: Vec<u64> = mosaic.objects_of(cell).into_iter().filter(|number| mosaic.is_missing(world, *number)).collect();
         let (registry, server) = (world.resource::<AppTypeRegistry>().clone(), world.get_resource::<AssetServer>().cloned());
         match mosaic.text_of(&missing).get().and_then(|text| read_text(&registry, server, &text, &missing)) {
             Ok(objects) => {
                 count += objects.len();
-                put(world, &mut mosaic, objects, &mut kinds);
+                put(world, mosaic, objects, &mut kinds);
                 mosaic.stream.states.insert(cell, State::In);
             }
             Err(err) => failed = Some(err),
         }
     }
-    world.insert_resource(mosaic);
-    failed.map_or(Ok(count), Err)
+    (count, failed)
 }
 
 /// Play is over, and the level is as its text says again. Of what was loaded all the time
@@ -910,22 +985,40 @@ fn look_again(world: &World, mosaic: &mut Mosaic) {
     mosaic.stream.planned = None;
 }
 
-/// A body moves when all that is around it is there, and stops before it goes.
+/// A body or a character moves when all that is around it is there, and stops before it goes.
+/// For who plays here everybody waits ([`hold`]), but in a match nobody waits for another: who
+/// arrives where nothing is loaded stays there until it is.
 #[cfg(feature = "physics")]
 fn hold_bodies(world: &mut World, mosaic: &Mosaic) {
-    use oxide_physics::{Held, RigidBody};
+    use oxide_physics::{CharacterController, Held, RigidBody};
+    type Moves = (Entity, Option<&'static RigidBody>, Has<CharacterController>, Has<oxide_net::Copied>, Option<&'static oxide_net::ObjectId>, Has<oxide_net::OnlyHere>, &'static GlobalTransform, Has<Held>);
     let side = mosaic.settings.cell_size;
     let steps = mosaic.cells.keys().map(|cell| cell.step + 1).max().unwrap_or(0);
+    let is_there = |cell: Cell| !mosaic.cells.contains_key(&cell) || mosaic.stream.is_in(cell);
+    let (is_a_client, waits_alone) = (is_a_client(world), is_serving(world));
+    #[cfg(feature = "gameplay")]
+    let players: EntityHashSet = world.query_filtered::<Entity, With<oxide_gameplay::flow::PlayerPawn>>().iter(world).collect();
+    #[cfg(not(feature = "gameplay"))]
+    let players = EntityHashSet::default();
     let mut solid: HashMap<Cell, bool> = HashMap::default();
     let mut changed = Vec::new();
     // Also what was made during play, and lies on something that is about to go.
-    for (entity, body, place, held) in world.query_filtered::<(Entity, &RigidBody, &GlobalTransform, Has<Held>), Without<EditorOnly>>().iter(world) {
-        if *body != RigidBody::Dynamic {
+    for (entity, body, character, copied, id, only_here, place, held) in world.query_filtered::<Moves, (Without<EditorOnly>, Or<(With<RigidBody>, With<CharacterController>)>)>().iter(world) {
+        if !character && body != Some(&RigidBody::Dynamic) {
             continue;
         }
         let at: [f32; 2] = place.translation().truncate().into();
-        let is_there = |cell: Cell| !mosaic.cells.contains_key(&cell) || mosaic.stream.is_in(cell);
-        let firm = *solid.entry(Cell::of(at, 0.0, side)).or_insert_with(|| (0..steps).flat_map(|step| Cell::around(at, side, step, side)).all(is_there));
+        let firm = if copied {
+            // The server moves it, and says where it is.
+            true
+        } else if players.contains(&entity) {
+            !waits_alone || (0..steps).flat_map(|step| Cell::around(at, 0.0, step, side)).all(is_there)
+        } else if is_a_client && !only_here && id.is_some_and(|id| !id.is_made()) {
+            // An object of the level: the server says in a moment.
+            false
+        } else {
+            *solid.entry(Cell::of(at, 0.0, side)).or_insert_with(|| (0..steps).flat_map(|step| Cell::around(at, side, step, side)).all(is_there))
+        };
         if held == firm {
             changed.push((entity, firm));
         }
@@ -940,6 +1033,20 @@ fn hold_bodies(world: &mut World, mosaic: &Mosaic) {
     }
 }
 
+#[cfg(all(feature = "physics", feature = "net"))]
+use super::online::{is_a_client, is_serving};
+
+/// Played alone, there are no others.
+#[cfg(all(feature = "physics", not(feature = "net")))]
+fn is_a_client(_: &World) -> bool {
+    false
+}
+
+#[cfg(all(feature = "physics", not(feature = "net")))]
+fn is_serving(_: &World) -> bool {
+    false
+}
+
 /// Nobody moves while what is around a player is not there.
 #[cfg(feature = "physics")]
 fn hold(world: &mut World, mosaic: &Mosaic) {
@@ -948,7 +1055,7 @@ fn hold(world: &mut World, mosaic: &Mosaic) {
     let side = mosaic.settings.cell_size;
     let missing = !edited
         && ((mosaic.stream.opening && !mosaic.stream.around.is_empty())
-            || mosaic.stream.around.iter().any(|around| {
+            || !is_serving(world) && mosaic.stream.around.iter().any(|around| {
                 let steps = mosaic.cells.keys().map(|cell| cell.step + 1).max().unwrap_or(0);
                 (0..steps).flat_map(|step| Cell::around(around.source.at, 0.0, step, side)).any(|cell| mosaic.cells.contains_key(&cell) && !mosaic.stream.is_in(cell))
             }));

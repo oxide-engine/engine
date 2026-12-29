@@ -136,10 +136,24 @@ fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection
     camera.with_translation(center - camera.forward() * distance)
 }
 
-/// The editor camera has not moved yet and there was no camera to start from:
-/// the level is still on its way. Holds the place it was put in meanwhile.
+/// The editor camera is to start from the camera of the level.
 #[derive(Component)]
-pub(super) struct WaitsForLevel(Transform);
+pub(super) struct WaitsForLevel {
+    /// The place it was put in meanwhile.
+    start: Transform,
+    /// The level is there already: if it has no camera the view stays where it is.
+    open: bool,
+}
+
+/// Another level has been opened: the view starts from its camera. What was in front of it
+/// in the other one can be the inside of a hill here.
+pub fn look_from_the_level(world: &mut World) {
+    let editor: Vec<(Entity, Transform)> =
+        world.query_filtered::<(Entity, &Transform), With<EditorCamera>>().iter(world).map(|(entity, start)| (entity, *start)).collect();
+    for (entity, start) in editor {
+        world.entity_mut(entity).insert(WaitsForLevel { start, open: true });
+    }
+}
 
 /// The cameras of the game. Those on an image (for example the renderer's
 /// capture cameras) are not "the game's view": see [`game_view`].
@@ -172,7 +186,7 @@ pub fn spawn_editor_camera(mut commands: Commands, cameras: GameCameras<Transfor
         start,
     ));
     if found.is_none() {
-        camera.insert(WaitsForLevel(start));
+        camera.insert(WaitsForLevel { start, open: false });
     }
 }
 
@@ -185,12 +199,12 @@ pub(super) fn start_from_the_level(
     cameras: GameCameras<GlobalTransform>,
 ) {
     for (entity, mut transform, mut camera, waits) in &mut editor {
-        let moved = *transform != waits.0;
+        let moved = *transform != waits.start;
         let view = game_view(&cameras);
         if !moved && let Some(view) = view {
             camera.look_from(&mut transform, view.compute_transform());
         }
-        if moved || view.is_some() {
+        if moved || waits.open || view.is_some() {
             commands.entity(entity).remove::<WaitsForLevel>();
         }
     }
@@ -891,6 +905,21 @@ mod tests {
         camera.single_mut(app.world_mut()).unwrap().translation = Vec3::X;
         arrives(&mut app);
         assert_eq!(view(&mut app).translation, Vec3::X);
+
+        // Another level: from its camera. One without a camera: from where the view was, also
+        // when it gets a camera later.
+        look_from_the_level(app.world_mut());
+        app.update();
+        assert!(view(&mut app).translation.abs_diff_eq(level_camera.translation, 0.01));
+        let mut cameras = app.world_mut().query_filtered::<Entity, (With<Camera>, Without<EditorCamera>)>();
+        for camera in cameras.iter(app.world()).collect::<Vec<_>>() {
+            app.world_mut().despawn(camera);
+        }
+        look_from_the_level(app.world_mut());
+        app.update();
+        app.world_mut().spawn((Camera::default(), GlobalTransform::from_xyz(5.0, 5.0, 5.0)));
+        app.update();
+        assert!(view(&mut app).translation.abs_diff_eq(level_camera.translation, 0.01));
     }
 
     #[test]

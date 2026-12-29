@@ -95,6 +95,8 @@ struct Match {
     server: App,
     clients: Vec<App>,
     file: PathBuf,
+    /// Makes one more machine.
+    machine: fn() -> App,
 }
 
 impl Drop for Match {
@@ -109,17 +111,26 @@ impl Match {
     }
 
     fn in_level(level: String) -> Self {
+        Self::with(level, app)
+    }
+
+    /// In the two kilometres of [`large_world`].
+    fn in_a_large_world() -> Self {
+        Self::with(large_world(), app_for_large_worlds)
+    }
+
+    fn with(level: String, machine: fn() -> App) -> Self {
         static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = std::env::temp_dir().join(format!("oxide-net-{}-{count}.scn.ron", std::process::id()));
         std::fs::write(&file, level).unwrap();
-        let mut server = app();
+        let mut server = machine();
         open(server.world_mut(), &file);
         server.world_mut().write_message(SessionRequest::Host(HostOptions { port: 0, this_machine_only: true, ..default() }));
         for _ in 0..10 {
             server.update();
         }
-        Self { server, clients: Vec::new(), file }
+        Self { server, clients: Vec::new(), file, machine }
     }
 
     fn join(&mut self) {
@@ -128,7 +139,7 @@ impl Match {
 
     fn join_as(&mut self, who: WhoIAm) {
         let port = self.server.world().resource::<Session>().port;
-        let mut client = app();
+        let mut client = (self.machine)();
         client.insert_resource(who);
         client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), ..default() }));
         self.clients.push(client);
@@ -575,14 +586,18 @@ fn systems_have_no_access_conflicts() {
     }
     initializes(begin_by_itself);
     initializes(name_objects);
-    initializes(take_away_gone);
     initializes(follow_level);
+}
+
+fn app_for_large_worlds() -> App {
+    let mut app = app();
+    crate::mosaic::plugin(&mut app);
+    app
 }
 
 /// Two kilometres of road: at both ends a door, a crate, a coin and a script.
 fn large_world() -> String {
-    let mut app = app();
-    crate::mosaic::plugin(&mut app);
+    let mut app = app_for_large_worlds();
     let world = app.world_mut();
     world.spawn((Name::new("World"), Transform::default(), crate::mosaic::LargeWorld::default()));
     world.spawn((PlayerStart { actor: "Third Person Player".to_owned(), ..default() }, Name::new("Start"), Transform::from_xyz(0.0, 0.0, 0.92)));
@@ -611,8 +626,7 @@ fn large_world() -> String {
 /// The game, alone, in a large world.
 fn alone_in(level: &str, file: &Path) -> App {
     std::fs::write(file, level).unwrap();
-    let mut app = app();
-    crate::mosaic::plugin(&mut app);
+    let mut app = app_for_large_worlds();
     open(app.world_mut(), file);
     wait_for(&mut app, |app| my_pawn(app).is_some());
     app
@@ -722,4 +736,179 @@ fn a_large_world_remembers() {
     go(&mut again, 0.0);
     check(&mut again, "another day");
     let _ = std::fs::remove_file(&file);
+}
+
+impl Match {
+    /// Until something is true, whatever the other threads take.
+    fn until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        let begun = std::time::Instant::now();
+        while !is_so(self) {
+            assert!(begun.elapsed() < Duration::from_secs(30), "it never happens: {what}");
+            self.run(1);
+            std::thread::yield_now();
+        }
+    }
+
+    /// The character of a client, as the server has it.
+    fn pawn_of(&mut self, client: usize) -> Entity {
+        let world = self.clients[client].world_mut();
+        let number = world.query_filtered::<&PlayerState, With<LocalPlayer>>().single(world).unwrap().number;
+        let world = self.server.world_mut();
+        let pawn = world.query::<(&PlayerState, &Controls)>().iter(world).find(|(player, _)| player.number == number).and_then(|(_, controls)| controls.pawn());
+        pawn.expect("the client has a character")
+    }
+
+    /// The server puts the character of a client there.
+    fn put(&mut self, client: usize, x: f32, y: f32) {
+        let pawn = self.pawn_of(client);
+        self.server.world_mut().get_mut::<Transform>(pawn).unwrap().translation = Vec3::new(x, y, 0.92);
+    }
+
+    /// Nobody is below the road, on any machine.
+    fn nobody_fell(&mut self) {
+        for app in std::iter::once(&mut self.server).chain(&mut self.clients) {
+            let world = app.world_mut();
+            for (at, name) in world.query_filtered::<(&Transform, Option<&Name>), With<oxide_gameplay::flow::PlayerPawn>>().iter(world) {
+                assert!(at.translation.z > 0.7, "{name:?} is at {}", at.translation);
+            }
+        }
+    }
+}
+
+/// What the server tells this machine of, besides the characters of the players: the names of
+/// the things, and how far the farthest is from a point. Without the sparks: a script that does
+/// not say where makes them in the origin of the world, also from the other end of it.
+fn told(app: &mut App, from: f32) -> (Vec<String>, f32) {
+    let world = app.world_mut();
+    let pawns: Vec<Entity> = world.query_filtered::<Entity, With<oxide_gameplay::flow::PlayerPawn>>().iter(world).collect();
+    let mut things = world.query_filtered::<(Entity, &GlobalTransform), With<Remote>>();
+    let top = |mut entity: Entity| {
+        while let Some(parent) = world.get::<ChildOf>(entity) {
+            entity = parent.parent();
+        }
+        entity
+    };
+    let things: Vec<(Entity, f32)> = things.iter(world).filter(|(entity, _)| !pawns.contains(&top(*entity))).map(|(entity, at)| (entity, (at.translation().x - from).abs())).collect();
+    let name = |entity: Entity| world.get::<Name>(entity).map_or_else(|| "?".to_owned(), |name| name.to_string());
+    let mut names: Vec<String> = things.iter().map(|(entity, _)| if top(*entity) == *entity { name(*entity) } else { format!("{} of {}", name(*entity), name(top(*entity))) }).collect();
+    names.retain(|name| name != "Spark");
+    names.sort_unstable();
+    (names, things.iter().map(|(_, far)| *far).fold(0.0, f32::max))
+}
+
+fn is_told_of(app: &mut App, name: &str) -> bool {
+    named(app, name).iter().any(|entity| app.world().get::<Remote>(*entity).is_some())
+}
+
+/// Two players at the two ends of a road of two kilometres: each has what is near them and is
+/// told of that alone, the server has both ends, and nobody falls.
+#[test]
+fn everybody_is_told_of_what_is_near() {
+    let mut game = Match::in_a_large_world();
+    game.join();
+    game.join();
+    game.until("both have the start", |game| (0..2).all(|client| is_told_of(&mut game.clients[client], "Near Door")));
+    game.run(60);
+    let (at_the_start, farthest) = told(&mut game.clients[0], 0.0);
+    assert!(at_the_start.len() > 3 && farthest < 320.0, "{at_the_start:?}, up to {farthest} m");
+
+    game.put(1, 2000.0, -12.0);
+    game.until("the second has the other end", |game| {
+        is_told_of(&mut game.clients[1], "Far Door") && named(&mut game.clients[1], "Near Statue").is_empty() && named(&mut game.server, "Far Statue").len() == 1
+    });
+    game.run(100);
+    game.nobody_fell();
+    // The host stayed at the start, and has both ends.
+    assert!(named(&mut game.server, "Near Statue").len() == 1 && named(&mut game.server, "Far Statue").len() == 1);
+    let (near, farthest) = told(&mut game.clients[0], 0.0);
+    assert_eq!(near, at_the_start, "what happens at the other end is not its business");
+    assert!(farthest < 320.0, "{farthest} m");
+    assert!(named(&mut game.clients[0], "Far Door").is_empty());
+    let (_, farthest) = told(&mut game.clients[1], 2000.0);
+    assert!(farthest < 320.0, "{farthest} m");
+
+    // The second opens a door by standing there, somebody takes the coin, and something is made.
+    game.put(1, 2004.0, 0.6);
+    game.run(80);
+    let door = the(&mut game.server, "Far Door");
+    let state = |app: &mut App| {
+        let door = named(app, "Far Door")[0];
+        *app.world().get::<DoorState>(door).unwrap()
+    };
+    assert_ne!(state(&mut game.server), DoorState::default());
+    assert_eq!(state(&mut game.clients[1]), state(&mut game.server));
+    let coin = the(&mut game.server, "Far Coin");
+    game.server.world_mut().entity_mut(coin).despawn();
+    let made = game.server.world_mut().spawn_actor("Pickup", Transform::from_xyz(2010.0, 5.0, 0.0)).unwrap();
+    game.server.world_mut().entity_mut(made).insert(Name::new("Made Coin"));
+    game.until("what was made is there, and what was taken is not", |game| {
+        named(&mut game.clients[1], "Far Coin").is_empty() && told(&mut game.clients[1], 2000.0).0.len() > 3 && !named(&mut game.clients[1], "Made Coin").is_empty()
+    });
+    game.run(20);
+    assert_eq!(told(&mut game.clients[0], 0.0).0, at_the_start);
+    assert!(named(&mut game.clients[0], "Made Coin").is_empty());
+
+    // The first goes there too, and finds what happened.
+    game.put(0, 1990.0, -12.0);
+    game.until("the first has the other end", |game| is_told_of(&mut game.clients[0], "Far Door") && !named(&mut game.clients[0], "Made Coin").is_empty());
+    game.run(60);
+    game.nobody_fell();
+    assert_eq!(state(&mut game.clients[0]), *game.server.world().get::<DoorState>(door).unwrap());
+    assert!(named(&mut game.clients[0], "Far Coin").is_empty() && named(&mut game.clients[0], "Near Door").is_empty());
+    for name in ["Far Door", "Far Crate", "Far Statue", "Made Coin"] {
+        for app in std::iter::once(&mut game.server).chain(&mut game.clients) {
+            assert_eq!(named(app, name).len(), 1, "{name}");
+        }
+    }
+}
+
+/// What walked or was pushed from one end of the world to the other is seen by who is there,
+/// and by who has the place that it left.
+#[test]
+fn a_guest_from_far_away() {
+    let mut game = Match::in_a_large_world();
+    game.join();
+    game.join();
+    game.put(1, 2000.0, -12.0);
+    game.until("each has their end", |game| is_told_of(&mut game.clients[0], "Near Crate") && is_told_of(&mut game.clients[1], "Far Crate"));
+    assert!(named(&mut game.clients[1], "Near Crate").is_empty());
+
+    let there = Vec3::new(2006.0, -6.0, 0.5);
+    let crate_ = the(&mut game.server, "Near Crate");
+    game.server.world_mut().get_mut::<Transform>(crate_).unwrap().translation = there;
+    let is_there = |app: &mut App| named(app, "Near Crate").first().is_some_and(|entity| place(app, *entity).translation.distance(there) < 0.1);
+    game.until("the crate is seen where it is", |game| (0..2).all(|client| is_there(&mut game.clients[client])));
+    game.run(30);
+    assert!(is_there(&mut game.server) && (0..2).all(|client| is_there(&mut game.clients[client])), "and it stays there");
+    assert_eq!(named(&mut game.clients[1], "Near Crate").len(), 1);
+
+    // Back where it was: at the other end there is nothing of it.
+    game.server.world_mut().get_mut::<Transform>(crate_).unwrap().translation = Vec3::new(-6.0, 6.0, 0.5);
+    game.until("the crate went", |game| named(&mut game.clients[1], "Near Crate").is_empty());
+    game.run(30);
+    assert!(named(&mut game.clients[1], "Near Crate").is_empty());
+    let here = the(&mut game.clients[0], "Near Crate");
+    assert!(place(&game.clients[0], here).translation.distance(Vec3::new(-6.0, 6.0, 0.5)) < 0.1);
+}
+
+/// Who leaves a place and is back at once has it as the server has it, and not as the level.
+#[test]
+fn there_and_back_at_once() {
+    let mut game = Match::in_a_large_world();
+    game.join();
+    game.until("it has the start", |game| is_told_of(&mut game.clients[0], "Near Statue") && is_told_of(&mut game.clients[0], "Near Door"));
+    let statue = the(&mut game.server, "Near Statue");
+    game.server.world_mut().entity_mut(statue).insert(Standing { on: None, points: 9 });
+    let points = |app: &mut App| named(app, "Near Statue").first().and_then(|statue| app.world().get::<Standing>(*statue)).map(|standing| standing.points);
+    for turn in 0..6 {
+        game.put(0, 2000.0, -12.0);
+        // Sometimes before anything arrives, sometimes after.
+        game.run(6 + turn * 17);
+        game.put(0, 0.0, -12.0);
+        game.run(3 + turn * 5);
+    }
+    game.until("it is as on the server", |game| is_told_of(&mut game.clients[0], "Near Statue") && points(&mut game.clients[0]) == Some(9));
+    game.run(60);
+    assert_eq!(points(&mut game.clients[0]), Some(9));
+    game.nobody_fell();
 }

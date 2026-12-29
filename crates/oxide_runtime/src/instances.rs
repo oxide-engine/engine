@@ -58,9 +58,12 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(mark_parts);
 }
 
+/// An [`AssetInstance`] says by itself what it is: in a level of a hundred thousand of them the
+/// mark would be written for each, and change them as soon as they are there.
+#[allow(clippy::type_complexity)]
 fn mark_imported_scenes(
     mut commands: Commands,
-    roots: Query<Entity, (Added<bevy::world_serialization::WorldAssetRoot>, Without<ImportedScene>)>,
+    roots: Query<Entity, (Added<bevy::world_serialization::WorldAssetRoot>, Without<ImportedScene>, Without<AssetInstance>)>,
 ) {
     for root in &roots {
         commands.entity(root).insert(ImportedScene::default());

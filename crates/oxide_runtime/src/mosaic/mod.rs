@@ -17,6 +17,8 @@ pub(crate) mod level;
 pub(crate) mod methods;
 #[cfg(feature = "net")]
 pub(crate) mod names;
+#[cfg(feature = "net")]
+pub(crate) mod online;
 pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
@@ -70,40 +72,69 @@ impl Default for StreamingSource {
 }
 
 pub(crate) const LARGE_WORLD: &str = "oxide_runtime::mosaic::LargeWorld";
-pub(crate) const ALWAYS_LOADED: &str = "oxide_runtime::mosaic::AlwaysLoaded";
 
 /// What a component like these is on belongs to the whole level: who plays, what lights it,
 /// what is as large as the world or changes how all of it looks.
-const OF_THE_LEVEL: &[&str] = &[
-    LARGE_WORLD,
-    ALWAYS_LOADED,
-    "oxide_runtime::mosaic::StreamingSource",
-    "bevy_camera::components::Camera2d",
-    "bevy_camera::components::Camera3d",
-    "bevy_light::directional_light::DirectionalLight",
-    "oxide_render::settings::RenderSettings",
-    "oxide_render::sky::Sky",
-    "oxide_terrain::store::Terrain",
-    "oxide_terrain::writers::LandscapeSpline",
-    "oxide_water::body::WaterBody",
-    "oxide_water::flow::FlowDomain",
-    "oxide_water::flow::FlowModifier",
-    "oxide_zones::ZoneRegion",
-    "oxide_zones::ZoneSphere",
-    "oxide_gameplay::camera_rail::CameraRail",
-    "oxide_gameplay::character::FirstPersonController",
-    "oxide_gameplay::character::ThirdPersonController",
-    "oxide_gameplay::flow::PlayerStart",
-    "oxide_gameplay::nav::NavMeshSettings",
-    "oxide_audio::music::LevelMusic",
-    "oxide_live::patches::LevelPatches",
-    "oxide_ui::root::UiRoot",
-];
+fn of_the_level() -> &'static bevy::platform::collections::HashSet<&'static str> {
+    use bevy::platform::sync::OnceLock;
+    use bevy::reflect::TypePath;
+    static PATHS: OnceLock<bevy::platform::collections::HashSet<&'static str>> = OnceLock::new();
+    // The paths are asked of the types: some of them are not where the module would say.
+    macro_rules! paths {
+        ($($(#[$when:meta])* $type:ty,)*) => { [$($(#[$when])* <$type as TypePath>::type_path(),)*] };
+    }
+    PATHS.get_or_init(|| {
+        paths![
+            LargeWorld,
+            AlwaysLoaded,
+            StreamingSource,
+            Camera2d,
+            Camera3d,
+            DirectionalLight,
+            #[cfg(feature = "render")]
+            oxide_render::settings::RenderSettings,
+            #[cfg(feature = "render")]
+            oxide_render::sky::Sky,
+            #[cfg(feature = "render")]
+            oxide_render::zones::ZoneRegion,
+            #[cfg(feature = "render")]
+            oxide_render::zones::ZoneSphere,
+            #[cfg(feature = "terrain")]
+            oxide_terrain::Terrain,
+            #[cfg(feature = "terrain")]
+            oxide_terrain::LandscapeSpline,
+            #[cfg(feature = "water")]
+            oxide_water::WaterBody,
+            #[cfg(feature = "water")]
+            oxide_water::FlowDomain,
+            #[cfg(feature = "water")]
+            oxide_water::FlowModifier,
+            #[cfg(feature = "gameplay")]
+            oxide_gameplay::camera_rail::CameraRail,
+            #[cfg(feature = "gameplay")]
+            oxide_gameplay::character::FirstPersonController,
+            #[cfg(feature = "gameplay")]
+            oxide_gameplay::character::ThirdPersonController,
+            #[cfg(feature = "gameplay")]
+            oxide_gameplay::flow::PlayerStart,
+            #[cfg(feature = "gameplay")]
+            oxide_gameplay::nav::NavMeshSettings,
+            #[cfg(feature = "audio")]
+            oxide_audio::LevelMusic,
+            #[cfg(feature = "live")]
+            oxide_live::LevelPatches,
+            #[cfg(feature = "ui")]
+            oxide_ui::UiRoot,
+        ]
+        .into_iter()
+        .collect()
+    })
+}
 
 /// Whether an object with a component of this type is always loaded, and with it all the
 /// hierarchy it is in.
 pub fn belongs_to_the_level(type_path: &str) -> bool {
-    OF_THE_LEVEL.contains(&type_path)
+    of_the_level().contains(type_path)
 }
 
 pub(crate) fn plugin(app: &mut App) {

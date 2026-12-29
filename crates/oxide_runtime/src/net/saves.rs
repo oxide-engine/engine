@@ -25,7 +25,7 @@ pub(super) fn plugin(app: &mut App, launch: &LaunchArgs) {
     let mut policy = app.world_mut().get_resource_or_init::<SavePolicy>();
     policy.exclude.extend(["oxide_runtime::net::scripts::ScriptFields", "oxide_runtime::net::world_times::WorldTimes", "oxide_runtime::actors::ActorPart"].map(str::to_owned));
     // The hour, the day and the weather go on from where they were.
-    policy.include.extend(["oxide_render::sky::Sky", "oxide_runtime::net::scripts::SavedScript", "oxide_runtime::net::scripts::SavedSystems"].map(str::to_owned));
+    policy.include.extend(["oxide_runtime::net::gone::GoneObjects", "oxide_render::sky::Sky", "oxide_runtime::net::scripts::SavedScript", "oxide_runtime::net::scripts::SavedSystems"].map(str::to_owned));
 
     if let Some(slot) = launch.world.clone() {
         let mut settings = app.world_mut().get_resource_or_init::<SaveSettings>();
@@ -130,12 +130,7 @@ fn open(world: &mut World, level: &str) -> Result<(), String> {
     let played = world.get_resource::<PlayedLevel>().filter(|play| play.level == level).map(|play| play.file.clone());
     match played {
         // As it was in the editor when Play began.
-        Some(file) => {
-            let text = std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))?;
-            crate::scene::replace_scene(world, &text, level)?;
-            world.get_resource_or_init::<CurrentLevel>().changed_to(Some(level.to_owned()));
-            Ok(())
-        }
+        Some(file) => super::open_played(world, &file, level),
         None => crate::level::open_level(world, level).map(|_| ()),
     }
 }

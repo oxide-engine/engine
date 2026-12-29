@@ -51,14 +51,6 @@ pub struct MadeActor {
     pub at: Transform,
 }
 
-/// The objects of the level that the match has taken away. Who comes later has them in the
-/// level, and takes them away too.
-#[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
-#[reflect(Resource, Default)]
-pub struct GoneObjects {
-    pub objects: Vec<u64>,
-}
-
 /// Counts what is made during play, for the ids.
 #[derive(Resource)]
 struct Making {
@@ -84,8 +76,6 @@ impl Plugin for NetGluePlugin {
         app.insert_resource(who)
             .insert_resource(GameName(self.title.clone()))
             .insert_resource(Making { match_id: random(), count: 0 })
-            .share_resource::<GoneObjects>()
-            .init_resource::<GoneObjects>()
             .share_made::<ObjectId>()
             .share_made::<MadeActor>()
             // What is made without an actor, from the engine's own pieces.
@@ -98,11 +88,9 @@ impl Plugin for NetGluePlugin {
             .share_too::<Visibility>()
             .share_too::<ActorPart>()
             .share_too::<ChildOf>()
-            .add_observer(taken_away)
             .add_observer(build_made_actor)
             .add_observer(go_to_the_level)
             .add_systems(PostStartup, name_what_the_code_made.after(crate::scene::StartLevelSystems))
-            .add_systems(PreUpdate, take_away_gone.after(PlaceSystems::Show).run_if(is_client))
             .add_systems(FixedPostUpdate, name_objects.before(PlaceSystems::Take).run_if(in_state(ServerState::Running)))
             // Before what the server says of them arrives.
             .add_systems(Last, name_parts.run_if(is_client))
@@ -112,6 +100,8 @@ impl Plugin for NetGluePlugin {
         #[cfg(feature = "tarsia")]
         app.add_plugins(scripts::plugin);
         saves::plugin(app, &self.launch);
+        gone::plugin(app);
+        crate::mosaic::online::plugin(app);
         if let Some(into) = self.launch.into_match.clone() {
             // From the first frame: nothing of a game played alone may begin.
             if matches!(into, MatchLaunch::Join { .. }) {
@@ -333,53 +323,6 @@ pub(crate) fn name_parts(world: &mut World) {
     }
 }
 
-/// An object of the level that is no more: who joins later has to know.
-#[allow(clippy::too_many_arguments)]
-fn taken_away(
-    removed: On<Remove<ObjectId>>,
-    ids: Query<&ObjectId>,
-    parts: Query<&ActorPart>,
-    role: Res<Role>,
-    replacing: Option<Res<Replacing>>,
-    editor: Option<Res<crate::EditorState>>,
-    gone: Option<ResMut<GoneObjects>>,
-    mut commands: Commands,
-) {
-    if !role.has_authority() || replacing.is_some() || editor.is_some_and(|editor| !editor.playing) {
-        return;
-    }
-    let Ok(id) = ids.get(removed.entity).copied() else { return };
-    if !id.is_made() {
-        gone.into_iter().for_each(|mut gone| gone.objects.push(id.0));
-        return;
-    }
-    // A piece of an actor made during play, when the actor stays: whoever makes it again,
-    // from its file, must take that piece away.
-    if let Ok(root) = parts.get(removed.entity).map(|part| part.instance) {
-        commands.queue(move |world: &mut World| {
-            if world.get_entity(root).is_ok_and(|root| root.contains::<ObjectId>()) {
-                world.resource_mut::<GoneObjects>().objects.push(id.0);
-            }
-        });
-    }
-}
-
-fn take_away_gone(gone: Res<GoneObjects>, objects: Query<(Entity, Ref<ObjectId>)>, mut commands: Commands) {
-    if gone.objects.is_empty() {
-        return;
-    }
-    // Also when the object comes after the news: the piece of an actor that is built now.
-    let news = gone.is_changed();
-    let mut here = objects.iter().filter(|(_, id)| news || id.is_added()).peekable();
-    if here.peek().is_none() {
-        return;
-    }
-    let gone: std::collections::HashSet<u64> = gone.objects.iter().copied().collect();
-    for (entity, _) in here.filter(|(_, id)| gone.contains(&id.0)) {
-        commands.entity(entity).try_despawn();
-    }
-}
-
 /// The entity becomes the instance that was made: its objects are not there yet.
 fn put(world: &mut World, entity: Entity, made: MadeActor) {
     if !made.added.components.is_empty()
@@ -440,10 +383,9 @@ fn may_open(level: &MatchLevel, address: &str) -> bool {
 /// games, and they can join. Answers with where.
 pub(crate) fn open_play(world: &mut World, players: u32) -> Result<String, String> {
     let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone()).unwrap_or_else(|| "untitled".to_owned());
-    let (text, _) = crate::mosaic::level::text(world)?;
-    let entities = crate::scene::scene_entities(world);
     let file = std::env::temp_dir().join(format!("oxide-play-{}.{}", oxide_platform::process_id(), crate::scene::SCENE_EXTENSION));
-    std::fs::write(&file, text).map_err(|err| format!("{}: {err}", file.display()))?;
+    write_played(world, &file)?;
+    let entities = crate::scene::scene_entities(world);
     let numbered = |entity: &Entity| Some((world.get::<crate::numbers::LevelObject>(*entity)?.0, *entity));
     let objects: Vec<(u64, Entity)> = entities.iter().filter_map(numbered).collect();
     name_level(world, &level, objects);
@@ -451,6 +393,24 @@ pub(crate) fn open_play(world: &mut World, players: u32) -> Result<String, Strin
     let options = HostOptions { port: 0, max_players: players.max(2), this_machine_only: true, ..default() };
     let port = oxide_net::online::host_now(world, options)?;
     Ok(format!("127.0.0.1:{port}"))
+}
+
+/// The level as the editor has it. Of a large world, only what its files do not say: the other
+/// games read them too.
+pub(crate) fn write_played(world: &mut World, file: &Path) -> Result<(), String> {
+    let text = if world.contains_resource::<crate::mosaic::Mosaic>() { crate::mosaic::level::copy(world)? } else { crate::scene::serialize(world)?.0 };
+    std::fs::write(file, text).map_err(|err| format!("{}: {err}", file.display()))
+}
+
+/// Opens what [`write_played`] wrote.
+pub(crate) fn open_played(world: &mut World, file: &Path, level: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|err| format!("{}: {err}", file.display()))?;
+    match crate::mosaic::level::LevelCopy::from_text(&text) {
+        Some(copy) => crate::mosaic::level::open_copy(world, &copy, level)?,
+        None => crate::scene::replace_scene(world, &text, level)?,
+    };
+    world.get_resource_or_init::<CurrentLevel>().changed_to(Some(level.to_owned()));
+    Ok(())
 }
 
 /// Stop: the others are sent home.
@@ -482,10 +442,7 @@ fn go_to_the_level(level: On<MatchLevel>, role: Res<Role>, session: Res<Session>
                 }
                 Ok(())
             }
-            (Some(file), path) => std::fs::read_to_string(file)
-                .map_err(|err| err.to_string())
-                .and_then(|text| crate::scene::replace_scene(world, &text, path))
-                .map(|_| world.get_resource_or_init::<CurrentLevel>().changed_to(Some(path.to_owned()))),
+            (Some(file), path) => open_played(world, Path::new(file), path),
             (None, path) => crate::level::open_level(world, path).map(|_| ()),
         };
         match opened {
@@ -656,7 +613,10 @@ pub const DEFAULT_PORT: u16 = protocol::DEFAULT_PORT;
 
 #[cfg(feature = "tarsia")]
 pub(crate) mod scripts;
+mod gone;
 mod saves;
+
+pub use gone::GoneObjects;
 #[cfg(feature = "render")]
 mod world_times;
 

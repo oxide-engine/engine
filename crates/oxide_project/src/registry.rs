@@ -159,6 +159,17 @@ impl AssetRegistry {
         self.assets.iter().find(|(_, meta)| meta.guid == guid)
     }
 
+    /// A file that comes from elsewhere (a template, another project) keeps the settings it had
+    /// there, and its GUID unless something here has it already. What this registry says of
+    /// that path stays.
+    pub fn adopt(&mut self, path: &str, theirs: &AssetMeta) {
+        if self.assets.contains_key(path) {
+            return;
+        }
+        let guid = if self.by_guid(theirs.guid).is_some() { AssetGuid::new() } else { theirs.guid };
+        self.assets.insert(path.to_owned(), AssetMeta { guid, ..theirs.clone() });
+    }
+
     /// Reads the registry of `content`, changes the entry of `path` (which
     /// must exist: the scan creates it) and writes it back.
     pub fn update(content: &Path, path: &str, change: impl FnOnce(&mut AssetMeta)) -> anyhow::Result<AssetMeta> {

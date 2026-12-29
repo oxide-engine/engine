@@ -64,7 +64,7 @@ pub fn tiles_folder(level: &str) -> String {
 
 /// What is loaded at once: the objects that stand in a square of the world and are of a size
 /// that suits it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Cell {
     /// 0 for the smallest cells; each step is twice as wide.
     pub step: u8,

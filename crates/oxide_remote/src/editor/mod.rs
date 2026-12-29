@@ -38,7 +38,7 @@ mod view;
 pub mod volumes;
 
 pub use brush::BrushInUse;
-pub use camera::{Combine, EditorCamera, Gesture, Navigation, PartOfWindow, StandbyCamera};
+pub use camera::{Combine, EditorCamera, Gesture, Navigation, PartOfWindow, StandbyCamera, look_from_the_level};
 pub use look_through::LookThroughSystems;
 pub use component_handles::{Handle, HandleId, HandleSystems, Handles, Motion};
 pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo, HelperGizmos, HiddenHelperGizmos, facing_camera};

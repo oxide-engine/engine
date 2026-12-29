@@ -161,6 +161,8 @@ pub struct Mosaic {
     /// The hierarchies that stand in each cell, by the number of their first object.
     pub(crate) cells: HashMap<Cell, Vec<u64>>,
     pub(crate) cell_of: HashMap<u64, Cell>,
+    /// The hierarchies that play took to another cell, and the one they were placed in.
+    pub(crate) moved: HashMap<u64, Cell>,
     clean: HashMap<u64, Clean>,
     /// The objects that were loaded at least once: the editor may name them.
     seen: HashSet<u64>,
@@ -206,6 +208,7 @@ impl Mosaic {
 
     /// Finds the cell of a hierarchy again. It has none when it is always loaded, or gone.
     fn find_cell(&mut self, root: u64) {
+        self.moved.remove(&root);
         if let Some(cell) = self.cell_of.remove(&root)
             && let Some(roots) = self.cells.get_mut(&cell)
         {
@@ -227,6 +230,7 @@ impl Mosaic {
     pub(crate) fn settle_all(&mut self) {
         self.cells.clear();
         self.cell_of.clear();
+        self.moved.clear();
         let roots: Vec<u64> = self.index.roots().map(|root| root.number).collect();
         for root in roots {
             self.find_cell(root);
@@ -280,15 +284,23 @@ impl Mosaic {
 
     /// A hierarchy that moved while playing stands in this cell now. Its text does not know.
     pub(crate) fn stands_in(&mut self, root: u64, cell: Cell) {
-        if let Some(old) = self.cell_of.insert(root, cell)
-            && let Some(roots) = self.cells.get_mut(&old)
-        {
-            roots.retain(|other| *other != root);
-            if roots.is_empty() {
-                self.cells.remove(&old);
+        if let Some(old) = self.cell_of.insert(root, cell) {
+            if let Some(roots) = self.cells.get_mut(&old) {
+                roots.retain(|other| *other != root);
+                if roots.is_empty() {
+                    self.cells.remove(&old);
+                }
+            }
+            if *self.moved.entry(root).or_insert(old) == cell {
+                self.moved.remove(&root);
             }
         }
         self.cells.entry(cell).or_default().push(root);
+    }
+
+    /// The cell a hierarchy was placed in, wherever it is now. `None`: it is always loaded.
+    pub(crate) fn home_of(&self, root: u64) -> Option<Cell> {
+        self.moved.get(&root).or_else(|| self.cell_of.get(&root)).copied()
     }
 
     /// The cell of a hierarchy whose first object is at this point.
@@ -449,6 +461,7 @@ fn read_changed(world: &mut World, on_disk: &str, level: &str, copy: &LevelCopy)
         actors: HashMap::default(),
         cells: HashMap::default(),
         cell_of: HashMap::default(),
+        moved: HashMap::default(),
         clean: HashMap::default(),
         seen: HashSet::default(),
         stream: stream::Stream::default(),
@@ -753,18 +766,6 @@ pub(crate) fn only_these_tiles(level: &Path, ours: &HashSet<String>) -> Result<u
     Ok(deleted)
 }
 
-/// The whole level in one text, with what is not loaded.
-pub(crate) fn text(world: &mut World) -> Result<(String, SceneSaved), String> {
-    let Some(mut mosaic) = world.remove_resource::<Mosaic>() else { return scene::serialize(world) };
-    let taken = take_in(world, &mut mosaic, None);
-    let mut numbers: Vec<u64> = mosaic.index.objects().map(|object| object.number).collect();
-    numbers.sort_unstable();
-    let text = mosaic.text_of(&numbers).get()?;
-    let saved = SceneSaved { entities: numbers.len(), skipped_components: taken.clone().unwrap_or_default() };
-    world.insert_resource(mosaic);
-    taken.map(|_| (text, saved))
-}
-
 /// What a level has that its files on disk do not, for the editor to put it back when the game
 /// starts again. Of a hundred thousand objects, those that were changed.
 #[derive(Default, Serialize, Deserialize)]
@@ -805,13 +806,18 @@ pub(crate) fn copy(world: &mut World) -> Result<String, String> {
     serde_json::to_string(&copy).map_err(|err| err.to_string())
 }
 
+/// The level as it was when it was copied. `named`: what a match calls it.
+pub(crate) fn open_copy(world: &mut World, copy: &LevelCopy, named: &str) -> Result<usize, String> {
+    let level = &copy.large_world;
+    let file = scene::level_file(world, level);
+    let on_disk = if level.is_empty() { String::new() } else { std::fs::read_to_string(&file).unwrap_or_default() };
+    let Some(mosaic) = read_changed(world, &on_disk, level, copy)? else { return Err(format!("{level} is not a large world any more")) };
+    scene::replace_with(world, None, Some(mosaic), named)
+}
+
 /// The level as it was when it was copied. Returns which entity each of the old ones is now.
 pub(crate) fn recover(world: &mut World, copy: &LevelCopy) -> Result<EntityHashMap<Entity>, String> {
-    let level = copy.large_world.clone();
-    let file = scene::level_file(world, &level);
-    let on_disk = if level.is_empty() { String::new() } else { std::fs::read_to_string(&file).unwrap_or_default() };
-    let Some(mosaic) = read_changed(world, &on_disk, &level, copy)? else { return Err(format!("{level} is not a large world any more")) };
-    scene::replace_with(world, None, Some(mosaic), &level)?;
+    open_copy(world, copy, &copy.large_world)?;
     let known = world.resource::<LevelObjects>();
     Ok(copy.entities.iter().filter_map(|(old, number)| Some((Entity::try_from_bits(*old)?, known.entity(*number)?))).collect())
 }
