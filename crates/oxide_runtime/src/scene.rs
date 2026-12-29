@@ -202,19 +202,19 @@ fn forget_terrains(_world: &mut World) {
     oxide_terrain::remote::forget(_world);
 }
 
-/// In place of the current scene, a light and a camera, and what makes it a large world.
-/// Returns the number of entities created.
+/// In place of the current scene, what the Blank template starts with (the sky with its sun
+/// at 100 000 lux, and a camera lit by global illumination), and what makes it a large
+/// world. A level made here looks like one of a new project. Returns the number of entities
+/// created.
 pub fn new_scene(world: &mut World, large_world: bool) -> usize {
     crate::mosaic::level::close(world);
     world.remove_resource::<LevelFile>();
     clear(world);
-    let light = crate::editing::create(world, EntityKind::DirectionalLight, None);
-    world.entity_mut(light).insert((
-        DirectionalLight { shadow_maps_enabled: true, ..default() },
-        Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, oxide_axes::UP),
-    ));
+    let made = light_of_a_new_scene(world);
     let camera = crate::editing::create(world, EntityKind::Camera, None);
-    world.entity_mut(camera).insert(Transform::from_xyz(-8.0, 0.0, 2.0).looking_at(Vec3::ZERO, oxide_axes::UP));
+    world.entity_mut(camera).insert(Transform::from_xyz(-9.0, -5.0, 3.0).looking_at(Vec3::ZERO, oxide_axes::UP));
+    #[cfg(feature = "render")]
+    world.entity_mut(camera).insert((bevy::render::view::Msaa::Off, oxide_render::patina::Patina::default()));
     // Work happens around the origin, even if the view was far away.
     for (mut transform, mut camera) in world.query::<(&mut Transform, &mut EditorCamera)>().iter_mut(world) {
         camera.look_from(&mut transform, Transform::from_xyz(-9.0, -5.0, 4.0).looking_at(Vec3::ZERO, oxide_axes::UP));
@@ -222,7 +222,22 @@ pub fn new_scene(world: &mut World, large_world: bool) -> usize {
     if large_world {
         crate::editing::create(world, EntityKind::LargeWorld, None);
     }
-    2 + usize::from(large_world)
+    made + 1 + usize::from(large_world)
+}
+
+/// The sky, which brings its sun and turns it by the hour of the day. Returns the number of
+/// entities created.
+#[cfg(feature = "render")]
+fn light_of_a_new_scene(world: &mut World) -> usize {
+    crate::editing::create_all(world, EntityKind::Sky, None, None).len()
+}
+
+/// Without the renderer there is no sky: a light alone.
+#[cfg(not(feature = "render"))]
+fn light_of_a_new_scene(world: &mut World) -> usize {
+    let light = crate::editing::create(world, EntityKind::DirectionalLight, None);
+    world.entity_mut(light).insert(Transform::from_xyz(-4.0, 3.0, 6.0).looking_at(Vec3::ZERO, oxide_axes::UP));
+    1
 }
 
 fn clear(world: &mut World) {
@@ -695,5 +710,43 @@ impl bevy::asset::LoadFromPath for NoAssets {
         path: bevy::asset::AssetPath<'static>,
     ) -> bevy::asset::UntypedHandle {
         panic!("the scene asks for the asset {path}, but there is no AssetServer")
+    }
+}
+
+#[cfg(all(test, feature = "render"))]
+mod tests {
+    use super::*;
+    use oxide_render::patina::Patina;
+    use oxide_render::sky::Sky;
+
+    #[test]
+    fn a_new_scene_starts_as_the_blank_template() {
+        let mut world = World::new();
+        world.spawn((Name::new("Left over"), Transform::default()));
+        assert_eq!(new_scene(&mut world, false), 3);
+        let names: Vec<String> = world.query::<&Name>().iter(&world).map(|name| name.to_string()).collect();
+        assert!(!names.contains(&"Left over".to_owned()), "{names:?}");
+
+        let sky = world.query::<&Sky>().single(&world).unwrap().clone();
+        assert_eq!(sky, Sky::default());
+        let sun = world.query::<&DirectionalLight>().single(&world).unwrap();
+        assert!(sun.shadow_maps_enabled);
+        let (camera, msaa) = world.query_filtered::<(&Transform, &bevy::render::view::Msaa), (With<Camera3d>, With<Patina>)>().single(&world).unwrap();
+        assert_eq!(*msaa, bevy::render::view::Msaa::Off);
+        assert_eq!(camera.translation, Vec3::new(-9.0, -5.0, 3.0));
+
+        // The level of the Blank template says the same: who changes one changes the other.
+        let template = include_str!("../../../templates/blank/Content/levels/main.scn.ron");
+        for field in [
+            format!("time_of_day: {:?},", sky.time_of_day),
+            format!("latitude: {:?},", sky.latitude),
+            format!("sun_illuminance: {:?},", sky.sun_illuminance),
+            format!("weather: {:?},", sky.weather),
+            "translation: (-9.0, -5.0, 3.0),".to_owned(),
+            "\"oxide_render::patina::settings::Patina\"".to_owned(),
+            "\"bevy_render::view::Msaa\": Off,".to_owned(),
+        ] {
+            assert!(template.contains(&field), "the Blank template has no `{field}`");
+        }
     }
 }
