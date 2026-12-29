@@ -243,7 +243,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
             let pp1 = pw1 + oxmat_facet_offset(item.x, instance, page, c, tri.y, l1, pw1, prev_time);
             let pp2 = pw2 + oxmat_facet_offset(item.x, instance, page, c, tri.z, l2, pw2, prev_time);
             let prev_world = pp0 * b.x + pp1 * b.y + pp2 * b.z;
-            previous = previous_clip_from_local[0] * vec4(prev_world, 1.0);
+            previous = previous_clip_from_local[0] * vec4(prev_world - instance_shift(instance), 1.0);
         } else {
             let po0 = oxmat_facet_offset(item.x, instance, page, c, tri.x, l0, w0, prev_time);
             let po1 = oxmat_facet_offset(item.x, instance, page, c, tri.y, l1, w1, prev_time);

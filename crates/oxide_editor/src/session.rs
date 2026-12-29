@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-mod folders;
+pub mod folders;
 pub mod players;
 pub mod pivot;
 pub mod level;
@@ -195,6 +195,26 @@ struct BuildError {
     build_dir: bool,
 }
 
+/// Where something new goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    /// What is seen at a point of the viewport, from 0 to 1.
+    Viewport([f32; 2]),
+    /// On the ground at a point of the level, X and Y in metres.
+    Ground([f32; 2]),
+}
+
+impl Spot {
+    /// As the requests to the game have it: the viewport, the ground.
+    fn split(spot: Option<Self>) -> (Option<[f32; 2]>, Option<[f32; 2]>) {
+        match spot {
+            Some(Self::Viewport(at)) => (Some(at), None),
+            Some(Self::Ground(at)) => (None, Some(at)),
+            None => (None, None),
+        }
+    }
+}
+
 pub struct Session {
     /// Executable indicated by hand (`--game`): no build.
     pub game_override: Option<PathBuf>,
@@ -215,7 +235,16 @@ pub struct Session {
     generation: u64,
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
-    pub entities: Vec<EntityRow>,
+    /// The objects of the level, also those of a large world that are not loaded.
+    pub entities: Arc<Vec<EntityRow>>,
+    /// The large world that is open, and how much of it is loaded.
+    pub large_world: Option<oxide_protocol::mosaic::WorldPoll>,
+    /// Its objects as its files say, and the revision they were read at.
+    known_objects: Option<(u64, Arc<Vec<EntityRow>>)>,
+    /// When the objects were asked for, and whether they are to be asked for again.
+    entities_read: Option<Instant>,
+    entities_stale: bool,
+    entities_reading: bool,
     /// The actors that can be placed: files and code (`crate::actors`).
     pub actors: Vec<oxide_protocol::actors::ActorEntry>,
     /// Edit Pivot in progress ([`pivot`]).
@@ -229,6 +258,8 @@ pub struct Session {
     pub empty_folders: std::collections::BTreeSet<String>,
     /// The main entity of the selection (gizmo, Details).
     pub selected: Option<u64>,
+    /// When it became the selected one.
+    selected_at: Instant,
     /// The whole selection, main one included (last).
     pub selection: Vec<u64>,
     /// Play-In-Editor in corso.
@@ -308,6 +339,9 @@ pub struct Session {
     /// Every hot reload on its way to the game holds a copy
     /// (see [`Session::is_reloading`]).
     reloads: Arc<()>,
+    /// What an import changed while the game was starting: it may have read the list of the
+    /// assets before that.
+    missed: (Vec<String>, Vec<(String, String)>),
     /// `undo.changes()` at the last save or load of the scene.
     saved_changes: u64,
     /// Revisions read since the last runtime poll.
@@ -315,6 +349,8 @@ pub struct Session {
     play_revision: Option<u64>,
     last_stats: Instant,
     world_revision: Option<u64>,
+    /// The changes there were when the objects were last asked for.
+    entities_seen_changes: u64,
     /// Reads of the entities that failed in a row.
     failed_reads: u32,
     poll_in_flight: bool,
@@ -510,6 +546,8 @@ const QUIET_READS: u32 = 4;
 
 const TICK: Duration = Duration::from_millis(100);
 const DETAILS_REFRESH: Duration = Duration::from_millis(400);
+/// How often the objects are read again while those of a large world come and go.
+const STREAMED_ENTITIES: Duration = Duration::from_millis(700);
 const STATS_REFRESH: Duration = Duration::from_millis(1000);
 
 /// The engine protocol used by the game, if it is not that of this editor.
@@ -541,6 +579,7 @@ impl Session {
                 game_override: None,
                 cvar_overrides: crate::cli::get().cvars.iter().cloned().collect(),
                 reloads: Arc::default(),
+                missed: Default::default(),
                 build: None,
                 level: Default::default(),
                 pending_launch: None,
@@ -553,13 +592,19 @@ impl Session {
                 generation: 0,
                 output: None,
                 log: LogBuffer::on_disk("Editor"),
-                entities: Vec::new(),
+                entities: Arc::default(),
+                large_world: None,
+                known_objects: None,
+                entities_read: None,
+                entities_stale: false,
+                entities_reading: false,
                 actors: Vec::new(),
                 pivot_edit: None,
                 compile_toast: None,
                 compile_toast_percent: None,
                 empty_folders: Default::default(),
                 selected: None,
+                selected_at: Instant::now(),
                 selection: Vec::new(),
                 playing: false,
                 show_pending: false,
@@ -604,6 +649,7 @@ impl Session {
                 play_revision: None,
                 last_stats: Instant::now(),
                 world_revision: None,
+                entities_seen_changes: 0,
                 failed_reads: 0,
                 poll_in_flight: false,
                 details_in_flight: false,
@@ -647,7 +693,12 @@ impl Session {
     /// The level of a freshly opened project: nothing from before is valid any more.
     pub fn open_level(&mut self, cx: &mut Context<Self>) {
         self.drop_process();
-        self.entities.clear();
+        self.entities = Arc::default();
+        self.large_world = None;
+        self.known_objects = None;
+        self.entities_read = None;
+        self.entities_stale = false;
+        self.entities_reading = false;
         self.empty_folders.clear();
         self.selected = None;
         self.selection.clear();
@@ -798,6 +849,7 @@ impl Session {
                 self.output = Some(receiver);
                 self.game = Some(game);
                 self.state = GameState::Starting;
+                self.missed = Default::default();
                 self.connect(cx);
             }
             Err(err) => {
@@ -915,6 +967,10 @@ impl Session {
                 this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
+                let (paths, moved) = std::mem::take(&mut this.missed);
+                if !paths.is_empty() || !moved.is_empty() {
+                    this.reload_assets(paths, moved, cx);
+                }
                 // The runtime starts with the simulation paused.
                 this.paused = true;
                 this.restore_level(cx);
@@ -975,9 +1031,9 @@ impl Session {
         }
         let Some(client) = self.client.clone() else { return };
         self.poll_in_flight = true;
-        let generation = self.generation;
+        let (generation, selection) = (self.generation, self.runtime_selection_revision);
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.poll() }).await;
+            let result = cx.background_executor().spawn(async move { client.poll(selection) }).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -1051,17 +1107,13 @@ impl Session {
                 changed = true;
             }
         }
-        if poll.selection_revision != self.runtime_selection_revision {
+        if poll.selection_revision != self.runtime_selection_revision
+            && let Some(selection) = poll.selection
+        {
             self.runtime_selection_revision = poll.selection_revision;
-            let selection = if poll.selection.is_empty() { poll.selected.into_iter().collect() } else { poll.selection };
             if self.selection != selection {
                 self.selection = selection;
-                let primary = self.selection.last().copied();
-                if self.selected != primary {
-                    self.selected = primary;
-                    self.details = None;
-                    self.refresh_details(cx);
-                }
+                self.selection_changed(cx);
                 changed = true;
             }
         }
@@ -1114,8 +1166,20 @@ impl Session {
             self.refresh_details(cx);
             changed = true;
         }
-        if self.world_revision != Some(poll.world_revision) {
+        let known = |world: &Option<oxide_protocol::mosaic::WorldPoll>| world.map(|world| world.revision);
+        if self.world_revision != Some(poll.world_revision) || known(&self.large_world) != known(&poll.large_world) {
             self.world_revision = Some(poll.world_revision);
+            self.entities_stale = true;
+        }
+        if self.large_world != poll.large_world {
+            self.large_world = poll.large_world;
+            changed = true;
+        }
+        // While the camera goes through a large world its objects come and go all the time.
+        let edited = self.entities_seen_changes != self.undo.changes();
+        let soon = self.large_world.is_some() && !edited && self.entities_read.is_some_and(|read| read.elapsed() < STREAMED_ENTITIES);
+        if self.entities_stale && !soon && !self.entities_reading {
+            self.entities_seen_changes = self.undo.changes();
             self.refresh_entities(cx);
         }
         if self.gizmo_mode != poll.gizmo_mode
@@ -1150,14 +1214,31 @@ impl Session {
     pub fn refresh_entities(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
         let generation = self.generation;
+        self.entities_stale = false;
+        self.entities_reading = true;
+        let begun = Instant::now();
+        self.entities_read = Some(begun);
+        let revision = self.large_world.map(|world| world.revision);
+        let known = self.known_objects.clone().filter(|(at, _)| Some(*at) == revision);
         let detect = crate::icons::detection_types(self.schema.component_paths());
-        let folders = self.schema.component_paths().any(|path| path == crate::brp::EDITOR_FOLDER);
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { client.list_entities(&detect, folders) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let live = client.list_entities(&detect)?;
+                    let Some(revision) = revision else { return anyhow::Ok((Arc::new(live), None)) };
+                    let known = match known {
+                        Some((_, known)) => known,
+                        None => Arc::new(client.world_objects(&detect)?),
+                    };
+                    Ok((Arc::new(brp::with_the_rest(live, &known)), Some((revision, known))))
+                })
+                .await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
+                this.entities_reading = false;
                 // A game that has just loaded a level may be busy for seconds: the next
                 // poll asks again, and only a game that keeps not answering is said.
                 if result.is_ok() {
@@ -1174,9 +1255,15 @@ impl Session {
                     cx.notify();
                 }
                 match result {
-                    Ok(entities) => {
-                        this.entities = entities;
+                    Ok((entities, known)) => {
+                        // The old list is long to free: not here.
+                        let old = std::mem::replace(&mut this.entities, entities);
+                        let known = std::mem::replace(&mut this.known_objects, known);
+                        cx.background_executor().spawn(async move { drop((old, known)) }).detach();
+                        // The list of a large world takes a while: what was created and selected
+                        // meanwhile is not in it.
                         if let Some(selected) = this.selected
+                            && this.selected_at < begun
                             && !this.entities.iter().any(|row| row.id == selected)
                         {
                             this.selected = None;
@@ -1256,7 +1343,7 @@ impl Session {
                     Err(err) => {
                         this.log.editor(Level::Error, format!("{}: {err:#}", tr(what)));
                         // The others are visible by themselves: the command had no effect.
-                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Change Mesh" | "Play" | "Add Terrain" | "Import Heightmap") {
+                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Change Mesh" | "Convert to Objects" | "Play" | "Add Terrain" | "Import Heightmap") {
                             Toast::error(trf("{what} failed", &[("what", &tr(what))])).text(format!("{err:#}")).show_log().show(cx);
                         }
                         cx.notify();
@@ -1389,18 +1476,22 @@ impl Session {
         );
     }
 
-    /// An empty scene, with a light and a camera.
-    pub fn new_scene(&mut self, cx: &mut Context<Self>) {
-        self.run_brp("New Scene", cx, |client| client.new_scene(), |this, _, cx| {
-            this.log.editor(Level::Info, tr("New scene").to_string());
-            this.scene_is_new();
-            this.empty_folders.clear();
-            this.saved_changes = this.undo.changes();
-            this.scene_touched();
-            this.set_selection(Vec::new(), cx);
-            this.forget_world(cx);
-            cx.notify();
-        });
+    /// An empty scene, with a sky, its sun and a camera; with `large_world`, one whose objects come
+    /// and go around who looks.
+    pub fn new_scene(&mut self, large_world: bool, cx: &mut Context<Self>) {
+        self.run_brp("New Scene", cx, move |client| client.new_scene(large_world), |this, _, cx| this.scene_was_renewed(cx));
+    }
+
+    /// The game has a new scene, which has no file yet.
+    pub fn scene_was_renewed(&mut self, cx: &mut Context<Self>) {
+        self.log.editor(Level::Info, tr("New scene").to_string());
+        self.scene_is_new();
+        self.empty_folders.clear();
+        self.saved_changes = self.undo.changes();
+        self.scene_touched();
+        self.set_selection(Vec::new(), cx);
+        self.forget_world(cx);
+        cx.notify();
     }
 
     /// The editor camera frames the selection. While playing the view belongs to the game.
@@ -1629,6 +1720,10 @@ impl Session {
         self.undo.follow_moves(&moved);
         self.copy_follows_moves(&moved);
         if !self.state.is_connected() {
+            if matches!(self.state, GameState::Starting) {
+                self.missed.0.extend(paths);
+                self.missed.1.extend(moved);
+            }
             return;
         }
         let count = paths.len();
@@ -1678,14 +1773,15 @@ impl Session {
 
     /// Puts a project asset in the scene (dragged from the Content
     /// Browser), with undo. `viewport` is the drop point from 0 to 1.
-    pub fn spawn_asset(&mut self, path: String, viewport: Option<[f32; 2]>, position: Option<[f32; 3]>, cx: &mut Context<Self>) {
+    pub fn spawn_asset(&mut self, path: String, place: Option<Spot>, position: Option<[f32; 3]>, cx: &mut Context<Self>) {
         if self.playing {
             self.log.editor(Level::Warn, tr("Stop Play In Editor before placing assets").to_string());
             cx.notify();
             return;
         }
         let label = trf("Place {name}", &[("name", &crate::project::file_name(&path))]);
-        let request = oxide_protocol::editing::SpawnAsset { path, viewport, position, name: None, parent: None };
+        let (viewport, ground) = Spot::split(place);
+        let request = oxide_protocol::editing::SpawnAsset { path, viewport, position, ground, name: None, parent: None };
         self.run_brp(
             "Place Asset",
             cx,
@@ -1736,39 +1832,51 @@ impl Session {
             return;
         }
         self.selection = unique.clone();
-        let primary = unique.last().copied();
+        self.selection_changed(cx);
+        self.run_brp("Selection", cx, move |client| client.select_many(&unique), |_, _, _| {});
+        cx.notify();
+    }
+
+    /// The last of the selection is the main one.
+    fn selection_changed(&mut self, cx: &mut Context<Self>) {
+        let primary = self.selection.last().copied();
         if self.selected != primary {
             self.selected = primary;
+            self.selected_at = Instant::now();
             self.details = None;
             self.refresh_details(cx);
         }
-        self.run_brp("Selection", cx, move |client| client.select_many(&unique), |_, _, _| {});
-        cx.notify();
     }
 
 
     // ---- Play-In-Editor ---------------------------------------------------
 
     pub fn play(&mut self, cx: &mut Context<Self>) {
-        self.play_with(false, cx);
+        self.play_with(false, None, cx);
+    }
+
+    /// Plays from a point of the level, X and Y in metres, and not from its Player Starts.
+    pub fn play_from(&mut self, at: [f32; 2], cx: &mut Context<Self>) {
+        self.play_with(false, Some(at), cx);
     }
 
     /// Runs the level without a player, seen from the editor's camera.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
-        self.play_with(true, cx);
+        self.play_with(true, None, cx);
     }
 
-    fn play_with(&mut self, simulate: bool, cx: &mut Context<Self>) {
+    fn play_with(&mut self, simulate: bool, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         if self.playing {
             return;
         }
         // If the level closes while playing, it returns as it is now.
-        self.copy_scene(cx, move |this, _, cx| this.start_play(simulate, cx));
+        self.copy_scene(cx, move |this, _, cx| this.start_play(simulate, at, cx));
     }
 
-    fn start_play(&mut self, simulate: bool, cx: &mut Context<Self>) {
+    fn start_play(&mut self, simulate: bool, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let players = if simulate { 1 } else { self.play_players() };
-        self.run_brp("Play", cx, move |client| client.play_start(simulate, players), move |this, started, cx| {
+        let request = oxide_protocol::editing::PlayStart { simulate, players, at };
+        self.run_brp("Play", cx, move |client| client.play_start(&request), move |this, started, cx| {
             if let Some(address) = started.join {
                 this.start_others(address, cx);
             }
@@ -1870,14 +1978,15 @@ impl Session {
 
     // ---- Entities -----------------------------------------------------------
 
-    /// `viewport`: the point of the viewport (0 to 1) where it goes, or in front of the camera.
-    pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, viewport: Option<[f32; 2]>, cx: &mut Context<Self>) {
+    /// `place`: where it goes, or in front of the camera.
+    pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, place: Option<Spot>, cx: &mut Context<Self>) {
+        let (viewport, ground) = Spot::split(place);
         let label = trf("Add {kind}", &[("kind", &tr(kind.label()))]);
         self.run_brp(
             "Add",
             cx,
             move |client| {
-                let created = client.create_entities(kind, parent, None, viewport)?;
+                let created = client.create_entities(kind, parent, None, viewport, ground)?;
                 let group = client.serialize_entities(&created)?;
                 Ok((created, group))
             },
@@ -1933,6 +2042,21 @@ impl Session {
                 });
                 this.refresh_entities(cx);
                 this.set_selection(created, cx);
+            },
+        );
+    }
+
+    /// In the place of an object with a graph, an object for each model that the graph puts in its area.
+    pub fn convert_procedural(&mut self, entity: u64, cx: &mut Context<Self>) {
+        self.run_brp(
+            "Convert to Objects",
+            cx,
+            move |client| client.call_as::<oxide_protocol::actors::Replaced>(oxide_protocol::procedural::methods::CONVERT, oxide_protocol::editing::EntityId { entity }),
+            |this, done, cx| {
+                let count = crate::panels::large_world::grouped(done.after.roots.len());
+                this.set_selection(Vec::new(), cx);
+                this.actor_replaced(tr("Convert to Objects").to_string(), done, cx);
+                Toast::success(trf("{count} objects in the level", &[("count", &count)])).show(cx);
             },
         );
     }

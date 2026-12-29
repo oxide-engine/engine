@@ -36,6 +36,7 @@ impl Plugin for NetCorePlugin {
         app.init_resource::<Role>()
             .init_resource::<Step>()
             .init_resource::<SharedTypes>()
+            .init_resource::<id::ObjectIds>()
             .register_type::<Role>()
             .register_type::<Step>()
             .register_type::<ObjectId>()

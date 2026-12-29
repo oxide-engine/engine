@@ -21,7 +21,7 @@
 //!   groups ([`residency::available_groups`]) are updated: these are the
 //!   spec's "fix-ups", recomputed instead of applied piecemeal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use oxide_platform::background::Workers;
@@ -199,6 +199,49 @@ impl Streaming {
         };
         streaming.refresh_groups();
         streaming
+    }
+
+    /// The pages of the meshes that were already there stay: a mesh that is added does not take
+    /// the others back to their root pages. Returns the word each starts from in the pool of
+    /// `old`, and in this one. Of more than there is room for, those used last.
+    pub(crate) fn take_over(&mut self, old: &Streaming) -> Vec<(u32, u32)> {
+        let known: HashMap<*const MeshData, &MeshResidency> = old.meshes.iter().map(|mesh| (Arc::as_ptr(&mesh.data), mesh)).collect();
+        self.now = old.now;
+        let mut pages: Vec<(u32, u32, u32)> = Vec::new();
+        for (index, mesh) in self.meshes.iter().enumerate() {
+            let Some(before) = known.get(&Arc::as_ptr(&mesh.data)) else { continue };
+            let there = |page: &usize| before.resident[*page] && before.slot[*page] != NONE;
+            pages.extend((0..before.resident.len()).filter(there).map(|page| (before.last_used[page], index as u32, page as u32)));
+        }
+        pages.sort_unstable_by(|a, b| b.0.cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        let mut moved = Vec::new();
+        for (_, mesh, page) in pages {
+            // The pages it depends on come first, as when it was read.
+            let mut wanted = vec![page];
+            let mut next = 0;
+            while next < wanted.len() {
+                let m = &self.meshes[mesh as usize];
+                wanted.extend(m.data.dependencies(wanted[next]).iter().filter(|page| !m.resident[**page as usize]));
+                next += 1;
+            }
+            for page in wanted.into_iter().rev() {
+                let m = &mut self.meshes[mesh as usize];
+                if m.resident[page as usize] {
+                    continue;
+                }
+                let Some(slot) = self.free.pop() else { return moved };
+                let before = known[&Arc::as_ptr(&m.data)];
+                m.resident[page as usize] = true;
+                m.slot[page as usize] = slot;
+                m.last_used[page as usize] = before.last_used[page as usize];
+                m.dirty = true;
+                self.owner[slot as usize] = Some((mesh, page));
+                let word = self.root_words + slot * PAGE_WORDS;
+                self.page_table[(m.page_table + page) as usize] = word;
+                moved.push((old.root_words + before.slot[page as usize] * PAGE_WORDS, word));
+            }
+        }
+        moved
     }
 
     pub(crate) fn total_words(&self) -> u64 {
@@ -544,6 +587,40 @@ mod tests {
             residency::select(&asset.meshes[0], |p| memory(asset.page_words(0, p).unwrap()), &vec![true; pages as usize], &view);
         assert_eq!(clusters, full.clusters);
         let _ = (d, mesh);
+    }
+
+    /// Another mesh arrives, and the pool is made again: what was there is there, wherever it
+    /// goes, and of a smaller one what fits.
+    #[test]
+    fn a_mesh_that_is_added_does_not_take_the_pages_of_the_others() {
+        let ((first, ..), (second, ..)) = (asset(), asset());
+        let pages = first.meshes[0].pages.len() as u32;
+        let mut old = Streaming::new(vec![(first.clone(), 0)], pages, Loader::Sync);
+        let view = LodView::perspective(glam::Vec3::new(0.0, 0.0, 1.3), 1.0, 900.0, 1.0, 0.01);
+        let mut pool: HashMap<u32, Vec<u32>> = HashMap::new();
+        for now in 1..200 {
+            let (requests, usage, _) = frame(&old, &first, &view, now);
+            old.update(&requests, &usage);
+            pool.extend(old.take_uploads());
+        }
+        let there = |s: &Streaming, mesh: usize| (0..pages as usize).filter(|page| s.meshes[mesh].slot[*page] != NONE).collect::<Vec<_>>();
+        let before = there(&old, 0);
+        assert!(before.len() > 4);
+        for room in [pages * 2, before.len() as u32 / 2] {
+            let mut new = Streaming::new(vec![(second.clone(), 0), (first.clone(), 0)], room, Loader::Sync);
+            let moved = new.take_over(&old);
+            new.poll();
+            genitori_residenti(&new);
+            assert_eq!(there(&new, 0), [0usize; 0], "nobody has read those of the new one");
+            let after = there(&new, 1);
+            assert_eq!(after.len(), before.len().min(room as usize));
+            assert!(after.iter().all(|page| before.contains(page)) && moved.len() == after.len());
+            for page in after {
+                let place = new.page_table[new.meshes[1].page_table as usize + page];
+                let (from, _) = *moved.iter().find(|(_, to)| *to == place).unwrap();
+                assert_eq!(pool[&from], memory(first.page_words(0, page as u32).unwrap()), "the page {page} is where the table says");
+            }
+        }
     }
 
     /// Every resident page has its dependencies resident.

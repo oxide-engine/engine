@@ -41,7 +41,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::facet::{FacetAsset, FacetInstances, FacetMesh3d};
+use crate::facet::{FacetAsset, FacetInstances, FacetMesh3d, FarCopies};
 use crate::material_graph::GraphMaterialAsset;
 use crate::patina::surface_cache::CAPTURE_LAYER_BASE;
 use crate::scalability::RenderScalability;
@@ -152,7 +152,7 @@ struct CasterData {
     alive: (Has<SkinnedMesh>, Has<MeshMorphWeights>, Has<VisibilityRange>),
 }
 
-type IsCaster = (Or<(With<Mesh3d>, With<FacetMesh3d>, With<FacetInstances>)>, Without<NotShadowCaster>);
+type IsCaster = (Or<(With<Mesh3d>, With<FacetMesh3d>, With<FacetInstances>)>, Without<NotShadowCaster>, Without<FarCopies>);
 
 type CasterMoved = Or<(Changed<GlobalTransform>, Changed<InheritedVisibility>, Changed<Aabb>, Changed<RenderLayers>)>;
 

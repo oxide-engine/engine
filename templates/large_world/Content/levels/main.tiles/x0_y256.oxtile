@@ -1,0 +1,2561 @@
+(
+  resources: {},
+  entities: {
+    43151374611591: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 359",
+        "bevy_transform::components::transform::Transform": (translation: (209.79, 409.783, -152.686), rotation: (-0.02432, 0.05363, 0.90915, -0.41228), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    55956604961235: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 347",
+        "bevy_transform::components::transform::Transform": (translation: (100.567, 386.792, -144.303), rotation: (0.04343, -0.07115, -0.85059, 0.51918), scale: (1.0, 1.01, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    83367541138599: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 29",
+        "bevy_transform::components::transform::Transform": (translation: (174.934, 481.949, -155.629), rotation: (0.0, 0.0, 0.24264, 0.97012), scale: (0.54, 0.54, 0.54)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    122949137867277: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 54",
+        "bevy_transform::components::transform::Transform": (translation: (137.582, 392.328, -153.232), rotation: (0.0, 0.0, -0.51854, 0.85505), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    133173444099003: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 115",
+        "bevy_transform::components::transform::Transform": (translation: (170.394, 485.264, -155.948), rotation: (-0.00221, -0.00451, 0.89789, 0.4402), scale: (1.0, 0.961, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    150658399101129: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 105",
+        "bevy_transform::components::transform::Transform": (translation: (169.424, 477.206, -155.951), rotation: (-0.00116, 0.00331, 0.94407, -0.32974), scale: (1.0, 0.961, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    153642687857620: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 52",
+        "bevy_transform::components::transform::Transform": (translation: (168.747, 411.891, -154.485), rotation: (0.0, 0.0, 0.20381, 0.97901), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    169133620603319: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 273",
+        "bevy_transform::components::transform::Transform": (translation: (200.325, 371.456, -150.324), rotation: (0.02677, -0.04394, -0.85284, 0.51964), scale: (1.0, 1.003, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    170640946065174: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 17",
+        "bevy_transform::components::transform::Transform": (translation: (115.912, 509.489, -155.657), rotation: (0.0, 0.0, 0.99794, -0.06412), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    278337808735253: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 123",
+        "bevy_transform::components::transform::Transform": (translation: (89.358, 495.377, -153.78), rotation: (0.0, 0.0, -0.62421, 0.78126), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    329781954697843: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 26",
+        "bevy_transform::components::transform::Transform": (translation: (142.847, 453.252, -155.742), rotation: (0.0, 0.0, 0.35305, 0.9356), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_stone_large.gltf"),
+      },
+    ),
+    334662566394483: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 30",
+        "bevy_transform::components::transform::Transform": (translation: (175.729, 482.634, -155.561), rotation: (0.0, 0.0, 0.56822, 0.82288), scale: (0.736, 0.736, 0.736)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    438493914929747: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 346",
+        "bevy_transform::components::transform::Transform": (translation: (97.941, 388.217, -144.673), rotation: (0.01965, -0.03389, -0.86448, 0.50115), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    445447499205526: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 277",
+        "bevy_transform::components::transform::Transform": (translation: (216.9, 371.333, -148.884), rotation: (0.01714, -0.00805, -0.42502, 0.90499), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    503144249242267: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 373",
+        "bevy_transform::components::transform::Transform": (translation: (246.278, 418.269, -146.55), rotation: (0.02374, -0.00125, -0.05237, 0.99834), scale: (1.0, 0.988, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    555214748009344: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 26",
+        "bevy_transform::components::transform::Transform": (translation: (130.448, 445.494, -155.338), rotation: (0.0, 0.0, -0.35243, 0.93584), scale: (0.761, 0.761, 0.761)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    640131164695491: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Scarecrow 5",
+        "bevy_transform::components::transform::Transform": (translation: (174.71, 480.657, -155.618), rotation: (0.0, 0.0, -0.45205, 0.89199), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/scarecrow.gltf"),
+      },
+    ),
+    710535951631958: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 132",
+        "bevy_transform::components::transform::Transform": (translation: (114.777, 462.461, -154.85), rotation: (0.00181, -0.00916, 0.981, -0.19378), scale: (1.0, 0.951, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    734596115608757: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 103",
+        "bevy_transform::components::transform::Transform": (translation: (138.682, 445.111, -155.83), rotation: (-0.01018, 0.00232, -0.22185, 0.97503), scale: (1.0, 0.932, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    736087651210876: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 294",
+        "bevy_transform::components::transform::Transform": (translation: (216.766, 417.89, -152.168), rotation: (-0.0515, -0.03475, 0.55825, 0.82734), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    769461439870522: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 17",
+        "bevy_transform::components::transform::Transform": (translation: (226.893, 424.327, -150.759), rotation: (0.0, 0.0, 0.88436, -0.4668), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    772300875404900: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 276",
+        "bevy_transform::components::transform::Transform": (translation: (214.443, 369.711, -149.009), rotation: (0.01997, -0.01221, -0.5215, 0.85293), scale: (1.0, 0.983, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    793244765752530: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 295",
+        "bevy_transform::components::transform::Transform": (translation: (213.971, 418.963, -152.52), rotation: (-0.04476, -0.03133, 0.57258, 0.81803), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    795407507126996: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 107",
+        "bevy_transform::components::transform::Transform": (translation: (174.839, 475.322, -155.552), rotation: (0.03899, -0.04353, -0.74363, 0.66604), scale: (1.0, 1.027, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    810541983415043: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 16",
+        "bevy_transform::components::transform::Transform": (translation: (76.236, 499.478, -152.023), rotation: (0.0, 0.0, -0.60343, 0.79741), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    811315027599518: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 267",
+        "bevy_transform::components::transform::Transform": (translation: (173.914, 385.241, -152.257), rotation: (-0.01551, 0.03848, 0.92668, -0.37356), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    844830182640059: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 348",
+        "bevy_transform::components::transform::Transform": (translation: (103.257, 385.49, -144.31), rotation: (-0.0463, 0.07194, -0.83779, 0.53925), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    847130928717068: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 361",
+        "bevy_transform::components::transform::Transform": (translation: (215.182, 407.748, -151.963), rotation: (0.04488, -0.04782, -0.72759, 0.68288), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    878846363036489: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 307",
+        "bevy_transform::components::transform::Transform": (translation: (135.813, 416.28, -154.66), rotation: (-0.0104, -0.00019, 0.01855, 0.99977), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1063332946448139: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 332",
+        "bevy_transform::components::transform::Transform": (translation: (80.934, 421.036, -148.711), rotation: (0.00956, 0.08158, 0.98985, 0.116), scale: (1.0, 1.01, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1146285568955024: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 380",
+        "bevy_transform::components::transform::Transform": (translation: (243.722, 438.551, -148.067), rotation: (-0.07982, -0.02699, 0.31923, 0.94393), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1158881239187720: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 343",
+        "bevy_transform::components::transform::Transform": (translation: (90.44, 393.12, -144.283), rotation: (-0.0133, 0.02621, 0.89135, -0.45237), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1209659381261128: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 292",
+        "bevy_transform::components::transform::Transform": (translation: (222.189, 415.36, -151.354), rotation: (-0.05766, -0.03451, 0.51243, 0.8561), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1270142104235841: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 303",
+        "bevy_transform::components::transform::Transform": (translation: (191.008, 421.32, -154.336), rotation: (-0.00582, -0.01044, 0.87342, 0.48681), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1336726026805207: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 14",
+        "bevy_transform::components::transform::Transform": (translation: (189.472, 478.134, -154.315), rotation: (0.0, 0.0, 0.6961, 0.71795), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    1340203066370485: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 20",
+        "bevy_transform::components::transform::Transform": (translation: (102.167, 452.818, -153.776), rotation: (0.0, 0.0, 0.1333, 0.99108), scale: (1.043, 1.043, 1.043)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    1410568499567520: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 369",
+        "bevy_transform::components::transform::Transform": (translation: (238.729, 410.537, -148.06), rotation: (0.07462, -0.05969, -0.62177, 0.77735), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1460920472331786: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 26",
+        "bevy_transform::components::transform::Transform": (translation: (117.506, 451.812, -154.891), rotation: (0.0, 0.0, 0.84644, 0.53249), scale: (0.867, 0.867, 0.867)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    1513680571015794: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1721",
+        "bevy_transform::components::transform::Transform": (translation: (207.769, 274.719, -113.023), rotation: (0.02694, -0.02558, -0.68803, 0.72473), scale: (1.0, 1.289, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1514973448703367: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 21",
+        "bevy_transform::components::transform::Transform": (translation: (108.376, 469.25, -154.666), rotation: (0.0, 0.0, 0.01647, 0.99986), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    1541327530192054: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 127",
+        "bevy_transform::components::transform::Transform": (translation: (124.401, 468.534, -155.778), rotation: (0.01491, 0.01284, 0.65244, 0.75758), scale: (1.0, 0.966, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1548616443716195: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1714",
+        "bevy_transform::components::transform::Transform": (translation: (173.58, 275.81, -120.226), rotation: (-0.07212, 0.12978, 0.86441, -0.48036), scale: (1.0, 0.892, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1630050713651448: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 342",
+        "bevy_transform::components::transform::Transform": (translation: (88.054, 394.921, -144.9), rotation: (-0.07429, 0.152, 0.88549, -0.43276), scale: (1.0, 1.057, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1659846160982675: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 36",
+        "bevy_transform::components::transform::Transform": (translation: (119.425, 465.691, -155.268), rotation: (0.0, 0.0, 0.75565, 0.65497), scale: (0.591, 0.591, 0.591)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    1660501929814772: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 16",
+        "bevy_transform::components::transform::Transform": (translation: (196.405, 470.588, -154.315), rotation: (0.0, 0.0, -0.01545, 0.99988), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    1679187621453342: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 23",
+        "bevy_transform::components::transform::Transform": (translation: (108.647, 451.88, -154.245), rotation: (0.0, 0.0, -0.38597, 0.92251), scale: (0.945, 0.945, 0.945)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    1757972013471424: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 270",
+        "bevy_transform::components::transform::Transform": (translation: (181.392, 380.406, -151.782), rotation: (0.01368, -0.02152, -0.84365, 0.53628), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1803850159934890: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 13",
+        "bevy_transform::components::transform::Transform": (translation: (133.081, 508.83, -155.92), rotation: (0.0, 0.0, -0.61414, 0.7892), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    1811285340860351: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 333",
+        "bevy_transform::components::transform::Transform": (translation: (80.238, 418.129, -148.214), rotation: (0.00972, 0.08193, 0.98966, 0.11736), scale: (1.0, 1.01, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1828889795876772: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 296",
+        "bevy_transform::components::transform::Transform": (translation: (211.145, 419.953, -152.84), rotation: (-0.04219, -0.03032, 0.58276, 0.81098), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1856994690863854: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 15",
+        "bevy_transform::components::transform::Transform": (translation: (202.718, 396.683, -152.507), rotation: (0.0, 0.0, -0.55053, 0.83481), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    1859446886219602: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 385",
+        "bevy_transform::components::transform::Transform": (translation: (212.882, 436.065, -152.537), rotation: (-0.02756, -0.04304, 0.84099, 0.53863), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1869874171961162: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1710",
+        "bevy_transform::components::transform::Transform": (translation: (163.406, 280.449, -124.251), rotation: (0.08717, -0.14159, -0.83972, 0.51694), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1876405561399708: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 314",
+        "bevy_transform::components::transform::Transform": (translation: (117.23, 433.7, -153.979), rotation: (0.00178, 0.00098, 0.48033, 0.87709), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1878715629438931: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 126",
+        "bevy_transform::components::transform::Transform": (translation: (126.375, 467.0, -155.836), rotation: (0.0006, 0.00012, 0.19379, 0.98104), scale: (1.0, 0.951, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1918246501632146: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 22",
+        "bevy_transform::components::transform::Transform": (translation: (109.575, 443.224, -153.931), rotation: (0.0, 0.0, 0.4725, 0.88133), scale: (1.06, 1.06, 1.06)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    2002518253947939: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 372",
+        "bevy_transform::components::transform::Transform": (translation: (245.553, 415.445, -146.693), rotation: (0.02423, -0.0049, -0.19806, 0.97988), scale: (1.0, 0.979, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2037302567317832: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 94",
+        "bevy_transform::components::transform::Transform": (translation: (134.242, 450.156, -155.817), rotation: (0.00858, 0.01188, 0.81063, 0.58537), scale: (1.0, 0.933, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2088726921027744: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 353",
+        "bevy_transform::components::transform::Transform": (translation: (117.648, 383.416, -145.99), rotation: (-0.16018, 0.1097, -0.55428, 0.80937), scale: (1.0, 1.073, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2092606371065445: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 8",
+        "bevy_transform::components::transform::Transform": (translation: (191.231, 481.623, -154.329), rotation: (0.0, 0.0, 0.93786, 0.34701), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    2140828240511910: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 375",
+        "bevy_transform::components::transform::Transform": (translation: (246.249, 424.19, -146.522), rotation: (-0.04167, -0.0013, 0.03105, 0.99865), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2163160240892834: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 329",
+        "bevy_transform::components::transform::Transform": (translation: (83.11, 429.736, -150.106), rotation: (0.01049, 0.07212, 0.98696, 0.1435), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2192204195861424: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 351",
+        "bevy_transform::components::transform::Transform": (translation: (111.799, 382.952, -144.828), rotation: (-0.00149, 0.00169, -0.75009, 0.66133), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2249900310743120: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 266",
+        "bevy_transform::components::transform::Transform": (translation: (172.059, 387.534, -152.518), rotation: (-0.01353, 0.04429, 0.95532, -0.29192), scale: (1.0, 0.987, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2320215086454067: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 331",
+        "bevy_transform::components::transform::Transform": (translation: (81.623, 423.946, -149.191), rotation: (0.0089, 0.07637, 0.99034, 0.11541), scale: (1.0, 1.008, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2348229836188460: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 381",
+        "bevy_transform::components::transform::Transform": (translation: (241.531, 440.439, -148.571), rotation: (-0.07273, -0.04291, 0.50637, 0.85817), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2412490228034264: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 16",
+        "bevy_transform::components::transform::Transform": (translation: (94.133, 453.164, -153.157), rotation: (0.0, 0.0, 0.41027, 0.91196), scale: (1.069, 1.069, 1.069)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    2422095585523597: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 298",
+        "bevy_transform::components::transform::Transform": (translation: (205.43, 421.74, -153.416), rotation: (-0.03439, -0.02596, 0.60196, 0.79736), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2429240508388375: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 368",
+        "bevy_transform::components::transform::Transform": (translation: (235.807, 410.047, -148.698), rotation: (0.08642, -0.07732, -0.66228, 0.74023), scale: (1.0, 1.017, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2434421758577949: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 18",
+        "bevy_transform::components::transform::Transform": (translation: (101.669, 435.148, -152.542), rotation: (0.0, 0.0, 0.81385, 0.58108), scale: (1.018, 1.018, 1.018)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    2614779754310806: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 24",
+        "bevy_transform::components::transform::Transform": (translation: (191.736, 472.601, -154.195), rotation: (0.0, 0.0, 0.6961, 0.71795), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_timber.gltf"),
+      },
+    ),
+    2614991814174711: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1712",
+        "bevy_transform::components::transform::Transform": (translation: (168.858, 278.359, -122.242), rotation: (0.10218, -0.14252, -0.80011, 0.57365), scale: (1.0, 1.048, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2616758390202989: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 387",
+        "bevy_transform::components::transform::Transform": (translation: (208.612, 432.237, -153.201), rotation: (-0.01844, -0.07045, 0.96485, 0.25253), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2628372782620288: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 367",
+        "bevy_transform::components::transform::Transform": (translation: (232.85, 409.772, -149.357), rotation: (0.07453, -0.06917, -0.67675, 0.72915), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2634694152572465: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 136",
+        "bevy_transform::components::transform::Transform": (translation: (125.348, 462.215, -155.768), rotation: (-0.01984, 0.0125, -0.53295, 0.84582), scale: (1.0, 0.966, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2639932774149967: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1722",
+        "bevy_transform::components::transform::Transform": (translation: (211.531, 274.621, -112.508), rotation: (0.0662, -0.07369, -0.74025, 0.665), scale: (1.0, 1.256, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2680664500446127: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 293",
+        "bevy_transform::components::transform::Transform": (translation: (219.512, 416.698, -151.769), rotation: (-0.05938, -0.03787, 0.53634, 0.84106), scale: (1.0, 1.008, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2797883164198946: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 14",
+        "bevy_transform::components::transform::Transform": (translation: (138.67, 472.678, -155.842), rotation: (0.0, 0.0, 0.75768, 0.65262), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    2860319031015988: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 56",
+        "bevy_transform::components::transform::Transform": (translation: (188.617, 417.118, -154.304), rotation: (0.0, 0.0, 0.31454, 0.94925), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    2881221620421471: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 326",
+        "bevy_transform::components::transform::Transform": (translation: (86.555, 437.971, -151.362), rotation: (0.01769, 0.06159, 0.95916, 0.2755), scale: (1.0, 1.005, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2891198602588049: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 28",
+        "bevy_transform::components::transform::Transform": (translation: (72.66, 504.557, -151.903), rotation: (0.0, 0.0, -0.60343, 0.79741), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    2895947978115615: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 563",
+        "bevy_transform::components::transform::Transform": (translation: (249.664, 272.926, -99.672), rotation: (0.17078, -0.16844, -0.68171, 0.69119), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    2907787554528443: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1702",
+        "bevy_transform::components::transform::Transform": (translation: (145.825, 477.355, -156.098), rotation: (-0.00206, 0.0, 0.00018, 1.0), scale: (1.0, 0.883, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2947780517418120: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1713",
+        "bevy_transform::components::transform::Transform": (translation: (171.375, 277.185, -121.159), rotation: (-0.0935, 0.1688, 0.85833, -0.47543), scale: (1.0, 0.951, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2997484786756587: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Scarecrow 6",
+        "bevy_transform::components::transform::Transform": (translation: (120.576, 464.73, -155.361), rotation: (0.0, 0.0, -0.78269, 0.62242), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/scarecrow.gltf"),
+      },
+    ),
+    3002785186626183: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 116",
+        "bevy_transform::components::transform::Transform": (translation: (72.27, 511.275, -152.022), rotation: (-5e-05, 3e-05, -0.56973, 0.82183), scale: (1.0, 0.97, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3026600966066961: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 352",
+        "bevy_transform::components::transform::Transform": (translation: (114.767, 382.822, -145.106), rotation: (-0.06452, 0.06215, -0.691, 0.71728), scale: (1.0, 1.013, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3099421814809853: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 12",
+        "bevy_transform::components::transform::Transform": (translation: (127.378, 503.847, -155.658), rotation: (0.0, 0.0, 0.06412, 0.99794), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    3114565810735602: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1706",
+        "bevy_transform::components::transform::Transform": (translation: (147.227, 488.345, -156.155), rotation: (-0.0003, -2e-05, 0.07587, 0.99712), scale: (1.0, 0.589, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3217990708026847: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 30",
+        "bevy_transform::components::transform::Transform": (translation: (103.333, 469.621, -154.546), rotation: (0.0, 0.0, 0.71866, 0.69537), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_stone_large.gltf"),
+      },
+    ),
+    3245501339046884: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 98",
+        "bevy_transform::components::transform::Transform": (translation: (128.097, 442.146, -155.115), rotation: (0.00044, -0.00155, 0.96153, -0.27471), scale: (1.0, 0.951, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3337901506201952: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 374",
+        "bevy_transform::components::transform::Transform": (translation: (246.387, 421.224, -146.439), rotation: (0.01363, 0.00021, 0.01537, 0.99979), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3359120702572534: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 377",
+        "bevy_transform::components::transform::Transform": (translation: (245.939, 430.123, -147.127), rotation: (-0.02731, -0.00066, 0.02432, 0.99933), scale: (1.0, 0.992, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3360397580325087: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 289",
+        "bevy_transform::components::transform::Transform": (translation: (229.511, 410.235, -150.021), rotation: (-0.07838, -0.03299, 0.3865, 0.91836), scale: (1.0, 1.013, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3380123155984469: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1711",
+        "bevy_transform::components::transform::Transform": (translation: (166.065, 279.322, -123.273), rotation: (0.09175, -0.1294, -0.80543, 0.57107), scale: (1.0, 1.038, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3412256040986837: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 316",
+        "bevy_transform::components::transform::Transform": (translation: (112.273, 437.043, -153.759), rotation: (0.02623, 0.01371, 0.46299, 0.88587), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3415965372198705: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1705",
+        "bevy_transform::components::transform::Transform": (translation: (147.372, 485.875, -156.146), rotation: (-0.00281, -1e-05, 0.00372, 0.99999), scale: (1.0, 1.065, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3435924092808131: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 324",
+        "bevy_transform::components::transform::Transform": (translation: (90.581, 442.251, -152.103), rotation: (0.02702, 0.05323, 0.89008, 0.45188), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3452183295546747: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 95",
+        "bevy_transform::components::transform::Transform": (translation: (131.805, 448.779, -155.632), rotation: (0.02084, 0.04487, 0.90582, 0.42077), scale: (1.0, 0.973, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3489887772934712: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 340",
+        "bevy_transform::components::transform::Transform": (translation: (83.548, 398.841, -145.409), rotation: (0.0018, -0.00436, 0.92446, -0.38125), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3498033074720262: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 300",
+        "bevy_transform::components::transform::Transform": (translation: (199.59, 422.981, -153.863), rotation: (-0.02656, -0.0236, 0.66377, 0.74709), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3503052832673042: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 280",
+        "bevy_transform::components::transform::Transform": (translation: (227.014, 386.057, -148.634), rotation: (0.04097, -0.01125, -0.26443, 0.96347), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3518879672310887: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 283",
+        "bevy_transform::components::transform::Transform": (translation: (231.406, 393.886, -148.107), rotation: (0.01388, -0.0031, -0.21784, 0.97588), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3524204371386884: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 93",
+        "bevy_transform::components::transform::Transform": (translation: (136.675, 449.694, -155.86), rotation: (0.00038, 0.00018, 0.42899, 0.90331), scale: (1.0, 0.951, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3561102661580541: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 547",
+        "bevy_transform::components::transform::Transform": (translation: (141.969, 294.271, -129.822), rotation: (-0.00539, 0.00706, -0.79446, 0.60725), scale: (1.0, 1.17, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    3572657705819211: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 325",
+        "bevy_transform::components::transform::Transform": (translation: (88.37, 440.31, -151.741), rotation: (0.02315, 0.05785, 0.92662, 0.37081), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3610996936139304: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 110",
+        "bevy_transform::components::transform::Transform": (translation: (180.71, 479.935, -155.031), rotation: (-0.00921, 0.00055, -0.05986, 0.99816), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3668840648401387: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 274",
+        "bevy_transform::components::transform::Transform": (translation: (203.028, 370.179, -149.99), rotation: (0.03288, -0.0499, -0.83352, 0.54925), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3713488154657796: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 310",
+        "bevy_transform::components::transform::Transform": (translation: (127.603, 427.761, -154.322), rotation: (0.02381, 0.01351, 0.49329, 0.86944), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3725216705464252: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 328",
+        "bevy_transform::components::transform::Transform": (translation: (84.046, 432.572, -150.537), rotation: (0.0122, 0.06913, 0.98235, 0.17337), scale: (1.0, 1.005, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3773673425746254: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 334",
+        "bevy_transform::components::transform::Transform": (translation: (79.561, 415.217, -147.707), rotation: (0.00941, 0.08474, 0.99027, 0.10995), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3805653222865626: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 319",
+        "bevy_transform::components::transform::Transform": (translation: (104.639, 441.722, -153.286), rotation: (0.02617, 0.01615, 0.52487, 0.85063), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3812312512146033: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 321",
+        "bevy_transform::components::transform::Transform": (translation: (99.05, 443.71, -152.905), rotation: (0.02673, 0.02269, 0.64672, 0.76192), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3833574290818335: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 131",
+        "bevy_transform::components::transform::Transform": (translation: (114.366, 465.201, -154.879), rotation: (0.0009, 0.01943, 0.99874, 0.04629), scale: (1.0, 0.952, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3834040513598665: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 27",
+        "bevy_transform::components::transform::Transform": (translation: (123.338, 425.904, -153.894), rotation: (0.0, 0.0, 0.90018, -0.43551), scale: (0.938, 0.938, 0.938)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    4001662773042558: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 337",
+        "bevy_transform::components::transform::Transform": (translation: (79.058, 406.379, -146.239), rotation: (-0.00824, 0.07106, 0.99079, -0.11493), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4030171664416065: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 125",
+        "bevy_transform::components::transform::Transform": (translation: (67.008, 511.087, -151.976), rotation: (0.0069, -0.01483, 0.90645, -0.422), scale: (1.0, 0.909, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4048030583340425: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 525",
+        "bevy_transform::components::transform::Transform": (translation: (25.391, 481.099, -140.623), rotation: (-0.10236, 0.09999, -0.69159, 0.70797), scale: (1.0, 1.096, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    4056703857526643: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 114",
+        "bevy_transform::components::transform::Transform": (translation: (173.058, 486.077, -155.831), rotation: (-0.02428, -0.0232, 0.69037, 0.72268), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4080949114199812: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 330",
+        "bevy_transform::components::transform::Transform": (translation: (82.325, 426.852, -149.655), rotation: (0.00928, 0.07619, 0.98974, 0.12049), scale: (1.0, 1.008, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4082430262076072: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 308",
+        "bevy_transform::components::transform::Transform": (translation: (135.333, 419.182, -154.69), rotation: (0.00044, 7e-05, 0.14575, 0.98932), scale: (1.0, 0.981, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4140947439417721: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 134",
+        "bevy_transform::components::transform::Transform": (translation: (119.65, 460.909, -155.193), rotation: (-0.03164, 0.02768, -0.65794, 0.7519), scale: (1.0, 0.991, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4179224074447252: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 268",
+        "bevy_transform::components::transform::Transform": (translation: (176.177, 383.317, -152.036), rotation: (-0.01498, 0.02858, 0.88526, -0.46398), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4221739305649544: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1708",
+        "bevy_transform::components::transform::Transform": (translation: (146.654, 493.901, -156.148), rotation: (-0.0007, -2e-05, 0.02205, 0.99976), scale: (1.0, 1.529, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4281165303879800: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 15",
+        "bevy_transform::components::transform::Transform": (translation: (93.66, 444.929, -152.673), rotation: (0.0, 0.0, 0.90121, 0.43338), scale: (1.048, 1.048, 1.048)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    4303020684506846: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 357",
+        "bevy_transform::components::transform::Transform": (translation: (125.999, 391.471, -151.858), rotation: (-0.25807, 0.06743, -0.24365, 0.93246), scale: (1.0, 1.161, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4310462662426262: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1718",
+        "bevy_transform::components::transform::Transform": (translation: (198.637, 273.026, -114.861), rotation: (0.07357, -0.06029, -0.63095, 0.76997), scale: (1.0, 0.781, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4317498330191122: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 18",
+        "bevy_transform::components::transform::Transform": (translation: (100.829, 475.702, -154.666), rotation: (0.0, 0.0, 0.71866, 0.69537), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    4326788764395688: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 265",
+        "bevy_transform::components::transform::Transform": (translation: (170.787, 390.185, -152.839), rotation: (-0.00925, 0.06046, 0.98665, -0.15096), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4333866166236739: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 17",
+        "bevy_transform::components::transform::Transform": (translation: (148.076, 497.664, -156.167), rotation: (0.0, 0.0, 0.77684, 0.6297), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    4369682851978326: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 284",
+        "bevy_transform::components::transform::Transform": (translation: (232.537, 396.646, -148.066), rotation: (-0.0006, 0.0001, -0.16843, 0.98571), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4380719863465767: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 388",
+        "bevy_transform::components::transform::Transform": (translation: (207.501, 429.528, -153.571), rotation: (-0.00691, -0.05145, 0.98976, 0.13298), scale: (1.0, 0.992, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4448344572482625: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 11",
+        "bevy_transform::components::transform::Transform": (translation: (162.59, 462.037, -155.815), rotation: (0.0, 0.0, -0.59733, 0.802), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    4462734717015832: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 106",
+        "bevy_transform::components::transform::Transform": (translation: (171.819, 475.784, -155.836), rotation: (0.02165, -0.02632, -0.77177, 0.63499), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4517371314817550: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 335",
+        "bevy_transform::components::transform::Transform": (translation: (78.979, 412.287, -147.192), rotation: (0.00728, 0.08506, 0.99272, 0.08498), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4556026716461230: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 24",
+        "bevy_transform::components::transform::Transform": (translation: (116.481, 425.985, -153.211), rotation: (0.0, 0.0, 0.99607, -0.08862), scale: (0.881, 0.881, 0.881)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    4612277259231461: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 31",
+        "bevy_transform::components::transform::Transform": (translation: (132.901, 466.577, -155.718), rotation: (0.0, 0.0, 0.07429, 0.99724), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_timber.gltf"),
+      },
+    ),
+    4680938957319272: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 25",
+        "bevy_transform::components::transform::Transform": (translation: (116.433, 443.27, -154.54), rotation: (0.0, 0.0, 0.26071, 0.96542), scale: (1.005, 1.005, 1.005)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    4685384184667317: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 13",
+        "bevy_transform::components::transform::Transform": (translation: (86.545, 453.452, -152.483), rotation: (0.0, 0.0, 0.98746, 0.15786), scale: (0.99, 0.99, 0.99)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    4693218054404593: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 304",
+        "bevy_transform::components::transform::Transform": (translation: (188.593, 419.58, -154.388), rotation: (-0.00231, -0.00494, 0.90562, 0.42406), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4711434133073466: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 313",
+        "bevy_transform::components::transform::Transform": (translation: (119.78, 432.142, -154.001), rotation: (0.00448, 0.00258, 0.49812, 0.86709), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4745733234050514: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 327",
+        "bevy_transform::components::transform::Transform": (translation: (85.16, 435.339, -150.959), rotation: (0.01446, 0.0686, 0.97608, 0.20579), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4789537902876126: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 25",
+        "bevy_transform::components::transform::Transform": (translation: (134.899, 446.025, -155.716), rotation: (0.0, 0.0, 0.99178, 0.12795), scale: (0.584, 0.584, 0.584)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    4798435135605551: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 322",
+        "bevy_transform::components::transform::Transform": (translation: (96.111, 443.956, -152.688), rotation: (0.02703, 0.02696, 0.70568, 0.7075), scale: (1.0, 0.984, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4833295436129133: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 281",
+        "bevy_transform::components::transform::Transform": (translation: (228.545, 388.631, -148.4), rotation: (0.03437, -0.00946, -0.26517, 0.96354), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4872109221153505: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 338",
+        "bevy_transform::components::transform::Transform": (translation: (80.05, 403.606, -145.865), rotation: (-0.01216, 0.05233, 0.97262, -0.2261), scale: (1.0, 0.992, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4887211743186264: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 362",
+        "bevy_transform::components::transform::Transform": (translation: (218.143, 407.793, -151.568), rotation: (0.04934, -0.04491, -0.67168, 0.73783), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4895894188830428: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 543",
+        "bevy_transform::components::transform::Transform": (translation: (129.573, 296.305, -128.892), rotation: (-0.10612, 0.07638, -0.57913, 0.80468), scale: (1.0, 1.077, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    4929408767035840: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 18",
+        "bevy_transform::components::transform::Transform": (translation: (146.97, 450.182, -155.862), rotation: (0.0, 0.0, -0.41193, 0.91122), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    4991758243186505: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1703",
+        "bevy_transform::components::transform::Transform": (translation: (146.323, 479.853, -156.111), rotation: (-0.00311, 0.00063, -0.19919, 0.97995), scale: (1.0, 0.851, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5058715924877519: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 371",
+        "bevy_transform::components::transform::Transform": (translation: (243.925, 413.083, -146.998), rotation: (0.07228, -0.03092, -0.39208, 0.91657), scale: (1.0, 0.988, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5088077851690979: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 17",
+        "bevy_transform::components::transform::Transform": (translation: (95.46, 460.891, -154.464), rotation: (0.0, 0.0, 0.98949, 0.14458), scale: (1.075, 1.075, 1.075)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    5153722277512218: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 364",
+        "bevy_transform::components::transform::Transform": (translation: (224.011, 408.696, -150.751), rotation: (0.05188, -0.0433, -0.63928, 0.766), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5308206092507736: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 355",
+        "bevy_transform::components::transform::Transform": (translation: (122.541, 386.639, -148.876), rotation: (-0.21688, 0.09013, -0.37304, 0.8976), scale: (1.0, 1.117, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5320997213309875: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 320",
+        "bevy_transform::components::transform::Transform": (translation: (101.912, 442.93, -153.102), rotation: (0.02555, 0.01751, 0.56513, 0.82442), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5322010924646280: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 97",
+        "bevy_transform::components::transform::Transform": (translation: (127.949, 444.617, -155.181), rotation: (0.00557, 0.0245, 0.97477, 0.22179), scale: (1.0, 0.933, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5336957045764209: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 9",
+        "bevy_transform::components::transform::Transform": (translation: (201.033, 421.634, -153.656), rotation: (0.0, 0.0, 0.99865, -0.05186), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_small.gltf"),
+      },
+    ),
+    5402958717058919: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 19",
+        "bevy_transform::components::transform::Transform": (translation: (146.969, 493.68, -156.153), rotation: (0.0, 0.0, 0.02916, 0.99957), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    5420305120675628: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 286",
+        "bevy_transform::components::transform::Transform": (translation: (233.45, 402.465, -148.537), rotation: (-0.07599, -0.00488, 0.06396, 0.99504), scale: (1.0, 1.008, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5423161569013902: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 22",
+        "bevy_transform::components::transform::Transform": (translation: (165.797, 468.371, -155.695), rotation: (0.0, 0.0, 0.98947, -0.14472), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_cottage.gltf"),
+      },
+    ),
+    5507459152703311: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 102",
+        "bevy_transform::components::transform::Transform": (translation: (137.006, 442.868, -155.678), rotation: (-0.03876, 0.01704, -0.40216, 0.91459), scale: (1.0, 0.972, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5526347229361318: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 8",
+        "bevy_transform::components::transform::Transform": (translation: (190.36, 464.39, -154.309), rotation: (0.0, 0.0, -0.7205, 0.69345), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+    5533945428144596: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 35",
+        "bevy_transform::components::transform::Transform": (translation: (120.202, 465.478, -155.329), rotation: (0.0, 0.0, 0.87295, 0.48781), scale: (0.532, 0.532, 0.532)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    5578526218523099: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1720",
+        "bevy_transform::components::transform::Transform": (translation: (204.116, 274.265, -113.552), rotation: (0.08331, -0.06799, -0.62862, 0.77024), scale: (1.0, 1.204, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5707340991958088: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 23",
+        "bevy_transform::components::transform::Transform": (translation: (94.005, 510.23, -154.054), rotation: (0.0, 0.0, -0.72581, 0.6879), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_white.gltf"),
+      },
+    ),
+    5784229082333069: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1709",
+        "bevy_transform::components::transform::Transform": (translation: (161.065, 282.104, -125.255), rotation: (-0.0656, 0.15214, 0.90558, -0.39048), scale: (1.0, 1.046, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5785615468818432: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 21",
+        "bevy_transform::components::transform::Transform": (translation: (107.914, 434.356, -153.21), rotation: (0.0, 0.0, 0.81267, 0.58272), scale: (0.958, 0.958, 0.958)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    5800819601109768: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 12",
+        "bevy_transform::components::transform::Transform": (translation: (86.763, 444.816, -152.097), rotation: (0.0, 0.0, 0.96365, 0.26719), scale: (0.983, 0.983, 0.983)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    5834845918335976: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 309",
+        "bevy_transform::components::transform::Transform": (translation: (130.116, 426.147, -154.481), rotation: (0.02261, 0.01187, 0.46477, 0.88506), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5845439002454599: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 10",
+        "bevy_transform::components::transform::Transform": (translation: (85.483, 427.908, -150.148), rotation: (0.0, 0.0, -0.74042, 0.67215), scale: (0.899, 0.899, 0.899)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    5851912989187140: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 129",
+        "bevy_transform::components::transform::Transform": (translation: (118.571, 468.113, -155.316), rotation: (0.02174, 0.02564, 0.76233, 0.64632), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5862448711957084: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 96",
+        "bevy_transform::components::transform::Transform": (translation: (129.624, 446.86, -155.369), rotation: (0.01638, 0.03724, 0.91465, 0.40219), scale: (1.0, 0.972, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5891040868751529: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 51",
+        "bevy_transform::components::transform::Transform": (translation: (170.499, 417.83, -154.691), rotation: (0.0, 0.0, -0.2528, 0.96752), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5911914567779284: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 25",
+        "bevy_transform::components::transform::Transform": (translation: (121.185, 508.475, -155.537), rotation: (0.0, 0.0, -0.66031, 0.75099), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_white.gltf"),
+      },
+    ),
+    5926327704709169: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 297",
+        "bevy_transform::components::transform::Transform": (translation: (208.298, 420.881, -153.142), rotation: (-0.03898, -0.0286, 0.5908, 0.80537), scale: (1.0, 1.003, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5935512197764284: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Scarecrow 4",
+        "bevy_transform::components::transform::Transform": (translation: (133.315, 444.864, -155.518), rotation: (0.0, 0.0, -0.67716, 0.73583), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/scarecrow.gltf"),
+      },
+    ),
+    5964785494912465: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 378",
+        "bevy_transform::components::transform::Transform": (translation: (245.689, 433.08, -147.358), rotation: (-0.04986, -0.003, 0.06003, 0.99695), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6035242544181864: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 130",
+        "bevy_transform::components::transform::Transform": (translation: (115.804, 467.246, -155.075), rotation: (0.02584, 0.04101, 0.84506, 0.53247), scale: (1.0, 0.969, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6039618608176263: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 109",
+        "bevy_transform::components::transform::Transform": (translation: (179.909, 477.067, -155.069), rotation: (0.02206, -0.00481, -0.21314, 0.97676), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6061373530399882: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1715",
+        "bevy_transform::components::transform::Transform": (translation: (191.083, 272.203, -116.505), rotation: (0.05465, -0.07788, -0.81486, 0.5718), scale: (1.0, 1.029, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6062038237746042: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 8",
+        "bevy_transform::components::transform::Transform": (translation: (129.571, 401.367, -153.468), rotation: (0.0, 0.0, -0.22556, 0.97423), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_small.gltf"),
+      },
+    ),
+    6066837246963531: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 287",
+        "bevy_transform::components::transform::Transform": (translation: (232.733, 405.321, -149.02), rotation: (-0.08397, -0.01552, 0.18109, 0.97975), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6117543649516671: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 306",
+        "bevy_transform::components::transform::Transform": (translation: (135.541, 413.328, -154.581), rotation: (-0.01584, 0.00175, -0.10999, 0.99381), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6143171751811124: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 526",
+        "bevy_transform::components::transform::Transform": (translation: (28.754, 481.28, -141.633), rotation: (-0.10777, 0.09943, -0.67076, 0.72703), scale: (1.0, 1.25, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    6147356931477552: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 100",
+        "bevy_transform::components::transform::Transform": (translation: (132.388, 439.572, -155.248), rotation: (-0.02464, 0.01779, -0.58516, 0.81035), scale: (1.0, 0.934, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6158161133058077: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 269",
+        "bevy_transform::components::transform::Transform": (translation: (178.723, 381.753, -151.899), rotation: (0.00695, -0.01166, -0.85907, 0.51167), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6161093211671645: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 382",
+        "bevy_transform::components::transform::Transform": (translation: (238.781, 441.439, -149.093), rotation: (-0.06935, -0.05712, 0.63315, 0.7688), scale: (1.0, 1.005, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6184826963416084: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 112",
+        "bevy_transform::components::transform::Transform": (translation: (178.976, 484.99, -155.376), rotation: (-0.0288, -0.01849, 0.53983, 0.84108), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6210242883089501: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 15",
+        "bevy_transform::components::transform::Transform": (translation: (124.515, 504.637, -155.657), rotation: (0.0, 0.0, -0.66031, 0.75099), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    6270482999127980: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 370",
+        "bevy_transform::components::transform::Transform": (translation: (241.521, 411.468, -147.501), rotation: (0.07623, -0.04932, -0.54099, 0.83612), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6276912314215102: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 528",
+        "bevy_transform::components::transform::Transform": (translation: (34.854, 481.625, -143.423), rotation: (-0.08059, 0.09282, -0.74937, 0.65065), scale: (1.0, 0.669, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    6324669501810594: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 263",
+        "bevy_transform::components::transform::Transform": (translation: (170.775, 396.023, -153.559), rotation: (0.00562, 0.0521, 0.99287, 0.10702), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6358903257355027: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 278",
+        "bevy_transform::components::transform::Transform": (translation: (223.975, 380.896, -148.974), rotation: (0.01686, -0.00459, -0.26281, 0.96469), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6359580245905203: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 384",
+        "bevy_transform::components::transform::Transform": (translation: (215.65, 437.093, -152.227), rotation: (-0.03197, -0.04244, 0.79764, 0.60079), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6359653282447147: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 30",
+        "bevy_transform::components::transform::Transform": (translation: (125.335, 450.473, -155.332), rotation: (0.0, 0.0, -0.38249, 0.92396), scale: (1.059, 1.059, 1.059)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    6368848383679540: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 350",
+        "bevy_transform::components::transform::Transform": (translation: (108.878, 383.499, -144.844), rotation: (0.00473, -0.00605, -0.78794, 0.6157), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6375630274727758: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 272",
+        "bevy_transform::components::transform::Transform": (translation: (197.683, 372.864, -150.662), rotation: (0.03092, -0.05233, -0.85935, 0.50776), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6400948354648934: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 312",
+        "bevy_transform::components::transform::Transform": (translation: (122.385, 430.675, -154.058), rotation: (0.012, 0.00714, 0.5109, 0.85953), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6456247769986419: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 527",
+        "bevy_transform::components::transform::Transform": (translation: (32.216, 481.593, -142.677), rotation: (-0.10694, 0.0967, -0.66368, 0.73399), scale: (1.0, 1.17, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    6462577075856921: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 344",
+        "bevy_transform::components::transform::Transform": (translation: (92.881, 391.395, -144.428), rotation: (0.03601, -0.06818, 0.88163, -0.46561), scale: (1.0, 1.008, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6470889212858274: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 365",
+        "bevy_transform::components::transform::Transform": (translation: (226.941, 409.178, -150.337), rotation: (0.05365, -0.04632, -0.65181, 0.75507), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6485032358085778: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Chapel 3",
+        "bevy_transform::components::transform::Transform": (translation: (163.05, 445.016, -155.605), rotation: (0.0, 0.0, 0.89261, 0.45082), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/chapel.gltf"),
+      },
+    ),
+    6491704536233833: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 108",
+        "bevy_transform::components::transform::Transform": (translation: (177.826, 475.436, -155.255), rotation: (0.03043, -0.02514, -0.63635, 0.77039), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6517849467344964: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 28",
+        "bevy_transform::components::transform::Transform": (translation: (123.15, 434.307, -154.506), rotation: (0.0, 0.0, 0.89954, 0.43684), scale: (0.889, 0.889, 0.889)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    6523005592839863: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 323",
+        "bevy_transform::components::transform::Transform": (translation: (93.205, 443.54, -152.428), rotation: (0.02947, 0.03932, 0.79921, 0.59904), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6579112744915518: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 9",
+        "bevy_transform::components::transform::Transform": (translation: (151.746, 456.261, -155.867), rotation: (0.0, 0.0, 0.14869, 0.98888), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    6637534849090636: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 366",
+        "bevy_transform::components::transform::Transform": (translation: (229.89, 409.528, -149.894), rotation: (0.05676, -0.05188, -0.67267, 0.73594), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6726211033622549: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 18",
+        "bevy_transform::components::transform::Transform": (translation: (154.641, 471.205, -155.991), rotation: (0.0, 0.0, 0.99769, 0.06789), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    6764029428130225: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 363",
+        "bevy_transform::components::transform::Transform": (translation: (221.086, 408.181, -151.161), rotation: (0.05304, -0.04478, -0.64355, 0.76225), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6860850503003291: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 271",
+        "bevy_transform::components::transform::Transform": (translation: (189.659, 376.894, -151.387), rotation: (0.01302, -0.01984, -0.83578, 0.54856), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6889213231069252: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 315",
+        "bevy_transform::components::transform::Transform": (translation: (114.736, 435.347, -153.91), rotation: (0.01855, 0.0098, 0.46707, 0.88397), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6893556404820153: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 318",
+        "bevy_transform::components::transform::Transform": (translation: (107.262, 440.298, -153.451), rotation: (0.0212, 0.01215, 0.49728, 0.86725), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6928996540867586: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 15",
+        "bevy_transform::components::transform::Transform": (translation: (88.869, 509.701, -154.174), rotation: (0.0, 0.0, 0.99964, 0.02681), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    6931496956845937: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 349",
+        "bevy_transform::components::transform::Transform": (translation: (106.024, 384.365, -144.718), rotation: (-0.02856, 0.04062, -0.81697, 0.57454), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7037243822439267: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 305",
+        "bevy_transform::components::transform::Transform": (translation: (134.749, 410.452, -154.279), rotation: (-0.08331, 0.01333, -0.15746, 0.98391), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7044132260712198: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 358",
+        "bevy_transform::components::transform::Transform": (translation: (208.009, 412.068, -153.12), rotation: (-0.02031, 0.0843, 0.96852, -0.23333), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7051324238802641: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 135",
+        "bevy_transform::components::transform::Transform": (translation: (122.581, 461.348, -155.509), rotation: (-0.04886, 0.04142, -0.64536, 0.76119), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7073638877878794: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 548",
+        "bevy_transform::components::transform::Transform": (translation: (145.349, 293.049, -129.894), rotation: (-0.00595, 0.00921, -0.83999, 0.54249), scale: (1.0, 1.235, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    7144674927493824: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 57",
+        "bevy_transform::components::transform::Transform": (translation: (188.933, 423.143, -154.395), rotation: (0.0, 0.0, -0.55925, 0.829), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    7165551565820786: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 14",
+        "bevy_transform::components::transform::Transform": (translation: (94.132, 435.94, -151.89), rotation: (0.0, 0.0, -0.86373, 0.50395), scale: (1.049, 1.049, 1.049)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    7178669593827852: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 545",
+        "bevy_transform::components::transform::Transform": (translation: (135.947, 295.8, -129.829), rotation: (-0.02732, 0.0354, -0.79081, 0.61042), scale: (1.0, 1.048, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    7222808805133227: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1704",
+        "bevy_transform::components::transform::Transform": (translation: (147.102, 482.652, -156.128), rotation: (-0.0026, 0.00022, -0.08578, 0.99631), scale: (1.0, 1.099, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7250552279475665: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 376",
+        "bevy_transform::components::transform::Transform": (translation: (246.084, 427.156, -146.846), rotation: (-0.06679, -0.00164, 0.02448, 0.99747), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7259160671516785: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 360",
+        "bevy_transform::components::transform::Transform": (translation: (212.299, 408.327, -152.336), rotation: (0.03428, -0.04816, -0.81321, 0.57896), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7264010013639290: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1719",
+        "bevy_transform::components::transform::Transform": (translation: (201.076, 273.582, -114.289), rotation: (0.09975, -0.07777, -0.60988, 0.78233), scale: (1.0, 0.932, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7267146765667263: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 383",
+        "bevy_transform::components::transform::Transform": (translation: (235.842, 441.722, -149.587), rotation: (-0.05284, -0.05286, 0.70527, 0.70499), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7288134274137005: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 133",
+        "bevy_transform::components::transform::Transform": (translation: (116.75, 460.927, -154.972), rotation: (-0.02152, 0.02499, -0.75732, 0.65222), scale: (1.0, 0.967, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7312551745384938: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 546",
+        "bevy_transform::components::transform::Transform": (translation: (138.869, 295.068, -129.88), rotation: (0.01915, -0.02426, -0.78461, 0.61922), scale: (1.0, 0.966, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    7398679572077578: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 31",
+        "bevy_transform::components::transform::Transform": (translation: (130.427, 433.359, -154.951), rotation: (0.0, 0.0, 0.94122, 0.33779), scale: (1.075, 1.075, 1.075)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    7486239473661675: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 275",
+        "bevy_transform::components::transform::Transform": (translation: (211.68, 368.72, -149.182), rotation: (0.02715, -0.02183, -0.62624, 0.77885), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7528245402168237: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 27",
+        "bevy_transform::components::transform::Transform": (translation: (164.244, 481.917, -155.843), rotation: (0.0, 0.0, 0.99821, 0.05986), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_cottage.gltf"),
+      },
+    ),
+    7534547583093891: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 302",
+        "bevy_transform::components::transform::Transform": (translation: (193.701, 422.566, -154.228), rotation: (-0.01416, -0.01946, 0.80844, 0.58809), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7553978647055807: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 311",
+        "bevy_transform::components::transform::Transform": (translation: (125.009, 429.244, -154.17), rotation: (0.02023, 0.012, 0.51008, 0.8598), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7576564462969764: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 101",
+        "bevy_transform::components::transform::Transform": (translation: (134.826, 440.949, -155.444), rotation: (-0.03449, 0.01602, -0.42098, 0.90627), scale: (1.0, 0.971, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7586072207431545: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 28",
+        "bevy_transform::components::transform::Transform": (translation: (175.532, 481.68, -155.562), rotation: (0.0, 0.0, -0.48617, 0.87386), scale: (0.511, 0.511, 0.511)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    7596980510448185: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 562",
+        "bevy_transform::components::transform::Transform": (translation: (246.976, 272.957, -101.087), rotation: (0.16651, -0.17272, -0.6989, 0.67378), scale: (1.0, 1.027, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    7640454683714393: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 379",
+        "bevy_transform::components::transform::Transform": (translation: (245.064, 435.966, -147.661), rotation: (-0.05135, -0.00792, 0.15224, 0.98698), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7644424246813061: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 111",
+        "bevy_transform::components::transform::Transform": (translation: (180.613, 482.911, -155.166), rotation: (-0.03601, -0.00343, 0.09485, 0.99483), scale: (1.0, 0.992, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7647413544965167: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 291",
+        "bevy_transform::components::transform::Transform": (translation: (224.774, 413.858, -150.939), rotation: (-0.06154, -0.03404, 0.48287, 0.87286), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7647433752920434: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 13",
+        "bevy_transform::components::transform::Transform": (translation: (158.778, 477.388, -155.962), rotation: (0.0, 0.0, -0.74817, 0.66351), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    7652355152331652: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 55",
+        "bevy_transform::components::transform::Transform": (translation: (141.549, 393.872, -153.134), rotation: (0.0, 0.0, 0.69916, 0.71497), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    7666879003495233: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 301",
+        "bevy_transform::components::transform::Transform": (translation: (196.617, 423.092, -154.062), rotation: (-0.02157, -0.02254, 0.72204, 0.69115), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7668521748648517: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 113",
+        "bevy_transform::components::transform::Transform": (translation: (176.101, 485.809, -155.603), rotation: (-0.03055, -0.02683, 0.65928, 0.75079), scale: (1.0, 1.024, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7680702129468174: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 27",
+        "bevy_transform::components::transform::Transform": (translation: (176.05, 479.127, -155.445), rotation: (0.0, 0.0, 0.1176, 0.99306), scale: (0.682, 0.682, 0.682)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    7685009707465059: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 58",
+        "bevy_transform::components::transform::Transform": (translation: (191.644, 415.957, -154.01), rotation: (0.0, 0.0, 0.45262, 0.89171), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    7741279339790453: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 282",
+        "bevy_transform::components::transform::Transform": (translation: (230.04, 391.225, -148.221), rotation: (0.02314, -0.00602, -0.25167, 0.96752), scale: (1.0, 0.999, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7761844657229245: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 128",
+        "bevy_transform::components::transform::Transform": (translation: (121.502, 468.552, -155.568), rotation: (0.03377, 0.03859, 0.75157, 0.65765), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7803645302178274: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 299",
+        "bevy_transform::components::transform::Transform": (translation: (202.53, 422.478, -153.651), rotation: (-0.0275, -0.02201, 0.62446, 0.78026), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7818892736664252: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 288",
+        "bevy_transform::components::transform::Transform": (translation: (231.395, 407.942, -149.519), rotation: (-0.07791, -0.02315, 0.28386, 0.95542), scale: (1.0, 1.005, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7842801646249055: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1707",
+        "bevy_transform::components::transform::Transform": (translation: (146.924, 490.414, -156.15), rotation: (0.00229, 0.00016, 0.07012, 0.99754), scale: (1.0, 0.805, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7919894623308795: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 261",
+        "bevy_transform::components::transform::Transform": (translation: (172.973, 401.537, -154.157), rotation: (0.01216, 0.04405, 0.96292, 0.26589), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7964585493770135: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 561",
+        "bevy_transform::components::transform::Transform": (translation: (244.171, 273.147, -102.577), rotation: (0.16286, -0.17934, -0.71826, 0.65225), scale: (1.0, 1.095, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    7966798365617328: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 10",
+        "bevy_transform::components::transform::Transform": (translation: (71.082, 495.826, -152.008), rotation: (0.0, 0.0, -0.72153, 0.69239), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    7985526911792364: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 99",
+        "bevy_transform::components::transform::Transform": (translation: (129.956, 440.034, -155.141), rotation: (0.00327, -0.00688, 0.90328, -0.42898), scale: (1.0, 0.951, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    8028725640344462: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 264",
+        "bevy_transform::components::transform::Transform": (translation: (170.399, 393.094, -153.213), rotation: (0.00128, 0.06374, 0.99776, 0.02006), scale: (1.0, 0.996, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8062606484041304: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 341",
+        "bevy_transform::components::transform::Transform": (translation: (85.738, 396.81, -145.426), rotation: (0.00041, -0.00089, 0.9082, -0.41854), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8153887248858614: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 345",
+        "bevy_transform::components::transform::Transform": (translation: (95.38, 389.756, -144.725), rotation: (0.01044, -0.01891, 0.87519, -0.48329), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8176894638634690: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrine 13",
+        "bevy_transform::components::transform::Transform": (translation: (125.612, 296.716, -128.26), rotation: (0.0, 0.0, -0.80561, 0.59245), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/shrine.gltf"),
+      },
+    ),
+    8178168857340881: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 20",
+        "bevy_transform::components::transform::Transform": (translation: (68.167, 503.802, -152.023), rotation: (0.0, 0.0, 0.99055, -0.13717), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    8227865749109967: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 29",
+        "bevy_transform::components::transform::Transform": (translation: (124.964, 441.774, -155.025), rotation: (0.0, 0.0, 0.92644, 0.37644), scale: (0.959, 0.959, 0.959)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    8230310022103158: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 354",
+        "bevy_transform::components::transform::Transform": (translation: (120.26, 384.771, -147.357), rotation: (-0.20682, 0.11061, -0.45847, 0.8572), scale: (1.0, 1.102, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8286889700613848: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 356",
+        "bevy_transform::components::transform::Transform": (translation: (124.433, 388.929, -150.302), rotation: (-0.19771, 0.06045, -0.28609, 0.93563), scale: (1.0, 1.09, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8350635843085261: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 262",
+        "bevy_transform::components::transform::Transform": (translation: (171.648, 398.862, -153.867), rotation: (0.0096, 0.04975, 0.98063, 0.18922), scale: (1.0, 1.003, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8357438237375490: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 339",
+        "bevy_transform::components::transform::Transform": (translation: (81.599, 401.09, -145.55), rotation: (-0.01648, 0.04922, 0.94701, -0.31699), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8366106883744769: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 104",
+        "bevy_transform::components::transform::Transform": (translation: (168.613, 479.857, -155.961), rotation: (0.0, 0.00015, 0.9996, 0.02813), scale: (1.0, 1.017, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    8368648686655865: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 37",
+        "bevy_transform::components::transform::Transform": (translation: (119.498, 463.227, -155.214), rotation: (0.0, 0.0, 0.96311, 0.2691), scale: (0.574, 0.574, 0.574)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    8370318083047282: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 317",
+        "bevy_transform::components::transform::Transform": (translation: (109.799, 438.72, -153.597), rotation: (0.02147, 0.01155, 0.47373, 0.88033), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8386120497201954: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 336",
+        "bevy_transform::components::transform::Transform": (translation: (78.721, 409.32, -146.693), rotation: (0.0001, 0.07966, 0.99682, 0.00124), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8432510273510789: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 544",
+        "bevy_transform::components::transform::Transform": (translation: (132.742, 296.499, -129.5), rotation: (-0.0352, 0.04204, -0.76557, 0.64102), scale: (1.0, 1.152, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    8464788516665243: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1701",
+        "bevy_transform::components::transform::Transform": (translation: (145.626, 474.247, -156.066), rotation: (-0.00747, 0.00042, -0.05568, 0.99842), scale: (1.0, 1.196, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8495161667339563: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 22",
+        "bevy_transform::components::transform::Transform": (translation: (133.811, 461.931, -155.838), rotation: (0.0, 0.0, -0.65262, 0.75768), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    8546488007164425: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 16",
+        "bevy_transform::components::transform::Transform": (translation: (106.216, 412.794, -150.602), rotation: (0.0, 0.0, 0.24084, 0.97057), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    8554360053120227: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 14",
+        "bevy_transform::components::transform::Transform": (translation: (163.182, 472.495, -155.815), rotation: (0.0, 0.0, 0.802, 0.59733), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    8601743723366344: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 285",
+        "bevy_transform::components::transform::Transform": (translation: (233.337, 399.517, -148.188), rotation: (-0.03963, 0.00408, -0.10225, 0.99396), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8641346074260102: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 19",
+        "bevy_transform::components::transform::Transform": (translation: (102.672, 443.541, -153.302), rotation: (0.0, 0.0, 0.93677, 0.34993), scale: (0.967, 0.967, 0.967)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    8687841121445917: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 386",
+        "bevy_transform::components::transform::Transform": (translation: (210.436, 434.483, -152.837), rotation: (-0.02085, -0.04589, 0.9093, 0.41308), scale: (1.0, 0.982, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8714812042435627: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 53",
+        "bevy_transform::components::transform::Transform": (translation: (173.183, 416.604, -154.406), rotation: (0.0, 0.0, 0.73084, 0.68255), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    8761932705982685: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay 11",
+        "bevy_transform::components::transform::Transform": (translation: (86.968, 435.794, -151.259), rotation: (0.0, 0.0, 0.93458, -0.35576), scale: (0.859, 0.859, 0.859)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_pole.gltf"),
+      },
+    ),
+    8777905822072982: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 19",
+        "bevy_transform::components::transform::Transform": (translation: (164.69, 486.597, -155.963), rotation: (0.0, 0.0, 0.66351, 0.74817), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    8847381585973050: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 279",
+        "bevy_transform::components::transform::Transform": (translation: (225.492, 383.478, -148.842), rotation: (0.02573, -0.00699, -0.26209, 0.96468), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8893913663217955: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1716",
+        "bevy_transform::components::transform::Transform": (translation: (193.813, 271.531, -115.835), rotation: (0.09249, -0.10422, -0.74065, 0.65729), scale: (1.0, 0.912, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8898730815766797: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 290",
+        "bevy_transform::components::transform::Transform": (translation: (227.241, 412.173, -150.503), rotation: (-0.06658, -0.03349, 0.44812, 0.89086), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8944130302151877: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 7",
+        "bevy_transform::components::transform::Transform": (translation: (180.069, 409.45, -154.248), rotation: (0.0, 0.0, 0.96725, 0.25383), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Millstead"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_large.gltf"),
+      },
+    ),
+    8968424454169921: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1717",
+        "bevy_transform::components::transform::Transform": (translation: (196.314, 272.087, -115.271), rotation: (0.05815, -0.03304, -0.4929, 0.86751), scale: (1.0, 0.936, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/2-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+  },
+)

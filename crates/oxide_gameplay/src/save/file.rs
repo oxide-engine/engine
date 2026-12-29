@@ -59,6 +59,14 @@ pub struct SavedEntity {
     /// Types that it had in the level and that play took away.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    /// How many steps to add to those in its values, to have them as the save counts them:
+    /// nobody has been near it since it was saved in another match.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub later: u32,
+}
+
+fn is_none(steps: &u32) -> bool {
+    *steps == 0
 }
 
 /// A person, with the character they had.

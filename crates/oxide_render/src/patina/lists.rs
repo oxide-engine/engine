@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use bevy::ecs::entity::EntityHashMap;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 use bytemuck::{Pod, Zeroable};
@@ -116,6 +116,7 @@ impl Room {
 /// An entity that is in the lists.
 struct Listed {
     entity: Entity,
+    mesh: AssetId<Mesh>,
     world_from_local: Mat4,
     data: Arc<MeshData>,
     objects: Range<u32>,
@@ -160,6 +161,12 @@ impl SceneLists {
         self.place_of.get(&entity).map(|place| *place as usize)
     }
 
+    /// The places written with one of these meshes, whatever is in them now.
+    pub fn places_with(&self, meshes: &HashSet<AssetId<Mesh>>) -> impl Iterator<Item = usize> {
+        let has = |listed: &Option<Listed>| listed.as_ref().is_some_and(|listed| meshes.contains(&listed.mesh));
+        self.places.iter().enumerate().filter(move |(_, listed)| has(listed)).map(|(place, _)| place)
+    }
+
     pub fn is_wasteful(&self) -> bool {
         self.object_room.is_wasteful() || self.card_room.is_wasteful()
     }
@@ -185,7 +192,9 @@ impl SceneLists {
         }
         let (objects, cards, before) = match self.places[place].take() {
             Some(listed) => {
-                let still = listed.world_from_local == instance.world_from_local && Arc::ptr_eq(&listed.data, mesh.data);
+                // A mesh that left the atlas and is back has other assets there.
+                let same_assets = listed.objects.clone().zip(mesh.assets).all(|(object, asset)| self.objects[object as usize].info[0] == *asset);
+                let still = listed.world_from_local == instance.world_from_local && Arc::ptr_eq(&listed.data, mesh.data) && same_assets;
                 (listed.objects, listed.cards, Some((listed.min, listed.max, still)))
             }
             None => {
@@ -282,6 +291,7 @@ impl SceneLists {
         }
         self.places[place] = Some(Listed {
             entity: instance.entity,
+            mesh: instance.mesh,
             world_from_local: instance.world_from_local,
             data: mesh.data.clone(),
             objects,
@@ -348,8 +358,8 @@ pub(super) fn joined(mut ranges: Vec<Range<u32>>, gap: u32) -> Vec<Range<u32>> {
 /// could see from there too.
 const GRID_MARGIN: f32 = 0.1;
 
-/// Layers of cells, from the bottom to the top, that one task fills.
-const GRID_LAYERS_PER_TASK: u32 = 2;
+/// Objects whose cells one task looks for.
+const OBJECTS_PER_TASK: usize = 256;
 const CELLS: usize = (COMPOSE_CELLS * COMPOSE_CELLS * COMPOSE_CELLS) as usize;
 
 /// Which objects each cell of a clipmap can see.
@@ -359,86 +369,208 @@ pub(super) struct ObjectGrid {
     at: Option<(Vec3, f32)>,
     /// The objects of each cell, in order.
     cells: Vec<Vec<u32>>,
-    /// The cells of each object, and what it was when they were looked for.
-    cells_of: Vec<(Option<Looked>, Vec<u16>)>,
+    /// The cells of each object when the grid was made, one object after the other, and
+    /// where those of each begin.
+    cells_of: Vec<u16>,
+    starts: Vec<u32>,
+    /// Those of the objects that changed since, and what they were when they were looked for.
+    since: HashMap<u32, (Option<Looked>, Vec<u16>)>,
     /// (start, count) per cell, and the indices one after the other.
     pub ranges: Vec<u32>,
     pub flat: Vec<u32>,
 }
 
 /// Brings the grids to `places` (centre and half extent), where `changed` are the objects that
-/// moved, came or went: whether something is different in one of them. A grid that moves is made
-/// again, by all the threads: with three thousand objects one took fifteen milliseconds.
+/// moved, came or went: whether something is different in one of them.
+///
+/// A grid that moves goes by whole cells, and those that it still covers are what they were: the
+/// others are filled by all the threads. In a city of fourteen thousand objects a grid made anew
+/// took a hundred milliseconds, at every few steps.
 pub(super) fn update_grids(grids: &mut [ObjectGrid], objects: &[Option<CpuObject>], places: &[(Vec3, f32)], changed: &[Range<u32>]) -> bool {
-    let moved: Vec<usize> = (0..grids.len()).filter(|&index| grids[index].at != Some(places[index])).collect();
-    let mut made = ComputeTaskPool::get()
-        .scope(|scope| {
-            for &index in &moved {
-                let (center, half) = places[index];
-                for first in (0..COMPOSE_CELLS).step_by(GRID_LAYERS_PER_TASK as usize) {
-                    let layers = first..(first + GRID_LAYERS_PER_TASK).min(COMPOSE_CELLS);
-                    scope.spawn(async move { grid_layers(objects, center, half, layers) });
+    let mut work: Vec<Work> = grids.iter().zip(places).map(|(grid, place)| grid.work(*place, objects, changed)).collect();
+    let cells_at = |object: u32, place: (Vec3, f32)| {
+        let mut cells: Vec<u16> = Vec::new();
+        if let Some(object) = objects.get(object as usize).and_then(Option::as_ref) {
+            cells_of(object, place, None, |cell| cells.push(cell));
+        }
+        cells
+    };
+    // The few that move in every frame are not worth waking up anybody.
+    if work.iter().all(|work| work.moves.is_none() && work.follow.len() < OBJECTS_PER_TASK / 4) {
+        let mut different = false;
+        for ((grid, mut work), place) in grids.iter_mut().zip(work).zip(places) {
+            work.cells = work.follow.iter().map(|object| cells_at(*object, *place)).collect();
+            different |= grid.update(objects, *place, work);
+        }
+        return different;
+    }
+    enum Found {
+        /// The cells of the objects that changed.
+        Changed(Vec<Vec<u16>>),
+        /// What is in the cells that are new.
+        New(Vec<(u16, u32)>),
+    }
+    let pool = ComputeTaskPool::get();
+    let cells_at = &cells_at;
+    let found = pool.scope(|scope| {
+        for (index, work) in work.iter().enumerate() {
+            if let Some(at) = grids[index].at {
+                for some in work.follow.chunks(OBJECTS_PER_TASK) {
+                    scope.spawn(async move { (index, Found::Changed(some.iter().map(|object| cells_at(*object, at)).collect())) });
                 }
             }
-        })
-        .into_iter();
-    let mut different = !moved.is_empty();
-    for (index, grid) in grids.iter_mut().enumerate() {
-        if moved.contains(&index) {
-            grid.at = Some(places[index]);
-            grid.cells = made.by_ref().take(COMPOSE_CELLS.div_ceil(GRID_LAYERS_PER_TASK) as usize).flatten().collect();
-            grid.cells_of.clear();
-            grid.cells_of.extend(objects.iter().map(|object| (object.as_ref().map(CpuObject::looked), Vec::new())));
-            for (cell, list) in grid.cells.iter().enumerate() {
-                for object in list {
-                    grid.cells_of[*object as usize].1.push(cell as u16);
+            if let Some(shift) = work.moves {
+                let place = places[index];
+                for (task, objects) in objects.chunks(OBJECTS_PER_TASK).enumerate() {
+                    let first = (task * OBJECTS_PER_TASK) as u32;
+                    scope.spawn(async move { (index, Found::New(new_cells(objects, first, place, shift))) });
                 }
             }
-            grid.flatten();
-        } else if grid.follow(objects, changed) {
-            grid.flatten();
-            different = true;
+        }
+    });
+    // In the order of the tasks, so the objects of a cell are in order too.
+    for (index, found) in found {
+        match found {
+            Found::Changed(cells) => work[index].cells.extend(cells),
+            Found::New(cells) => work[index].new.push(cells),
         }
     }
-    different
+    let different = pool.scope(|scope| {
+        for ((grid, work), place) in grids.iter_mut().zip(work).zip(places) {
+            scope.spawn(async move { grid.update(objects, *place, work) });
+        }
+    });
+    different.contains(&true)
+}
+
+/// What a grid has to do.
+struct Work {
+    /// It goes elsewhere: by how many cells, or `None` when nothing of it stays.
+    moves: Option<Option<IVec3>>,
+    /// The objects whose cells can be others, and which they are now.
+    follow: Vec<u32>,
+    cells: Vec<Vec<u16>>,
+    /// The cells that were not there before it moved, with the objects they see.
+    new: Vec<Vec<(u16, u32)>>,
+}
+
+/// Whether a cell was already in a grid that moved by `shift` cells (`None`: nothing of it stays).
+fn was_there(cell: UVec3, shift: Option<IVec3>) -> bool {
+    shift.is_some_and(|shift| {
+        let before = cell.as_ivec3() + shift;
+        before.min_element() >= 0 && before.max_element() < COMPOSE_CELLS as i32
+    })
+}
+
+fn index_of(cell: UVec3) -> usize {
+    ((cell.z * COMPOSE_CELLS + cell.y) * COMPOSE_CELLS + cell.x) as usize
 }
 
 impl ObjectGrid {
-    fn follow(&mut self, objects: &[Option<CpuObject>], changed: &[Range<u32>]) -> bool {
-        let Some((center, half)) = self.at else { return false };
-        let room = GRID_MARGIN * 2.0 * half / COMPOSE_CELLS as f32;
-        self.cells_of.resize_with(objects.len().max(self.cells_of.len()), || (None, Vec::new()));
-        let mut different = false;
-        let mut now: Vec<u16> = Vec::new();
-        for index in changed.iter().cloned().flatten() {
-            now.clear();
-            let (looked, before) = &mut self.cells_of[index as usize];
-            if let Some(Some(object)) = objects.get(index as usize) {
-                if looked.as_ref().is_some_and(|looked| object.moved_less_than(room, looked)) {
-                    continue;
+    /// By how many cells it moves to get there; `None` when no cell of now is in it any more.
+    fn shift_to(&self, (center, half): (Vec3, f32)) -> Option<IVec3> {
+        let (from, before) = self.at.filter(|(_, before)| *before == half)?;
+        let cells = (center - from) / (2.0 * before / COMPOSE_CELLS as f32);
+        let whole = cells.round();
+        let is_whole = cells.abs_diff_eq(whole, 1e-2) && whole.abs().max_element() < COMPOSE_CELLS as f32;
+        is_whole.then(|| whole.as_ivec3())
+    }
+
+    /// The cells that it still covers go where they are now, the others are empty.
+    fn move_to(&mut self, place: (Vec3, f32), shift: Option<IVec3>) {
+        let mut before = std::mem::replace(&mut self.cells, vec![Vec::new(); CELLS]);
+        if let Some(shift) = shift {
+            for z in 0..COMPOSE_CELLS {
+                for y in 0..COMPOSE_CELLS {
+                    for cell in (0..COMPOSE_CELLS).map(|x| UVec3::new(x, y, z)).filter(|cell| was_there(*cell, Some(shift))) {
+                        self.cells[index_of(cell)] = std::mem::take(&mut before[index_of((cell.as_ivec3() + shift).as_uvec3())]);
+                    }
                 }
-                *looked = Some(object.looked());
-                cells_of(object, center, half, 0..COMPOSE_CELLS, |cell| now.push(cell as u16));
-            } else {
-                *looked = None;
             }
-            if *before == now {
-                continue;
+        }
+        self.at = Some(place);
+        self.since.clear();
+    }
+
+    /// Writes down the cells of each object. A list for each of twenty thousand objects took
+    /// longer than finding what is in them.
+    fn remember(&mut self, objects: usize) {
+        self.starts.clear();
+        self.starts.resize(objects + 1, 0);
+        for object in self.cells.iter().flatten() {
+            self.starts[*object as usize + 1] += 1;
+        }
+        for object in 0..objects {
+            self.starts[object + 1] += self.starts[object];
+        }
+        self.cells_of.clear();
+        self.cells_of.resize(self.starts[objects] as usize, 0);
+        let mut next = self.starts.clone();
+        for (cell, list) in self.cells.iter().enumerate() {
+            for object in list {
+                let place = &mut next[*object as usize];
+                self.cells_of[*place as usize] = cell as u16;
+                *place += 1;
             }
-            different = true;
-            for cell in before.iter().filter(|cell| !now.contains(cell)) {
+        }
+    }
+
+    fn cells_at_first(&self, object: u32) -> &[u16] {
+        let object = object as usize;
+        match (self.starts.get(object), self.starts.get(object + 1)) {
+            (Some(start), Some(end)) => &self.cells_of[*start as usize..*end as usize],
+            _ => &[],
+        }
+    }
+
+    fn work(&self, place: (Vec3, f32), objects: &[Option<CpuObject>], changed: &[Range<u32>]) -> Work {
+        let mut work = Work { moves: None, follow: Vec::new(), cells: Vec::new(), new: Vec::new() };
+        work.moves = (self.at != Some(place)).then(|| self.shift_to(place));
+        // What goes away whole does not follow anybody.
+        if let Some((_, half)) = self.at.filter(|_| work.moves != Some(None)) {
+            let room = GRID_MARGIN * 2.0 * half / COMPOSE_CELLS as f32;
+            let can_be_elsewhere = |index: &u32| match (objects.get(*index as usize).and_then(Option::as_ref), self.since.get(index)) {
+                (Some(object), Some((Some(looked), _))) => !object.moved_less_than(room, looked),
+                (None, Some((None, _))) => false,
+                (None, None) => !self.cells_at_first(*index).is_empty(),
+                _ => true,
+            };
+            work.follow = changed.iter().cloned().flatten().filter(can_be_elsewhere).collect();
+        }
+        work
+    }
+
+    /// Whether something is different in it.
+    fn update(&mut self, objects: &[Option<CpuObject>], place: (Vec3, f32), work: Work) -> bool {
+        let mut different = work.moves.is_some();
+        for (index, now) in work.follow.into_iter().zip(work.cells) {
+            // Both are in order.
+            let before = self.since.get(&index).map_or_else(|| self.cells_at_first(index), |(_, cells)| cells).to_vec();
+            different |= before != now;
+            for cell in before.iter().filter(|cell| now.binary_search(cell).is_err()) {
                 let list = &mut self.cells[*cell as usize];
                 if let Ok(at) = list.binary_search(&index) {
                     list.remove(at);
                 }
             }
-            for cell in &now {
+            for cell in now.iter().filter(|cell| before.binary_search(cell).is_err()) {
                 let list = &mut self.cells[*cell as usize];
                 if let Err(at) = list.binary_search(&index) {
                     list.insert(at, index);
                 }
             }
-            before.clone_from(&now);
+            let looked = objects.get(index as usize).and_then(Option::as_ref).map(CpuObject::looked);
+            self.since.insert(index, (looked, now));
+        }
+        if let Some(shift) = work.moves {
+            self.move_to(place, shift);
+            for (cell, object) in work.new.into_iter().flatten() {
+                self.cells[cell as usize].push(object);
+            }
+            self.remember(objects.len());
+        }
+        if different {
+            self.flatten();
         }
         different
     }
@@ -455,20 +587,26 @@ impl ObjectGrid {
     }
 }
 
-/// The objects of each cell in some layers of a clipmap.
-fn grid_layers(objects: &[Option<CpuObject>], center: Vec3, half: f32, layers: Range<u32>) -> Vec<Vec<u32>> {
-    let first = (layers.start * COMPOSE_CELLS * COMPOSE_CELLS) as usize;
-    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); (COMPOSE_CELLS * COMPOSE_CELLS) as usize * layers.len()];
-    for (index, object) in objects.iter().enumerate() {
-        let Some(object) = object else { continue };
-        cells_of(object, center, half, layers.clone(), |cell| lists[cell - first].push(index as u32));
+/// The cells that can see some objects, of those that were not in the grid before it moved: each
+/// with the number of the object, which for the first of them is `first`.
+fn new_cells(objects: &[Option<CpuObject>], first: u32, place: (Vec3, f32), shift: Option<IVec3>) -> Vec<(u16, u32)> {
+    let mut found = Vec::new();
+    for (object, number) in objects.iter().zip(first..) {
+        if let Some(object) = object {
+            cells_of(object, place, shift, |cell| found.push((cell, number)));
+        }
     }
-    lists
+    found
 }
 
-/// The cells that can see `object`, among those of some layers of a clipmap.
-fn cells_of(object: &CpuObject, center: Vec3, half: f32, layers: Range<u32>, mut found: impl FnMut(usize)) {
-    let band = 4.0 * 2.0 * half / GLOBAL_RESOLUTION as f32;
+/// The cells of a clipmap that can see `object`, without those it had before it moved by `shift`.
+fn cells_of(object: &CpuObject, (center, half): (Vec3, f32), shift: Option<IVec3>, mut found: impl FnMut(u16)) {
+    let voxel = 2.0 * half / GLOBAL_RESOLUTION as f32;
+    // Smaller than a voxel: nothing of it would be seen in the field.
+    if object.world_max.distance_squared(object.world_min) < voxel * voxel {
+        return;
+    }
+    let band = 4.0 * voxel;
     let cell_size = 2.0 * half / COMPOSE_CELLS as f32;
     let corner = center - Vec3::splat(half);
     // A cell enters only if the surface of the object is close enough
@@ -484,10 +622,10 @@ fn cells_of(object: &CpuObject, center: Vec3, half: f32, layers: Range<u32>, mut
     let hi = hi.min(Vec3::splat(COMPOSE_CELLS as f32 - 1.0)).as_uvec3();
     let sdf = &object.sdf.chunks[object.chunk].sdf;
     let bounds = Aabb { min: sdf.volume_min, max: sdf.volume_max() };
-    for z in lo.z.max(layers.start)..(hi.z + 1).min(layers.end) {
+    for z in lo.z..=hi.z {
         for y in lo.y..=hi.y {
-            for x in lo.x..=hi.x {
-                let cell_center = corner + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell_size;
+            for cell in (lo.x..=hi.x).map(|x| UVec3::new(x, y, z)).filter(|cell| !was_there(*cell, shift)) {
+                let cell_center = corner + (cell.as_vec3() + 0.5) * cell_size;
                 let local = object.local_from_world.transform_point3(cell_center);
                 let distance = sdf.sample(local.to_array());
                 // `sample` is the band outside the volume and far from the
@@ -499,7 +637,7 @@ fn cells_of(object: &CpuObject, center: Vec3, half: f32, layers: Range<u32>, mut
                     bounds.distance_sq(local.to_array()).sqrt().max(sdf.band()) * object.scale_min <= cell_reach
                 };
                 if near {
-                    found(((z * COMPOSE_CELLS + y) * COMPOSE_CELLS + x) as usize);
+                    found(index_of(cell) as u16);
                 }
             }
         }
@@ -530,6 +668,8 @@ mod tests {
     struct Scene {
         assets: Vec<GpuAsset>,
         meshes: Vec<Arc<MeshData>>,
+        /// The asset that the first piece has.
+        first: u32,
     }
 
     impl Scene {
@@ -543,7 +683,7 @@ mod tests {
                 assets.extend(data.chunks.iter().map(|chunk| asset(&chunk.sdf)));
                 meshes.push(data);
             }
-            Self { assets, meshes }
+            Self { assets, meshes, first: 0 }
         }
 
         fn put(&self, lists: &mut SceneLists, place: usize, entity: u32, mesh: usize, at: Vec3, captured: bool) {
@@ -553,7 +693,7 @@ mod tests {
                 world_from_local: Mat4::from_translation(at),
             };
             let data = &self.meshes[mesh];
-            let first = [0, 1, 3][mesh];
+            let first = self.first + [0, 1, 3][mesh];
             let assets: Vec<u32> = (first..first + data.chunks.len() as u32).collect();
             let rect = AtlasRect { x: 8, y: 16, w: 16, h: 8 };
             let states: Vec<(Card, CardState)> = data
@@ -602,6 +742,20 @@ mod tests {
     }
 
     #[test]
+    fn a_mesh_that_is_back_in_the_atlas_has_other_assets_there() {
+        let (mut scene, mut lists) = (Scene::new(), SceneLists::default());
+        scene.put(&mut lists, 1, 1, 1, Vec3::ZERO, true);
+        assert_eq!(lists.places_with(&HashSet::from_iter([AssetId::default()])).collect::<Vec<_>>(), [1]);
+        assert_eq!(lists.places_with(&HashSet::default()).count(), 0);
+        lists.take_changes();
+        scene.assets.extend_from_within(..);
+        scene.first = 6;
+        scene.put(&mut lists, 1, 1, 1, Vec3::ZERO, true);
+        assert_eq!(lists.objects.iter().map(|object| object.info[0]).collect::<Vec<_>>(), [7, 8]);
+        assert_eq!(lists.take_changes().objects, vec![0..2]);
+    }
+
+    #[test]
     fn grids_that_follow_are_those_made_again() {
         ComputeTaskPool::get_or_init(Default::default);
         let (scene, mut lists) = (Scene::new(), SceneLists::default());
@@ -620,8 +774,12 @@ mod tests {
                     scene.put(&mut lists, i, i as u32 + 1, i % 3, at(i, step), true);
                 }
             }
-            if step == 4 {
-                places[0].0.x += 6.25;
+            // They go by whole cells, together with what is in them, and once far away.
+            match step {
+                2 => places[1].0 += Vec3::new(-6.25, 12.5, 6.25),
+                4 => places[0].0.x += 6.25,
+                5 => places[1].0.x -= 300.0,
+                _ => {}
             }
             let changes = lists.take_changes();
             assert!(update_grids(&mut grids, lists.objects_seen(), &places, &changes.objects));
@@ -635,7 +793,7 @@ mod tests {
             update_grids(&mut again, lists.objects_seen(), &places, &[]);
             for (grid, again) in grids.iter().zip(&again) {
                 assert!(grid.cells == again.cells && grid.ranges == again.ranges && grid.flat == again.flat, "step {step}");
-                assert!(grid.flat.len() > 1);
+                assert_eq!(grid.flat.len() > 1, grid.at.unwrap().0.x > -100.0, "step {step}");
             }
         }
         assert!(!update_grids(&mut grids, lists.objects_seen(), &places, &[]), "nothing moved");

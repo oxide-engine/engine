@@ -88,6 +88,7 @@ pub const RUNTIME_TYPES: &[&str] = &[
     "oxide_gameplay::mechanisms::MoverState",
     "oxide_gameplay::mechanisms::Taken",
     "oxide_gameplay::online::CharacterNews",
+    "oxide_gameplay::save::left::HangsFrom",
 ];
 
 /// The types of this crate that are game state: they end up in saves

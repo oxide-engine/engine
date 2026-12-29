@@ -580,7 +580,7 @@ impl ContentBrowserPanel {
             })
         });
         const PLACE: (&str, &str, MenuAction) = ("create", "Add to Level", |_, path, _, _, cx| {
-            Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx))
+            Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some(crate::session::Spot::Viewport([0.5, 0.5])), None, cx))
         });
         const START: (&str, &str, MenuAction) = ("startup", "Set as Start Level", |_, path, _, _, cx| {
             let set = ProjectState::global(cx).update(cx, |state, cx| state.set_start_level(Some(path.clone()), cx));
@@ -1636,6 +1636,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::WeatherPreset | AssetKind::Climate => oxide_protocol::icon_colors::SKY,
         AssetKind::AiQuery => oxide_protocol::icon_colors::AI,
         AssetKind::Actor => crate::icons::ACTOR_COLOR,
+        AssetKind::ProceduralGraph => oxide_protocol::icon_colors::PROCEDURAL,
     }
 }
 
@@ -1667,6 +1668,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::Climate => "climate",
         AssetKind::AiQuery => "ai-query",
         AssetKind::Actor => "actor",
+        AssetKind::ProceduralGraph => "procedural-graph",
     }
 }
 

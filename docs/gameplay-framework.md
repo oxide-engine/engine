@@ -45,13 +45,14 @@ Both input crates work. Why we do not use them:
 
 ### Navmesh
 
-No crate generates a navmesh from Rapier colliders with Bevy 0.20, and writing the geometry extraction was needed anyway. At that point the generation was written too: it is the first half of Recast (heightfield, walkable surfaces, agent-radius erosion) on a regular grid. So:
+No crate generates a navmesh from Rapier colliders with Bevy 0.20, and writing the geometry extraction was needed anyway. At that point the generation was written too: it is the first half of Recast (heightfield, walkable surfaces, agent-radius erosion) on a regular grid, a square of the world at a time. So:
 
 - the navmesh understands slopes, steps, several overlapping floors and trimesh meshes;
-- generation is a per-column computation, trivial to parallelize;
+- what changes costs the squares it touches, and the squares are made in parallel;
+- a way across a world of kilometres is found from square to square, also where nothing is loaded ([large-worlds.md](large-worlds.md));
 - the path comes out already shortened to straight lines.
 
-The limit is memory: one node per surface per cell. A 200 × 200 m level with 25 cm cells is 640,000 columns. It is fine up to a few hundred meters per side. Beyond that you need a hierarchy of regions (HPA\*) or real polygons (`polyanya`); see "What is missing".
+Memory has a ceiling, `NavMeshSettings::memory_mb`. Within it a level is known step by step, one node per surface per cell: a square of 32 m takes 230 kB with 25 cm cells, so the usual 192 MB are enough for a level of 900 × 900 m. Of a larger one the steps are kept only around who walks; of the rest it is known how the squares join, a few hundred bytes each. A path is looked for there first, and is made of steps as the agent gets near.
 
 ### Behavior trees and state machines
 
@@ -187,15 +188,17 @@ commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
   - `max_slope_degrees` (40);
   - automatic or fixed bounds;
   - `auto_rebuild`;
+  - `memory_mb` (192): the most memory for the ground known step by step;
   - `debug_draw`.
-- **Generation.** It is described in `nav/build.rs`. The game does nothing:
-  1. the geometry is copied on the main thread;
-  2. the computation runs in the async pool, and the rows of columns run in parallel on the compute pool;
-  3. it regenerates by itself when a static collider changes, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame; when the changes never stop it waits 2 s at most (0.5 s for the first map of a level);
-  4. the `RebuildNavMesh` message forces it;
-  5. until the new one is ready, the old one applies.
-- **`CurrentNavMesh`** is the current navmesh (`Arc`, immutable). `NavMeshStatus` summarizes its state for the inspector and BRP.
-- **Paths.** `mesh.find_path(from, to)` can be called from any thread. It runs an 8-direction A\* on the surfaces and then shortens to straight lines where the navmesh allows. Two points in different regions are rejected immediately.
+- **Generation.** The navmesh is made of squares of 128 × 128 cells, 32 m at the usual size (`nav/tile.rs`). The game does nothing:
+  1. the main thread only writes down which static colliders came, changed or went away, and so which squares they touch (`nav/register.rs`);
+  2. the squares are made aside, in parallel, the nearest to who walks first (`nav/build.rs`). A shape is on a cell when it is on the vertical through its middle; what stands between two of those, a wall thinner than a cell, takes away the link between them and is as far from the agents as any other wall (`shape::cross`);
+  3. it follows the static colliders by itself, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame; when the changes never stop it waits 2 s at most (0.5 s for the first map of a level);
+  4. the `RebuildNavMesh` message makes all of it again;
+  5. until the new squares are ready, the old ones apply.
+- **Near and far.** Of every square two things are known. The *ground* is every place where one can stand, a quarter of a megabyte: it is kept around who walks, as much as fits in `memory_mb`, and made again when somebody gets there. The *outline* says which parts of the square are joined and where they go on in the next one, a few hundred bytes: it is kept for the whole level. A level of a few hundred metres has the ground of all of it.
+- **`CurrentNavMesh`** is the current navmesh (`Arc`, immutable). `NavMeshStatus` summarizes its state for the inspector and BRP: the squares that are known, and how many of them step by step.
+- **Paths.** `mesh.find_path(from, to)` can be called from any thread. It goes from square to square by their outlines, which says at once whether there is a way and through where; then an 8-direction A\* runs on the ground near who walks, inside those squares, and the way is shortened to straight lines where the navmesh allows. What is farther is a line through the squares (`Route::sure` says how many of the points are certain): the agent looks at the way again before it gets there.
 - **Agents.** `NavAgent { speed, destination, arrive_distance, repath_secs, face_movement, height_offset }`.
   - Paths are computed in parallel (`par_iter_mut`) when the destination or the navmesh changes.
   - An agent off the navmesh (pressed against a wall, in a narrow corner) starts from the nearest point with nothing that stands still in between, and goes back to it first. For your own paths there is `mesh.find_path_from(from, to, reaches)`.
@@ -263,7 +266,7 @@ In the inspector:
 
 | work | where it runs |
 |---|---|
-| navmesh generation | async pool; columns split on the compute pool (`par_chunk_map`) |
+| navmesh generation | async pool, one task per square |
 | agent paths | `par_iter_mut` on the compute pool |
 | behavior trees and state machines | `par_iter_mut`, one agent per task |
 | saves and bindings | encoding, I/O, decoding and migrations in the IO pool |
@@ -277,16 +280,17 @@ Repeat them with:
 cargo run --release -p oxide_gameplay --example bench_gameplay -- <threads>
 ```
 
-The levels are random but repeatable: a floor and N obstacles (rotated boxes and cylinders) with 25 cm cells. Each level runs 1000 paths between random points. Machine: Ryzen 9 5950X, `release` profile.
+The levels are random but repeatable: a floor and N obstacles (rotated boxes and cylinders) with 25 cm cells. Each level runs 1000 paths between random points. Machine: Ryzen 9 5950X, `development` profile, 29 December 2026.
 
-| level | grid | walkable surfaces | generation, 1 thread | generation, 16 threads | one path (serial) | 1000 paths, 1 thread | 1000 paths, 16 threads |
+| level | squares | walkable surfaces | generation, 1 thread | generation, 16 threads | one path (serial) | 1000 paths, 1 thread | 1000 paths, 16 threads |
 |---|---|---|---|---|---|---|---|
-| 20 × 20 m, 20 obstacles | 80 × 80 | 4,327 | 2.5 ms | 1.8 ms | 48 µs | 25 ms | 4.3 ms |
-| 100 × 100 m, 400 obstacles | 400 × 400 | 122,216 | 346 ms | 76 ms | 1.2 ms | 584 ms | 97 ms |
-| 200 × 200 m, 1500 obstacles | 800 × 800 | 500,239 | 4.46 s | 0.80 s | 4.4 ms | 2.24 s | 355 ms |
+| 20 × 20 m, 20 obstacles | 4 | 4,218 | 1.4 ms | 0.8 ms | 0.15 ms | 79 ms | 13 ms |
+| 100 × 100 m, 400 obstacles | 16 | 121,973 | 26 ms | 7 ms | 1.2 ms | 594 ms | 127 ms |
+| 200 × 200 m, 1500 obstacles | 64 | 499,707 | 90 ms | 17 ms | 1.8 ms | 1.08 s | 253 ms |
+| 1 × 1 km, 37,500 obstacles | 1,024 | 12,546,098 | 2.69 s | 0.37 s | 3.2 ms | 1.93 s | 326 ms |
 
-- **Generation.** It scales well: 5.6 times from 1 to 16 threads on the large level. It runs in the async pool, so even 0.8 s does not stop the game: until the new one is ready, the old navmesh applies.
-- **Paths.** Parallel searches scale 6 times. A\* uses per-thread working memory, reused between searches, and each node's column is precomputed. Together these made it 2.6 times faster than the first version, which used a `HashMap` (11.5 ms per path on the large level). A path that crosses a 200 m level still costs a few milliseconds: maps this large need a hierarchy (see "What is missing").
+- **Generation.** Every square is made by itself, and an obstacle is looked at only by the squares it touches: the 200 m level took 0.8 s when the map was one. It runs in the async pool and never stops the game: until the new squares are ready, the old ones apply. After the first time only the squares that something changed are made again.
+- **Paths.** Parallel searches scale 6 to 7 times. The way is looked for among the squares, then step by step in the first ten of them (320 m), so what is beyond costs next to nothing: over 1 km it is 3 ms. A\* counts what is left a fifth more than what is behind: the ways are 2 % longer than the shortest, and take a seventh of the time.
 - **Input.** 200 actions with 3 bindings each cost about 25 µs per frame. A real game has about twenty: a few microseconds.
 
 In the demo (20 × 20 m arena, 11 static colliders) the navmesh has 88 × 88 cells and 5354 walkable surfaces in 5 regions: the floor and the tops of the four pillars. In the development build it generates in 1.9 ms. A path from one corner to the other goes through the ramp and costs 0.5 ms in debug (`oxide.nav.path` live).
@@ -385,6 +389,6 @@ The demo tests use the full app (`App::finish`) with real physics and framework.
 
 ## What is missing
 
-- **Large navmeshes.** For levels beyond a few hundred meters per side you need a hierarchy of regions or real polygons with `polyanya`. You also need tile-based regeneration (today everything is regenerated) and dynamic obstacles (crates) as costs instead of part of the geometry.
+- **Obstacles that move.** Crates that are pushed around are not in the navmesh: they should be a cost, or something to walk around, instead of part of the geometry.
 - **Debug draw in the editor.** The navmesh drawing is in the game (gizmos). A drawing in the editor panel can use `oxide.nav.info` with `polygons: true`.
 - **Behavior trees.** The `Parallel` node and subtrees by name are missing. RON definitions are loaded with `include_str!` or from files; an `AssetLoader` with hot reload is a later step.

@@ -17,6 +17,9 @@ pub const CAMERA_TOUR: &str = "oxide_gameplay::camera_tour::CameraTour";
 pub const LANDSCAPE_SPLINE: &str = "oxide_terrain::LandscapeSpline";
 pub const DRAW_IN_VIRTUAL_TEXTURE: &str = "oxide_terrain::DrawInVirtualTexture";
 
+/// What a graph places in an area of the level (`docs/procedural.md`).
+pub const PROCEDURAL_CONTENT: &str = "oxide_runtime::procedural::ProceduralContent";
+
 /// What the AI is made of (`docs/ai.md`).
 pub const AI_SENSES: &str = "oxide_gameplay::ai::senses::AiSenses";
 pub const AI_VISIBLE: &str = "oxide_gameplay::ai::senses::AiVisible";
@@ -32,6 +35,7 @@ pub fn icon(component: &str) -> Option<&'static str> {
         CAMERA_RAIL | CAMERA_TOUR => Some("camera-rail"),
         LANDSCAPE_SPLINE => Some("landscape-path"),
         DRAW_IN_VIRTUAL_TEXTURE => Some("decal"),
+        PROCEDURAL_CONTENT => Some("procedural-graph"),
         AI_SENSES | AI_VISIBLE => Some("ai-senses"),
         AI_TEAM => Some("ai-all"),
         AI_SIGHT_BLOCKER => Some("ai-smoke"),
@@ -58,6 +62,9 @@ pub fn description(component: &str) -> Option<&'static str> {
         ),
         DRAW_IN_VIRTUAL_TEXTURE => Some(
             "The mesh is also drawn on the landscape under it, seen from above, in its Runtime Virtual Texture: what blends with the ground blends with it too.",
+        ),
+        PROCEDURAL_CONTENT => Some(
+            "Fills an area with what a Procedural Graph says: a wood, rocks on the slopes, lamps along a road. None of it is saved in the level: it is made around who looks.",
         ),
         AI_SENSES => Some("The eyes, the ears and the memory of a character: it notices who has AI Visible, hears noises, remembers where they were and tells its team."),
         AI_VISIBLE => Some("Characters with AI Senses can see this. Put it on the player too."),
@@ -95,6 +102,13 @@ pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
         DRAW_IN_VIRTUAL_TEXTURE => match path.as_str() {
             ".opacity" => Some("How much of the ground it hides: 1 all of it."),
             ".order" => Some("Where two are in the same place, the one with the higher order is on top."),
+            _ => None,
+        },
+        PROCEDURAL_CONTENT => match path.as_str() {
+            ".graph" => Some("The Procedural Graph with the rules. Double-click it to open its nodes."),
+            ".seed" => Some("Another number gives another result of the same kind."),
+            ".size" => Some("The sides of the area, in m, with this object in the middle of it; it turns with the object. An object with a closed spline fills the inside of the spline instead."),
+            ".parameters" => Some("The numbers that the graph leaves to choose here. Those that are not in the list are as in the graph."),
             _ => None,
         },
         AI_SENSES => ai_senses_field(path),

@@ -303,7 +303,9 @@ pub struct RenderGluePlugin;
 impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
         crate::material::build(app);
-        // Vertex snap (V while moving, Edit Pivot) reaches the meshes Facet draws too.
+        // A click finds the meshes Facet draws too.
+        app.world_mut().get_resource_or_init::<oxide_remote::editor::SurfaceRaycasts>().0.push(facet_under);
+        // Vertex snap (V while moving, Edit Pivot) reaches them as well.
         match app.world_mut().get_resource_mut::<oxide_remote::editor::VertexSources>() {
             Some(mut sources) => sources.0.push(facet_vertices),
             None => {
@@ -361,6 +363,22 @@ fn facet_vertices(world: &World, visit: &mut dyn FnMut(Entity, &GlobalTransform,
             visit(entity, place, aabb, &data.fallback.positions);
         }
     }
+}
+
+/// The mesh that Facet draws under a ray, and how far. Not one of the editor's own (the model
+/// of a window).
+fn facet_under(world: &World, ray: Ray3d) -> Option<(Entity, f32)> {
+    let of_the_level = |entity: Entity| {
+        let mut above = Some(entity);
+        while let Some(entity) = above {
+            if world.get::<EditorOnly>(entity).is_some() {
+                return false;
+            }
+            above = world.get::<ChildOf>(entity).map(ChildOf::parent);
+        }
+        true
+    };
+    crate::model_pieces::hit_mesh(world, ray, of_the_level)
 }
 
 /// The selection outline of the editor camera: the selected entities (the
@@ -571,7 +589,7 @@ mod outline_tests {
         let helper = app.world_mut().spawn((mesh.clone(), EditorOnly, ChildOf(root))).id();
         let other = app.world_mut().spawn(mesh).id();
         let mut state = EditorState::default();
-        state.selection = vec![other, root];
+        state.selection = vec![other, root].into();
         state.hovered = Some(other);
         app.insert_resource(state);
         app.update();

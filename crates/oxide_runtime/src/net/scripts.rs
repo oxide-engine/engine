@@ -229,16 +229,22 @@ fn read(unit: &CompiledUnit, saved: &SavedScript, change: &impl Fn(u64) -> Optio
     Some(instance)
 }
 
-/// Every script writes where it is, before a save.
-pub(super) fn write_down(world: &mut World) {
+/// Every script writes where it is, before a save. `only`: those of these entities, which
+/// are about to go away.
+pub(crate) fn write_down(world: &mut World, only: Option<&[Entity]>) {
     let Some(runtime) = world.get_resource::<TarsiaRuntime>() else { return };
-    let id = |entity: u64| Some(world.get::<ObjectId>(Entity::try_from_bits(entity)?)?.0);
-    let mut scripts: Vec<(Entity, SavedScript)> = Vec::new();
-    for (entity, instance) in &runtime.instances {
-        let unit = runtime.instance_units.get(entity).and_then(|name| runtime.units.get(name));
-        if let Some(saved) = unit.and_then(|unit| written(unit, instance, &id)) {
-            scripts.push((*entity, saved));
-        }
+    let id = |entity: u64| Some(crate::mosaic::names::id_of(world, Entity::try_from_bits(entity)?)?.0);
+    let now = |entity: Entity, instance: &TaskInstance| {
+        let unit = runtime.instance_units.get(&entity).and_then(|name| runtime.units.get(name))?;
+        Some((entity, written(unit, instance, &id)?))
+    };
+    let scripts: Vec<(Entity, SavedScript)> = match only {
+        Some(entities) => entities.iter().filter_map(|entity| now(*entity, runtime.instances.get(entity)?)).collect(),
+        None => runtime.instances.iter().filter_map(|(entity, instance)| now(*entity, instance)).collect(),
+    };
+    if only.is_some() {
+        put_down(world, scripts);
+        return;
     }
     let mut systems: Vec<SavedScript> = runtime
         .system_instances
@@ -246,6 +252,14 @@ pub(super) fn write_down(world: &mut World) {
         .filter_map(|(name, instance)| written(runtime.units.get(name)?, instance, &id))
         .collect();
     systems.sort_by(|a, b| a.component.cmp(&b.component));
+    put_down(world, scripts);
+    world.resource_mut::<SavedSystems>().set_if_neq(SavedSystems { systems });
+}
+
+fn put_down(world: &mut World, scripts: Vec<(Entity, SavedScript)>) {
+    if scripts.is_empty() {
+        return;
+    }
     world.insert_resource(Writing);
     for (entity, saved) in scripts {
         let Ok(mut entity) = world.get_entity_mut(entity) else { continue };
@@ -254,7 +268,6 @@ pub(super) fn write_down(world: &mut World) {
         }
     }
     world.remove_resource::<Writing>();
-    world.resource_mut::<SavedSystems>().set_if_neq(SavedSystems { systems });
 }
 
 /// A saved world gave this back to its script.
@@ -265,32 +278,30 @@ fn read_back(given: On<Insert<SavedScript>>, writing: Option<Res<Writing>>, mut 
     let entity = given.entity;
     commands.queue(move |world: &mut World| {
         let Some(saved) = world.get::<SavedScript>(entity).cloned() else { return };
-        let here = by_id(world);
-        let Some(mut runtime) = world.get_resource_mut::<TarsiaRuntime>() else { return };
+        let Some(runtime) = world.get_resource::<TarsiaRuntime>() else { return };
         let Some(unit) = runtime.units.get(&saved.component) else {
             warn!("save: there is no script {} any more", saved.component);
             return;
         };
-        let Some(instance) = read(unit, &saved, &|id| here.get(&id).copied()) else { return };
+        let Some(instance) = read(unit, &saved, &|id| with_id(world, id)) else { return };
+        let mut runtime = world.resource_mut::<TarsiaRuntime>();
         runtime.instances.insert(entity, instance);
         runtime.instance_units.insert(entity, saved.component);
     });
 }
 
-fn by_id(world: &mut World) -> HashMap<u64, u64> {
-    world.query::<(Entity, &ObjectId)>().iter(world).map(|(entity, id)| (id.0, entity.to_bits())).collect()
+fn with_id(world: &World, id: u64) -> Option<u64> {
+    crate::mosaic::names::with_id(world, ObjectId(id)).map(Entity::to_bits)
 }
 
 pub(super) fn read_systems(world: &mut World) {
-    let saved = world.resource::<SavedSystems>().systems.clone();
-    let here = by_id(world);
-    let Some(mut runtime) = world.get_resource_mut::<TarsiaRuntime>() else { return };
-    for saved in saved {
-        let instance = runtime.units.get(&saved.component).filter(|unit| unit.is_system).and_then(|unit| read(unit, &saved, &|id| here.get(&id).copied()));
-        if let Some(instance) = instance {
-            runtime.system_instances.insert(saved.component, instance);
-        }
-    }
+    let Some(runtime) = world.get_resource::<TarsiaRuntime>() else { return };
+    let read = |saved: &SavedScript| {
+        let unit = runtime.units.get(&saved.component).filter(|unit| unit.is_system)?;
+        Some((saved.component.clone(), read(unit, saved, &|id| with_id(world, id))?))
+    };
+    let instances: Vec<(String, TaskInstance)> = world.resource::<SavedSystems>().systems.iter().filter_map(read).collect();
+    world.resource_mut::<TarsiaRuntime>().system_instances.extend(instances);
 }
 
 #[cfg(test)]

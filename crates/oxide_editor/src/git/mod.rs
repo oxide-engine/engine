@@ -361,7 +361,8 @@ pub fn files_at(content_path: &str, is_folder: bool, cx: &App) -> Vec<String> {
         if is_folder {
             return content_path.is_empty() || asset.strip_prefix(content_path).is_some_and(|rest| rest.starts_with('/'));
         }
-        asset == content_path || companions.iter().any(|companion| companion == asset)
+        // A companion can be a folder: the tiles of a large world.
+        asset == content_path || companions.iter().any(|companion| asset.strip_prefix(companion.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
     };
     git.status().map(|status| status.files.iter().map(|file| file.path.clone()).filter(|path| inside(path)).collect()).unwrap_or_default()
 }
@@ -467,7 +468,7 @@ pub fn discard(files: Vec<String>, done: impl FnOnce(&Result<usize>, &mut App) +
     let level = Session::global(cx).read(cx).scene_path.clone();
     let git = ProjectGit::global(cx);
     let root = git.read(cx).root.clone();
-    let open_level = level.filter(|level| root.as_ref().is_some_and(|root| files.iter().any(|path| root.join(path) == *level)));
+    let open_level = level.filter(|level| root.as_ref().is_some_and(|root| files.iter().any(|path| project::is_of_level(&root.join(path), level))));
     git.update(cx, |git, cx| {
         git.work(
             cx,

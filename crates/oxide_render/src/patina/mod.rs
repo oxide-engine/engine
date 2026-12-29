@@ -43,14 +43,14 @@ mod translucency_volume;
 mod visualize;
 
 #[cfg(feature = "bevy")]
-pub use settings::{LightingDataFormat, Patina, PatinaQuality, PatinaSettings};
+pub use settings::{LightingDataFormat, Patina, PatinaQuality, PatinaSettings, ShortRangeOcclusion};
 
 #[cfg(feature = "bevy")]
 pub use plugin::{PatinaPlugin, PatinaPrepares};
 
 #[cfg(feature = "bevy")]
 mod plugin {
-    use super::settings::{self, Patina, PatinaSettings};
+    use super::settings::{self, Patina, PatinaSettings, ShortRangeOcclusion};
     use super::visualize;
     use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
     use bevy::pbr::DefaultOpaqueRendererMethod;
@@ -79,11 +79,13 @@ mod plugin {
     impl Plugin for PatinaPlugin {
         fn build(&self, app: &mut App) {
             app.register_type::<Patina>()
+                .register_type::<ShortRangeOcclusion>()
                 .register_type::<settings::PatinaQuality>()
                 .register_type::<PatinaSettings>()
                 .init_resource::<PatinaSettings>()
                 .add_plugins((
                     ExtractComponentPlugin::<Patina>::default(),
+                    ExtractComponentPlugin::<ShortRangeOcclusion>::default(),
                     ExtractResourcePlugin::<PatinaSettings>::default(),
                 ));
             if self.deferred_by_default {

@@ -3,7 +3,7 @@
 //! `crate::folders` for the rules on paths.
 
 use super::Session;
-use crate::brp::{BrpClient, EDITOR_FOLDER};
+use crate::brp::{BrpClient, EDITOR_FOLDER, EntityRow};
 use crate::folders::{self, NEW_FOLDER};
 use crate::i18n::tr;
 use crate::undo::{Command, FolderMove};
@@ -11,18 +11,35 @@ use anyhow::{Result, bail};
 use gpui::Context;
 use std::collections::{BTreeSet, HashSet};
 
+/// The folders of these objects, the empty ones and the folders that contain them.
+pub fn folders_of(entities: &[EntityRow], empty: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    // Thousands of objects are in the same few folders.
+    let own: HashSet<&str> = entities.iter().filter_map(|row| row.folder.as_deref()).collect();
+    if !own.is_empty() {
+        let ids: HashSet<u64> = entities.iter().map(|row| row.id).collect();
+        let is_root = |row: &&EntityRow| row.parent.is_none_or(|parent| !ids.contains(&parent));
+        let mut left = own;
+        for row in entities.iter().filter(|row| row.folder.is_some()).filter(is_root) {
+            if let Some(folder) = row.folder.as_deref().and_then(|folder| left.take(folder)) {
+                out.extend(folders::with_ancestors(folder).map(str::to_owned));
+            }
+            if left.is_empty() {
+                break;
+            }
+        }
+    }
+    for folder in empty {
+        out.extend(folders::with_ancestors(folder).map(str::to_owned));
+    }
+    out
+}
+
 impl Session {
     /// All the folders: those of the entities, the empty ones and the folders
     /// that contain them.
     pub fn all_folders(&self) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        let roots = self.root_folders().into_iter().map(|(_, folder)| folder);
-        for folder in roots.chain(self.empty_folders.iter().cloned()) {
-            for path in folders::with_ancestors(&folder) {
-                out.insert(path.to_owned());
-            }
-        }
-        out
+        folders_of(&self.entities, &self.empty_folders)
     }
 
     /// The roots that sit in a folder, with the folder.

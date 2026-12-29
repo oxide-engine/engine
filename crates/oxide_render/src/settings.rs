@@ -130,10 +130,16 @@ pub struct GlobalIlluminationSettings {
     pub quality: crate::patina::PatinaQuality,
 }
 
+/// The tone curve of a level that does not choose one: filmic, with a toe that lets
+/// shadows go dark and a slope above one around middle grey, so a picture keeps the
+/// contrast of its light instead of flattening it. The other curves stay a choice of the
+/// level (`tonemapping`).
+pub const DEFAULT_TONEMAPPING: Tonemapping = Tonemapping::AcesFitted;
+
 impl Default for RenderSettings {
     fn default() -> Self {
         Self {
-            tonemapping: Tonemapping::TonyMcMapface,
+            tonemapping: DEFAULT_TONEMAPPING,
             exposure: ExposureSettings::default(),
             bloom: BloomSettings::default(),
             ambient_occlusion: AmbientOcclusionSettings::default(),
@@ -179,8 +185,8 @@ pub struct ExposureSettings {
     pub auto_min_ev: f32,
     pub auto_max_ev: f32,
     /// How much of the difference in light the camera makes up for: with 1 every
-    /// picture is as bright as any other, with 0.5 a wood stays darker than a meadow,
-    /// as for an eye.
+    /// picture is as bright as any other (its average at [`exposure_key`]), with
+    /// 0.5 a wood stays darker than a meadow, as for an eye.
     pub auto_strength: f32,
     /// Adaptation speed (EV per second) towards light and towards dark.
     pub auto_speed_brighten: f32,
@@ -255,18 +261,22 @@ pub enum AmbientOcclusionQuality {
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct AmbientOcclusionSettings {
+    /// On by default: it is what ties small things to what they stand on.
     pub enabled: bool,
     pub quality: AmbientOcclusionQuality,
-    /// Maximum distance of the samples, in metres.
+    /// Maximum distance of the samples, in metres. On a camera with Patina the occlusion is
+    /// short-range ([`crate::patina::ShortRangeOcclusion`]): never farther than the spacing
+    /// of the screen probes either, whatever this says.
     pub radius: f32,
-    /// Estimated thickness of the objects, in metres.
+    /// Estimated thickness of the objects, in metres (Bevy's occlusion only: a camera
+    /// without Patina).
     pub thickness: f32,
 }
 
 impl Default for AmbientOcclusionSettings {
     fn default() -> Self {
         let bevy = ScreenSpaceAmbientOcclusion::default();
-        Self { enabled: false, quality: AmbientOcclusionQuality::High, radius: bevy.radius, thickness: bevy.constant_object_thickness }
+        Self { enabled: true, quality: AmbientOcclusionQuality::High, radius: bevy.radius, thickness: bevy.constant_object_thickness }
     }
 }
 
@@ -632,6 +642,8 @@ struct Applied {
     structure: Vec<u8>,
     /// Whether the physical sky (when there is one) was ready.
     sky: bool,
+    /// Whether the camera drew with Patina: Bevy's screen-space reflections depend on it.
+    patina: bool,
 }
 
 /// The settings already translated on a camera (to avoid redoing it on every frame).
@@ -648,35 +660,79 @@ struct Managed {
     /// The light that was given the `VolumetricLight`.
     volumetric_light: Option<Entity>,
     /// The last curve of the automatic exposure, with what it was made from.
-    adaptation: Option<([f32; 3], Handle<AutoExposureCompensationCurve>)>,
+    adaptation: Option<([f32; 4], Handle<AutoExposureCompensationCurve>)>,
+    /// The Patina the game gave a camera (`None`: it gave none), kept while the
+    /// settings say otherwise ([`patina_for`]).
+    game_patina: bevy::platform::collections::HashMap<Entity, Option<crate::patina::Patina>>,
 }
 
 impl Managed {
-    /// The curve that makes the automatic exposure stop at `auto_strength` of the way.
+    /// The curve that makes the automatic exposure aim at `key` ([`exposure_key`]) and stop
+    /// at `auto_strength` of the way.
     fn adaptation(
         &mut self,
         s: &ExposureSettings,
+        key: f32,
         curves: Option<&mut Assets<AutoExposureCompensationCurve>>,
     ) -> Handle<AutoExposureCompensationCurve> {
-        let (Some(curves), true) = (curves, s.mode == ExposureMode::Auto && s.auto_strength < 1.0) else { return default() };
-        let wanted = [s.auto_min_ev, s.auto_max_ev, s.auto_strength];
+        let (Some(curves), true) = (curves, s.mode == ExposureMode::Auto) else { return default() };
+        let wanted = [s.auto_min_ev, s.auto_max_ev, s.auto_strength, key];
         if let Some((made_from, curve)) = &self.adaptation
             && *made_from == wanted
         {
             return curve.clone();
         }
-        let curve = curves.add(adaptation_curve(s));
+        let curve = curves.add(adaptation_curve(s, key));
         self.adaptation = Some((wanted, curve.clone()));
         curve
     }
 }
 
-/// The compensation, by brightness of the picture in EV: what is left out of the
-/// adaptation.
-fn adaptation_curve(s: &ExposureSettings) -> AutoExposureCompensationCurve {
-    let left = 1.0 - s.auto_strength.clamp(0.0, 1.0);
+/// Where the automatic exposure brings the average of a picture at full strength, in the
+/// linear values of the scene after the camera's exposure.
+///
+/// Under the default tone curve it is 0.26: the value that curve shows as middle grey on
+/// the display (code 118 of 255; it shows the 0.18 of a grey card at 96), measured on
+/// the calibration scene of the study of 2026-12-29 and checked on the Landscape template
+/// (`docs/rendering.md`). The other curves
+/// keep the 1.0 of Bevy's meter, two stops and a half above a grey card, because the
+/// levels that choose them were tuned with it: for them nothing changes.
+pub fn exposure_key(tonemapping: Tonemapping) -> f32 {
+    match tonemapping {
+        Tonemapping::AcesFitted => 0.26,
+        _ => 1.0,
+    }
+}
+
+/// How much the exposure that a sky gives by the height of the sun
+/// ([`crate::sky::daylight_ev100`]) is opened for a tone curve, in stops. The filmic
+/// default shows the middle grey half a stop darker than a neutral curve, and at the same
+/// exposure faces in the shade go dark. Opening by all of that half stop washes pale
+/// ground in the sun and takes the red of a saturated object to the top of its channel;
+/// a third of a stop keeps ground in the sun where a neutral curve shows it and the
+/// shade readable.
+///
+/// Measured on the calibration scene of the study of 2026-12-29 (ground of albedo 0.18,
+/// sun at 40°, clear sky) and on the start level of a first-person demo, with the opening
+/// at 0, 0.3 and 0.53 stops: the ground in the sun at code 119, 135 and 146 of 255 (133
+/// under the neutral curve); the shaded front of a crate at 0.036, 0.049 and 0.063 of the
+/// display's luminance (0.088); the red channel of a saturated red sphere at 255 on 0,
+/// 6.7 and 12.5 % of a close-up (8.3 % in another engine, 15.6 % in a path tracer).
+pub fn daylight_opening(tonemapping: Tonemapping) -> f32 {
+    match tonemapping {
+        Tonemapping::AcesFitted => 0.3,
+        _ => 0.0,
+    }
+}
+
+/// The compensation, by brightness of the picture in EV: the way to `key`
+/// ([`exposure_key`]) for the part the strength asks for, and what is left out of the
+/// adaptation for the rest.
+fn adaptation_curve(s: &ExposureSettings, key: f32) -> AutoExposureCompensationCurve {
+    let strength = s.auto_strength.clamp(0.0, 1.0);
+    let key = key.max(1e-4).log2() * strength;
     let (min, max) = s.auto_range();
-    AutoExposureCompensationCurve::from_curve(LinearSpline::new([min, max].map(|ev| Vec2::new(ev, ev * left)))).unwrap_or_default()
+    AutoExposureCompensationCurve::from_curve(LinearSpline::new([min, max].map(|ev| Vec2::new(ev, ev * (1.0 - strength) + key)))).unwrap_or_default()
 }
 
 /// The medium of the Earth's atmosphere (Mars would want a dust phase
@@ -812,7 +868,13 @@ fn create_media(mut commands: Commands, mut media: ResMut<Assets<ScatteringMediu
 type CameraQuery<'w, 's> = Query<
     'w,
     's,
-    (Entity, Option<&'static ResolvedRenderSettings>, Option<&'static Msaa>, &'static Camera),
+    (
+        Entity,
+        Option<&'static ResolvedRenderSettings>,
+        Option<&'static Msaa>,
+        &'static Camera,
+        Option<&'static crate::patina::Patina>,
+    ),
     (With<Camera3d>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
 >;
 
@@ -829,7 +891,7 @@ fn apply_to_cameras(
     let planet_ready = !planets.is_empty();
     let mut seen = Vec::new();
     let mut sky_cameras = Vec::new();
-    for (camera, resolved, msaa, view) in &cameras {
+    for (camera, resolved, msaa, view, current_patina) in &cameras {
         let mut wanted = resolved.map(|resolved| resolved.settings.clone());
         seen.push(camera);
         // The `r.*` limits enter the compared state: changing them
@@ -860,16 +922,22 @@ fn apply_to_cameras(
                 // the `Exposure` component changes.
                 key.exposure.ev100 = 0.0;
                 let sky = sky_ready || wanted.sky.mode != SkyMode::Atmosphere;
+                let mut kept = managed.game_patina.remove(&camera);
+                let patina = patina_for(&wanted.global_illumination, current_patina, &mut kept);
+                if let Some(kept) = kept {
+                    managed.game_patina.insert(camera, kept);
+                }
+                let has_patina = patina.is_some();
                 let applied = managed.applied.get(&camera);
-                if applied.is_none_or(|applied| applied.key != key || applied.sky != sky) {
+                if applied.is_none_or(|applied| applied.key != key || applied.sky != sky || applied.patina != has_patina) {
                     // Only the numbers changed (a zone or the weather fading a
                     // value): the effects stay on the camera and take the new
                     // values. Anything else rebuilds them.
                     let structure = crate::resolved::structure(&key);
-                    let rebuild = applied.is_none_or(|applied| applied.structure != structure || applied.sky != sky);
-                    let adaptation = managed.adaptation(&wanted.exposure, curves.as_deref_mut());
-                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), rebuild, adaptation);
-                    managed.applied.insert(camera, Applied { key, structure, sky });
+                    let rebuild = applied.is_none_or(|applied| applied.structure != structure || applied.sky != sky || applied.patina != has_patina);
+                    let adaptation = managed.adaptation(&wanted.exposure, exposure_key(wanted.tonemapping), curves.as_deref_mut());
+                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), patina, rebuild, adaptation);
+                    managed.applied.insert(camera, Applied { key, structure, sky, patina: has_patina });
                 } else if exposures.get(camera).is_ok_and(|exposure| (exposure.ev100 - wanted.exposure.ev100).abs() > 1e-4) {
                     commands.entity(camera).insert(Exposure { ev100: wanted.exposure.ev100 });
                 }
@@ -887,6 +955,7 @@ fn apply_to_cameras(
         }
     }
     managed.applied.retain(|camera, _| seen.contains(camera));
+    managed.game_patina.retain(|camera, _| seen.contains(camera));
     managed.sky_cameras = sky_cameras;
 }
 
@@ -894,7 +963,7 @@ fn apply_to_cameras(
 fn is_sky_camera(camera: Entity, cameras: &CameraQuery) -> bool {
     cameras
         .get(camera)
-        .is_ok_and(|(_, resolved, _, view)| view.is_active && resolved.is_some_and(|resolved| resolved.settings.sky.mode == SkyMode::Atmosphere))
+        .is_ok_and(|(_, resolved, _, view, _)| view.is_active && resolved.is_some_and(|resolved| resolved.settings.sky.mode == SkyMode::Atmosphere))
 }
 
 fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
@@ -903,7 +972,7 @@ fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
 
 /// Removes everything [`apply`] can add (Hdr, Msaa and the prepasses stay).
 fn clear(camera: &mut EntityCommands) {
-    camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, AnyAntiAliasing)>();
+    camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, crate::patina::ShortRangeOcclusion, AnyAntiAliasing)>();
     camera.remove::<(DistanceFog, VolumetricFog, AtmosphereSettings, AtmosphereEnvironmentMapLight)>();
     camera.insert((Tonemapping::default(), Exposure::default(), ColorGrading::default()));
     post::clear(camera);
@@ -920,6 +989,7 @@ fn apply(
     msaa: Option<&Msaa>,
     sky_ready: bool,
     deferred: bool,
+    patina: Option<crate::patina::Patina>,
     rebuild: bool,
     adaptation: Handle<AutoExposureCompensationCurve>,
 ) {
@@ -930,29 +1000,21 @@ fn apply(
         if needs_hdr {
             camera.insert(Hdr);
         }
-        // SSAO and TAA want the camera without MSAA (the deferred ones already are).
-        let needs_no_msaa = s.ambient_occlusion.enabled || s.anti_aliasing.is_temporal();
+        // SSAO and TAA want the camera without MSAA (the deferred ones already are, and
+        // those with Patina among them, which do not get Bevy's SSAO).
+        let needs_no_msaa = (s.ambient_occlusion.enabled && patina.is_none()) || s.anti_aliasing.is_temporal();
         if needs_no_msaa && msaa.is_none_or(|m| *m != Msaa::Off) {
             camera.insert(Msaa::Off);
         }
         set_anti_aliasing(camera, s.anti_aliasing);
     }
-    post::apply(camera, s, deferred);
+    let with_patina = patina.is_some();
+    post::apply(camera, s, deferred, with_patina);
     camera.insert((s.tonemapping, s.color_grading.to_bevy(), Exposure { ev100: s.exposure.ev100 }));
-    let quality = s.global_illumination.quality;
-    match s.global_illumination.mode {
-        GlobalIlluminationMode::Game => {
-            camera.entry::<crate::patina::Patina>().and_modify(move |mut patina| patina.quality = quality);
-        }
-        GlobalIlluminationMode::Off => {
-            camera.remove::<crate::patina::Patina>();
-        }
-        GlobalIlluminationMode::Patina => {
-            camera.entry::<crate::patina::Patina>().and_modify(move |mut patina| patina.quality = quality).or_insert(
-                crate::patina::Patina { quality, ..default() },
-            );
-        }
-    }
+    match patina {
+        Some(patina) => camera.insert(patina),
+        None => camera.remove::<crate::patina::Patina>(),
+    };
     if s.exposure.mode == ExposureMode::Auto {
         let (min, max) = s.exposure.auto_range();
         camera.insert(AutoExposure {
@@ -975,7 +1037,17 @@ fn apply(
             ..Bloom::NATURAL
         });
     }
-    if s.ambient_occlusion.enabled {
+    // With Patina the occlusion is its own, short-range and on its light alone: Bevy's reaches
+    // as far as the radius says, and there the gather has already put the shade.
+    if s.ambient_occlusion.enabled && with_patina {
+        let (slices, steps) = match s.ambient_occlusion.quality {
+            AmbientOcclusionQuality::Low => (1, 3),
+            AmbientOcclusionQuality::Medium => (2, 3),
+            AmbientOcclusionQuality::High => (2, 4),
+            AmbientOcclusionQuality::Ultra => (3, 6),
+        };
+        camera.insert(crate::patina::ShortRangeOcclusion { radius: s.ambient_occlusion.radius.max(1e-3), slices, steps });
+    } else if s.ambient_occlusion.enabled {
         camera.insert(ScreenSpaceAmbientOcclusion {
             quality_level: match s.ambient_occlusion.quality {
                 AmbientOcclusionQuality::Low => ScreenSpaceAmbientOcclusionQualityLevel::Low,
@@ -1023,6 +1095,38 @@ fn apply(
     }
 }
 
+/// The Patina a camera has to draw with: what the settings ask for, given what
+/// the camera has now and what `kept` remembers of the game's own (`None`: nothing
+/// set aside; `Some(None)`: the game gave the camera no Patina).
+///
+/// `Off` and `Patina` set aside what the game gave and `Game` brings it back: after
+/// `Off` the camera of a level made with Patina has it again, with its own trace
+/// distance and detail, and one that never had it loses the one `Patina` gave.
+fn patina_for(
+    settings: &GlobalIlluminationSettings,
+    current: Option<&crate::patina::Patina>,
+    kept: &mut Option<Option<crate::patina::Patina>>,
+) -> Option<crate::patina::Patina> {
+    let mut wanted = match settings.mode {
+        GlobalIlluminationMode::Game => match kept.take() {
+            Some(own) => own,
+            None => current.cloned(),
+        },
+        GlobalIlluminationMode::Off => {
+            kept.get_or_insert_with(|| current.cloned());
+            None
+        }
+        GlobalIlluminationMode::Patina => {
+            let own = kept.get_or_insert_with(|| current.cloned());
+            Some(current.cloned().or_else(|| own.clone()).unwrap_or_default())
+        }
+    };
+    if let Some(patina) = &mut wanted {
+        patina.quality = settings.quality;
+    }
+    wanted
+}
+
 /// Atmosphere planet and sun: from the settings of the first camera that
 /// uses the physical sky.
 fn apply_to_scene(
@@ -1034,7 +1138,7 @@ fn apply_to_scene(
     mut managed: ResMut<Managed>,
 ) {
     let Some(media) = media else { return };
-    let wanted: Vec<&RenderSettings> = cameras.iter().filter_map(|(_, resolved, _, _)| resolved.map(|resolved| &resolved.settings)).collect();
+    let wanted: Vec<&RenderSettings> = cameras.iter().filter_map(|(_, resolved, _, _, _)| resolved.map(|resolved| &resolved.settings)).collect();
     let sky = wanted.iter().find(|s| s.sky.mode == SkyMode::Atmosphere);
     let volumetric = wanted.iter().any(|s| s.volumetric_fog.enabled);
 
@@ -1138,16 +1242,95 @@ mod tests {
         }
     }
 
+    /// With Patina the ambient occlusion is Patina's short-range one, without it Bevy's.
+    #[test]
+    fn ambient_occlusion_follows_who_lights_the_shade() {
+        use crate::patina::{Patina, ShortRangeOcclusion};
+        let mut world = World::new();
+        let camera = world.spawn_empty().id();
+        let mut settings = RenderSettings::default();
+        assert!(settings.ambient_occlusion.enabled, "on by default");
+        for (patina, enabled) in [(true, true), (false, true), (true, false), (true, true)] {
+            settings.ambient_occlusion.enabled = enabled;
+            apply(&mut world.commands().entity(camera), &settings, None, false, true, patina.then(Patina::default), true, default());
+            world.flush();
+            let camera = world.entity(camera);
+            assert_eq!(camera.contains::<ShortRangeOcclusion>(), enabled && patina, "Patina {patina}, enabled {enabled}");
+            assert_eq!(camera.contains::<ScreenSpaceAmbientOcclusion>(), enabled && !patina, "Patina {patina}, enabled {enabled}");
+        }
+    }
+
+    /// `Off` and back to `Game`: the camera has the Patina of its level again, and
+    /// a camera that never had one does not keep the one `Patina` gave it.
+    #[test]
+    fn game_brings_back_the_patina_of_the_level() {
+        use crate::patina::{Patina, PatinaQuality};
+        use GlobalIlluminationMode::{Game, Off, Patina as On};
+        let own = Patina { max_trace_distance: 120.0, quality: PatinaQuality::Medium, ..default() };
+        // Two cameras, one made with Patina and one without: what each has, and what is kept of it.
+        let mut cameras = [(Some(own), None), (None, None)];
+        let mut set = |mode| {
+            let settings = GlobalIlluminationSettings { mode, quality: PatinaQuality::High };
+            cameras.each_mut().map(|(current, kept)| {
+                *current = patina_for(&settings, current.as_ref(), kept);
+                current.as_ref().map(|patina| (patina.max_trace_distance, patina.quality))
+            })
+        };
+        let level = Some((120.0, PatinaQuality::High));
+        let given = Some((Patina::default().max_trace_distance, PatinaQuality::High));
+        assert_eq!(set(Game), [level, None]);
+        assert_eq!(set(Off), [None, None]);
+        assert_eq!(set(Off), [None, None], "twice: what the game gave is not forgotten");
+        assert_eq!(set(Game), [level, None]);
+        assert_eq!(set(On), [level, given]);
+        assert_eq!(set(Off), [None, None]);
+        assert_eq!(set(On), [level, given]);
+        assert_eq!(set(Game), [level, None]);
+        assert_eq!(set(Game), [level, None]);
+    }
+
     #[test]
     fn an_eye_adapts_part_of_the_way() {
         use bevy::reflect::structs::GetField;
+        let key = exposure_key(DEFAULT_TONEMAPPING);
+        let ends = |s: &ExposureSettings| {
+            let curve = adaptation_curve(s, key);
+            ["min_compensation", "max_compensation"].map(|field| *curve.get_field::<f32>(field).unwrap())
+        };
+        let close = |ends: [f32; 2], wanted: [f32; 2]| assert!((ends[0] - wanted[0]).abs() < 1e-4 && (ends[1] - wanted[1]).abs() < 1e-4, "{ends:?} {wanted:?}");
+        let key = key.log2();
         let half = ExposureSettings { mode: ExposureMode::Auto, auto_strength: 0.5, ..default() };
-        let curve = adaptation_curve(&half);
-        // Four stops down, the picture comes up by two: two are left out.
-        assert_eq!(curve.get_field::<f32>("min_compensation"), Some(&-4.0));
-        assert_eq!(curve.get_field::<f32>("max_compensation"), Some(&4.0));
+        // Bevy's meter adds the compensation less the brightness of the picture. Eight stops
+        // under 1.0 the picture comes up by four, plus half of the way to the key.
+        close(ends(&half), [-4.0 + key / 2.0, 4.0 + key / 2.0]);
+        // At full strength every picture ends at the key.
+        close(ends(&ExposureSettings { auto_strength: 1.0, ..half.clone() }), [key, key]);
+        // Without strength nothing moves: the compensation is the brightness itself.
+        close(ends(&ExposureSettings { auto_strength: 0.0, ..half.clone() }), [-8.0, 8.0]);
         // An empty range does not break the curve.
-        adaptation_curve(&ExposureSettings { auto_min_ev: 1.0, auto_max_ev: 1.0, ..half });
+        adaptation_curve(&ExposureSettings { auto_min_ev: 1.0, auto_max_ev: 1.0, ..half }, key.exp2());
+    }
+
+    #[test]
+    fn exposure_follows_the_tone_curve() {
+        use bevy::reflect::structs::GetField;
+        assert_eq!(DEFAULT_TONEMAPPING, Tonemapping::AcesFitted);
+        assert_eq!(RenderSettings::default().tonemapping, DEFAULT_TONEMAPPING);
+        // A level that chooses another curve meters as it always did, and its day is not opened.
+        for curve in [Tonemapping::TonyMcMapface, Tonemapping::AgX, Tonemapping::BlenderFilmic, Tonemapping::Reinhard, Tonemapping::None] {
+            assert_eq!((exposure_key(curve), daylight_opening(curve)), (1.0, 0.0), "{curve:?}");
+        }
+        // The default one aims at what it shows as middle grey, above a grey card, and opens
+        // the day by less than the half stop it takes away.
+        let key = exposure_key(DEFAULT_TONEMAPPING);
+        assert!(key > 0.18 && key < 1.0);
+        let opening = daylight_opening(DEFAULT_TONEMAPPING);
+        assert!(opening > 0.0 && opening < (key / 0.18).log2());
+        // Switching the curve of a camera switches where its meter ends.
+        let auto = ExposureSettings { mode: ExposureMode::Auto, ..default() };
+        let ends = |curve| *adaptation_curve(&auto, exposure_key(curve)).get_field::<f32>("min_compensation").unwrap();
+        assert_eq!(ends(Tonemapping::TonyMcMapface), 0.0);
+        assert!((ends(DEFAULT_TONEMAPPING) - key.log2()).abs() < 1e-4);
     }
 
     #[test]

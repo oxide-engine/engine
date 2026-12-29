@@ -12,6 +12,7 @@
 
 use super::EditorOnly;
 use super::play_view::EditorInput;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
 use oxide_axes::{FORWARD, UP, angles_of, look_angles, look_right};
 use oxide_protocol::editing::CameraSpeed;
@@ -25,6 +26,12 @@ pub struct EditorCamera {
     speed: f32,
     /// The wheel changed the speed and the editor has not read it yet.
     speed_changed: bool,
+}
+
+impl Default for EditorCamera {
+    fn default() -> Self {
+        Self { yaw: 0.0, pitch: 0.0, speed: CameraSpeed::DEFAULT, speed_changed: false }
+    }
 }
 
 impl EditorCamera {
@@ -77,7 +84,7 @@ const FRAME_MARGIN: f32 = 1.15;
 pub(super) fn frame(
     In(_): In<Option<serde_json::Value>>,
     state: Res<super::EditorState>,
-    places: Query<(&GlobalTransform, Option<&bevy::camera::primitives::Aabb>)>,
+    places: Query<(&GlobalTransform, Option<&bevy::camera::primitives::Aabb>, Option<&super::FramedAs>)>,
     children: Query<&Children>,
     parts: Query<(Entity, &super::FramedWith)>,
     mut camera: Query<(&mut Transform, &mut EditorCamera, &Projection)>,
@@ -90,31 +97,49 @@ pub(super) fn frame(
             bounds = Some((min.min(point), max.max(point)));
         }
     };
+    let mut parts_of: EntityHashMap<Vec<Entity>> = EntityHashMap::default();
+    for (entity, part) in parts.iter().filter(|(_, part)| state.selection.contains(&part.0)) {
+        parts_of.entry(part.0).or_default().push(entity);
+    }
+    let mut only_areas = true;
     for &root in &state.selection {
         let mut volume = false;
-        let parts = parts.iter().filter(|(_, part)| part.0 == root).map(|(entity, _)| entity);
+        let parts = parts_of.remove(&root).unwrap_or_default();
         for entity in std::iter::once(root).chain(children.iter_descendants(root)).chain(parts) {
-            let Ok((place, Some(aabb))) = places.get(entity) else { continue };
+            let Ok((place, mesh, area)) = places.get(entity) else { continue };
+            let Some(aabb) = mesh.or(area.map(|area| &area.0)) else { continue };
             volume = true;
+            only_areas &= mesh.is_none();
             for corner in 0..8 {
                 let side = Vec3::new(sign(corner, 1), sign(corner, 2), sign(corner, 4));
                 grow(place.transform_point(Vec3::from(aabb.center) + Vec3::from(aabb.half_extents) * side));
             }
         }
-        if !volume && let Ok((place, _)) = places.get(root) {
+        only_areas &= volume;
+        if !volume && let Ok((place, ..)) = places.get(root) {
             let half = Vec3::splat(POINT_RADIUS / 3f32.sqrt());
             grow(place.translation() - half);
             grow(place.translation() + half);
         }
     }
     let Some((min, max)) = bounds else { return Ok(serde_json::Value::Null) };
-    let place = framing((min + max) / 2.0, (max - min).length() / 2.0, *transform, projection);
+    let from = if only_areas { from_above(*transform) } else { *transform };
+    let place = framing((min + max) / 2.0, (max - min).length() / 2.0, from, projection);
     camera.look_from(&mut transform, place);
     Ok(serde_json::Value::Null)
 }
 
 fn sign(corner: u32, bit: u32) -> f32 {
     if corner & bit == 0 { -1.0 } else { 1.0 }
+}
+
+/// How much one looks down at least on what covers a piece of ground (rad): from lower the hills
+/// around it are in the way, or one is inside them.
+const ON_AN_AREA: f32 = 0.8;
+
+fn from_above(camera: Transform) -> Transform {
+    let (yaw, pitch) = angles_of(camera.rotation);
+    camera.with_rotation(look_angles(yaw, pitch.min(-ON_AN_AREA)))
 }
 
 /// From where the camera, turned as it is, sees the whole sphere.
@@ -130,19 +155,39 @@ fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection
     camera.with_translation(center - camera.forward() * distance)
 }
 
-/// The editor camera has not moved yet and there was no camera to start from:
-/// the level is still on its way. Holds the place it was put in meanwhile.
+/// The editor camera is to start from the camera of the level.
 #[derive(Component)]
-pub(super) struct WaitsForLevel(Transform);
+pub(super) struct WaitsForLevel {
+    /// The place it was put in meanwhile.
+    start: Transform,
+    /// The level is there already: if it has no camera the view stays where it is.
+    open: bool,
+}
+
+/// Another level has been opened: the view starts from its camera. What was in front of it
+/// in the other one can be the inside of a hill here.
+pub fn look_from_the_level(world: &mut World) {
+    let editor: Vec<(Entity, Transform)> =
+        world.query_filtered::<(Entity, &Transform), With<EditorCamera>>().iter(world).map(|(entity, start)| (entity, *start)).collect();
+    for (entity, start) in editor {
+        world.entity_mut(entity).insert(WaitsForLevel { start, open: true });
+    }
+}
 
 /// The cameras of the game. Those on an image (for example the renderer's
 /// capture cameras) are not "the game's view": see [`game_view`].
-type GameCameras<'w, 's, T> =
-    Query<'w, 's, (&'static T, Option<&'static bevy::camera::RenderTarget>, Has<PartOfWindow>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>;
+type GameCameras<'w, 's, T> = Query<
+    'w,
+    's,
+    (&'static T, Option<&'static bevy::camera::RenderTarget>, Has<PartOfWindow>, Has<StandbyCamera>),
+    (With<Camera>, Without<EditorCamera>, Without<EditorOnly>),
+>;
 
-/// Where the first camera that draws on the window is.
+/// Where the first camera that draws on the window is. One the game only looks through at
+/// times (a rail, for a flight over the level) counts when there is no other.
 fn game_view<T: Component + Copy>(cameras: &GameCameras<T>) -> Option<T> {
-    cameras.iter().find(|(_, target, part)| *part || !matches!(target, Some(bevy::camera::RenderTarget::Image(_)))).map(|(place, ..)| *place)
+    let on_window = cameras.iter().filter(|(_, target, part, _)| *part || !matches!(target, Some(bevy::camera::RenderTarget::Image(_))));
+    on_window.min_by_key(|(.., standby)| *standby).map(|(place, ..)| *place)
 }
 
 /// The editor camera starts from where the game camera looks. A level comes
@@ -166,7 +211,7 @@ pub fn spawn_editor_camera(mut commands: Commands, cameras: GameCameras<Transfor
         start,
     ));
     if found.is_none() {
-        camera.insert(WaitsForLevel(start));
+        camera.insert(WaitsForLevel { start, open: false });
     }
 }
 
@@ -179,12 +224,12 @@ pub(super) fn start_from_the_level(
     cameras: GameCameras<GlobalTransform>,
 ) {
     for (entity, mut transform, mut camera, waits) in &mut editor {
-        let moved = *transform != waits.0;
+        let moved = *transform != waits.start;
         let view = game_view(&cameras);
         if !moved && let Some(view) = view {
             camera.look_from(&mut transform, view.compute_transform());
         }
-        if moved || view.is_some() {
+        if moved || waits.open || view.is_some() {
             commands.entity(entity).remove::<WaitsForLevel>();
         }
     }
@@ -851,6 +896,29 @@ mod tests {
         assert!(drag.gesture.is_none());
     }
 
+    /// A wood that a graph makes is an area, a point is a point.
+    #[test]
+    fn an_area_is_framed_whole() {
+        let mut world = World::new();
+        let at = Vec3::new(100.0, 0.0, 0.0);
+        let area = super::super::FramedAs(bevy::camera::primitives::Aabb::from_min_max(Vec3::splat(-50.0), Vec3::splat(50.0)));
+        let wood = world.spawn((GlobalTransform::from_translation(at), area)).id();
+        let point = world.spawn(GlobalTransform::from_translation(at)).id();
+        // It looks at the horizon.
+        let camera = world.spawn((EditorCamera::default(), Transform::from_rotation(look_angles(0.3, 0.0)), Projection::default())).id();
+        let mut from = |entity: Entity| {
+            world.insert_resource(super::super::EditorState { selection: vec![entity].into(), ..default() });
+            world.run_system_cached_with(frame, None).unwrap().unwrap();
+            world.get::<Transform>(camera).unwrap().translation - at
+        };
+        // As the camera is turned.
+        let near = from(point);
+        assert!(near.length() < 10.0 && near.z.abs() < 0.01, "{near}");
+        // From above: around it there may be hills.
+        let far = from(wood);
+        assert!(far.length() > 50.0 * 3f32.sqrt() && far.z > 0.6 * far.length(), "{far}");
+    }
+
     /// The level of a game arrives after the editor camera.
     #[test]
     fn the_view_starts_from_the_camera_of_the_level() {
@@ -885,6 +953,25 @@ mod tests {
         camera.single_mut(app.world_mut()).unwrap().translation = Vec3::X;
         arrives(&mut app);
         assert_eq!(view(&mut app).translation, Vec3::X);
+
+        // Another level: from its camera, and not from one that is looked through at times. One
+        // without a camera: from where the view was, also when it gets a camera later.
+        let close = |app: &mut App| {
+            let level: Vec<Entity> = app.world_mut().query_filtered::<Entity, (With<Camera>, Without<EditorCamera>)>().iter(app.world()).collect();
+            level.into_iter().for_each(|camera| _ = app.world_mut().despawn(camera));
+        };
+        close(&mut app);
+        app.world_mut().spawn((Camera::default(), StandbyCamera, GlobalTransform::from_xyz(9.0, 9.0, 9.0)));
+        app.world_mut().spawn((Camera::default(), GlobalTransform::from(level_camera)));
+        look_from_the_level(app.world_mut());
+        app.update();
+        assert!(view(&mut app).translation.abs_diff_eq(level_camera.translation, 0.01));
+        close(&mut app);
+        look_from_the_level(app.world_mut());
+        app.update();
+        app.world_mut().spawn((Camera::default(), GlobalTransform::from_xyz(5.0, 5.0, 5.0)));
+        app.update();
+        assert!(view(&mut app).translation.abs_diff_eq(level_camera.translation, 0.01));
     }
 
     #[test]

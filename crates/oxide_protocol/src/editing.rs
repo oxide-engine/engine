@@ -55,6 +55,9 @@ pub mod methods {
     /// Parameters: [`super::ChangeMesh`]. Replies with [`super::ChangedMeshes`]:
     /// the components that changed, to undo it.
     pub const ENTITY_CHANGE_MESH: &str = "oxide.entity.change_mesh";
+    /// Parameters: [`super::ListEntities`]. Replies with [`super::ListedEntities`]: what the
+    /// Outliner shows of every entity of the level.
+    pub const ENTITY_LIST: &str = "oxide.entity.list";
     /// Parameters: [`super::EntityId`]. Replies with [`super::EntityAssets`].
     pub const ENTITY_ASSETS: &str = "oxide.entity.assets";
     /// No parameters. Replies with [`super::LevelAssets`]: for each entity
@@ -128,7 +131,7 @@ pub struct VertexPick {
 }
 
 /// How Play begins.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayStart {
     /// The level runs without a player: the view and the input stay the editor's, as in
@@ -138,6 +141,9 @@ pub struct PlayStart {
     /// this machine can join, and the others are games of their own that the editor starts.
     /// 0 and 1 are the same.
     pub players: u32,
+    /// X and Y of a point of the level: the players start and come back there, on the ground,
+    /// turned as the camera of the editor is, and not at the Player Starts.
+    pub at: Option<[f32; 2]>,
 }
 
 /// What Play answers.
@@ -500,6 +506,8 @@ pub enum EntityKind {
     GroundDecal,
     /// A path on the terrain along a spline (`LandscapeSpline`).
     LandscapePath,
+    /// What a graph places in an area (`ProceduralContent`).
+    Procedural,
     /// Sound source (`AudioEmitter`), spatial.
     AudioEmitter,
     /// Particle effect.
@@ -543,10 +551,13 @@ pub enum EntityKind {
     /// The settings of the level (`LevelMusic`, and the level patches of
     /// the Live module): shown as Level Settings, not in the Outliner.
     LevelSettings,
+    /// The settings of a large world (`LargeWorld`): with them only what is around the player
+    /// is loaded. Shown in the Large World panel, not in the Outliner.
+    LargeWorld,
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 42] = [
+    pub const ALL: [EntityKind; 44] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -569,6 +580,7 @@ impl EntityKind {
         Self::Decal,
         Self::GroundDecal,
         Self::LandscapePath,
+        Self::Procedural,
         Self::AudioEmitter,
         Self::ParticleEffect,
         Self::UiRoot,
@@ -589,6 +601,7 @@ impl EntityKind {
         Self::LaserZone,
         Self::GaussianSplat,
         Self::LevelSettings,
+        Self::LargeWorld,
     ];
 
     /// The English name, also used as the name of the new entity.
@@ -616,6 +629,7 @@ impl EntityKind {
             Self::Decal => "Decal",
             Self::GroundDecal => "Ground Decal",
             Self::LandscapePath => "Landscape Path",
+            Self::Procedural => "Procedural Content",
             Self::AudioEmitter => "Audio Emitter",
             Self::ParticleEffect => "Particle Effect",
             Self::UiRoot => "UI Root",
@@ -636,6 +650,7 @@ impl EntityKind {
             Self::LaserZone => "Laser Zone",
             Self::GaussianSplat => "Gaussian Splat",
             Self::LevelSettings => "Level Settings",
+            Self::LargeWorld => "Large World",
         }
     }
 
@@ -664,6 +679,7 @@ impl EntityKind {
             Self::Decal => "decal",
             Self::GroundDecal => "ground_decal",
             Self::LandscapePath => "landscape_path",
+            Self::Procedural => "procedural",
             Self::AudioEmitter => "audio_emitter",
             Self::ParticleEffect => "particle_effect",
             Self::UiRoot => "ui_root",
@@ -684,6 +700,7 @@ impl EntityKind {
             Self::LaserZone => "laser_zone",
             Self::GaussianSplat => "gaussian_splat",
             Self::LevelSettings => "level_settings",
+            Self::LargeWorld => "large_world",
         }
     }
 
@@ -705,6 +722,10 @@ pub struct CreateEntity {
     /// what is seen there, or on the plane at height 0. `position` comes first.
     #[serde(default)]
     pub viewport: Option<[f32; 2]>,
+    /// X and Y of a point of the level, in metres: it rests on the landscape there, or on the
+    /// plane at height 0. The other two come first.
+    #[serde(default)]
+    pub ground: Option<[f32; 2]>,
 }
 
 /// The shapes an object can take with Change Mesh.
@@ -802,6 +823,41 @@ pub struct LevelEntityAssets {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct EntityList {
     pub entities: Vec<u64>,
+}
+
+/// What to say of the entities of the level, besides their names and parents.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListEntities {
+    /// Types of components: which of them each entity has.
+    pub has: Vec<String>,
+    /// Words to read: the type of a component and one of its fields, a text. Without a field
+    /// it is the name of the variant of an enum.
+    pub read: Vec<(String, String)>,
+}
+
+/// The entities of the level. Thousands have the same components and the same words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListedEntities {
+    /// The lists of components, as places in [`ListEntities::has`].
+    pub kinds: Vec<Vec<u32>>,
+    pub words: Vec<String>,
+    pub entities: Vec<ListedEntity>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListedEntity {
+    #[serde(rename = "e")]
+    pub entity: u64,
+    #[serde(rename = "n", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "p", default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u64>,
+    /// Its list among [`ListedEntities::kinds`].
+    #[serde(rename = "k")]
+    pub kind: u32,
+    /// For each of [`ListEntities::read`] its place in [`ListedEntities::words`]. Empty: none.
+    #[serde(rename = "w", default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Option<u32>>,
 }
 
 /// A root of a serialized group and the parent it had.
@@ -955,6 +1011,10 @@ pub struct SpawnAsset {
     /// either, in front of the editor camera.
     #[serde(default)]
     pub position: Option<[f32; 3]>,
+    /// X and Y in the world: on the landscape there, or on the plane at height 0. The other two
+    /// come first.
+    #[serde(default)]
+    pub ground: Option<[f32; 2]>,
     /// Name of the entity; by default the file name without extension.
     #[serde(default)]
     pub name: Option<String>,

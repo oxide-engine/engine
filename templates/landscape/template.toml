@@ -7,3 +7,8 @@ description = "A wooded mountain valley to explore on foot, ready to sculpt and 
 order = 30
 preview = "preview.webp"
 start_level = "levels/main.scn.ron"
+
+# File > New Scene offers its level to projects that exist already.
+[level]
+name = "Landscape Sample"
+description = "A wooded mountain valley four kilometres wide, all of it loaded, to sculpt, paint and explore."

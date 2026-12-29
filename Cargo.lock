@@ -6541,6 +6541,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "large_world"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8403,6 +8412,7 @@ dependencies = [
  "oxide_devloop",
  "oxide_import",
  "oxide_materia",
+ "oxide_procedural",
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
@@ -8451,6 +8461,8 @@ dependencies = [
  "oxide_axes",
  "oxide_beat",
  "oxide_build",
+ "oxide_mosaic",
+ "oxide_platform",
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
@@ -8549,6 +8561,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_mosaic"
+version = "0.1.0"
+dependencies = [
+ "oxide_platform",
+ "postcard",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "oxide_net"
 version = "0.1.0"
 dependencies = [
@@ -8596,11 +8618,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_procedural"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "oxide_platform",
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxide_project"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "oxide_mosaic",
  "rusqlite",
  "serde",
  "serde_json",
@@ -8677,13 +8711,16 @@ dependencies = [
  "oxide_cvar",
  "oxide_gameplay",
  "oxide_live",
+ "oxide_mosaic",
  "oxide_net",
  "oxide_physics",
  "oxide_platform",
+ "oxide_procedural",
  "oxide_project",
  "oxide_protocol",
  "oxide_remote",
  "oxide_render",
+ "oxide_spline",
  "oxide_tarsia",
  "oxide_terrain",
  "oxide_ui",

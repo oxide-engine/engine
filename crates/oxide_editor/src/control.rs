@@ -298,6 +298,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_ai::dispatch(method, &params, cx) {
         return step;
     }
+    // Procedural graphs: their nodes, their files, what the level made of them.
+    if let Some(step) = crate::control_procedural::dispatch(method, &params, cx) {
+        return step;
+    }
     // The weather: the level's Sky, gameplay's weather, presets and the preview.
     if let Some(step) = crate::control_weather::dispatch(method, &params, cx) {
         return step;
@@ -761,11 +765,15 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
         methods::PLAY_START => {
             let players = number_of_players(&params)?;
+            let at: Option<[f32; 2]> = params.get("at").filter(|point| !point.is_null()).map(|point| serde_json::from_value(point.clone()).context("at: [x, y] in metres")).transpose()?;
             session.update(cx, |session, cx| {
                 if let Some(players) = players {
                     session.set_play_players(players, cx);
                 }
-                session.play(cx);
+                match at {
+                    Some(at) => session.play_from(at, cx),
+                    None => session.play(cx),
+                }
             });
             done(json!("starting"))
         }
@@ -823,7 +831,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 .with_context(|| format!("unknown kind; one of {:?}", EntityKind::ALL.map(EntityKind::key)))?;
             let parent = params.get("parent").and_then(Value::as_u64);
             let viewport = params.get("viewport").filter(|point| !point.is_null()).map(|point| serde_json::from_value(point.clone()).context("viewport: [x, y] from 0 to 1")).transpose()?;
-            session.update(cx, |session, cx| session.create_entity(kind, parent, viewport, cx));
+            let ground = params.get("ground").filter(|point| !point.is_null()).map(|point| serde_json::from_value(point.clone()).context("ground: [x, y] in metres")).transpose()?;
+            let place = viewport.map(crate::session::Spot::Viewport).or(ground.map(crate::session::Spot::Ground));
+            session.update(cx, |session, cx| session.create_entity(kind, parent, place, cx));
             done(json!("creating"))
         }
         methods::ENTITY_DUPLICATE | methods::ENTITY_DELETE | methods::ENTITY_COPY => {
@@ -1271,6 +1281,65 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: None,
             })
         }
+        methods::WORLD_STATE => {
+            let client = client(cx)?;
+            let request = json!({ "cells": params.get("cells").and_then(Value::as_bool).unwrap_or(false) });
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::STATE, Some(request))), after: None })
+        }
+        methods::WORLD_SET => {
+            client(cx)?;
+            let on = params.get("on").and_then(Value::as_bool).context("`on` must be true or false")?;
+            if on { crate::panels::large_world::turn_on(cx) } else { crate::panels::large_world::turn_off(cx) }
+            done(json!({ "on": on }))
+        }
+        methods::WORLD_WHY => {
+            let entity = entity_param(&params, &Session::global(cx), cx)?;
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::WHY, Some(json!({ "entity": entity })))), after: None })
+        }
+        methods::WORLD_LOAD => {
+            let client = client(cx)?;
+            let request: oxide_protocol::editing::EntityList = serde_json::from_value(params.clone()).context("`entities` must be a list of ids")?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::BRING, Some(serde_json::to_value(request)?))), after: None })
+        }
+        methods::WORLD_GO | methods::WORLD_GROUND | methods::WORLD_KEEP => {
+            use oxide_protocol::mosaic::{GoTo, KeepLoaded, methods as mosaic};
+            let client = client(cx)?;
+            let at = point_param(&params)?;
+            let keep = params.get("on").and_then(Value::as_bool).unwrap_or(true);
+            let (called, request) = match method {
+                methods::WORLD_GO => (mosaic::GO, serde_json::to_value(GoTo { at })?),
+                methods::WORLD_GROUND => (mosaic::GROUND, serde_json::to_value(GoTo { at })?),
+                _ => (mosaic::KEEP, serde_json::to_value(KeepLoaded { at, keep })?),
+            };
+            Ok(Step::Offload { work: Box::new(move || client.call(called, Some(request))), after: None })
+        }
+        methods::WORLD_SELECT => {
+            client(cx)?;
+            crate::panels::large_world::select_inside(point_param(&params)?, cx);
+            done(json!("selecting"))
+        }
+        methods::WORLD_MAP => {
+            let panel = cx.global::<crate::panels::Panels>().large_world.clone();
+            let zoom = params.get("zoom").map(|zoom| zoom.as_f64().filter(|zoom| *zoom > 0.0).context("`zoom` must be a number above 0")).transpose()?;
+            let shown = panel.update(cx, |panel, cx| {
+                match params.get("show").and_then(Value::as_str) {
+                    None => {}
+                    Some("whole") => panel.show_whole(cx),
+                    Some("camera") => panel.show_camera(cx),
+                    Some(other) => anyhow::bail!("`show` is \"whole\" or \"camera\", not {other:?}"),
+                }
+                if let Some(zoom) = zoom {
+                    panel.zoom(zoom as f32, None, cx);
+                }
+                if let Some(on) = params.get("player_starts").and_then(Value::as_bool) {
+                    crate::settings::update(cx, |settings| settings.map_player_starts = on);
+                    cx.notify();
+                }
+                anyhow::Ok(panel.shown(cx))
+            })?;
+            done(shown)
+        }
         methods::ZONE_ADD_OVERRIDE | methods::ZONE_REMOVE_OVERRIDE => {
             let client = client(cx)?;
             let mut request: oxide_protocol::zones::OverrideParams = serde_json::from_value(params.clone()).context("entity and field required")?;
@@ -1663,6 +1732,12 @@ fn client_of(params: &Value, cx: &App) -> Result<Arc<BrpClient>> {
     }
 }
 
+/// `x` and `y`: a point of the level.
+fn point_param(params: &Value) -> Result<[f32; 2]> {
+    let axis = |name: &str| params.get(name).and_then(Value::as_f64).map(|value| value as f32).with_context(|| format!("`{name}` must be a number of metres"));
+    Ok([axis("x")?, axis("y")?])
+}
+
 fn number_of_players(params: &Value) -> Result<Option<u32>> {
     use crate::session::players::MOST_PLAYERS;
     let Some(players) = params.get("players").filter(|players| !players.is_null()) else { return Ok(None) };
@@ -1836,7 +1911,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint, players, ai_debugger")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint, players, ai_debugger, large_world")
         })
 }
 

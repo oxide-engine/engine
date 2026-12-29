@@ -229,7 +229,7 @@ fn nav_info(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     });
     if params.polygons {
         let mesh = world.resource::<CurrentNavMesh>().0.clone();
-        out["polygons"] = mesh.polygons.iter().map(|p| p.corners.map(|c| c.to_array()).to_vec()).collect::<Vec<_>>().into();
+        out["polygons"] = mesh.polygons().map(|p| p.corners.map(|c| c.to_array()).to_vec()).collect::<Vec<_>>().into();
     }
     Ok(out)
 }

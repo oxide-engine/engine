@@ -9,8 +9,8 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEF
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GA_ROOT, GetAncestor, GetClientRect, GetCursorPos, GetParent, GetWindowThreadProcessId, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WindowFromPoint,
+    EnumChildWindows, GA_ROOT, GetAncestor, GetClientRect, GetCursorPos, GetParent, GetWindowThreadProcessId, IsWindowVisible,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -202,6 +202,12 @@ pub fn move_off_screen(window: isize) {
     }
 }
 
+/// The window is on screen, also behind others.
+pub fn is_visible(window: isize) -> bool {
+    // SAFETY: reads only; with an invalid handle it is false.
+    unsafe { IsWindowVisible(hwnd(window)).as_bool() }
+}
+
 /// Captures the window (even if covered, with the DirectX content and the
 /// game child windows) and saves it as PNG. Returns the size in
 /// physical pixels. It must be called outside the UI thread: `PrintWindow` waits for the
@@ -219,6 +225,9 @@ pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32
     const PW_RENDERFULLCONTENT: u32 = 2;
 
     let target = hwnd(window);
+    // A hidden window that is asked to paint asks for it for ever, and no other window of the
+    // editor is drawn again.
+    anyhow::ensure!(is_visible(window), "the window is not on screen");
     let mut rect = RECT::default();
     // SAFETY: all the GDI resources created here are released before exiting.
     let pixels = unsafe {

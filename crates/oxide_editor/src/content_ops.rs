@@ -5,7 +5,7 @@
 //! follows it) and rewrites the paths in the engine's text assets (levels,
 //! materials, scripts…) that name what moved, as a rename does.
 
-use crate::asset_actions::{self, check_name, companions, is_text, join, mentions, rewrite_path, users};
+use crate::asset_actions::{self, check_name, companions, is_text, join, users};
 use crate::i18n::{tr, trf};
 use crate::project::{OpenProject, ProjectState, file_name, parent_folder};
 use crate::session::Session;
@@ -198,16 +198,12 @@ fn relocate(moves: Vec<(Item, String)>, cx: &mut App) -> Result<()> {
     AssetRegistry::rename_many(&content, &assets)?;
     // The text assets, where they are now, name the new paths.
     for text in &texts {
-        let file = content.join(moved_path(text, &assets).unwrap_or_else(|| text.clone()));
-        let Ok(before) = std::fs::read_to_string(&file) else { continue };
-        let mut after = before.clone();
-        for (from, to) in &assets {
-            if mentions(&after, from) {
-                after = rewrite_path(&after, from, to);
+        let path = moved_path(text, &assets).unwrap_or_else(|| text.clone());
+        match crate::asset_actions::rewrite_paths(&content, &path, &assets) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            result => {
+                result?;
             }
-        }
-        if after != before {
-            std::fs::write(&file, after)?;
         }
     }
     // The game code and the glTFs stay as they were: whoever wrote them changes them.

@@ -20,7 +20,7 @@ use bevy::pbr::deferred::deferred_lighting;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::camera::CameraMainTextureUsages;
-use bevy::pbr::{DfgLut, ScreenSpaceAmbientOcclusionResources};
+use bevy::pbr::DfgLut;
 use bevy::pbr::deferred::DeferredLightingPipeline;
 use bevy::pbr::generate::RenderEnvironmentMap;
 use bevy::render::render_resource::binding_types::{
@@ -43,7 +43,7 @@ use super::hardware_rt::HardwareRtStatus;
 use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use bevy::solari::scene::RaytracingSceneBindings;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
-use super::settings::{Patina, PatinaQuality, PatinaSettings};
+use super::settings::{Patina, PatinaQuality, PatinaSettings, ShortRangeOcclusion};
 use crate::visualize::ActiveVisualization;
 
 pub const PROBE_TILE: u32 = 16;
@@ -87,6 +87,16 @@ struct GpuGatherParams {
     denoise: [f32; 4],
 }
 
+/// `OcclusionParams` in `short_range_occlusion.wesl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuOcclusionParams {
+    /// x: slices; y: steps on each side; z: frame.
+    counts: [u32; 4],
+    /// x: radius in metres at most; y: radius in pixels at most.
+    values: [f32; 4],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuCompositeParams {
@@ -125,6 +135,11 @@ pub struct GatherTextures {
     /// Spatial filter of the reflections: after the horizontal pass, and the result.
     reflection_denoise_temp: (Texture, TextureView),
     reflection_denoised: (Texture, TextureView),
+    /// Short-range occlusion: per pixel, how much of the light from all around gets to it
+    /// (`short_range_occlusion.wesl`).
+    occlusion: (Texture, TextureView),
+    /// The pass has written it (its pipeline is compiled and the view asks for it).
+    occlusion_drawn: AtomicBool,
     frame: AtomicU32,
 }
 
@@ -191,6 +206,8 @@ pub(crate) struct GatherPipelines {
     composite_layout: BindGroupLayoutDescriptor,
     composite_shader: Handle<Shader>,
     fullscreen: FullscreenShader,
+    occlusion_layout: BindGroupLayoutDescriptor,
+    occlusion: CachedComputePipelineId,
 }
 
 #[derive(Resource, Default)]
@@ -201,6 +218,7 @@ pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/composite.wesl");
     embedded_asset!(app, "shaders/reflections.wesl");
     embedded_asset!(app, "shaders/water_reflections.wesl");
+    embedded_asset!(app, "shaders/short_range_occlusion.wesl");
     app.add_systems(PostUpdate, (no_ambient_on_patina_cameras, let_history_go_back));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
@@ -450,13 +468,33 @@ fn init_gather(
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
-                // Screen-space ambient occlusion.
+                // Short-range occlusion.
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 // Bevy's table of the reflectance.
                 texture_2d(TextureSampleType::Float { filterable: true }),
             ),
         ),
     );
+    let occlusion_layout = BindGroupLayoutDescriptor::new(
+        "patina_short_range_occlusion",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                uniform_buffer::<ViewUniform>(true),
+                uniform_buffer_sized(false, None),
+                texture_depth_2d(),
+                texture_2d(TextureSampleType::Uint),
+                texture_storage_2d(TextureFormat::R32Float, StorageTextureAccess::WriteOnly),
+            ),
+        ),
+    );
+    let occlusion = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("patina_short_range_occlusion".into()),
+        layout: vec![occlusion_layout.clone()],
+        shader: load_embedded_asset!(asset_server.as_ref(), "shaders/short_range_occlusion.wesl"),
+        entry_point: Some("occlusion".into()),
+        ..default()
+    });
     let environment_sampler = device.create_sampler(&SamplerDescriptor {
         label: Some("patina_environment_sampler"),
         mag_filter: FilterMode::Linear,
@@ -505,6 +543,8 @@ fn init_gather(
         composite_layout,
         composite_shader: load_embedded_asset!(asset_server.as_ref(), "shaders/composite.wesl"),
         fullscreen: fullscreen.clone(),
+        occlusion_layout,
+        occlusion,
     });
 }
 
@@ -595,6 +635,8 @@ fn prepare_gather(
             ],
             reflection_denoise_temp: storage_texture(&device, "patina_reflection_denoise_temp", size),
             reflection_denoised: storage_texture(&device, "patina_reflection_denoised", size),
+            occlusion: storage_texture_with(&device, "patina_short_range_occlusion", size, TextureFormat::R32Float),
+            occlusion_drawn: AtomicBool::new(false),
             frame: AtomicU32::new(0),
         });
     }
@@ -613,6 +655,7 @@ pub(crate) fn patina_gather(
         Option<&SceneColorHistory>,
         Has<crate::water::scene::WaterSceneSource>,
         &ExtractedView,
+        Option<&ShortRangeOcclusion>,
     )>,
     pipelines: Option<Res<GatherPipelines>>,
     radiance_cache: Option<ResMut<RadianceCachePipelines>>,
@@ -632,7 +675,7 @@ pub(crate) fn patina_gather(
     ),
     mut ctx: RenderContext,
 ) {
-    let (prepass, view_offset, gather, cull, cache, patina, environment, history, water_view, extracted) = view.into_inner();
+    let (prepass, view_offset, gather, cull, cache, patina, environment, history, water_view, extracted, occlusion) = view.into_inner();
     let quality = patina.quality;
     let (Some(pipelines), Some(mut radiance_cache)) = (pipelines, radiance_cache) else { return };
     let integrate_id = if quality == PatinaQuality::Low { pipelines.integrate_field } else { pipelines.integrate };
@@ -803,6 +846,34 @@ pub(crate) fn patina_gather(
     pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
     span.end(&mut pass);
     drop(pass);
+
+    // Short-range occlusion: what the probes are too far apart to see.
+    let occlusion = occlusion.zip(pipeline_cache.get_compute_pipeline(pipelines.occlusion));
+    gather.occlusion_drawn.store(occlusion.is_some(), Ordering::Relaxed);
+    if let Some((occlusion, pipeline)) = occlusion {
+        let occlusion_params = GpuOcclusionParams {
+            counts: [occlusion.slices.clamp(1, 8), occlusion.steps.clamp(1, 16), frame, 0],
+            values: [occlusion.radius.max(0.0), PROBE_TILE as f32, 0.0, 0.0],
+        };
+        let occlusion_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("patina_short_range_occlusion_params"),
+            contents: bytemuck::bytes_of(&occlusion_params),
+            usage: BufferUsages::UNIFORM,
+        });
+        let occlusion_group = device.create_bind_group(
+            "patina_short_range_occlusion",
+            &pipeline_cache.get_bind_group_layout(&pipelines.occlusion_layout),
+            &BindGroupEntries::sequential((view_binding.clone(), occlusion_buffer.as_entire_binding(), depth, gbuffer, &gather.occlusion.1)),
+        );
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_short_range_occlusion"), timestamp_writes: None });
+        let span = diagnostics.pass_span(&mut pass, "patina_short_range_occlusion");
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &occlusion_group, &[view_offset.offset]);
+        pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
+        span.end(&mut pass);
+    }
 
     // The water's reflections (R08-03): from Medium (the global SDF), with
     // the SDF meshes from High, in hardware where the view traces in hardware.
@@ -1006,7 +1077,7 @@ pub(crate) fn patina_composite(
         &Patina,
         Option<&RenderEnvironmentMap>,
         Option<&DeferredLightingPipeline>,
-        Option<&ScreenSpaceAmbientOcclusionResources>,
+        Has<ShortRangeOcclusion>,
     )>,
     pipelines: Option<Res<GatherPipelines>>,
     mut composite_pipelines: ResMut<CompositePipelines>,
@@ -1019,7 +1090,7 @@ pub(crate) fn patina_composite(
     fallback: Res<FallbackImage>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, gather, patina, environment, bevy_lighting, screen_occlusion) = view.into_inner();
+    let (target, prepass, view_offset, gather, patina, environment, bevy_lighting, occlusion) = view.into_inner();
     // Without reflection rays (Medium, Low) the specular is all rough.
     let max_roughness = if patina.quality >= PatinaQuality::High { MAX_ROUGHNESS_TO_TRACE } else { 0.0 };
     let Some(pipelines) = pipelines else { return };
@@ -1062,7 +1133,7 @@ pub(crate) fn patina_composite(
     let table = images.get(&reflectance_table.texture);
     let sky_intensity = environment.filter(|_| bevy_lights && table.is_some()).map(|env| env.intensity).unwrap_or(0.0);
     let params = GpuCompositeParams {
-        flags: [compare as u32, screen_occlusion.is_some() as u32, 0, 0],
+        flags: [compare as u32, (occlusion && gather.occlusion_drawn.load(Ordering::Relaxed)) as u32, 0, 0],
         values: [pre_exposure, max_roughness, sky_intensity, sky_occlusion],
         environment_rotation: environment.map(|env| env.rotation.inverse()).unwrap_or(Quat::IDENTITY).into(),
     };
@@ -1089,8 +1160,7 @@ pub(crate) fn patina_composite(
             environment.map(|env| &env.diffuse_map.texture_view).unwrap_or(&pipelines.no_environment),
             environment.map(|env| &env.specular_map.texture_view).unwrap_or(&pipelines.no_environment),
             &pipelines.environment_sampler,
-            // Any texture will do without the occlusion: `flags.y` says not to read it.
-            screen_occlusion.map(|o| &o.screen_space_ambient_occlusion_texture.default_view).unwrap_or(&gather.history_frames[written].1),
+            &gather.occlusion.1,
             table.map(|table| &table.texture_view).unwrap_or(&fallback.d2.texture_view),
         )),
     );

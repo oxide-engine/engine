@@ -3,6 +3,7 @@
 //! Everything is in world coordinates.
 
 use crate::core::brush::hash;
+use crate::core::{Scale, TerrainData};
 use crate::store::{Terrain, TerrainState, Terrains};
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
@@ -10,6 +11,8 @@ use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 use oxide_axes::{UP, ground, over_ground};
 use oxide_protocol::terrain::{MAX_LAYERS, TerrainArea, TerrainScatter};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// Spots tried by a distribution, at most: beyond that, the points thin out.
 const MAX_PLACES: f32 = 4_000_000.0;
@@ -186,6 +189,106 @@ impl TerrainQuery<'_, '_> {
     }
 }
 
+/// The terrains of the scene as they are at a moment, for work that goes on in other threads. The
+/// samples are shared, not copied.
+#[derive(Clone, Default)]
+pub struct GroundCopy {
+    grounds: Vec<CopiedGround>,
+    /// The names of the layers of all of them.
+    layers: Vec<String>,
+}
+
+#[derive(Clone)]
+struct CopiedGround {
+    entity: Entity,
+    data: Arc<TerrainData>,
+    scale: Scale,
+    world: Affine3A,
+    local: Affine3A,
+    /// Where each of its layers is among those of the copy.
+    layers: Vec<usize>,
+}
+
+impl TerrainQuery<'_, '_> {
+    /// The terrains as they are now.
+    pub fn copy(&self) -> GroundCopy {
+        let mut copy = GroundCopy::default();
+        for ground in self.grounds() {
+            let layers = ground.state.def().layers.iter().map(|layer| {
+                copy.layers.iter().position(|name| *name == layer.name).unwrap_or_else(|| {
+                    copy.layers.push(layer.name.clone());
+                    copy.layers.len() - 1
+                })
+            });
+            let layers = layers.collect();
+            let (data, scale) = (ground.state.data().clone(), *ground.state.scale());
+            copy.grounds.push(CopiedGround { entity: ground.entity, data, scale, world: ground.world, local: ground.local, layers });
+        }
+        copy.grounds.sort_by_key(|ground| ground.entity);
+        copy
+    }
+}
+
+impl GroundCopy {
+    pub fn is_empty(&self) -> bool {
+        self.grounds.is_empty()
+    }
+
+    /// The names of the layers, each at its place in [`TerrainPoint::layers`].
+    pub fn layers(&self) -> &[String] {
+        &self.layers
+    }
+
+    /// The place of a layer in [`TerrainPoint::layers`] of the points of this copy.
+    pub fn layer(&self, name: &str) -> Option<usize> {
+        self.layers.iter().position(|layer| layer == name)
+    }
+
+    /// The highest ground at a place.
+    pub fn point(&self, at: Vec2) -> Option<TerrainPoint> {
+        let points = self.grounds.iter().filter_map(|terrain| {
+            let local = ground(terrain.local.transform_point3(over_ground(at, 0.0)));
+            let grid = terrain.scale.to_grid(local);
+            let height = terrain.data.height_at(&terrain.scale, grid)?;
+            let normal = terrain.data.normal_at(&terrain.scale, grid)?;
+            let mut layers = [0.0; MAX_LAYERS];
+            for (layer, place) in terrain.layers.iter().enumerate().filter(|(_, place)| **place < MAX_LAYERS) {
+                layers[*place] += terrain.data.weight_at(grid, layer).unwrap_or(0.0);
+            }
+            let position = terrain.world.transform_point3(over_ground(local, height));
+            let normal = terrain.local.matrix3.transpose().mul_vec3(normal).normalize_or(UP);
+            Some(TerrainPoint { terrain: terrain.entity, position, normal, layers })
+        });
+        points.max_by(|a, b| a.position.z.total_cmp(&b.position.z))
+    }
+
+    /// A number that says what the ground is between two corners, `low` and `high`: as long as it
+    /// is the same, so is whatever was worked out from it. Who keeps this and not the copy does
+    /// not make a brush copy the whole terrain.
+    pub fn digest(&self, low: Vec2, high: Vec2) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.layers.hash(&mut hasher);
+        for terrain in &self.grounds {
+            let numbers = terrain.world.to_cols_array().into_iter().chain([terrain.scale.spacing, terrain.scale.min_height, terrain.scale.step]);
+            numbers.for_each(|number| number.to_bits().hash(&mut hasher));
+            terrain.layers.hash(&mut hasher);
+            let corners = [low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)];
+            let corners = corners.map(|corner| terrain.scale.to_grid(ground(terrain.local.transform_point3(over_ground(corner, 0.0)))));
+            // One more sample on each side: the normals look at them.
+            let low = corners.iter().fold(Vec2::INFINITY, |low, corner| low.min(*corner)).floor().as_ivec2() - 1;
+            let high = corners.iter().fold(Vec2::NEG_INFINITY, |high, corner| high.max(*corner)).ceil().as_ivec2() + 2;
+            let (low, high) = (low.max(IVec2::ZERO), high.min(terrain.data.size.as_ivec2() - 1));
+            for y in low.y..=high.y {
+                let first = (y * terrain.data.size.x as i32) as usize;
+                let row = first + low.x as usize..first + (high.x + 1).max(low.x) as usize;
+                terrain.data.heights[row.clone()].hash(&mut hasher);
+                terrain.data.weights[row].hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+}
+
 /// Side, in squares, of the tiles that are computed by themselves.
 const TILE: i32 = 64;
 /// Rounds of choice: each fills the holes left by the previous one.
@@ -265,6 +368,38 @@ mod tests {
                 assert!(area.min_height < area.mean_height && area.mean_height < area.max_height && area.mean_slope < area.max_slope);
             })
             .unwrap();
+    }
+
+    #[test]
+    fn a_copy_answers_the_same_and_knows_what_changed() {
+        let mut world = world();
+        let copy = |ground: TerrainQuery| ground.copy();
+        let before = world.run_system_once(copy).unwrap();
+        world
+            .run_system_once(move |ground: TerrainQuery| {
+                let copy = ground.copy();
+                assert_eq!(copy.layer("Grass"), Some(0));
+                for at in [Vec3::new(110.0, 5.0, 60.0), Vec3::new(80.0, -20.0, 60.0)] {
+                    assert_eq!(copy.point(at.truncate()), ground.point(at));
+                }
+                assert!(copy.point(Vec2::new(-100.0, 0.0)).is_none());
+            })
+            .unwrap();
+        let near = |copy: &GroundCopy| copy.digest(Vec2::new(105.0, 0.0), Vec2::new(115.0, 10.0));
+        let far = |copy: &GroundCopy| copy.digest(Vec2::new(70.0, -30.0), Vec2::new(80.0, -20.0));
+        let after = world.run_system_once(copy).unwrap();
+        assert_eq!(near(&after), near(&before));
+        let mut terrains = world.resource_mut::<Terrains>();
+        let state = terrains.get_mut("t.oxterrain").unwrap();
+        state.edit(|data, scale| {
+            let sample = scale.to_grid(Vec2::new(10.0, 5.0)).round().as_uvec2();
+            let index = (sample.y * data.size.x + sample.x) as usize;
+            data.heights[index] += 100;
+            crate::core::Dirty::default()
+        });
+        let after = world.run_system_once(copy).unwrap();
+        assert_ne!(near(&after), near(&before));
+        assert_eq!(far(&after), far(&before), "it did not change there");
     }
 
     #[test]

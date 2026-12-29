@@ -19,6 +19,7 @@ pub mod gameplay;
 pub mod live;
 pub mod outputs;
 pub mod paint;
+pub mod procedural;
 pub mod profiler;
 #[cfg_attr(not(windows), path = "shared_image_none.rs")]
 pub mod shared_image;
@@ -28,6 +29,7 @@ pub mod zones;
 pub mod water;
 pub mod stage;
 pub mod material;
+pub mod mosaic;
 pub mod net;
 pub mod render;
 pub mod terrain;
@@ -64,8 +66,9 @@ pub mod methods {
     pub const PICK: &str = "oxide.pick";
     /// Parameters: [`super::Selection`]. The selection decided by the editor.
     pub const EDITOR_SELECT: &str = "oxide.editor.select";
-    /// No parameters. Replies with [`super::EditorPoll`]: what happened in
-    /// the viewport (selection, gizmo edits) since the last time.
+    /// Parameters: [`super::EditorPollRequest`], or none. Replies with
+    /// [`super::EditorPoll`]: what happened in the viewport (selection,
+    /// gizmo edits) since the last time.
     pub const EDITOR_POLL: &str = "oxide.editor.poll";
     /// Parametri: [`super::GizmoMode`].
     pub const GIZMO_SET_MODE: &str = "oxide.gizmo.set_mode";
@@ -75,9 +78,12 @@ pub mod methods {
     pub const SCENE_SAVE: &str = "oxide.scene.save";
     /// Parameters: [`super::ScenePath`]. Replies with [`super::SceneLoaded`].
     pub const SCENE_LOAD: &str = "oxide.scene.load";
-    /// No parameters. Replaces the scene with an empty one, with a light
-    /// and a camera. Replies with [`super::SceneLoaded`].
+    /// Optional parameters: [`super::NewScene`]. Replaces the scene with an empty one, with a
+    /// sky, its sun and a camera. Replies with [`super::SceneLoaded`].
     pub const SCENE_NEW: &str = "oxide.scene.new";
+    /// No parameters. Which files of the level somebody else has changed since they were read
+    /// or written. Replies with [`super::LevelOnDisk`].
+    pub const SCENE_ON_DISK: &str = "oxide.scene.on_disk";
     /// Optional parameters: [`super::PhysicsDebugDraw`]; without parameters it
     /// toggles the state. Replies with [`super::PhysicsDebugDraw`]: whether the
     /// collider drawing is on. Exists only in games with physics.
@@ -232,6 +238,12 @@ pub struct ComponentEdit {
     pub after: serde_json::Value,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct EditorPollRequest {
+    /// The last [`EditorPoll::selection_revision`] that who asks has seen.
+    pub selection_revision: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct EditorPoll {
     /// Grows at every selection change made in the viewport.
@@ -246,9 +258,13 @@ pub struct EditorPoll {
     /// Grows when the set of entities changes (spawn, despawn, hierarchy,
     /// loading of a scene): the editor then re-reads the outliner.
     pub world_revision: u64,
-    /// The whole selection of the viewport, main one included (last).
+    /// The level is a large world, and how much of it is loaded.
     #[serde(default)]
-    pub selection: Vec<u64>,
+    pub large_world: Option<mosaic::WorldPoll>,
+    /// The whole selection of the viewport, main one included (last), if it is not the one that
+    /// was asked with.
+    #[serde(default)]
+    pub selection: Option<Vec<u64>>,
     /// Play-In-Editor running.
     #[serde(default)]
     pub playing: bool,
@@ -320,6 +336,23 @@ pub struct ContextClick {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScenePath {
     pub path: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewScene {
+    /// Its objects come and go around who looks ([`mosaic`]).
+    #[serde(default)]
+    pub large_world: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LevelOnDisk {
+    /// Files that are not as this process last read or wrote them: changed, added or deleted.
+    /// The level itself is the empty name, the others are its tiles.
+    pub changed: Vec<String>,
+    /// The level is in tiles: what others changed in some goes with what was changed here in
+    /// others.
+    pub large_world: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

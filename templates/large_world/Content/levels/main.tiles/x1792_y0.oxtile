@@ -1,0 +1,14 @@
+(
+  resources: {},
+  entities: {
+    3339282751715719: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Signpost 30",
+        "bevy_transform::components::transform::Transform": (translation: (2017.857, 117.056, 433.743), rotation: (0.0, 0.0, 0.60175, 0.79869), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/signpost_b.gltf"),
+      },
+    ),
+  },
+)

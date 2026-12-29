@@ -15,7 +15,7 @@ use std::sync::Arc;
 use bevy::asset::AssetId;
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Camera3d;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 use bevy::core_pipeline::schedule::camera_driver;
@@ -34,7 +34,7 @@ use bytemuck::{Pod, Zeroable};
 use super::core::mesh_sdf::{BRICK_SIZE, MeshSdf};
 use super::core::units;
 use super::lists::{Changes, ListedMesh, ObjectGrid, SceneLists, joined, update_grids};
-use super::scene::SdfSceneSnapshot;
+use super::scene::{Place, SdfSceneSnapshot};
 use super::settings::Patina;
 use super::surface_cache::SurfaceCacheSnapshot;
 use super::surface_cache_gpu::{LightingBinding, SurfaceCacheGpu};
@@ -125,8 +125,10 @@ pub struct SdfGpu {
     next_brick: u32,
     meshes: HashMap<AssetId<Mesh>, GpuMesh>,
     loading: VecDeque<LoadingMesh>,
-    /// Some meshes are whole that no object shows yet.
-    unlisted: bool,
+    /// Meshes that are whole now, or went away: their objects do not say so yet.
+    unlisted: HashSet<AssetId<Mesh>>,
+    /// Of those, the ones that went away in this frame: their bricks go to others at once.
+    gone: HashSet<AssetId<Mesh>>,
     assets: Vec<GpuAsset>,
     free_assets: Vec<u32>,
     indirection: Vec<u32>,
@@ -139,6 +141,8 @@ pub struct SdfGpu {
     objects_buffer: Buffer,
     cards_buffer: Buffer,
     lists: SceneLists,
+    /// Places that changed, for the next frames.
+    late: Vec<usize>,
     surface_revision: u64,
     /// The scene bind group uses the real atlases of the surface cache.
     scene_has_atlases: bool,
@@ -375,7 +379,8 @@ pub(super) fn init_sdf_gpu(
         next_brick: 0,
         meshes: HashMap::default(),
         loading: VecDeque::new(),
-        unlisted: false,
+        unlisted: HashSet::default(),
+        gone: HashSet::default(),
         assets: Vec::new(),
         free_assets: Vec::new(),
         indirection: Vec::new(),
@@ -386,6 +391,7 @@ pub(super) fn init_sdf_gpu(
         objects_buffer: storage_buffer(&device, "patina_sdf_objects", 1024),
         cards_buffer: storage_buffer(&device, "patina_surface_cache_cards", 1024),
         lists: SceneLists::default(),
+        late: Vec::new(),
         surface_revision: 0,
         scene_has_atlases: false,
         library_revision: 0,
@@ -555,11 +561,11 @@ impl SdfGpu {
         Some((asset, slots))
     }
 
-    /// Copies bricks into the atlas, as many as a frame can take: whether a mesh is now whole.
-    fn load_bricks(&mut self, queue: &RenderQueue) -> bool {
-        let Some((atlas, _)) = &self.atlas else { return false };
+    /// Copies bricks into the atlas, as many as a frame can take. The meshes that are whole now
+    /// are to be listed.
+    fn load_bricks(&mut self, queue: &RenderQueue) {
+        let Some((atlas, _)) = &self.atlas else { return };
         let mut left = BRICKS_PER_FRAME;
-        let mut any_whole = false;
         while left > 0
             && let Some(next) = self.loading.front_mut()
         {
@@ -569,7 +575,7 @@ impl SdfGpu {
             };
             let Some(slots) = mesh.bricks.get(next.chunk) else {
                 mesh.whole = true;
-                any_whole = true;
+                self.unlisted.insert(next.mesh);
                 self.loading.pop_front();
                 continue;
             };
@@ -582,10 +588,11 @@ impl SdfGpu {
             next.brick += run;
             left = left.saturating_sub(run + BRICKS_PER_COPY);
         }
-        any_whole
     }
 
     fn remove_mesh(&mut self, id: AssetId<Mesh>) {
+        self.unlisted.insert(id);
+        self.gone.insert(id);
         self.loading.retain(|loading| loading.mesh != id);
         if let Some(mesh) = self.meshes.remove(&id) {
             self.remove_chunks(mesh.assets, mesh.bricks);
@@ -624,6 +631,18 @@ const BRICKS_PER_FRAME: usize = 4_096;
 const BRICKS_PER_COPY: usize = 32;
 /// While meshes keep arriving, frames between two lists of the objects.
 const FRAMES_PER_LIST: u64 = 16;
+/// Places written in a frame, at most: a city that comes, or its last shape, is spread over some.
+const PLACES_PER_FRAME: usize = 2000;
+
+/// The places to write in this frame, and those that wait for the next ones: `at_once` all of
+/// them, then the ones that wait already, then those that changed now.
+fn in_turn(at_once: Vec<usize>, late: Vec<usize>, now: Vec<usize>, most: usize) -> (Vec<usize>, Vec<usize>) {
+    let count = at_once.len().max(most);
+    let mut seen = HashSet::new();
+    let mut places: Vec<usize> = at_once.into_iter().chain(late).chain(now).filter(|place| seen.insert(*place)).collect();
+    let late = places.split_off(count.min(places.len()));
+    (places, late)
+}
 
 /// How many bricks, from the first, have places one after the other in a row of the atlas.
 /// They are a single copy: one `write_texture` per brick (512 bytes) with Sponza meant
@@ -690,29 +709,36 @@ fn next_clipmap(clipmaps: &mut [Clipmap], camera: Vec3, frame: u64) -> Option<us
 }
 
 impl SdfGpu {
-    /// Brings the lists to what the scene is now, looking only at what changed, or at
-    /// everything (`all`) when the shapes in the atlas did.
-    fn list_objects(&mut self, snapshot: &SdfSceneSnapshot, surface: Option<&SurfaceCacheSnapshot>, all: bool) -> Changes {
+    /// Brings the lists to what the scene is now, looking only at what changed: `reshaped` are
+    /// the meshes that came in the atlas or left it.
+    fn list_objects(&mut self, snapshot: &SdfSceneSnapshot, surface: Option<&SurfaceCacheSnapshot>, reshaped: &HashSet<AssetId<Mesh>>) -> Changes {
         let surface_revision = surface.map_or(0, |surface| surface.revision);
-        if !all && self.scene_revision == snapshot.revision && self.surface_revision == surface_revision {
+        if reshaped.is_empty() && self.late.is_empty() && self.scene_revision == snapshot.revision && self.surface_revision == surface_revision {
             return Changes::default();
         }
         let _span = info_span!("patina_list_objects").entered();
-        let mut places: Vec<usize> = if all {
-            (0..snapshot.places.len()).collect()
-        } else {
-            let captured = surface.into_iter().flat_map(|surface| surface.changed_since(self.surface_revision));
-            let moved = snapshot.changed_since(self.scene_revision).map(|(place, _)| place);
-            moved.chain(captured.filter_map(|entity| self.lists.place_of(entity))).collect()
-        };
-        // Those that are left first: what comes finds their room, and an entity that has
-        // another place now is not taken for one that went away.
+        let captured = surface.into_iter().flat_map(|surface| surface.changed_since(self.surface_revision));
+        let moved = snapshot.changed_since(self.scene_revision).map(|(place, _)| place);
+        let mut places: Vec<usize> = moved.chain(captured.filter_map(|entity| self.lists.place_of(entity))).collect();
+        if !reshaped.is_empty() {
+            let has = |place: &Place| place.instance.is_some_and(|instance| reshaped.contains(&instance.mesh));
+            places.extend(snapshot.places.iter().enumerate().filter(|(_, place)| has(place)).map(|(index, _)| index));
+        }
+        // Those that are left first: what comes finds their room.
         places.sort_unstable_by_key(|&place| (snapshot.places[place].instance.is_some(), place));
-        places.dedup();
+        // Who still looks at bricks that somebody else has now does not wait.
+        let gone = std::mem::take(&mut self.gone);
+        let at_once = if gone.is_empty() { Vec::new() } else { self.lists.places_with(&gone).collect() };
+        let (places, late) = in_turn(at_once, std::mem::take(&mut self.late), places, PLACES_PER_FRAME);
+        self.late = late;
         (self.scene_revision, self.surface_revision) = (snapshot.revision, surface_revision);
         self.write_places(snapshot, surface, &places);
         let mut changes = self.lists.take_changes();
         if self.lists.is_wasteful() {
+            // The global field learns here also of those that wait.
+            let late = std::mem::take(&mut self.late);
+            self.write_places(snapshot, surface, &late);
+            changes.boxes.extend(self.lists.take_changes().boxes);
             self.lists = SceneLists::default();
             self.grids.fill(ObjectGrid::default());
             self.write_places(snapshot, surface, &(0..snapshot.places.len()).collect::<Vec<_>>());
@@ -762,8 +788,6 @@ fn prepare_sdf_scene(
         return;
     }
     let gpu = gpu.as_mut();
-    let mut scene_changed = false;
-
     if gpu.library_revision != snapshot.library_revision || gpu.atlas_layers != snapshot.atlas_layers {
         if gpu.atlas_layers != snapshot.atlas_layers {
             // Another size: everything is loaded again.
@@ -773,7 +797,6 @@ fn prepare_sdf_scene(
             gpu.next_brick = 0;
             gpu.atlas = None;
             gpu.atlas_layers = snapshot.atlas_layers;
-            scene_changed = true;
         }
         gpu.ensure_atlas(&device);
         let wanted: HashMap<AssetId<Mesh>, &Arc<super::sdf::MeshData>> =
@@ -784,8 +807,6 @@ fn prepare_sdf_scene(
             .filter(|(id, mesh)| wanted.get(*id).is_none_or(|data| !Arc::ptr_eq(data, &mesh.data)))
             .map(|(id, _)| *id)
             .collect();
-        // Their bricks go to others at once: no object may look at them any longer.
-        scene_changed |= !stale.is_empty();
         for id in stale {
             gpu.remove_mesh(id);
         }
@@ -810,15 +831,13 @@ fn prepare_sdf_scene(
     }
     if !gpu.loading.is_empty() {
         let _span = info_span!("patina_load_shapes").entered();
-        gpu.unlisted |= gpu.load_bricks(&queue);
+        gpu.load_bricks(&queue);
     }
-    // The objects are made again when the last shape is there, not at every step.
-    if gpu.unlisted && (gpu.loading.is_empty() || gpu.frame.is_multiple_of(FRAMES_PER_LIST)) {
-        gpu.unlisted = false;
-        scene_changed = true;
-    }
+    // While shapes keep arriving the objects follow every few frames, not at every step.
+    let now = !gpu.gone.is_empty() || gpu.loading.is_empty() || gpu.frame.is_multiple_of(FRAMES_PER_LIST);
+    let reshaped = if now { std::mem::take(&mut gpu.unlisted) } else { HashSet::default() };
 
-    let changes = gpu.list_objects(&snapshot, surface.as_deref(), scene_changed);
+    let changes = gpu.list_objects(&snapshot, surface.as_deref(), &reshaped);
     gpu.send_lists(&device, &queue, &changes);
     for clipmap in &mut gpu.clipmaps {
         let band = 8.0 * clipmap.half_extent / GLOBAL_RESOLUTION as f32;
@@ -1185,6 +1204,14 @@ mod tests {
         // A row of the atlas ends there.
         let last = ATLAS_BRICKS[0] - 1;
         assert_eq!(side_by_side(&[last - 1, last, last + 1]), 2);
+    }
+
+    #[test]
+    fn who_waits_to_be_written_has_its_turn() {
+        // All that cannot wait, then the ones that waited already, each once.
+        assert_eq!(in_turn(vec![], vec![9, 3], vec![1, 3, 4], 3), (vec![9, 3, 1], vec![4]));
+        assert_eq!(in_turn(vec![5, 6, 7], vec![6, 2], vec![1], 2), (vec![5, 6, 7], vec![2, 1]));
+        assert_eq!(in_turn(vec![], vec![], vec![1], 2), (vec![1], vec![]));
     }
 
     #[test]

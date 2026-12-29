@@ -1,0 +1,21 @@
+(
+    version: 1,
+    description: "Tall trees on both sides of the spline of its object: the road that comes into a village.",
+    nodes: [
+        (id: 1, kind: "parameter", pos: (-260.0, 0.0), set: {"default": Number(9.0), "max": Number(30.0), "min": Number(4.0), "name": Text("Between trees")}),
+        (id: 2, kind: "parameter", pos: (-260.0, 160.0), set: {"default": Number(5.5), "max": Number(20.0), "min": Number(2.0), "name": Text("From the middle of the road")}),
+        (id: 3, kind: "along_spline", pos: (0.0, 0.0), set: {"both_sides": Flag(true)}),
+        (id: 4, kind: "slope", pos: (260.0, 0.0), set: {"to": Number(30.0)}),
+        (id: 5, kind: "chance", pos: (520.0, 0.0), set: {"share": Number(0.93)}),
+        (id: 6, kind: "vary", pos: (780.0, 0.0), set: {"scale_from": Number(0.85), "scale_to": Number(1.15), "shift": Number(0.4)}),
+        (id: 7, kind: "models", pos: (1040.0, 0.0), set: {"models": Models([(model: "foliage/ash.gltf", weight: 1.0), (model: "foliage/maple_a.gltf", weight: 1.0)])}),
+    ],
+    links: [
+        (from: (node: 1, pin: "value"), to: (node: 3, pin: "spacing")),
+        (from: (node: 2, pin: "value"), to: (node: 3, pin: "aside")),
+        (from: (node: 3, pin: "points"), to: (node: 4, pin: "points")),
+        (from: (node: 4, pin: "points"), to: (node: 5, pin: "points")),
+        (from: (node: 5, pin: "points"), to: (node: 6, pin: "points")),
+        (from: (node: 6, pin: "points"), to: (node: 7, pin: "points")),
+    ],
+)

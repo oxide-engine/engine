@@ -321,7 +321,8 @@ pub fn layered<'a>(base: Option<&'a RenderSettings>, layer: &SkyLayer) -> Option
     let weather = state.weather;
     let mut s = base.cloned().unwrap_or_default();
     if let Some(ev100) = state.exposure_ev100 {
-        s.exposure.ev100 = ev100;
+        // The light of the day, for the tone curve of this camera.
+        s.exposure.ev100 = ev100 - crate::settings::daylight_opening(s.tonemapping);
     }
     s.sky.mode = SkyMode::Atmosphere;
     s.clouds.enabled = weather.cloud_coverage > 0.01;
@@ -389,6 +390,10 @@ pub fn sun_visibility(direction: Vec3) -> f32 {
 /// that rule puts a grey card in the sun at middle grey, while a landscape is
 /// mostly grass, leaves and shade, darker than the card, and a camera that meters
 /// the whole frame opens up for them.
+///
+/// It is the exposure for a tone curve that shows the middle grey of the scene as it
+/// is: [`layered`] opens it for the curve of each camera
+/// ([`crate::settings::daylight_opening`]).
 pub fn daylight_ev100(direction: Vec3, sun_illuminance: f32, cloud_coverage: f32) -> f32 {
     const CURVE: [(f32, f32); 5] = [(-12.0, 5.0), (-6.0, 8.0), (0.0, 10.5), (15.0, 13.2), (35.0, 13.6)];
     let elevation = direction.z.clamp(-1.0, 1.0).asin().to_degrees();
@@ -540,13 +545,21 @@ mod tests {
         assert!(layered(None, &layer).is_some(), "the sky alone is enough");
         assert_eq!(s.exposure, base.exposure, "without automatic exposure the scene's exposure stays");
         let auto = SkyLayer(Some(SkyState { exposure_ev100: Some(14.0), ..foggy(WeatherIcon::Clear).into() }));
-        let s = layered(Some(&base), &auto).unwrap();
+        // The light of the day as it is under a neutral tone curve, and a little more
+        // open under the default one, which shows the middle grey darker.
+        let mut neutral = base.clone();
+        neutral.tonemapping = bevy::core_pipeline::tonemapping::Tonemapping::TonyMcMapface;
+        let s = layered(Some(&neutral), &auto).unwrap();
         assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Manual, 14.0));
+        let day = 14.0 - crate::settings::daylight_opening(base.tonemapping);
+        assert!(day < 14.0);
+        let s = layered(Some(&base), &auto).unwrap();
+        assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Manual, day));
         // An eye that adapts starts from the light of the day.
         let mut eye = base.clone();
         eye.exposure.mode = ExposureMode::Auto;
         let s = layered(Some(&eye), &auto).unwrap();
-        assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Auto, 14.0));
+        assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Auto, day));
     }
 
     #[test]

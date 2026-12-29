@@ -1,0 +1,77 @@
+(
+  resources: {},
+  entities: {
+    1718982808320802: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 2002",
+        "bevy_transform::components::transform::Transform": (translation: (1094.769, -966.482, 145.533), rotation: (-0.01366, 0.16139, 0.98328, -0.08324), scale: (1.0, 0.725, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2003454351619287: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 810",
+        "bevy_transform::components::transform::Transform": (translation: (1139.652, -913.902, 189.522), rotation: (-0.02801, 0.21543, 0.96797, -0.12587), scale: (1.0, 1.377, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    3530042279817721: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 811",
+        "bevy_transform::components::transform::Transform": (translation: (1141.345, -917.221, 190.929), rotation: (-0.0443, 0.12577, 0.93478, -0.32926), scale: (1.0, 1.34, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    3739793223271097: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 809",
+        "bevy_transform::components::transform::Transform": (translation: (1139.58, -893.003, 184.991), rotation: (-0.0084, 0.08727, 0.99157, -0.09542), scale: (1.0, 1.103, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    5535083057324104: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 812",
+        "bevy_transform::components::transform::Transform": (translation: (1143.239, -920.103, 192.09), rotation: (-0.04418, 0.18892, 0.95523, -0.22337), scale: (1.0, 1.103, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    7556679375173956: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrine 22",
+        "bevy_transform::components::transform::Transform": (translation: (1144.781, -924.216, 192.773), rotation: (0.0, 0.0, 0.17762, 0.9841), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/shrine.gltf"),
+      },
+    ),
+    8214121635480998: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 808",
+        "bevy_transform::components::transform::Transform": (translation: (1139.067, -889.958, 184.379), rotation: (-0.00755, 0.10842, 0.99167, -0.0691), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    8908029680609523: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 2003",
+        "bevy_transform::components::transform::Transform": (translation: (1095.02, -968.753, 146.284), rotation: (-0.00476, 0.15449, 0.98751, -0.03041), scale: (1.0, 0.881, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-1"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+  },
+)

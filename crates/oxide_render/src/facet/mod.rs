@@ -25,6 +25,8 @@ mod far_shadows;
 #[cfg(feature = "bevy")]
 mod material;
 #[cfg(feature = "bevy")]
+pub(crate) use bulk::BulkInstances;
+#[cfg(feature = "bevy")]
 pub(crate) use material::graph_layout_entries;
 #[cfg(feature = "bevy")]
 pub(crate) use readback::ReadbackRing;
@@ -35,6 +37,8 @@ mod plugin;
 #[cfg(feature = "bevy")]
 pub(crate) mod render;
 #[cfg(feature = "bevy")]
+mod settled;
+#[cfg(feature = "bevy")]
 mod streaming;
 #[cfg(feature = "bevy")]
 mod texture_feedback;
@@ -44,7 +48,7 @@ pub use streaming::StreamingStats;
 #[cfg(feature = "bevy")]
 pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetPageReader, FacetPageSource, FacetSources, FacetUse, PageData, StaysMesh};
 #[cfg(feature = "bevy")]
-pub use bulk::{BulkInstance, FacetInstances, Foot, OnGround};
+pub use bulk::{BulkInstance, FacetInstances, FarCopies, Foot, OnGround};
 #[cfg(feature = "bevy")]
 pub use plugin::{FacetDebugView, FacetPlugin, FacetStats, FacetSupport};
 #[cfg(feature = "bevy")]

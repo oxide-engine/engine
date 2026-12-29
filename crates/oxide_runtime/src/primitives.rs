@@ -32,6 +32,17 @@ impl Default for Shape {
 const PLANE_THICKNESS: f32 = 0.02;
 
 impl Shape {
+    /// How far from its middle it goes at most.
+    pub fn reach(self) -> f32 {
+        match self {
+            Self::Cuboid { size } => size.length() / 2.0,
+            Self::Plane { size } => size.length() / 2.0,
+            Self::Sphere { radius } => radius,
+            Self::Cylinder { radius, height } => radius.hypot(height / 2.0),
+            Self::Capsule { radius, length } => radius + length / 2.0,
+        }
+    }
+
     /// The collider that has the same size as the shape.
     #[cfg(feature = "physics")]
     pub fn collider(self) -> oxide_physics::Collider {
@@ -66,6 +77,15 @@ impl Default for BaseColor {
     fn default() -> Self {
         Self(Color::WHITE)
     }
+}
+
+impl BaseColor {
+    /// The colour of a shape made in the editor: a middle grey (0.21 of the light, a little
+    /// above a grey card). The exposure of a day puts a surface of 0.18 at middle grey on the
+    /// display, so a floor of this colour in the sun stays in the middle of the picture and
+    /// the lit and shaded faces of a cube on it stay apart; a pale grey of 0.8 (0.6 of the
+    /// light) ends near white there, and the faces merge.
+    pub const NEW_SHAPE: Self = Self(Color::srgb(0.5, 0.5, 0.5));
 }
 
 pub(crate) fn plugin(app: &mut App) {

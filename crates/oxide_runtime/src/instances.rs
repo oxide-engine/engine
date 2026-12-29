@@ -58,9 +58,12 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(mark_parts);
 }
 
+/// An [`AssetInstance`] says by itself what it is: in a level of a hundred thousand of them the
+/// mark would be written for each, and change them as soon as they are there.
+#[allow(clippy::type_complexity)]
 fn mark_imported_scenes(
     mut commands: Commands,
-    roots: Query<Entity, (Added<bevy::world_serialization::WorldAssetRoot>, Without<ImportedScene>)>,
+    roots: Query<Entity, (Added<bevy::world_serialization::WorldAssetRoot>, Without<ImportedScene>, Without<AssetInstance>)>,
 ) {
     for root in &roots {
         commands.entity(root).insert(ImportedScene::default());
@@ -239,8 +242,9 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
     let ui = is_ui_document(&request.path);
     let splat = is_splat(&request.path);
     let query = request.path.ends_with(".oxquery");
-    if !is_instantiable(&request.path) && !sound && !ui && !splat && !query {
-        return Err(format!("{}: only actors, glTF scenes, sounds, UI documents, Gaussian splats and AI queries can be placed in the level", request.path));
+    let graph = request.path.ends_with(".oxproc");
+    if !is_instantiable(&request.path) && !sound && !ui && !splat && !query && !graph {
+        return Err(format!("{}: only actors, glTF scenes, sounds, UI documents, Gaussian splats, AI queries and procedural graphs can be placed in the level", request.path));
     }
     // A splat is imported to `<source>.oxsplat`.
     let imported = if splat { format!("{}.oxsplat", request.path) } else { request.path.clone() };
@@ -273,6 +277,16 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
     #[cfg(not(feature = "gameplay"))]
     if query {
         return Err("gameplay is not enabled in this game".to_owned());
+    }
+    // A graph becomes the object that fills an area with what it makes.
+    #[cfg(feature = "terrain")]
+    if graph {
+        let content = crate::procedural::ProceduralContent { graph: request.path.clone(), ..Default::default() };
+        return Ok(world.spawn((Name::new(name), Transform::from_translation(position), Visibility::default(), content)).id());
+    }
+    #[cfg(not(feature = "terrain"))]
+    if graph {
+        return Err("procedural content is not enabled in this game".to_owned());
     }
     // A splat source becomes a Gaussian Splat with that file.
     #[cfg(feature = "render")]
@@ -333,6 +347,7 @@ fn place(world: &mut World, request: &SpawnAsset, inside: bool) -> Result<Vec3, 
     let position = match (request.position, request.viewport) {
         (Some(position), _) => Vec3::from_array(position),
         (None, _) if inside => Vec3::ZERO,
+        (None, None) if let Some(at) = request.ground => return Ok(crate::editing::ground_at(world, at.into())),
         (None, viewport) => point_at(world, viewport.map(Vec2::from_array))?,
     };
     let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
@@ -417,7 +432,7 @@ fn with_facet_models(mut paths: Vec<String>, toggled: &[String]) -> Vec<String> 
     paths
 }
 
-fn file_stem(path: &str) -> String {
+pub(crate) fn file_stem(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_owned()
 }
@@ -435,6 +450,10 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         crate::actors::definition::follow_moves(world, &request.moved);
     }
     crate::play::follow_moves(world, &request.moved);
+    if !request.moved.is_empty() {
+        crate::mosaic::level::follow_moves(world, &request.moved);
+        crate::scene::follow_moves(world, &request.moved);
+    }
     if followed > 0 {
         info!("{} assets moved: {followed} entities of the level follow them", request.moved.len());
     }
@@ -473,6 +492,12 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     #[cfg(feature = "physics")]
     if manifest {
         crate::collision::recheck(world);
+    }
+    #[cfg(feature = "render")]
+    if manifest {
+        crate::mosaic::far::models_changed(world);
+        #[cfg(feature = "terrain")]
+        crate::procedural::models_changed(world);
     }
     let server = world.resource::<AssetServer>().clone();
     let mut reloaded = Vec::new();

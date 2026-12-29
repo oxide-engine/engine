@@ -1,0 +1,14 @@
+(
+  resources: {},
+  entities: {
+    4293476865398019: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 168",
+        "bevy_transform::components::transform::Transform": (translation: (-123.091, -715.497, -133.262), rotation: (0.03415, -0.01421, 0.8708, 0.49024), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Fernhollow"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+  },
+)

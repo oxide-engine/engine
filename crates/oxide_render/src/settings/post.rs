@@ -242,7 +242,7 @@ pub(super) fn clear(camera: &mut EntityCommands) {
 
 /// Puts the enabled effects on the camera. `deferred`: the camera has the deferred
 /// prepass (screen-space reflections want it).
-pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, deferred: bool) {
+pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, deferred: bool, patina: bool) {
     if s.sharpening.enabled {
         camera.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: s.sharpening.strength.clamp(0.0, 1.0), denoise: false });
     }
@@ -295,11 +295,10 @@ pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, defe
         });
     }
     let r = &s.screen_space_reflections;
-    // Patina's reflection rays already look on the screen first: with both, what a surface
-    // mirrors would be added twice.
-    let gi = &s.global_illumination;
-    let traced = gi.mode == super::GlobalIlluminationMode::Patina && gi.quality >= crate::patina::PatinaQuality::High;
-    if r.enabled && deferred && !traced {
+    // A camera that draws with Patina (`patina`: whoever gave it, the level or these settings)
+    // already gets what its surfaces mirror from it, at every quality: reflection rays that look
+    // on the screen first, or the rough approximation. With both it would be added twice.
+    if r.enabled && deferred && !patina {
         let full = r.max_roughness.clamp(0.0, 1.0);
         let gone = r.fade_roughness.clamp(full, 1.0).max(full + 1e-3);
         camera.insert(ScreenSpaceReflections {
@@ -337,6 +336,25 @@ mod tests {
         assert!(!s.screen_space_reflections.enabled);
         // On, but only the lights with `contact_shadows_enabled` cast them.
         assert!(s.contact_shadows.enabled);
+    }
+
+    /// A camera that draws with Patina has no screen-space reflections of Bevy's, in
+    /// whatever way it got its Patina: the level's `Game` mode says nothing about it.
+    #[test]
+    fn patina_takes_the_place_of_screen_space_reflections() {
+        use bevy::pbr::ScreenSpaceReflections;
+        use bevy::prelude::*;
+        let mut settings = super::super::RenderSettings::default();
+        settings.screen_space_reflections.enabled = true;
+        assert_eq!(settings.global_illumination.mode, super::super::GlobalIlluminationMode::Game);
+        let mut world = World::new();
+        let camera = world.spawn_empty().id();
+        for (deferred, patina, reflects) in [(true, false, true), (true, true, false), (false, false, false)] {
+            super::clear(&mut world.commands().entity(camera));
+            super::apply(&mut world.commands().entity(camera), &settings, deferred, patina);
+            world.flush();
+            assert_eq!(world.entity(camera).contains::<ScreenSpaceReflections>(), reflects, "deferred {deferred}, Patina {patina}");
+        }
     }
 }
 

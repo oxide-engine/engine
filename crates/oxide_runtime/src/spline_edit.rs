@@ -483,7 +483,7 @@ mod tests {
         // The entity is moved: handles are in the world, points in its space.
         let place = Transform::from_xyz(100.0, 0.0, 5.0);
         let entity = world.spawn((square, place, GlobalTransform::from(place))).id();
-        world.resource_mut::<EditorState>().selection = vec![entity];
+        world.resource_mut::<EditorState>().selection = vec![entity].into();
         (world, entity)
     }
 

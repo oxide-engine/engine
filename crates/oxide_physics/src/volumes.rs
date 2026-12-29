@@ -76,7 +76,7 @@ mod tests {
             offered.offered().iter().map(|volume| (volume.entity, volume.selected)).collect::<Vec<_>>()
         };
         assert_eq!(shown(&mut app), [(trigger, false)]);
-        app.world_mut().resource_mut::<EditorState>().selection = vec![door];
+        app.world_mut().resource_mut::<EditorState>().selection = vec![door].into();
         let mut both = shown(&mut app);
         both.sort();
         let mut wanted = [(trigger, false), (zone, true)];

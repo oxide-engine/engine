@@ -16,7 +16,7 @@ use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
 use bevy::window::PrimaryWindow;
 use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, ViewQuality, methods as editing_methods};
-use oxide_protocol::{EditorPoll, GizmoMode, GizmoSpace, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
+use oxide_protocol::{EditorPoll, EditorPollRequest, GizmoMode, GizmoSpace, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
 
 mod brush;
@@ -29,16 +29,18 @@ pub mod labels;
 pub mod look_through;
 mod icons;
 mod keystrokes;
+mod listed;
 pub(crate) mod picking;
 mod play_view;
 mod ready;
+mod selected;
 mod tool_input;
 mod vertex_snap;
 mod view;
 pub mod volumes;
 
 pub use brush::BrushInUse;
-pub use camera::{Combine, EditorCamera, Gesture, Navigation, PartOfWindow, StandbyCamera};
+pub use camera::{Combine, EditorCamera, Gesture, Navigation, PartOfWindow, StandbyCamera, look_from_the_level};
 pub use look_through::LookThroughSystems;
 pub use component_handles::{Handle, HandleId, HandleSystems, Handles, Motion};
 pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo, HelperGizmos, HiddenHelperGizmos, facing_camera};
@@ -48,6 +50,7 @@ pub use labels::{Label, ViewportLabels};
 pub use volumes::{Volume, VolumeShape, VolumeSystems, Volumes};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
+pub use selected::Selected;
 pub(crate) use tool_input::{ToolInput, plugin as tool_input_plugin};
 pub use picking::{MeshUnderCursor, Picker, SurfaceRaycasts};
 pub use vertex_snap::{VertexSource, VertexSources};
@@ -57,6 +60,12 @@ pub use vertex_snap::{VertexSource, VertexSources};
 #[derive(Component, Reflect, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub struct EditorOnly;
+
+/// An object of the level that is not loaded: its entity is there, always the same, and empty.
+/// In a large world (`docs/large-worlds.md`) most of them are, and what an object was before it
+/// went is still true of it: it stands where it stood, and will be there again.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Away;
 
 /// Render layer of the editor's gizmos and grid: only the editor
 /// camera sees it, not the game's nor the renderer's internal cameras
@@ -78,11 +87,16 @@ pub struct AssetPart {
 #[derive(Component, Clone, Copy)]
 pub struct FramedWith(pub Entity);
 
+/// What Frame Selected frames of an entity that draws nothing by itself, an area for example: a
+/// box in its space.
+#[derive(Component, Clone, Copy)]
+pub struct FramedAs(pub bevy::camera::primitives::Aabb);
+
 /// Editor state on the runtime side.
 #[derive(Resource, Default)]
 pub struct EditorState {
-    /// The selection; the last one is the main one (gizmo, Details panel).
-    pub selection: Vec<Entity>,
+    /// The last one is the main one (gizmo, Details panel).
+    pub selection: Selected,
     pub selection_revision: u64,
     pub gizmo_mode: GizmoMode,
     pub gizmo_space: GizmoSpace,
@@ -107,6 +121,8 @@ pub struct EditorState {
     /// A right click on an entity that the editor has not read yet.
     pub context_click: Option<oxide_protocol::ContextClick>,
     pub world_revision: u64,
+    /// The level is a large world: written by who streams it.
+    pub large_world: Option<oxide_protocol::mosaic::WorldPoll>,
     /// Play-In-Editor in progress.
     pub playing: bool,
     pub play_revision: u64,
@@ -160,7 +176,7 @@ impl EditorState {
     /// Selection made in the viewport: the editor finds out with the poll.
     pub fn select(&mut self, selection: Vec<Entity>) {
         if self.selection != selection {
-            self.selection = selection;
+            self.selection = selection.into();
             self.selection_revision += 1;
         }
     }
@@ -178,7 +194,7 @@ impl EditorState {
 
     /// Ctrl+click: adds or removes an entity.
     pub fn toggle(&mut self, entity: Entity) {
-        let mut selection = self.selection.clone();
+        let mut selection = self.selection.to_vec();
         match selection.iter().position(|selected| *selected == entity) {
             Some(index) => {
                 selection.remove(index);
@@ -241,7 +257,8 @@ fn pause_simulation(mut time: ResMut<Time<Virtual>>) {
     time.pause();
 }
 
-fn drop_dead_selection(mut state: ResMut<EditorState>, entities: Query<(), With<Transform>>) {
+/// An object of a large world that is not loaded has no `Transform`, and can be selected.
+fn drop_dead_selection(mut state: ResMut<EditorState>, entities: Query<()>) {
     if state.selection.iter().any(|entity| entities.get(*entity).is_err()) {
         let alive: Vec<Entity> = state.selection.iter().copied().filter(|entity| entities.get(*entity).is_ok()).collect();
         state.select(alive);
@@ -285,11 +302,19 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
         .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
         .with_method_main(editing_methods::VIEW_CAMERA_SPEED, camera::set_speed)
-        .with_method_main(editing_methods::VIEW_FRAME, camera::frame)
-        .with_method_main(editing_methods::VIEW_LOOK_THROUGH, look_through::set)
+        .with_method_main(editing_methods::VIEW_FRAME, before_frame.pipe(camera::frame))
+        .with_method_main(editing_methods::VIEW_LOOK_THROUGH, crate::before.pipe(look_through::set))
         .with_method_main(editing_methods::STATS, stats)
+        .with_method_main(editing_methods::ENTITY_LIST, listed::list)
         .with_method_main(editing_methods::PICK_VERTEX, vertex_snap::pick_method)
-        .with_method_main(editing_methods::ENTITY_BOUNDS, vertex_snap::bounds_method)
+        .with_method_main(editing_methods::ENTITY_BOUNDS, crate::before.pipe(vertex_snap::bounds_method))
+}
+
+/// What is selected is looked at: that has to be there too.
+fn before_frame(In(params): In<Option<Value>>, world: &mut World) -> Option<Value> {
+    let selected = world.get_resource::<EditorState>().map(|state| state.selection.iter().rev().take(64).map(|entity| entity.to_bits()).collect::<Vec<_>>());
+    crate::before(In(selected.map(Value::from)), world);
+    params
 }
 
 fn editor_state(state: Option<ResMut<EditorState>>) -> Result<ResMut<EditorState>, bevy::remote::BrpError> {
@@ -317,7 +342,7 @@ fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     })
 }
 
-fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, entities: Query<(), With<Transform>>) -> BrpResult {
+fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, entities: Query<()>) -> BrpResult {
     let selection: Selection = crate::parse_params(params)?;
     let mut state = editor_state(state)?;
     let ids = if selection.entities.is_empty() {
@@ -332,12 +357,12 @@ fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, ent
         .collect();
     // The selection that comes from the editor does not increment the revision: the editor
     // already knows it, and this way it does not bounce it back.
-    state.selection = selected;
+    state.selection = selected.into();
     Ok(Value::Null)
 }
 
 fn poll(
-    In(_): In<Option<Value>>,
+    In(params): In<Option<Value>>,
     state: Option<ResMut<EditorState>>,
     time: Res<Time<Virtual>>,
     mut camera: Query<(&Transform, &mut camera::EditorCamera, &Camera, &GlobalTransform)>,
@@ -345,6 +370,7 @@ fn poll(
     ready: Option<Res<ready::Ready>>,
     tool: Option<ResMut<ToolInput>>,
 ) -> BrpResult {
+    let known: EditorPollRequest = params.map(|params| crate::parse_params(Some(params))).transpose()?.unwrap_or_default();
     let mut state = editor_state(state)?;
     if let Some(mut tool) = tool {
         tool.editor_is_there();
@@ -366,7 +392,9 @@ fn poll(
         gizmo_mode: state.gizmo_mode,
         paused: time.is_paused(),
         world_revision: state.world_revision,
-        selection: state.selection.iter().map(|entity| entity.to_bits()).collect(),
+        large_world: state.large_world,
+        // It can be a whole world: it is not said again ten times a second.
+        selection: (known.selection_revision != Some(state.selection_revision)).then(|| state.selection.iter().map(|entity| entity.to_bits()).collect()),
         playing: state.playing,
         play_revision: state.play_revision,
         ejected: state.ejected,
@@ -473,13 +501,29 @@ mod tests {
         state.click(Some(a), Combine::Add);
         state.click(None, Combine::Add);
         state.click(None, Combine::Toggle);
-        assert_eq!((state.selection.as_slice(), state.selection_revision), ([a, b].as_slice(), revision), "Shift never removes, a miss changes nothing");
+        assert_eq!((&state.selection[..], state.selection_revision), ([a, b].as_slice(), revision), "Shift never removes, a miss changes nothing");
         state.click(Some(a), Combine::Toggle);
         assert_eq!(state.selection, [b]);
         state.click(Some(a), Combine::Replace);
         assert_eq!(state.selection, [a]);
         state.click(None, Combine::Replace);
         assert!(state.selection.is_empty());
+    }
+
+    #[test]
+    fn the_selection_is_said_to_who_does_not_know_it() {
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        world.init_resource::<Time<Virtual>>();
+        let entity = world.spawn_empty().id();
+        world.resource_mut::<EditorState>().select(vec![entity]);
+        let mut said = |known: Option<u64>| {
+            let asked = known.map(|revision| serde_json::json!({ "selection_revision": revision }));
+            let reply = world.run_system_cached_with(poll, asked).unwrap().unwrap();
+            serde_json::from_value::<EditorPoll>(reply).unwrap().selection
+        };
+        let whole = Some(vec![entity.to_bits()]);
+        assert_eq!([said(None), said(Some(0)), said(Some(1))], [whole.clone(), whole, None]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Multiplayer
 
-**Status: phases 0 to 6 are built**, 7 and 8 are not. *What works* says what there is,
+**Status: phases 0 to 6 are built**, 7 and most of 8 are not. *What works* says what there is,
 *What was measured* how it was tried, *Not done yet* what is missing. The work is followed in #133.
 
 A game made with OxideEngine can be played by several people:
@@ -25,6 +25,7 @@ played alone.
 | Levels and actors | the match opens the level of the server on every machine; doors, movers, pickups, scores and whatever is made or taken away during play are the same for everybody |
 | Tarsia | scripts run on the server; their public fields reach everybody |
 | The world | saved by whoever hosts, people included; a server keeps one by itself |
+| Large Worlds | everybody loads and is told of what is near them, however far apart they are ([large-worlds.md](large-worlds.md)) |
 | Editor | Play with 1 to 8 players, with a slow network on request |
 
 In code there is little to know:
@@ -349,12 +350,13 @@ A game without multiplayer turns the feature off and pays nothing; its code is t
 | 5. A world that lasts | *A world that lasts* | done, without the ground changed by play (#100) |
 | 6. Dedicated server | Windows and Linux, password and encryption, `oxide package --server` | done; not tried on a rented machine nor between two homes |
 | 7. Services | Steam (invites, lobbies, relay), accounts | the list of servers, split screen and the Co-op template are done; Steam and accounts are not |
-| 8. Scale | only what is near is sent, priorities, rewinding the world for shots (lag compensation), a transport for the browser (#64) | |
+| 8. Scale | only what is near is sent, priorities, rewinding the world for shots (lag compensation), a transport for the browser (#64) | the first is done, in a Large World ([large-worlds.md](large-worlds.md)); the others are not |
 
 ## Not done yet
 
-- **Everything is sent to everybody.** Good for 2 to 8 players and hundreds of things that
-  move, not for a big world (phase 8).
+- **In a level like the others everything is sent to everybody.** Good for 2 to 8 players and
+  hundreds of things that move. In a Large World each machine is told only of what is near who
+  plays there; what is near is all sent at the same rate, without priorities (phase 8).
 - **Prediction** is for characters. A vehicle, or a component of the game that moves
   something, answers with the delay of the network. Two characters that push each other are
   put right often: each machine sees the other one a little in the past.

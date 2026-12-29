@@ -1,5 +1,6 @@
 use crate::dynamics::MassProperties;
 use crate::dynamics::ReadMassProperties;
+use crate::dynamics::{RapierRigidBodyHandle, RigidBody};
 use crate::geometry::{
     Collider, ColliderMassProperties, RapierColliderHandle, ReadColliderMassProperties,
 };
@@ -54,32 +55,64 @@ pub fn writeback_mass_properties(
 ///
 /// This runs for colliders that were just created, or with a modified shape or
 /// [`ColliderMassProperties`].
+///
+/// Oxide: only for those of a dynamic body, also when it becomes one. What nobody moves has no
+/// use for its mass, and weighing a shape of many pieces takes long: the houses of a large world
+/// come by the hundred, and it was a fifth of the frame in which they did.
 pub fn writeback_collider_mass_properties(
-    context_colliders: Query<&RapierContextColliders>,
-    mut colliders: Query<
-        (
-            &RapierColliderHandle,
-            &RapierContextEntityLink,
-            &mut ReadColliderMassProperties,
-        ),
-        Or<(
-            Added<RapierColliderHandle>,
-            Added<ReadColliderMassProperties>,
-            Changed<Collider>,
-            Changed<ColliderMassProperties>,
-        )>,
-    >,
+    contexts: Query<(&RapierContextColliders, &RapierRigidBodySet)>,
+    bodies: Query<(&RapierRigidBodyHandle, &RapierContextEntityLink), Changed<RigidBody>>,
+    mut colliders: ParamSet<(
+        Query<
+            (
+                &RapierColliderHandle,
+                &RapierContextEntityLink,
+                &mut ReadColliderMassProperties,
+            ),
+            Or<(
+                Added<RapierColliderHandle>,
+                Added<ReadColliderMassProperties>,
+                Changed<Collider>,
+                Changed<ColliderMassProperties>,
+            )>,
+        >,
+        Query<&mut ReadColliderMassProperties>,
+    )>,
 ) {
-    for (handle, link, mut mass_props) in colliders.iter_mut() {
-        let Some(co) = context_colliders
-            .get(link.0)
-            .ok()
-            .and_then(|ctxt| ctxt.colliders.get(handle.0))
-        else {
+    for (handle, link, mut mass_props) in colliders.p0().iter_mut() {
+        let Ok((context, bodies)) = contexts.get(link.0) else {
             continue;
         };
+        let Some(co) = context.colliders.get(handle.0) else {
+            continue;
+        };
+        if !co
+            .parent()
+            .and_then(|body| bodies.bodies.get(body))
+            .is_some_and(|body| body.is_dynamic())
+        {
+            continue;
+        }
 
         // NOTE: only write actual changes to avoid triggering bevy's change detection.
         mass_props.set_if_neq(ReadColliderMassProperties::from_rapier(co));
+    }
+    let mut all = colliders.p1();
+    for (handle, link) in &bodies {
+        let Ok((context, bodies)) = contexts.get(link.0) else {
+            continue;
+        };
+        let Some(body) = bodies.bodies.get(handle.0).filter(|body| body.is_dynamic()) else {
+            continue;
+        };
+        for collider in body.colliders() {
+            let Some(co) = context.colliders.get(*collider) else {
+                continue;
+            };
+            let entity = context.collider_entity(*collider);
+            if let Some(mut mass_props) = entity.and_then(|entity| all.get_mut(entity).ok()) {
+                mass_props.set_if_neq(ReadColliderMassProperties::from_rapier(co));
+            }
+        }
     }
 }

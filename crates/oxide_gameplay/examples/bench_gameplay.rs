@@ -55,18 +55,20 @@ fn main() {
     let pool = ComputeTaskPool::get();
     println!("compute pool threads: {}", pool.thread_num());
 
-    for (size, boxes) in [(20.0, 20), (100.0, 400), (200.0, 1500)] {
+    for (size, boxes) in [(20.0, 20), (100.0, 400), (200.0, 1500), (1000.0, 37_500)] {
         let geometry = level(size, boxes);
         let settings = NavMeshSettings::default();
-        let _ = build(&geometry, &settings); // warm-up
-        let runs = 3;
+        // The largest takes long enough by itself.
+        let runs = if size > 500.0 { 1 } else { 3 };
+        if runs > 1 {
+            let _ = build(&geometry, &settings); // warm-up
+        }
         let started = Instant::now();
         let mut mesh = build(&geometry, &settings);
         for _ in 1..runs {
             mesh = build(&geometry, &settings);
         }
         let build_ms = started.elapsed().as_secs_f64() * 1000.0 / runs as f64;
-        let (w, d, _) = mesh.grid_size().unwrap();
 
         // Paths between random points.
         let mut rng = Rng(42);
@@ -78,8 +80,10 @@ fn main() {
             })
             .collect();
         let started = Instant::now();
-        let found = queries.iter().filter(|(a, b)| mesh.find_path(*a, *b).is_some()).count();
+        let paths: Vec<Vec<Vec3>> = queries.iter().filter_map(|(a, b)| mesh.find_path(*a, *b)).collect();
         let serial_us = started.elapsed().as_secs_f64() * 1e6 / queries.len() as f64;
+        let found = paths.len();
+        let metres = paths.iter().flat_map(|path| path.windows(2)).map(|step| step[0].distance(step[1])).sum::<f32>() / found.max(1) as f32;
         let started = Instant::now();
         let found_par: usize = queries
             .par_chunk_map(pool, 16, |_, chunk| chunk.iter().filter(|(a, b)| mesh.find_path(*a, *b).is_some()).count())
@@ -88,9 +92,10 @@ fn main() {
         let parallel_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(found, found_par);
         println!(
-            "level {size}×{size} m, {boxes} obstacles: grid {w}×{d}, {} walkable surfaces, {} regions, \
-             build {build_ms:.1} ms; 1000 paths: {found} found, {serial_us:.0} µs each in series, \
-             {parallel_ms:.1} ms all in parallel",
+            "level {size}×{size} m, {boxes} obstacles: {} squares, {} walkable surfaces, {} regions, \
+             build {build_ms:.1} ms; 1000 paths: {found} found, {metres:.2} m on average, \
+             {serial_us:.0} µs each in series, {parallel_ms:.1} ms all in parallel",
+            mesh.count(),
             mesh.walkable_nodes(),
             mesh.region_count(),
         );

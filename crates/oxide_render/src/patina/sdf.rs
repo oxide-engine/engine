@@ -6,9 +6,8 @@
 //! folder (`%LOCALAPPDATA%` on Windows), with the key taken from the contents of the mesh: the
 //! second time it is read from disk.
 //!
-//! The specification bakes at import; here it happens on first use because
-//! the identity of the meshes in the processed glTF is not yet exposed
-//! by the import. See `docs/patina.md`.
+//! A packaged game has those of its models already ([`ReadyFields`]): they are made with the
+//! package. See `docs/patina.md`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,9 +19,11 @@ use bevy::prelude::*;
 use oxide_platform::background::{Pending, Pool};
 use oxide_platform::time::Instant;
 
-use super::core::cards::{self, Card, CardSettings};
-use super::core::chunks;
-use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
+use super::core::cards::Card;
+#[cfg(test)]
+use super::core::mesh_sdf::{self, MeshSdfSettings};
+pub use super::core::made::ChunkData;
+use super::core::made::{self, Folder, Keep, Want};
 use super::facet_fallback::{FacetFallbackMeshes, PatinaFoliageProxy};
 use super::sdf_fit::{self, Bricks};
 use super::settings::Patina;
@@ -32,32 +33,15 @@ use crate::material_graph::tessellation::{TessellatedMesh, plain_mesh};
 use crate::material_graph::GraphMaterialAsset;
 use crate::materials::CustomMaterial;
 use bevy::ecs::system::SystemParam;
-use rayon::prelude::*;
 
 /// State of the distance field of every mesh seen so far.
 #[derive(Resource, Default)]
 pub struct MeshSdfLibrary {
     entries: HashMap<AssetId<Mesh>, Entry>,
+    /// Those that came with the game.
+    ready_fields: Option<ReadyFields>,
     /// Grows when a mesh becomes ready: the render world loads the new ones.
     pub revision: u64,
-}
-
-/// A chunk of a mesh (or the whole mesh): distance field and cards.
-pub struct ChunkData {
-    pub sdf: MeshSdf,
-    pub cards: Vec<Card>,
-}
-
-impl ChunkData {
-    /// The distances in the bricks are in voxels: changing the measures of the volume is enough.
-    fn rescale(&mut self, factor: f32) {
-        self.sdf.volume_min = self.sdf.volume_min.map(|x| x * factor);
-        self.sdf.voxel_size *= factor;
-        for card in &mut self.cards {
-            card.center = card.center.map(|x| x * factor);
-            card.extent = card.extent.map(|x| x * factor);
-        }
-    }
 }
 
 /// The Patina data of a mesh. Large meshes are split into chunks
@@ -241,18 +225,9 @@ fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
     (indices.len() >= 3).then_some((positions, indices))
 }
 
-/// The distance field of a tree or a bush of the terrain. In pieces of four metres
-/// with voxels of ten centimetres, like a building, one pine took thousands of bricks:
-/// a wood of eleven kinds of trees filled the atlas, and the ones left out let the sky
-/// through. A crown is a cloud of leaves, finer voxels say nothing more about it.
-const FOLIAGE_SDF: MeshSdfSettings = MeshSdfSettings { voxels_per_meter: 4.0, max_voxels_per_axis: 72, min_voxels_per_axis: 8 };
-
-/// How big a mesh unit is in the scene, when it is much less than a metre.
-/// Megascans models are in centimetres, with scale 0.01: taken as metres,
-/// an aloe became a 100 m building and alone filled the atlases.
+/// How big a mesh unit is in the scene ([`made::metres`]).
 fn meters_per_unit(scales: impl Iterator<Item = Vec3>) -> f32 {
-    let largest = scales.map(|scale| scale.abs().max_element()).fold(0.0, f32::max);
-    if largest > 1e-6 && largest < 0.5 { largest } else { 1.0 }
+    made::metres(scales.map(|scale| scale.abs().max_element()).fold(0.0, f32::max))
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -290,8 +265,12 @@ fn request_bakes(
     >,
     scene_materials: SceneMaterials,
     cameras: Query<(), With<Patina>>,
+    ready_fields: Option<Res<ReadyFields>>,
     mut frame: Local<u32>,
 ) {
+    if library.ready_fields.is_none() && let Some(ready) = ready_fields {
+        library.ready_fields = Some(ready.clone());
+    }
     let mut removed = false;
     for event in mesh_events.read() {
         if let AssetEvent::Removed { id } = event
@@ -343,13 +322,15 @@ fn request_bakes(
                 .map(|(_, _, t)| t.scale()),
         );
         let kind = Kind { unit, two_sided, foliage };
-        library.entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0), kind));
+        let ready = library.ready_fields.clone();
+        library.entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0, ready), kind));
     }
 }
 
 /// Makes the field of a mesh again with the detail of `level`, if it has another: whether
 /// it is on its way.
 pub(super) fn bake_again(library: &mut MeshSdfLibrary, id: AssetId<Mesh>, level: u8, meshes: &Assets<Mesh>) -> bool {
+    let fields = library.ready_fields.clone();
     let Some(Entry::Ready(ready)) = library.entries.get_mut(&id) else { return false };
     if ready.again.is_some() {
         return true;
@@ -361,103 +342,48 @@ pub(super) fn bake_again(library: &mut MeshSdfLibrary, id: AssetId<Mesh>, level:
         ready.fixed = true;
         return false;
     };
-    ready.again = Some(bake(positions, indices, ready.kind, level));
+    ready.again = Some(bake(positions, indices, ready.kind, level, fields));
     true
 }
 
-/// A mesh of more chunks than these bakes each on one thread.
-const CHUNKS_WITH_PARALLEL_BRICKS: usize = 4;
-
 /// Distance field and cards of a mesh, in the background.
-fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) -> Bake {
-    let Kind { unit, two_sided, foliage } = kind;
+fn bake(positions: Vec<[f32; 3]>, indices: Vec<u32>, Kind { unit, two_sided, foliage }: Kind, level: u8, ready: Option<ReadyFields>) -> Bake {
     bake_pool().spawn(move || {
-            let started = Instant::now();
-            // Chunks, voxels and cards are decided in metres, then go back to the mesh units.
-            let settings = sdf_fit::coarser(if foliage { FOLIAGE_SDF } else { MeshSdfSettings::default() }, level);
-            if unit != 1.0 {
-                positions.iter_mut().flatten().for_each(|x| *x *= unit);
-            }
-            // A tree is one piece: see `FOLIAGE_SDF`.
-            let parts = if foliage {
-                vec![chunks::Chunk { positions, indices: indices.clone() }]
-            } else {
-                chunks::split(&positions, &indices)
-            };
-            // Many chunks keep the threads busy by themselves: a thread that waits for the
-            // bricks of one would begin another in the meantime, and another inside that one.
-            let parallel = parts.len() <= CHUNKS_WITH_PARALLEL_BRICKS;
-            let baked: Option<Vec<ChunkData>> = parts
-                .par_iter()
-                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1, parallel, &settings))
-                .collect();
-            baked.filter(|c| !c.is_empty()).map(|mut chunks| {
-                if unit != 1.0 {
-                    chunks.iter_mut().for_each(|chunk| chunk.rescale(1.0 / unit));
-                }
-                debug!(
-                    "patina: {} triangles, {} chunks, {} bricks, {} cards in {:.0} ms",
-                    indices.len() / 3,
-                    chunks.len(),
-                    chunks.iter().map(|c| c.sdf.brick_count()).sum::<usize>(),
-                    chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
-                    started.elapsed().as_secs_f64() * 1000.0
-                );
-                Arc::new(MeshData { chunks, level })
-            })
+        let started = Instant::now();
+        let shelf = Shelf { ready, folder: cache_dir().map(Folder) };
+        made::make(positions, &indices, Want { unit, two_sided, foliage, level }, &shelf).map(|chunks| {
+            debug!(
+                "patina: {} triangles, {} chunks, {} bricks, {} cards in {:.0} ms",
+                indices.len() / 3,
+                chunks.len(),
+                chunks.iter().map(|c| c.sdf.brick_count()).sum::<usize>(),
+                chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            Arc::new(MeshData { chunks, level })
+        })
     })
 }
 
-/// Distance field and cards of a chunk, from the disk cache or computed.
-/// `split`: the chunk comes from a split mesh. Those chunks are dense (arches,
-/// columns and walls together in 4 m): 12 cards are not enough to cover them and the points
-/// stay outside the card boxes, so they take up to 32.
-/// `parallel`: its bricks too are divided among the threads.
-fn bake_chunk(
-    positions: &[[f32; 3]],
-    indices: &[u32],
-    two_sided: bool,
-    split: bool,
-    parallel: bool,
-    sdf_settings: &MeshSdfSettings,
-) -> Option<ChunkData> {
-    let max_cards = if split { cards::MAX_CARDS } else { cards::DEFAULT_MAX_CARDS };
-    let card_settings = CardSettings { two_sided, max_cards };
-    let key = mesh_sdf::content_key(positions, indices, sdf_settings);
-    let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((max_cards as u64) << 40) ^ ((two_sided as u64) << 63);
-    let dir = cache_dir();
-    let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
-    let card_path = dir.as_ref().map(|dir| dir.join(format!("{card_key:016x}.pcard")));
-    let cached_sdf = sdf_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| MeshSdf::from_bytes(&b));
-    let cached_cards = card_path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| cards::from_bytes(&b));
-    let sdf = match cached_sdf {
-        Some(sdf) => sdf,
-        None => {
-            let sdf = mesh_sdf::bake_on(positions, indices, sdf_settings, parallel)?;
-            write_cache(sdf_path.as_deref(), &sdf.to_bytes());
-            sdf
-        }
-    };
-    let cards = match cached_cards {
-        Some(cards) => cards,
-        None => {
-            let cards = cards::generate(positions, indices, &card_settings).unwrap_or_default();
-            write_cache(card_path.as_deref(), &cards::to_bytes(&cards));
-            cards
-        }
-    };
-    Some(ChunkData { sdf, cards })
+/// The fields that came with the game: those of its models, made when it was packaged.
+#[derive(Resource, Clone)]
+pub struct ReadyFields(pub Arc<made::Book>);
+
+/// Where the fields are looked for: in the package, then in the folder of the user.
+struct Shelf {
+    ready: Option<ReadyFields>,
+    folder: Option<Folder>,
 }
 
-/// Atomic write to the cache: a game closed halfway does not leave broken files.
-fn write_cache(path: Option<&std::path::Path>, bytes: &[u8]) {
-    let Some(path) = path else { return };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+impl Keep for Shelf {
+    fn get(&self, name: made::Name) -> Option<Vec<u8>> {
+        self.ready.as_ref().and_then(|ready| ready.0.get(name)).or_else(|| self.folder.as_ref()?.get(name))
     }
-    let temp = path.with_extension("tmp");
-    if std::fs::write(&temp, bytes).is_ok() {
-        let _ = std::fs::rename(&temp, path);
+
+    fn put(&self, name: made::Name, bytes: &[u8]) {
+        if let Some(folder) = &self.folder {
+            folder.put(name, bytes);
+        }
     }
 }
 
@@ -548,7 +474,7 @@ mod tests {
         let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
         let mut app = App::new();
         app.init_resource::<MeshSdfLibrary>().add_systems(Update, collect_bakes);
-        app.world_mut().resource_mut::<MeshSdfLibrary>().entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0), kind));
+        app.world_mut().resource_mut::<MeshSdfLibrary>().entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0, None), kind));
         let arrive = |app: &mut App| {
             let before = app.world().resource::<MeshSdfLibrary>().revision;
             for _ in 0..2000 {
@@ -581,7 +507,8 @@ mod tests {
 
     #[test]
     fn only_shrunk_meshes_are_measured_in_the_scene() {
-        assert_eq!(meters_per_unit([Vec3::splat(0.01), Vec3::splat(0.02)].into_iter()), 0.02);
+        // Rounded: the same scale comes from the file of the model and from the scene.
+        assert!((meters_per_unit([Vec3::splat(0.01), Vec3::splat(0.02)].into_iter()) - 0.02).abs() < 0.0001);
         assert_eq!(meters_per_unit([Vec3::splat(0.01), Vec3::ONE].into_iter()), 1.0);
         assert_eq!(meters_per_unit([Vec3::new(30.0, 6.0, 30.0)].into_iter()), 1.0);
         assert_eq!(meters_per_unit(std::iter::empty()), 1.0);

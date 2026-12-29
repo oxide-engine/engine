@@ -57,6 +57,7 @@ fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
             // On the grid along the ground; the height is that of what is there.
             Some(snap.map_or(point, |step| ((point / step).round() * step).with_z(point.z)))
         }
+        None if parent.is_none() && request.position.is_none() => request.ground.map(|at| ground_at(world, at.into())),
         _ => None,
     };
     let created = create_all(world, request.kind, parent, ground);
@@ -104,6 +105,26 @@ fn on_the_terrain(world: &mut World, position: Vec3) -> Vec3 {
     .unwrap_or(position)
 }
 
+/// The point of the landscape there, or of the plane at height 0 where there is none. Trees and
+/// roofs do not count: seen from above, what is meant is the place.
+pub(crate) fn ground_at(world: &mut World, at: Vec2) -> Vec3 {
+    #[cfg(feature = "terrain")]
+    if let Some(point) = ask_the_terrain(world, |terrain| terrain.point(at.extend(0.0))) {
+        return point.position;
+    }
+    let _ = world;
+    at.extend(0.0)
+}
+
+/// Where a player stands who starts at a point of the level, turned as the editor's camera is.
+#[cfg(feature = "gameplay")]
+pub(crate) fn player_at(world: &mut World, at: Vec2) -> Transform {
+    let place = ground_at(world, at) + UP * PLAYER_HALF_HEIGHT;
+    let view = world.query_filtered::<&Transform, With<EditorCamera>>().iter(world).next();
+    let yaw = view.map_or(0.0, |view| oxide_axes::angles_of(view.rotation).0);
+    Transform::from_translation(place).with_rotation(Quat::from_rotation_z(yaw))
+}
+
 #[cfg(feature = "terrain")]
 fn ask_the_terrain<T>(world: &mut World, ask: impl FnOnce(&oxide_terrain::TerrainQuery) -> Option<T>) -> Option<T> {
     if !world.contains_resource::<oxide_terrain::Terrains>() {
@@ -132,7 +153,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
     };
     #[cfg(feature = "terrain")]
     let ground = match kind {
-        EntityKind::GroundDecal | EntityKind::LandscapePath if parent.is_none() => {
+        EntityKind::GroundDecal | EntityKind::LandscapePath | EntityKind::Procedural if parent.is_none() => {
             Some(ground.unwrap_or_else(|| on_the_terrain(world, world_position)))
         }
         _ => ground,
@@ -156,7 +177,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
     }
 
     let mut entity = world.spawn((Name::new(kind.label()), transform, Visibility::default()));
-    let gray = BaseColor(Color::srgb(0.8, 0.8, 0.8));
+    let gray = BaseColor::NEW_SHAPE;
     match kind {
         EntityKind::Empty => {}
         EntityKind::Cube => {
@@ -318,6 +339,12 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
                 entity.insert((oxide_terrain::LandscapeSpline::default(), oxide_render::zones::Spline::path(points)));
             }
         }
+        // Without a graph: it is chosen in Details (or a `.oxproc` dragged from the Content
+        // Browser creates the object with its graph).
+        EntityKind::Procedural => {
+            #[cfg(feature = "terrain")]
+            entity.insert(crate::procedural::ProceduralContent::default());
+        }
         // Without a clip: it is chosen in the inspector (or a sound is dragged from the
         // Content Browser, which creates the emitter already with the clip).
         EntityKind::AudioEmitter => {
@@ -338,6 +365,9 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
         EntityKind::LevelSettings => {
             #[cfg(feature = "audio")]
             entity.insert(oxide_audio::music::LevelMusic::default());
+        }
+        EntityKind::LargeWorld => {
+            entity.insert((crate::mosaic::LargeWorld::default(), Name::new(EntityKind::LevelSettings.label())));
         }
         // Without a document: it is chosen in the inspector (or an `.oxui` is dragged
         // from the Content Browser, which creates the root already with the document).
@@ -588,7 +618,9 @@ pub fn serialize(world: &mut World, entities: &[Entity]) -> Result<SerializedEnt
     let all = with_descendants(world, &roots);
     let detach: EntityHashSet = roots.iter().copied().collect();
     let parts = instance_parts(world, &all);
-    let (data, _) = scene::serialize_entities(world, all, &detach)?;
+    // The objects of an actor open in its window have numbers of another kind.
+    let keys = if roots.iter().any(|root| is_asleep(world, *root)) { scene::Keys::Entities } else { scene::Keys::Objects };
+    let (data, _) = scene::write_entities(world, all, &detach, keys)?;
     let roots = roots
         .iter()
         .map(|root| RootInfo {

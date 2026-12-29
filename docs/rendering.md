@@ -17,10 +17,10 @@ When the resolved settings of a camera change only in their numbers (an intensit
 
 | Group | Fields | Becomes in Bevy |
 |---|---|---|
-| `tonemapping` | `TonyMcMapface` (default), `AgX`, `AcesFitted`, `BlenderFilmic`, … | `Tonemapping` |
-| `exposure` | `mode` `Manual`/`Auto`, `ev100`, range, strength (1 = every picture equally bright, 0.5 = a wood stays darker than a meadow) and speed of the automatic one; with a Sky the automatic exposure starts from the light of the day | `Exposure`, `AutoExposure` |
+| `tonemapping` | `AcesFitted` (default: filmic, with a toe that lets shadows go dark and more contrast than the scene around middle grey), `TonyMcMapface` (neutral, keeps hues, less contrast than the scene), `AgX`, `BlenderFilmic`, … | `Tonemapping` |
+| `exposure` | `mode` `Manual`/`Auto`, `ev100`, range, strength (1 = every picture equally bright, 0.5 = a wood stays darker than a meadow) and speed of the automatic one; with a Sky the automatic exposure starts from the light of the day. At full strength the average of a picture ends at `settings::exposure_key`: 0.26 in the linear values of the scene under `AcesFitted`, which that curve shows as middle grey (measured on the Landscape template at full strength: the median of four views ends at code 97 to 108 of 255); under the other curves the 1.0 of Bevy's meter, which their levels were tuned with | `Exposure`, `AutoExposure` |
 | `bloom` | `enabled`, `intensity`, `low_frequency_boost`, `threshold`, `threshold_softness`, `mode` | `Bloom` |
-| `ambient_occlusion` | `enabled`, `quality`, `radius`, `thickness` | `ScreenSpaceAmbientOcclusion` |
+| `ambient_occlusion` | `enabled` (on by default), `quality`, `radius`, `thickness` | On a camera with Patina its short-range occlusion (`patina::ShortRangeOcclusion`, see [patina.md](patina.md)); on the others `ScreenSpaceAmbientOcclusion` |
 | `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa`, `Tsr` (temporal super resolution: fewer pixels, and the frames before fill in the rest) | `Fxaa`, `Smaa`, `TemporalAntiAliasing`; `Tsr` adds `view_resolution::SuperResolution` |
 | `color_grading` | exposure, temperature, tint, hue, saturation; saturation, contrast, gamma, gain and lift for shadows, midtones and highlights | `ColorGrading` |
 | `sky` | `mode` `None`/`Atmosphere`, ground color, sun disk, ambient light from the sky | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
@@ -41,10 +41,14 @@ When the resolved settings of a camera change only in their numbers (an intensit
 
 Notes:
 - Bloom, automatic exposure and physical sky turn on the camera's HDR; SSAO and TAA turn off MSAA (deferred cameras already are).
+- Ambient occlusion is on by default. With Patina it dims only the ambient light (Patina's and what is left of the sky), and only at the scale the final gather cannot see (never farther than the 16 pixels between its probes, and never farther than `radius`): `thickness` is not used there. Bevy's SSAO, which a camera without Patina gets, reaches as far as `radius` says and takes about a tenth of the ambient light off open flat surfaces too.
 - TAA uses the motion vectors, including those written by Facet.
 - Bevy's `ColorGrading` cannot be saved (it contains a `Range`): `color_grading` is a copy of it with the same fields. Temperature is very sensitive: ±0.1 is already an obvious shift.
 - Everything works with the deferred path, Facet and Patina.
-- Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass). Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
+- The default tone curve is the one a camera gets from a Sky alone, without Render Settings. A level that wants the hues of saturated lights kept as they are, or a night to stay readable (a stage, neon, a camp by a fire), chooses `TonyMcMapface`: the Live levels and the camp of the Co-op template do. With `tonemapping: None` the color grading does not act either.
+- Under the default curve a place that the sun does not reach is darker than it was: a level with rooms wants the automatic exposure (`exposure.mode: Auto`), as the global illumination level of the Showcase has it. Measured on Sponza in a level without Render Settings: the median of three views goes from code 39–47 to 13–20 with the sky's fixed exposure, and to 66–70 with the automatic one at strength 0.7.
+- A level that chooses another curve keeps its picture: neither the meter nor the light of the day change for it. A level with automatic exposure that moves to `AcesFitted` gets darker by `auto_strength` × 1.94 stops, because the meter no longer aims two stops and a half above a grey card: raise the strength (the Landscape went from 0.45 to 0.7) or add exposure in the grading.
+- Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass), nor for a camera that draws with Patina, whoever gave it (the level or `global_illumination.mode`): what its surfaces mirror already comes from Patina, and the two would add up. Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
 - The editor view in Unlit and Wireframe turns off fogs and lens effects; with lower effects quality it reduces the steps of height fog, SSR and motion blur, and in Low it turns off SSR and contact shadows.
 - **Game scalability** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limits that apply to all cameras and never change the look chosen in the scene, only the cost ceiling. By default they remove nothing. With the editor view's limits, the lowest always applies. List and usage in [console-variables.md](console-variables.md).
   - Resolution: `r.screen_percentage` (100 = that of the window, 0 = what the antialiasing wants: 67 with TSR), see temporal upscaling below.
@@ -64,7 +68,7 @@ With `sky.mode = Atmosphere`:
 - the sun is the most intense `DirectionalLight` in the scene: it receives the disk (`SunDisk`) and, with volumetric fog, the `VolumetricLight`; if the light changes, the disk moves to the new one;
 - `environment_lighting` generates ambient light and reflections from the atmosphere. The filtered maps of the sky (and of the reflection probes) are done again every four frames, one map at a time, and at once when they are new (`environment_pace.rs`): Bevy alone does all of them at every frame.
 
-The sky is physical: with the sun in realistic lux (100,000 lux) it needs an outdoor exposure (`ev100` ≈ 14–15) or the automatic one. For now only Earth's atmosphere: Bevy's Martian one needs a dust phase texture.
+The sky is physical: with the sun in realistic lux (100,000 lux) it needs an outdoor exposure (`ev100` ≈ 14–15) or the automatic one. A `Sky` with `auto_exposure` gives it by the height of the sun (`sky::daylight_ev100`): 13.6 with the sun high, 10.5 on the horizon, 5 at night, one stop more open under full clouds, for a neutral tone curve. `AcesFitted` shows the middle grey of the scene half a stop darker, and under it the exposure is a third of a stop more open (`settings::daylight_opening`). The numbers were measured on the calibration scene of the study of 2026-12-29 (a slab of albedo 0.18 with a wall, a cube and spheres, sun at 40°, clear sky) and on the start level of a first-person demo: ground of middle grey in the sun stays where a neutral curve shows it (code 135 of 255 against 133) and the shaded front of a crate keeps 0.049 of the display's luminance (0.036 without the opening, 0.088 under the neutral curve), while the full half stop takes the red channel of a saturated red sphere in the sun to 255 on 12.5 % of a close-up (6.7 % at a third of a stop; another engine has 8.3 % on the same view, a path tracer 15.6 %). For now only Earth's atmosphere: Bevy's Martian one needs a dust phase texture.
 
 ### Volumetric fog
 
@@ -174,6 +178,8 @@ texture there is in a metre of it. The mip a texture needs is brought at once; o
 when the pool is full, after a second and a half without being seen. A texture of a material nobody measures (custom
 shaders, graphs) keeps all its mips.
 
+**Filtering.** A texture without a sampler of its own, and every texture of a model, is sampled with trilinear filtering and 8× anisotropy (`oxide_runtime::texture_filtering`), as Facet, the material graphs and the terrain layers already were: a floor seen at a grazing angle keeps its detail. A glTF texture whose sampler asks for nearest filtering (pixel art) keeps it, without anisotropy.
+
 **The pool** (`r.streaming.pool_mib`, from the quality `sg.textures`: 512 MiB at Low, 2 GiB at High, where a game starts, 3 GiB at Ultra) is the most those
 textures may take together. When what is seen does not fit, the largest textures give up a mip first, so a small card
 gets a softer picture instead of running out of memory.
@@ -215,7 +221,9 @@ works on a picture as large as the window:
 - every frame samples the scene in another place of the pixel, with a sequence of Halton that is longer the fewer the pixels
   drawn; the textures are read as sharp as the window wants them (`MipBias` + log2 of the scale);
 - `temporal_upscale` takes the place of Bevy's `taa`, at full resolution too, where Bevy's lets woods in the wind flicker: each pixel of the window takes the samples around it by how near they
-  fall, and adds them to its history, followed along the motion vectors and kept within the colours that are around it now;
+  fall, and adds them to its history, followed along the motion vectors and kept within the colours that are around it now.
+  Where the picture runs (more than six pixels in a frame) the history counts for less: over a wood, at speed, the near leaves
+  pass in front of the far ones, and left a trail;
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
 - the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of

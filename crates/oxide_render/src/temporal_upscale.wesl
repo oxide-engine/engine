@@ -26,6 +26,11 @@ struct Params {
 /// How much the frames before weigh at most, against the 1 of a sample that falls right
 /// on the pixel: where the picture moves, and where it stands still.
 const MOST_MOVING: f32 = 8.0;
+/// Where it runs, that is by many pixels in a frame: what is near passes in front of what is
+/// far, leaves above all, and the frames before say little. A trail is seen more than some grain.
+const MOST_RUNNING: f32 = 2.0;
+const RUNNING_FROM: f32 = 6.0;
+const RUNNING_TO: f32 = 24.0;
 const MOST_STILL: f32 = 20.0;
 /// How far from the colours around, in standard deviations, the history can be.
 const SPREAD_MOVING: f32 = 1.25;
@@ -133,10 +138,13 @@ fn fragment(in: FullscreenInput) -> Output {
 
     let motion = textureLoad(motion_vectors, front_texel, 0).rg;
     let before = in.uv - motion;
-    let moving = saturate(length(motion * wanted) * 4.0);
+    // In pixels of a window 1440 high: the same flight is as fast in any other.
+    let pace = length(motion * wanted);
+    let moving = saturate(pace * 4.0);
+    let running = smoothstep(RUNNING_FROM, RUNNING_TO, pace * 1440.0 / wanted.y);
     var kept = 0.0;
     if params.reset == 0u && all(saturate(before) == before) {
-        kept = min(textureSampleLevel(history, linear_sampler, before, 0.0).a, mix(MOST_STILL, MOST_MOVING, moving));
+        kept = min(textureSampleLevel(history, linear_sampler, before, 0.0).a, mix(mix(MOST_STILL, MOST_MOVING, moving), MOST_RUNNING, running));
         // The history cannot have a colour that nothing around has any more.
         var old = to_ycocg(sample_history(before, wanted));
         let reach = deviation * mix(SPREAD_STILL, SPREAD_MOVING, moving) + 1e-5;

@@ -11,6 +11,81 @@
 
 [[release]]
 date = "2026-12-29"
+title = "Light with depth"
+summary = "A level keeps the contrast of its light: a filmic tone curve by default, sharper floors and roads, and shade where things touch."
+also = [
+    "File > New Scene starts with a sky, its sun and a camera lit by global illumination, like a new project.",
+    "Shapes made in the editor are middle grey: a cube on a plane shows its lit and shaded faces in daylight.",
+    "Ambient Occlusion is on by default: it shades the small creases, where a stone or a board touches the ground.",
+    "The Landscape and Large World samples are tuned for the new curve.",
+]
+fixed = [
+    "Ambient Occlusion did nothing in a level lit by global illumination.",
+    "Global Illumination set to Off and back to Game gives the level its global illumination again.",
+    "Screen Space Reflections no longer wash out a level lit by global illumination.",
+]
+
+[[release.highlight]]
+title = "A filmic tone curve"
+text = "A level that does not choose a tone curve now gets AcesFitted: shadows go dark and the sun stays bright. TonyMcMapface, the neutral curve that keeps the hues of saturated lights, is still in the Render Settings. A level of yours gets darker where the sun does not reach: for rooms, set Exposure to Auto."
+media = "tone-curve.webp"
+docs = "rendering/overview"
+
+[[release.highlight]]
+title = "Floors and roads keep their detail"
+text = "The textures of models are sampled along the slope of a surface: a floor seen at a grazing angle no longer turns into a smear a few metres away. Pixel art that asks for its texels keeps them."
+media = "texture-filtering.webp"
+docs = "rendering/overview"
+
+[[release]]
+date = "2026-12-29"
+title = "Large Worlds"
+summary = "Levels of kilometres with a hundred thousand objects: the game and the editor load what is around who looks. New scenes start from a preset."
+also = [
+    "New template: Large World Sample, a valley of four kilometres with seventeen villages, farms, orchards, ruins and camps.",
+    "The Outliner lists all the objects of a Large World, dimmed when they are not loaded: select one to load it, press F to go to it.",
+    "On the map of a Large World the right button has Play From Here, Add Here, Select Objects Here, Keep Loaded for a place you want to go on working on, and Copy Coordinates.",
+    "The map shows what the camera sees, the Player Starts and where the landscape ends, with buttons for the zoom and for going back to the camera.",
+    "Why Is It Loaded?, in the menu of an object of a Large World, says why it is there, or is not.",
+    "Saving a Large World writes only the files of the places that changed, and Git merges the work of two people in the same place.",
+    "In a match each machine loads what is around who plays there, and is told only of that: two players can be at the two ends of the world.",
+    "What play did to a place is still so when you come back to it, and it is in the saves.",
+    "AI agents find their way across a Large World, through places that are not loaded.",
+    "When Git or another program changes the open level, the editor opens the new one, and changes of yours that are not saved are kept.",
+    "Levels with thousands of copies of the same models take less of each frame.",
+    "A packaged game brings what global illumination needs of its models: the first start no longer waits for it.",
+]
+fixed = [
+    "In a level with thousands of objects the viewport no longer stutters when one is added or removed, and the Outliner lists levels of any size.",
+    "Saving during Play no longer writes in the level what the game did: the editor offers to stop the game and save.",
+    "The camera of a saved level follows Screen Percentage and TSR again, and saving no longer changes it because your window has another shape.",
+    "Characters sent to a place they cannot reach, or that moves away, no longer slow the game down looking for a path.",
+    "Opening another level, the view starts from its camera instead of staying where it was in the one before.",
+    "A click in the viewport selects the models with Virtual Geometry too, and a material can be dropped on them.",
+    "AI agents no longer walk against walls thinner than 25 cm: wherever such a wall stands, it is on the navmesh.",
+    "With TSR and TAA the woods stay sharp when the camera flies fast over them.",
+]
+
+[[release.highlight]]
+title = "A world of kilometres"
+text = "Window > Large World turns the open level into one, or shows its map: what is loaded, what is arriving, and around whom. Click on the map to go there, or play from any point of it. Nothing appears or disappears at the end of what is loaded: models with Virtual Geometry are drawn as far as you can see."
+media = "large-world.webp"
+docs = "editor/large-worlds"
+
+[[release.highlight]]
+title = "Woods, orchards and avenues from rules"
+text = "New > Procedural Graph draws with nodes where things go: trees in groves, not where it is steep, not on the road, stones around each rock. In the level it fills an area, a closed spline or both sides of a road. Show Points (P) draws what comes out of a node, and with Convert to Objects you go on by hand."
+media = "procedural.webp"
+docs = "content/procedural-graphs"
+
+[[release.highlight]]
+title = "New scenes from a preset"
+text = "File > New Scene (Ctrl+N) starts from an empty level, an empty Large World, or one of the sample landscapes. The sample comes into your project with everything it is made of."
+media = "new-scene.webp"
+docs = "editor/large-worlds"
+
+[[release]]
+date = "2026-12-29"
 title = "Relief where you look, and a sea that does less"
 summary = "Displacement works only near the camera, the sea measures only the shore that changed, and levels with thousands of meshes no longer close the game."
 also = [

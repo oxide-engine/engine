@@ -1,0 +1,1094 @@
+(
+  resources: {},
+  entities: {
+    22502065077311: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 188",
+        "bevy_transform::components::transform::Transform": (translation: (-1070.354, 1424.089, -85.991), rotation: (0.0, 0.0, 0.98751, 0.15754), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    117506987497880: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 909",
+        "bevy_transform::components::transform::Transform": (translation: (-1078.112, 1395.078, -82.354), rotation: (-0.00489, 0.05934, 0.99485, -0.08205), scale: (1.0, 1.013, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    120207672454759: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 102",
+        "bevy_transform::components::transform::Transform": (translation: (-1088.105, 1466.806, -87.42), rotation: (0.0, 0.0, 0.92108, 0.38937), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    241919657312067: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 281",
+        "bevy_transform::components::transform::Transform": (translation: (-1132.938, 1469.717, -86.431), rotation: (0.00211, 0.00013, 0.05939, 0.99823), scale: (1.0, 0.991, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    329499708593839: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 48",
+        "bevy_transform::components::transform::Transform": (translation: (-1081.72, 1476.653, -87.564), rotation: (0.0, 0.0, -0.64005, 0.76833), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    384932777457932: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 306",
+        "bevy_transform::components::transform::Transform": (translation: (-1081.048, 1453.844, -87.433), rotation: (-0.00304, 0.00745, 0.92594, -0.37758), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    624002000115871: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 297",
+        "bevy_transform::components::transform::Transform": (translation: (-1100.06, 1445.105, -85.684), rotation: (-0.07355, 0.05082, -0.5662, 0.81941), scale: (1.0, 1.014, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    672828651882331: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 49",
+        "bevy_transform::components::transform::Transform": (translation: (-1096.561, 1468.364, -87.538), rotation: (0.0, 0.0, 0.92663, -0.37598), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    905668816951948: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 903",
+        "bevy_transform::components::transform::Transform": (translation: (-1051.821, 1391.967, -84.316), rotation: (-0.00671, 0.00702, -0.72246, 0.69134), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    964039653226683: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 917",
+        "bevy_transform::components::transform::Transform": (translation: (-1061.696, 1378.719, -81.769), rotation: (-0.00037, 0.00061, -0.85634, 0.51641), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    972694585380927: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Scarecrow 15",
+        "bevy_transform::components::transform::Transform": (translation: (-1138.909, 1469.384, -85.176), rotation: (0.0, 0.0, 0.94073, 0.33915), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/scarecrow.gltf"),
+      },
+    ),
+    1085232679970522: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 310",
+        "bevy_transform::components::transform::Transform": (translation: (-1072.658, 1454.562, -87.367), rotation: (-0.00523, 0.00027, -0.0509, 0.99869), scale: (1.0, 0.92, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1109770564065535: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 182",
+        "bevy_transform::components::transform::Transform": (translation: (-1042.56, 1380.628, -84.002), rotation: (0.0, 0.0, 0.98759, 0.15708), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1119476760063069: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 165",
+        "bevy_transform::components::transform::Transform": (translation: (-1121.557, 1405.235, -72.655), rotation: (-0.10328, 0.00091, -0.00879, 0.99461), scale: (1.0, 1.196, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/0-3"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    1205796233378120: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 187",
+        "bevy_transform::components::transform::Transform": (translation: (-1073.923, 1426.299, -86.22), rotation: (0.0, 0.0, 0.98097, 0.19417), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1307240413485096: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 50",
+        "bevy_transform::components::transform::Transform": (translation: (-1045.307, 1400.341, -85.034), rotation: (0.0, 0.0, -0.37407, 0.9274), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    1327474078822741: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 912",
+        "bevy_transform::components::transform::Transform": (translation: (-1074.064, 1387.235, -81.771), rotation: (-0.0048, 0.01164, 0.92449, -0.381), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1498186183691328: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 314",
+        "bevy_transform::components::transform::Transform": (translation: (-1079.849, 1463.145, -87.534), rotation: (-0.0018, -0.00115, 0.53768, 0.84314), scale: (1.0, 0.97, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1511752463141226: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 283",
+        "bevy_transform::components::transform::Transform": (translation: (-1137.499, 1472.681, -85.646), rotation: (0.10882, 0.08988, 0.63045, 0.76329), scale: (1.0, 1.088, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1544479441951050: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 288",
+        "bevy_transform::components::transform::Transform": (translation: (-1141.843, 1466.439, -84.224), rotation: (-0.06936, 0.08778, -0.77972, 0.61606), scale: (1.0, 1.07, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1556791241435322: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 186",
+        "bevy_transform::components::transform::Transform": (translation: (-1075.698, 1418.363, -85.731), rotation: (0.0, 0.0, 0.96086, 0.27704), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1628538698806253: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 77",
+        "bevy_transform::components::transform::Transform": (translation: (-1116.946, 1389.382, -71.477), rotation: (0.0, 0.0, 0.99174, 0.12825), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    1806902629791202: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 904",
+        "bevy_transform::components::transform::Transform": (translation: (-1071.73, 1408.075, -84.944), rotation: (0.05123, 0.12391, 0.91578, 0.37863), scale: (1.0, 1.043, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1854488646286905: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1221",
+        "bevy_transform::components::transform::Transform": (translation: (-1114.619, 1463.358, -87.086), rotation: (-0.01914, 0.00318, -0.16375, 0.98631), scale: (1.0, 0.615, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/0-3"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1899988604368844: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 902",
+        "bevy_transform::components::transform::Transform": (translation: (-1054.794, 1392.38, -84.251), rotation: (-0.0073, 0.00924, -0.78447, 0.62005), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1916001950166769: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 312",
+        "bevy_transform::components::transform::Transform": (translation: (-1075.353, 1459.376, -87.449), rotation: (-0.00584, -0.00236, 0.37436, 0.92726), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    1917781044570467: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 185",
+        "bevy_transform::components::transform::Transform": (translation: (-1075.639, 1423.198, -85.886), rotation: (0.0, 0.0, 0.83477, 0.5506), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1921807859498479: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 284",
+        "bevy_transform::components::transform::Transform": (translation: (-1140.589, 1473.186, -84.864), rotation: (0.07724, 0.06751, 0.65461, 0.74897), scale: (1.0, 1.066, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2013525319826916: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 921",
+        "bevy_transform::components::transform::Transform": (translation: (-1045.119, 1371.744, -81.905), rotation: (-0.01909, 0.02094, -0.73881, 0.67332), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2040066677676265: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 291",
+        "bevy_transform::components::transform::Transform": (translation: (-1105.872, 1456.299, -87.135), rotation: (0.00077, 0.00124, 0.84997, 0.52683), scale: (1.0, 0.99, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2114176141469571: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 294",
+        "bevy_transform::components::transform::Transform": (translation: (-1106.45, 1448.653, -85.231), rotation: (-0.0355, 0.19043, 0.96444, -0.1798), scale: (1.0, 1.078, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2238405093575968: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1222",
+        "bevy_transform::components::transform::Transform": (translation: (-1113.591, 1464.692, -87.132), rotation: (-0.0055, 0.00303, -0.48258, 0.87583), scale: (1.0, 0.576, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/0-3"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2310518851069881: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 78",
+        "bevy_transform::components::transform::Transform": (translation: (-1111.18, 1466.944, -87.18), rotation: (0.0, 0.0, 0.81873, 0.57418), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    2447889458386103: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 898",
+        "bevy_transform::components::transform::Transform": (translation: (-1062.489, 1406.676, -85.283), rotation: (0.00172, 0.04812, 0.9982, 0.03577), scale: (1.0, 1.014, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2529228366656996: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 290",
+        "bevy_transform::components::transform::Transform": (translation: (-1135.694, 1465.568, -86.131), rotation: (-0.06717, 0.06525, -0.69376, 0.7141), scale: (1.0, 1.047, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    2640770061295851: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 900",
+        "bevy_transform::components::transform::Transform": (translation: (-1059.851, 1395.276, -84.373), rotation: (-0.00765, 0.01996, 0.9335, -0.35795), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    2716284051391017: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 905",
+        "bevy_transform::components::transform::Transform": (translation: (-1073.808, 1405.89, -84.266), rotation: (0.03084, 0.07992, 0.92953, 0.35865), scale: (1.0, 1.021, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2854286322528345: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 76",
+        "bevy_transform::components::transform::Transform": (translation: (-1080.393, 1458.608, -87.503), rotation: (0.0, 0.0, 0.26391, 0.96455), scale: (0.797, 0.797, 0.797)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    2879851426183850: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 914",
+        "bevy_transform::components::transform::Transform": (translation: (-1069.457, 1383.363, -81.645), rotation: (-0.00377, 0.00733, 0.88934, -0.45718), scale: (1.0, 1.005, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    2984250701170174: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 99",
+        "bevy_transform::components::transform::Transform": (translation: (-1106.058, 1460.968, -87.02), rotation: (0.0, 0.0, 0.8227, 0.56848), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_small.gltf"),
+      },
+    ),
+    3078806726096431: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 295",
+        "bevy_transform::components::transform::Transform": (translation: (-1105.109, 1446.013, -84.662), rotation: (0.00437, -0.01486, 0.95922, -0.28223), scale: (1.0, 0.987, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3095207563835139: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 1220",
+        "bevy_transform::components::transform::Transform": (translation: (-1115.01, 1461.186, -86.936), rotation: (-0.04352, 0.00155, -0.03551, 0.99842), scale: (1.0, 0.872, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/0-3"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3108274627105162: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 895",
+        "bevy_transform::components::transform::Transform": (translation: (-1061.311, 1415.683, -86.009), rotation: (0.00244, 0.03563, 0.99703, 0.06827), scale: (1.0, 1.012, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3177066745072668: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 910",
+        "bevy_transform::components::transform::Transform": (translation: (-1077.308, 1392.214, -82.026), rotation: (-0.00948, 0.04867, 0.98035, -0.19092), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3267978966412710: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 83",
+        "bevy_transform::components::transform::Transform": (translation: (-1101.908, 1462.153, -87.14), rotation: (0.0, 0.0, 0.17976, 0.98371), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    3290049437066075: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 82",
+        "bevy_transform::components::transform::Transform": (translation: (-1092.824, 1501.329, -87.306), rotation: (0.0, 0.0, 0.99015, 0.14), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    3301022870564740: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 894",
+        "bevy_transform::components::transform::Transform": (translation: (-1060.992, 1418.694, -86.204), rotation: (0.00106, 0.02848, 0.9989, 0.03721), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3327052666166747: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 313",
+        "bevy_transform::components::transform::Transform": (translation: (-1077.46, 1461.491, -87.498), rotation: (-0.00924, -0.0039, 0.38915, 0.92112), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3354881874710623: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 285",
+        "bevy_transform::components::transform::Transform": (translation: (-1143.42, 1472.724, -84.208), rotation: (0.05779, 0.0956, 0.85044, 0.51408), scale: (1.0, 0.989, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    3392200516293154: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 78",
+        "bevy_transform::components::transform::Transform": (translation: (-1077.21, 1455.45, -87.427), rotation: (0.0, 0.0, -0.31802, 0.94809), scale: (0.74, 0.74, 0.74)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    3439231591174777: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 73",
+        "bevy_transform::components::transform::Transform": (translation: (-1101.226, 1450.416, -86.49), rotation: (0.0, 0.0, 0.84203, 0.53944), scale: (0.508, 0.508, 0.508)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    3514460529032976: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 919",
+        "bevy_transform::components::transform::Transform": (translation: (-1050.888, 1373.344, -81.812), rotation: (0.00109, -0.00167, -0.83833, 0.54515), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3519251355605463: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 896",
+        "bevy_transform::components::transform::Transform": (translation: (-1061.751, 1412.686, -85.795), rotation: (0.0027, 0.03486, 0.99639, 0.07732), scale: (1.0, 1.012, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3753574924087659: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 304",
+        "bevy_transform::components::transform::Transform": (translation: (-1084.685, 1458.447, -87.531), rotation: (-0.0006, 0.00292, 0.97942, -0.20182), scale: (1.0, 0.97, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4157986331146145: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 36",
+        "bevy_transform::components::transform::Transform": (translation: (-1118.679, 1472.076, -86.972), rotation: (0.0, 0.0, -0.4236, 0.90585), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    4194042351701093: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 287",
+        "bevy_transform::components::transform::Transform": (translation: (-1144.319, 1467.889, -83.689), rotation: (0.02151, -0.05717, 0.9342, -0.35149), scale: (1.0, 0.971, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4208329927239602: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 920",
+        "bevy_transform::components::transform::Transform": (translation: (-1048.061, 1372.308, -81.813), rotation: (-0.00136, 0.00181, -0.80045, 0.5994), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4330947938412684: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 307",
+        "bevy_transform::components::transform::Transform": (translation: (-1078.848, 1451.844, -87.38), rotation: (-0.00421, 0.00881, 0.90219, -0.43122), scale: (1.0, 0.991, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    4331622663562766: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 183",
+        "bevy_transform::components::transform::Transform": (translation: (-1038.544, 1373.919, -82.629), rotation: (0.0, 0.0, 0.24938, 0.96841), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    4340663463920477: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 85",
+        "bevy_transform::components::transform::Transform": (translation: (-1085.637, 1470.766, -87.54), rotation: (0.0, 0.0, 0.37598, 0.92663), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    4446136150963260: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 27",
+        "bevy_transform::components::transform::Transform": (translation: (-1041.155, 1389.481, -84.216), rotation: (0.0, 0.0, -0.69406, 0.71991), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_small.gltf"),
+      },
+    ),
+    4581216573542124: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 892",
+        "bevy_transform::components::transform::Transform": (translation: (-1024.043, 1432.225, -85.948), rotation: (-0.02392, -0.0044, 0.18076, 0.98323), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4618450915786460: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 75",
+        "bevy_transform::components::transform::Transform": (translation: (-1077.213, 1458.169, -87.452), rotation: (0.0, 0.0, 0.99935, -0.03604), scale: (0.795, 0.795, 0.795)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    4630602507564310: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 916",
+        "bevy_transform::components::transform::Transform": (translation: (-1064.35, 1380.155, -81.745), rotation: (-0.00374, 0.00636, -0.86168, 0.5074), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4638043382519882: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 59",
+        "bevy_transform::components::transform::Transform": (translation: (-1109.521, 1463.438, -87.14), rotation: (0.0, 0.0, 0.8227, 0.56848), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    4963688714341731: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 69",
+        "bevy_transform::components::transform::Transform": (translation: (-1138.775, 1467.982, -85.207), rotation: (0.0, 0.0, 0.30014, 0.9539), scale: (0.785, 0.785, 0.785)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    4983864920417970: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 913",
+        "bevy_transform::components::transform::Transform": (translation: (-1071.842, 1385.202, -81.702), rotation: (-0.00443, 0.00943, 0.90514, -0.42498), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5016239677921111: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 923",
+        "bevy_transform::components::transform::Transform": (translation: (-1031.844, 1377.559, -83.344), rotation: (-0.04164, 0.01836, -0.403, 0.91407), scale: (1.0, 1.01, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5087174436927389: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 98",
+        "bevy_transform::components::transform::Transform": (translation: (-1088.743, 1498.52, -87.186), rotation: (0.0, 0.0, -0.79914, 0.60114), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_cottage.gltf"),
+      },
+    ),
+    5101077002845246: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 166",
+        "bevy_transform::components::transform::Transform": (translation: (-1121.122, 1408.716, -73.691), rotation: (-0.17786, 0.02053, -0.11283, 0.97735), scale: (1.0, 1.263, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/0-3"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_a.gltf"),
+      },
+    ),
+    5107065127680968: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Well 11",
+        "bevy_transform::components::transform::Transform": (translation: (-1104.906, 1493.051, -87.083), rotation: (0.0, 0.0, 0.87032, 0.49248), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/well.gltf"),
+      },
+    ),
+    5155651344375212: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 72",
+        "bevy_transform::components::transform::Transform": (translation: (-1101.759, 1451.612, -86.705), rotation: (0.0, 0.0, 0.43649, 0.89971), scale: (0.699, 0.699, 0.699)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    5240601267596057: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 67",
+        "bevy_transform::components::transform::Transform": (translation: (-1140.024, 1468.834, -84.76), rotation: (0.0, 0.0, 0.9307, 0.36578), scale: (0.661, 0.661, 0.661)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    5242096706709795: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 908",
+        "bevy_transform::components::transform::Transform": (translation: (-1077.992, 1398.027, -82.778), rotation: (0.00982, 0.07943, 0.98926, 0.12234), scale: (1.0, 1.017, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5257763779083469: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 296",
+        "bevy_transform::components::transform::Transform": (translation: (-1102.883, 1444.672, -85.06), rotation: (-0.08257, 0.08835, -0.72524, 0.6778), scale: (1.0, 0.98, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5517079398217629: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 311",
+        "bevy_transform::components::transform::Transform": (translation: (-1073.418, 1457.119, -87.406), rotation: (-0.00771, -0.0026, 0.31933, 0.94761), scale: (1.0, 0.991, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5540709634359161: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 298",
+        "bevy_transform::components::transform::Transform": (translation: (-1097.656, 1446.648, -86.171), rotation: (-0.06933, 0.02851, -0.37922, 0.92227), scale: (1.0, 0.963, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5543049335765432: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 922",
+        "bevy_transform::components::transform::Transform": (translation: (-1034.123, 1375.583, -83.05), rotation: (-0.04664, 0.02203, -0.42645, 0.90304), scale: (1.0, 1.011, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5618361270204333: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 74",
+        "bevy_transform::components::transform::Transform": (translation: (-1105.078, 1450.345, -86.235), rotation: (0.0, 0.0, -0.78946, 0.61381), scale: (0.789, 0.789, 0.789)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    5710116700906035: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 282",
+        "bevy_transform::components::transform::Transform": (translation: (-1134.537, 1471.789, -86.263), rotation: (0.0433, 0.02881, 0.55321, 0.83142), scale: (1.0, 1.034, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    5750358325103745: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 901",
+        "bevy_transform::components::transform::Transform": (translation: (-1057.555, 1393.447, -84.262), rotation: (0.00799, -0.01357, -0.86152, 0.50749), scale: (1.0, 0.991, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5791321672185475: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 60",
+        "bevy_transform::components::transform::Transform": (translation: (-1094.118, 1469.135, -87.54), rotation: (0.0, 0.0, 0.92108, 0.38937), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    5795109554437687: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 899",
+        "bevy_transform::components::transform::Transform": (translation: (-1061.459, 1397.767, -84.524), rotation: (-0.00595, 0.02814, 0.97799, -0.20666), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5880759834023645: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 309",
+        "bevy_transform::components::transform::Transform": (translation: (-1073.868, 1452.15, -87.348), rotation: (-0.0015, 0.00063, -0.38937, 0.92108), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6153029538595099: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 893",
+        "bevy_transform::components::transform::Transform": (translation: (-1025.483, 1434.843, -86.109), rotation: (-0.02723, -0.00907, 0.31584, 0.94838), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6321435357872953: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 38",
+        "bevy_transform::components::transform::Transform": (translation: (-1092.467, 1474.471, -87.538), rotation: (0.0, 0.0, 0.29709, 0.95485), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    6394281462736085: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 305",
+        "bevy_transform::components::transform::Transform": (translation: (-1083.101, 1456.011, -87.49), rotation: (-0.00399, 0.01026, 0.93184, -0.36269), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6398564998485356: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 80",
+        "bevy_transform::components::transform::Transform": (translation: (-1116.91, 1483.849, -86.954), rotation: (0.0, 0.0, 0.31374, 0.94951), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    6413354673415597: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Scarecrow 16",
+        "bevy_transform::components::transform::Transform": (translation: (-1078.721, 1457.145, -87.458), rotation: (0.0, 0.0, 0.98787, -0.1553), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/scarecrow.gltf"),
+      },
+    ),
+    6544928275596413: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 70",
+        "bevy_transform::components::transform::Transform": (translation: (-1138.666, 1469.753, -85.265), rotation: (0.0, 0.0, 0.77295, 0.63447), scale: (0.772, 0.772, 0.772)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    6606439132084172: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cart 37",
+        "bevy_transform::components::transform::Transform": (translation: (-1084.204, 1483.666, -87.562), rotation: (0.0, 0.0, 0.93376, -0.35791), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/cart.gltf"),
+      },
+    ),
+    6621496784399303: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 100",
+        "bevy_transform::components::transform::Transform": (translation: (-1076.154, 1482.942, -87.444), rotation: (0.0, 0.0, 0.99588, -0.09071), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_timber.gltf"),
+      },
+    ),
+    6633675017303738: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 184",
+        "bevy_transform::components::transform::Transform": (translation: (-1037.538, 1378.702, -83.567), rotation: (0.0, 0.0, -0.45286, 0.89158), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    6646261574312778: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 300",
+        "bevy_transform::components::transform::Transform": (translation: (-1097.615, 1451.993, -86.822), rotation: (-0.04671, -0.00836, 0.17605, 0.98324), scale: (1.0, 1.002, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6780892234966506: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 907",
+        "bevy_transform::components::transform::Transform": (translation: (-1077.032, 1400.855, -83.265), rotation: (0.01645, 0.0793, 0.97594, 0.20242), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6895760338748127: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 924",
+        "bevy_transform::components::transform::Transform": (translation: (-1029.651, 1379.631, -83.607), rotation: (-0.03827, 0.01612, -0.38779, 0.92081), scale: (1.0, 1.009, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6928476896202007: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 289",
+        "bevy_transform::components::transform::Transform": (translation: (-1138.778, 1465.8, -85.21), rotation: (-0.12169, 0.14549, -0.75312, 0.62995), scale: (1.0, 1.126, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    6939586584272331: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 301",
+        "bevy_transform::components::transform::Transform": (translation: (-1098.737, 1454.764, -87.048), rotation: (-0.02747, -0.00578, 0.20589, 0.97817), scale: (1.0, 0.998, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7147928545328099: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 97",
+        "bevy_transform::components::transform::Transform": (translation: (-1128.351, 1467.42, -86.319), rotation: (0.0, 0.0, -0.09179, 0.99578), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_cottage.gltf"),
+      },
+    ),
+    7288914669658476: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 911",
+        "bevy_transform::components::transform::Transform": (translation: (-1075.939, 1389.572, -81.844), rotation: (-0.00322, 0.01098, 0.9596, -0.28114), scale: (1.0, 1.003, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7298957937617767: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 292",
+        "bevy_transform::components::transform::Transform": (translation: (-1107.549, 1454.268, -87.011), rotation: (0.00521, 0.04191, 0.99147, 0.12333), scale: (1.0, 0.946, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7457360018102340: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Wall 164",
+        "bevy_transform::components::transform::Transform": (translation: (-1121.358, 1402.167, -72.135), rotation: (-0.05635, -0.00491, 0.08659, 0.99464), scale: (1.0, 0.895, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/0-3"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/stone_wall_b.gltf"),
+      },
+    ),
+    7465713030559515: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 84",
+        "bevy_transform::components::transform::Transform": (translation: (-1037.676, 1424.135, -86.032), rotation: (0.0, 0.0, 0.43758, 0.89918), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    7539696996958137: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 71",
+        "bevy_transform::components::transform::Transform": (translation: (-1101.45, 1450.416, -86.488), rotation: (0.0, 0.0, 0.50644, 0.86227), scale: (0.72, 0.72, 0.72)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    7643188127738135: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 918",
+        "bevy_transform::components::transform::Transform": (translation: (-1053.624, 1374.617, -81.811), rotation: (-0.00138, 0.00221, -0.84779, 0.53032), scale: (1.0, 1.006, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7674752734543044: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 303",
+        "bevy_transform::components::transform::Transform": (translation: (-1084.435, 1460.981, -87.54), rotation: (2e-05, 6e-05, 0.95493, 0.29684), scale: (1.0, 0.97, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7717832786129141: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 293",
+        "bevy_transform::components::transform::Transform": (translation: (-1107.442, 1451.473, -86.368), rotation: (-0.0257, 0.16551, 0.9742, -0.15126), scale: (1.0, 1.055, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    7757586970522601: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 101",
+        "bevy_transform::components::transform::Transform": (translation: (-1039.984, 1420.189, -85.912), rotation: (0.0, 0.0, -0.3264, 0.94523), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_plaster.gltf"),
+      },
+    ),
+    7763977565747552: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 897",
+        "bevy_transform::components::transform::Transform": (translation: (-1062.183, 1409.687, -85.559), rotation: (0.00279, 0.04254, 0.99695, 0.06544), scale: (1.0, 1.013, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7902831085655279: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 58",
+        "bevy_transform::components::transform::Transform": (translation: (-1119.201, 1475.095, -86.954), rotation: (0.0, 0.0, -0.44956, 0.89325), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    7923071117683809: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 308",
+        "bevy_transform::components::transform::Transform": (translation: (-1076.314, 1451.011, -87.347), rotation: (0.00103, -0.00095, -0.68088, 0.73239), scale: (1.0, 0.92, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    8038521637935423: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 77",
+        "bevy_transform::components::transform::Transform": (translation: (-1076.333, 1455.976, -87.427), rotation: (0.0, 0.0, 0.99101, -0.13382), scale: (0.637, 0.637, 0.637)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    8122954314425844: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 302",
+        "bevy_transform::components::transform::Transform": (translation: (-1100.506, 1456.93, -87.135), rotation: (-0.00092, -0.00049, 0.46643, 0.88456), scale: (1.0, 0.943, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    8199562575974023: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 915",
+        "bevy_transform::components::transform::Transform": (translation: (-1066.951, 1381.686, -81.671), rotation: (0.00818, -0.01475, 0.87432, -0.48507), scale: (1.0, 1.007, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    8240254244528812: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 96",
+        "bevy_transform::components::transform::Transform": (translation: (-1120.585, 1480.866, -86.834), rotation: (0.0, 0.0, -0.44956, 0.89325), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_timber.gltf"),
+      },
+    ),
+    8255308289321570: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 81",
+        "bevy_transform::components::transform::Transform": (translation: (-1130.599, 1463.058, -86.439), rotation: (0.0, 0.0, -0.76903, 0.63921), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    8385839537666516: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 286",
+        "bevy_transform::components::transform::Transform": (translation: (-1144.986, 1470.514, -83.695), rotation: (0.00536, 0.05816, 0.99408, 0.09164), scale: (1.0, 1.05, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    8394494489986069: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Picket Fence 299",
+        "bevy_transform::components::transform::Transform": (translation: (-1096.874, 1449.127, -86.533), rotation: (-0.0491, -0.00371, 0.07517, 0.99595), scale: (1.0, 0.992, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_picket.gltf"),
+      },
+    ),
+    8510457246456441: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shrub 68",
+        "bevy_transform::components::transform::Transform": (translation: (-1140.561, 1469.598, -84.677), rotation: (0.0, 0.0, -0.5154, 0.85695), scale: (0.504, 0.504, 0.504)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "foliage/shrub.gltf"),
+      },
+    ),
+    8875094668356215: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Barn 28",
+        "bevy_transform::components::transform::Transform": (translation: (-1065.619, 1416.572, -85.803), rotation: (0.0, 0.0, 0.94372, 0.33075), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/barn_small.gltf"),
+      },
+    ),
+    8936767151080304: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 906",
+        "bevy_transform::components::transform::Transform": (translation: (-1075.63, 1403.498, -83.757), rotation: (0.02269, 0.07808, 0.9571, 0.27811), scale: (1.0, 1.02, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Southfell"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+  },
+)

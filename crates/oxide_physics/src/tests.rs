@@ -706,6 +706,23 @@ fn a_dynamic_model_falls_with_its_mass() {
     }
 }
 
+/// `bevy_rapier3d` weighed every collider of the level (`third_party/bevy_rapier3d/OXIDE.md`).
+#[test]
+fn only_what_moves_is_weighed() {
+    let mut app = app();
+    let cube = |body: RigidBody, x: f32| (body, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(x, 0.0, 5.0));
+    let still = app.world_mut().spawn(cube(RigidBody::Static, 0.0)).id();
+    let falls = app.world_mut().spawn(cube(RigidBody::Dynamic, 3.0)).id();
+    let weight = |app: &mut App, entity: Entity| {
+        steps(app, 2);
+        app.world().get::<rp::ReadColliderMassProperties>(entity).map(|mass| mass.mass)
+    };
+    assert_eq!(weight(&mut app, still), Some(0.0));
+    assert!(weight(&mut app, falls).is_some_and(|mass| mass > 0.1));
+    *app.world_mut().get_mut::<RigidBody>(still).unwrap() = RigidBody::Dynamic;
+    assert_eq!(weight(&mut app, still), weight(&mut app, falls), "it can fall now, and it weighs as much as one like it");
+}
+
 #[derive(Resource, Default)]
 struct Seen(Vec<(bool, Entity, Entity)>);
 

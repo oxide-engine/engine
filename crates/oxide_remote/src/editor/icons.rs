@@ -56,13 +56,14 @@ pub enum ActorIcon {
     Projector,
     Laser,
     FirstPersonPlayer,
+    Procedural,
     Trigger,
     /// An instance of an actor, when nothing of it can be seen.
     Actor,
 }
 
 impl ActorIcon {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::PointLight,
         Self::SpotLight,
         Self::DirectionalLight,
@@ -87,6 +88,7 @@ impl ActorIcon {
         Self::Projector,
         Self::Laser,
         Self::FirstPersonPlayer,
+        Self::Procedural,
         Self::Trigger,
         Self::Actor,
     ];
@@ -119,6 +121,7 @@ impl ActorIcon {
             Self::Projector => "Projector",
             Self::Laser => "LaserProjector",
             Self::FirstPersonPlayer => "FirstPersonController",
+            Self::Procedural => "ProceduralContent",
             Self::Trigger => "Sensor",
             Self::Actor => "Actor",
         }
@@ -151,6 +154,7 @@ impl ActorIcon {
             Self::Projector => "projector",
             Self::Laser => "laser",
             Self::FirstPersonPlayer => "player-first-person",
+            Self::Procedural => "procedural-graph",
             Self::Trigger => "actor-trigger",
             Self::Actor => "actor",
         }
@@ -187,6 +191,7 @@ impl ActorIcon {
             Self::Projector => mask!("projector"),
             Self::Laser => mask!("laser"),
             Self::FirstPersonPlayer => mask!("player-first-person"),
+            Self::Procedural => mask!("procedural-graph"),
             Self::Trigger => mask!("actor-trigger"),
             Self::Actor => mask!("actor"),
         }
@@ -222,6 +227,7 @@ impl ActorIcon {
             Self::RenderSettings => colors::RENDER_SETTINGS,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
             Self::Fixture | Self::Projector | Self::Laser => colors::LIVE,
+            Self::Procedural => colors::PROCEDURAL,
             Self::Trigger | Self::Actor => colors::ACTOR,
         };
         Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)

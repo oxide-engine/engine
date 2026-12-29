@@ -1,0 +1,41 @@
+(
+  resources: {},
+  entities: {
+    330614776075032: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 2128",
+        "bevy_transform::components::transform::Transform": (translation: (1404.105, 112.94, 50.955), rotation: (0.21192, -0.08808, -0.37354, 0.89878), scale: (1.0, 1.365, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6749225595316037: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 2127",
+        "bevy_transform::components::transform::Transform": (translation: (1402.658, 109.92, 50.434), rotation: (-0.11124, 0.00478, -0.04265, 0.99287), scale: (1.0, 1.185, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7176591211264888: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 2126",
+        "bevy_transform::components::transform::Transform": (translation: (1401.849, 106.58, 51.248), rotation: (-0.1158, 0.02279, -0.19177, 0.97432), scale: (1.0, 1.196, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    8411885238311556: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 2125",
+        "bevy_transform::components::transform::Transform": (translation: (1400.975, 103.692, 51.959), rotation: (-0.11003, 0.00911, -0.08198, 0.9905), scale: (1.0, 0.882, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Roads/3-2"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+  },
+)

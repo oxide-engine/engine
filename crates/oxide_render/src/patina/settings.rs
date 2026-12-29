@@ -35,6 +35,34 @@ pub struct Patina {
     pub quality: PatinaQuality,
 }
 
+/// Short-range occlusion of the indirect light of a camera with [`Patina`] (R09-01…10, in
+/// its screen-space version): what stands next to a pixel on the screen and is too small
+/// for the final gather to know about (a pebble, the gap between two boards, the foot of a
+/// tuft) dims the light that Patina adds there. Never the light of the sun and the lamps.
+///
+/// The rendering settings put it on the camera (`ambient_occlusion`); a game without them
+/// can add it by itself.
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq, ExtractComponent)]
+#[reflect(Component, Default, Clone, PartialEq)]
+#[extract_app(RenderApp)]
+pub struct ShortRangeOcclusion {
+    /// How far something hides the light from a pixel, in metres at most. Whatever this
+    /// says it is never farther than the spacing of the screen probes (16 pixels): the
+    /// gather has the occlusion of everything larger, and adding it twice leaves a dark
+    /// halo around every corner.
+    pub radius: f32,
+    /// Directions on the screen looked along, per pixel.
+    pub slices: u32,
+    /// Samples on each side of a direction.
+    pub steps: u32,
+}
+
+impl Default for ShortRangeOcclusion {
+    fn default() -> Self {
+        Self { radius: 0.7285, slices: 2, steps: 4 }
+    }
+}
+
 /// The scalability levels of Patina (R01-29, ch. 01 §1.3). "Off" is
 /// removing the [`Patina`] component from the camera (Bevy uses its own light).
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]

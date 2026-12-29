@@ -1,0 +1,9 @@
+(
+    name: "Clear Valley",
+    icon: PartlyCloudy,
+    cloud_coverage: 0.3,
+    fog: 0.0015,
+    wind: (3.0, 0.0),
+    wind_from_sky: true,
+    gusts: 0.2,
+)

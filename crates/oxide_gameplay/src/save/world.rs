@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use oxide_platform::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use bevy::ecs::archetype::Archetype;
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::component::ComponentId;
 use bevy::ecs::entity::EntityHashMap;
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use super::file::{SaveFile, SavedEntity, SavedPlayer, SavedValues};
+use super::left::{HangsFrom, LeftBehind};
 use super::players::{AwayPlayers, key_of};
 use super::{LoadReport, SavePolicy, SaveSettings, Saveable};
 use crate::player::{ControlledBy, LocalPlayer, PlayerState};
@@ -45,6 +47,12 @@ pub struct WorldHooks {
     pub build: fn(&mut World, Entity),
     /// The resources are those of the save: what the match had taken away goes away again.
     pub settle: fn(&mut World),
+    /// Of the level only what is near the players is loaded (a large world).
+    pub is_partial: fn(&World) -> bool,
+    /// The object that is not loaded and has this name in a save.
+    pub from_away: fn(&World, &str) -> Option<Entity>,
+    /// The name in a save of an object that is not loaded.
+    pub away: fn(&World, Entity) -> Option<String>,
 }
 
 /// On an object made during play from an actor, and on its pieces: until this tick it was as
@@ -74,6 +82,8 @@ pub(super) struct Memory {
     /// When the level was opened: what has not changed since is in its file. `None`: the
     /// level has no file.
     opened: Option<Tick>,
+    /// The same for the objects that arrived later, each with its own.
+    arrived: EntityHashMap<Tick>,
     /// The types that the objects of the level had.
     had: EntityHashMap<Vec<ComponentId>>,
     swept: Tick,
@@ -85,7 +95,7 @@ pub(super) struct Memory {
 
 impl Default for Memory {
     fn default() -> Self {
-        Self { opened: None, had: default(), swept: Tick::new(0), values: default(), kinds: default(), policy: Tick::new(0) }
+        Self { opened: None, arrived: default(), had: default(), swept: Tick::new(0), values: default(), kinds: default(), policy: Tick::new(0) }
     }
 }
 
@@ -101,7 +111,7 @@ struct Row {
 
 impl Row {
     fn finish(self) -> SavedEntity {
-        SavedEntity { id: self.id, made: self.made, components: finish(self.values), removed: self.removed.into_iter().map(str::to_owned).collect() }
+        SavedEntity { id: self.id, made: self.made, components: finish(self.values), removed: self.removed.into_iter().map(str::to_owned).collect(), later: 0 }
     }
 }
 
@@ -125,6 +135,8 @@ impl PlayerRow {
 pub(super) struct Draft {
     file: SaveFile,
     entities: Vec<Row>,
+    /// Objects that are not loaded.
+    left: Vec<SavedEntity>,
     players: BTreeMap<String, PlayerRow>,
     resources: Values,
 }
@@ -132,29 +144,43 @@ pub(super) struct Draft {
 impl Draft {
     pub(super) fn finish(self) -> SaveFile {
         let mut file = self.file;
-        file.entities = self.entities.into_iter().map(Row::finish).collect();
+        file.entities = self.entities.into_iter().map(Row::finish).chain(self.left).collect();
+        file.entities.sort_by(|a, b| a.id.cmp(&b.id));
         file.players.extend(self.players.into_iter().map(|(key, player)| (key, player.finish())));
         file.resources = finish(self.resources);
         file
     }
 }
 
-/// The name of an entity in a save.
-fn name_of(world: &World, entity: Entity) -> Option<String> {
-    let entity = world.get_entity(entity).ok()?;
-    let saveable = entity.get::<Saveable>();
-    if let Some(saveable) = saveable.filter(|saveable| !saveable.id.is_empty()) {
-        return Some(saveable.id.clone());
-    }
-    let name = saveable.and(entity.get::<Name>()).map(|name| name.as_str().to_owned()).filter(|name| !name.is_empty());
-    name.or_else(|| entity.get::<ObjectId>().map(number))
+/// The name of an entity in a save. Of a large world not everybody is there to say that a name
+/// is taken: its objects are called by their number.
+pub(super) fn name_of(world: &World, named: Entity) -> Option<String> {
+    let hooks = world.get_resource::<WorldHooks>();
+    let id = world.get::<ObjectId>(named).copied();
+    let of_a_large_world = id.is_some_and(|id| !id.is_made()) && hooks.is_some_and(|hooks| (hooks.is_partial)(world));
+    let own = own_name(world, named).filter(|_| !of_a_large_world);
+    own.or_else(|| id.map(name_by_id)).or_else(|| (hooks?.away)(world, named))
 }
 
-fn number(id: &ObjectId) -> String {
+/// The name that was given by hand to an entity that is to be saved.
+pub(super) fn own_name(world: &World, named: Entity) -> Option<String> {
+    let entity = world.get_entity(named).ok()?;
+    let saveable = entity.get::<Saveable>()?;
+    let own = if saveable.id.is_empty() { entity.get::<Name>()?.as_str() } else { &saveable.id };
+    Some(own.to_owned()).filter(|name| !name.is_empty())
+}
+
+/// All that an entity may be called in a save, its own name first.
+pub(super) fn names_of(world: &World, named: Entity) -> impl Iterator<Item = String> {
+    [own_name(world, named), world.get::<ObjectId>(named).copied().map(name_by_id)].into_iter().flatten()
+}
+
+/// The name in a save of an object that has no other.
+pub fn name_by_id(id: ObjectId) -> String {
     format!("#{:016x}", id.0)
 }
 
-fn number_of(name: &str) -> Option<ObjectId> {
+pub fn id_by_name(name: &str) -> Option<ObjectId> {
     u64::from_str_radix(name.strip_prefix('#')?, 16).ok().map(ObjectId)
 }
 
@@ -175,6 +201,7 @@ impl ReflectSerializerProcessor for Writer<'_> {
 
 /// Entities are found by name; the steps of the match that was saved become steps of this one.
 struct Reader<'a> {
+    world: &'a World,
     here: &'a HashMap<String, Entity>,
     later: u32,
 }
@@ -188,7 +215,10 @@ impl ReflectDeserializerProcessor for Reader<'_> {
     ) -> Result<Result<Box<dyn PartialReflect>, D>, D::Error> {
         if registration.type_id() == TypeId::of::<Entity>() {
             let entity = match Option::<String>::deserialize(deserializer)? {
-                Some(name) => *self.here.get(&name).ok_or_else(|| D::Error::custom(format!("{name} is not here")))?,
+                Some(name) => {
+                    let here = self.here.get(&name).copied().or_else(|| super::left::find(self.world, &name));
+                    here.ok_or_else(|| D::Error::custom(format!("{name} is not here")))?
+                }
                 None => Entity::PLACEHOLDER,
             };
             return Ok(Ok(Box::new(entity)));
@@ -197,6 +227,35 @@ impl ReflectDeserializerProcessor for Reader<'_> {
             return Ok(Ok(Box::new(Step(u32::deserialize(deserializer)?.wrapping_add(self.later)))));
         }
         Ok(Err(deserializer))
+    }
+}
+
+/// The components that say whether an entity is saved, and how.
+struct Looks {
+    saveable: Option<ComponentId>,
+    object: Option<ComponentId>,
+    made: Option<ComponentId>,
+    disabled: Option<ComponentId>,
+    copied: Option<ComponentId>,
+    player: Option<ComponentId>,
+    still: Option<ComponentId>,
+    body: Option<ComponentId>,
+    pawn: Option<ComponentId>,
+}
+
+impl Looks {
+    fn new(world: &World) -> Self {
+        Self {
+            saveable: world.component_id::<Saveable>(),
+            object: world.component_id::<ObjectId>(),
+            made: world.component_id::<Made>(),
+            disabled: world.component_id::<Disabled>(),
+            copied: world.component_id::<Copied>(),
+            player: world.component_id::<PlayerState>(),
+            still: world.component_id::<StillPlace>(),
+            body: world.component_id::<RigidBody>(),
+            pawn: world.component_id::<ControlledBy>(),
+        }
     }
 }
 
@@ -246,32 +305,105 @@ impl Memory {
         let registry = world.resource::<AppTypeRegistry>().clone();
         let registry = registry.read();
         let world = &*world;
-        let id = |id: Option<ComponentId>| move |of: &bevy::ecs::archetype::Archetype| id.is_some_and(|id| of.contains(id));
-        let (saveable, object, made) = (id(world.component_id::<Saveable>()), id(world.component_id::<ObjectId>()), id(world.component_id::<Made>()));
-        let (disabled, copied, player) = (id(world.component_id::<Disabled>()), id(world.component_id::<Copied>()), id(world.component_id::<PlayerState>()));
-        let (still, body, pawn) = (id(world.component_id::<StillPlace>()), id(world.component_id::<RigidBody>()), id(world.component_id::<ControlledBy>()));
+        let looks = Looks::new(world);
         for archetype in world.archetypes().iter() {
-            let named = saveable(archetype) || object(archetype) || pawn(archetype);
-            if archetype.is_empty() || !named || disabled(archetype) || copied(archetype) || player(archetype) {
+            if archetype.is_empty() {
                 continue;
             }
-            let (made, still) = (made(archetype), still(archetype));
-            let kinds: Vec<(ComponentId, Arc<Kind>)> = archetype
-                .components()
-                .iter()
-                .filter_map(|id| Some((*id, self.kind(world, &registry, *id)?)))
-                .filter(|(_, kind)| (made || !kind.made_of) && !(still && kind.place))
-                .collect();
-            let sure = saveable(archetype) || made || pawn(archetype) || kinds.iter().any(|(_, kind)| kind.marks);
-            if kinds.is_empty() || !(sure || body(archetype)) {
-                continue;
-            }
-            let column = Column { kinds, if_it_moves: !sure };
+            let Some(column) = self.column(world, &registry, archetype, &looks) else { continue };
             for entity in archetype.entities() {
                 self.look_at(world, entity.id(), &column, now);
             }
         }
+        // Who has lost all that it was worth looking at for has something to say too.
+        let lost: Vec<Entity> = self.had.keys().copied().filter(|entity| !self.values.contains_key(entity) && self.has_lost(world, *entity)).collect();
+        self.values.extend(lost.into_iter().map(|entity| (entity, HashMap::new())));
         self.swept = now;
+    }
+
+    /// Whether play took away from an object something that it had in the level.
+    fn has_lost(&self, world: &World, entity: Entity) -> bool {
+        let Ok(it) = world.get_entity(entity) else { return false };
+        self.had.get(&entity).is_some_and(|had| had.iter().any(|id| !it.contains_id(*id)))
+    }
+
+    /// What of the entities of an archetype is saved.
+    fn column(&mut self, world: &World, registry: &TypeRegistry, archetype: &Archetype, looks: &Looks) -> Option<Column> {
+        let has = |id: Option<ComponentId>| id.is_some_and(|id| archetype.contains(id));
+        let named = has(looks.saveable) || has(looks.object) || has(looks.pawn);
+        if !named || has(looks.disabled) || has(looks.copied) || has(looks.player) {
+            return None;
+        }
+        let (made, still) = (has(looks.made), has(looks.still));
+        let kinds: Vec<(ComponentId, Arc<Kind>)> = archetype
+            .components()
+            .iter()
+            .filter_map(|id| Some((*id, self.kind(world, registry, *id)?)))
+            .filter(|(_, kind)| (made || !kind.made_of) && !(still && kind.place))
+            .collect();
+        let sure = has(looks.saveable) || made || has(looks.pawn) || kinds.iter().any(|(_, kind)| kind.marks);
+        (!kinds.is_empty() && (sure || has(looks.body))).then_some(Column { kinds, if_it_moves: !sure })
+    }
+
+    /// These are about to go away: what play changed of them, for when they are back.
+    pub(super) fn leave(&mut self, world: &mut World, entities: &[Entity]) -> Vec<SavedEntity> {
+        self.follow_policy(world);
+        let now = world.change_tick();
+        world.increment_change_tick();
+        let registry = world.resource::<AppTypeRegistry>().clone();
+        let registry = registry.read();
+        let world = &*world;
+        let looks = Looks::new(world);
+        let mut saved = Vec::new();
+        for entity in entities.iter().copied() {
+            let Ok(it) = world.get_entity(entity) else { continue };
+            if let Some(column) = self.column(world, &registry, it.archetype(), &looks) {
+                self.look_at(world, entity, &column, now);
+            }
+            let known = self.values.remove(&entity);
+            let Some(mut values) = known.or_else(|| self.has_lost(world, entity).then(HashMap::new)) else {
+                self.forget(entity);
+                continue;
+            };
+            self.read_missing(world, &registry, entity, &mut values, &mut || false);
+            let row = self.row(world, entity, &values);
+            self.forget(entity);
+            let name = name_of(world, entity).filter(|_| !row.values.is_empty() || !row.removed.is_empty());
+            saved.extend(name.map(|id| Row { id, ..row }.finish()));
+        }
+        saved
+    }
+
+    fn forget(&mut self, entity: Entity) {
+        self.arrived.remove(&entity);
+        self.had.remove(&entity);
+    }
+
+    /// These have just arrived, as the level says: what changes from now on is of the match.
+    pub(super) fn arrive(&mut self, world: &mut World, entities: &[Entity]) {
+        if self.opened.is_none() {
+            return;
+        }
+        self.follow_policy(world);
+        let now = world.change_tick();
+        world.increment_change_tick();
+        let registry = world.resource::<AppTypeRegistry>().clone();
+        let registry = registry.read();
+        let world = &*world;
+        for entity in entities.iter().copied() {
+            let Ok(it) = world.get_entity(entity) else { continue };
+            self.values.remove(&entity);
+            self.arrived.insert(entity, now);
+            let marks = self.marks(world, &registry, it.archetype());
+            if !marks.is_empty() {
+                self.had.insert(entity, marks);
+            }
+        }
+    }
+
+    /// The types of an archetype whose loss is remembered.
+    fn marks(&mut self, world: &World, registry: &TypeRegistry, archetype: &Archetype) -> Vec<ComponentId> {
+        archetype.components().iter().copied().filter(|id| self.kind(world, registry, *id).is_some_and(|kind| kind.marks)).collect()
     }
 
     fn look_at(&mut self, world: &World, entity: Entity, column: &Column, now: Tick) {
@@ -282,6 +414,7 @@ impl Memory {
         let known = self.values.get_mut(&entity);
         let since = match &known {
             Some(_) => Some(self.swept),
+            None if self.arrived.contains_key(&entity) => self.arrived.get(&entity).copied(),
             None => match (it.get::<AsMade>(), it.get::<ObjectId>()) {
                 (Some(made), _) => Some(made.until),
                 (None, Some(id)) if !id.is_made() => self.opened,
@@ -320,42 +453,51 @@ impl Memory {
     /// Reads what changed, until `until`. True when nothing is left to read.
     pub(super) fn refresh(&mut self, world: &World, only: Option<&dyn Fn(Entity) -> bool>, until: Option<Instant>) -> bool {
         let registry = world.resource::<AppTypeRegistry>().read();
-        let mut left = 0;
-        self.values.retain(|entity, values| {
-            let Ok(it) = world.get_entity(*entity) else { return false };
-            if only.is_some_and(|only| !only(*entity)) {
-                return true;
+        let mut read = 0;
+        let mut late = false;
+        let mut is_late = || {
+            // The clock costs about as much as a value: not at every one.
+            read += 1;
+            late |= read % 16 == 0 && until.is_some_and(|until| Instant::now() >= until);
+            late
+        };
+        let mut all = std::mem::take(&mut self.values);
+        all.retain(|entity, values| {
+            if world.get_entity(*entity).is_err() {
+                return false;
             }
-            values.retain(|id, value| {
-                if value.is_some() {
-                    return it.contains_id(*id);
-                }
-                // The clock costs about as much as a value: not at every one.
-                left += 1;
-                if left % 16 == 0 && until.is_some_and(|until| Instant::now() >= until) {
-                    left = usize::MAX / 2;
-                }
-                if left >= usize::MAX / 2 {
-                    return true;
-                }
-                match self.kinds.get(id).cloned().flatten() {
-                    Some(kind) => {
-                        *value = Self::read(world, &registry, *entity, &kind);
-                        value.is_some()
-                    }
-                    None => false,
-                }
-            });
+            if only.is_none_or(|only| only(*entity)) {
+                self.read_missing(world, &registry, *entity, values, &mut is_late);
+            }
             true
         });
-        left < usize::MAX / 2
+        self.values = all;
+        !late
+    }
+
+    /// Reads the values that changed since they were read. `is_late`: no more time for them.
+    fn read_missing(&self, world: &World, registry: &TypeRegistry, entity: Entity, values: &mut HashMap<ComponentId, Option<Arc<Value>>>, is_late: &mut dyn FnMut() -> bool) {
+        let it = world.entity(entity);
+        values.retain(|id, value| {
+            if value.is_some() {
+                return it.contains_id(*id);
+            }
+            if is_late() {
+                return true;
+            }
+            let kind = self.kinds.get(id).cloned().flatten();
+            *value = kind.and_then(|kind| Self::read(world, registry, entity, &kind));
+            value.is_some()
+        });
     }
 
     fn row(&self, world: &World, entity: Entity, values: &HashMap<ComponentId, Option<Arc<Value>>>) -> Row {
         let path = |id: &ComponentId| self.kinds.get(id)?.as_ref().map(|kind| kind.path);
-        let mut read: Values = values.iter().filter_map(|(id, value)| Some((path(id)?, value.clone()?))).collect();
-        read.sort_unstable_by_key(|(path, _)| *path);
         let it = world.entity(entity);
+        let hangs = it.contains::<HangsFrom>();
+        let mut read: Values =
+            values.iter().filter_map(|(id, value)| Some((path(id)?, value.clone()?))).filter(|(path, _)| !hangs || *path != ChildOf::type_path()).collect();
+        read.sort_unstable_by_key(|(path, _)| *path);
         let removed = self.had.get(&entity).into_iter().flatten().filter(|id| !it.contains_id(**id)).filter_map(path).collect();
         Row { id: String::new(), made: it.contains::<Made>(), values: read, removed }
     }
@@ -444,7 +586,7 @@ impl Memory {
             if row.values.is_empty() && row.removed.is_empty() && !row.made && !saveable {
                 continue;
             }
-            let id = name_of(world, entity).filter(|name| !seen.contains(name)).or_else(|| object.as_ref().map(number));
+            let id = name_of(world, entity).filter(|name| !seen.contains(name)).or_else(|| object.map(name_by_id));
             let Some(id) = id else {
                 warn_once!("save: a Saveable entity without a name of its own is not saved");
                 continue;
@@ -467,6 +609,7 @@ impl Memory {
             .collect();
         resources.sort_unstable_by_key(|(path, _)| *path);
 
+        let left = world.get_resource::<LeftBehind>().map(|left| left.iter().cloned().collect()).unwrap_or_default();
         let away = world.get_resource::<AwayPlayers>().map(|away| away.0.clone()).unwrap_or_default();
         Draft {
             file: SaveFile {
@@ -481,6 +624,7 @@ impl Memory {
                 ..default()
             },
             entities,
+            left,
             players,
             resources,
         }
@@ -491,6 +635,7 @@ impl Memory {
         self.follow_policy(world);
         self.values.clear();
         self.had.clear();
+        self.arrived.clear();
         let now = world.change_tick();
         world.increment_change_tick();
         self.opened = from_file.then_some(now);
@@ -502,8 +647,7 @@ impl Memory {
         let registry = registry.read();
         let world = &*world;
         for archetype in world.archetypes().iter().filter(|archetype| !archetype.is_empty()) {
-            let marks: Vec<ComponentId> =
-                archetype.components().iter().copied().filter(|id| self.kind(world, &registry, *id).is_some_and(|kind| kind.marks)).collect();
+            let marks = self.marks(world, &registry, archetype);
             if !marks.is_empty() {
                 self.had.extend(archetype.entities().iter().map(|entity| (entity.id(), marks.clone())));
             }
@@ -519,9 +663,9 @@ fn by_name(world: &mut World) -> HashMap<String, Entity> {
     let mut here = HashMap::new();
     for (id, entity) in all {
         if let Some(id) = id {
-            here.insert(number(&id), entity);
+            here.insert(name_by_id(id), entity);
         }
-        if let Some(name) = name_of(world, entity) {
+        if let Some(name) = own_name(world, entity) {
             here.entry(name).or_insert(entity);
         }
     }
@@ -532,22 +676,22 @@ fn by_name(world: &mut World) -> HashMap<String, Entity> {
 pub(super) struct Applying<'a> {
     pub registry: &'a TypeRegistry,
     pub here: HashMap<String, Entity>,
-    /// How many steps later than the save it is.
+    /// How many steps later than the save it is ([`SavedEntity::later`] apart).
     pub later: u32,
 }
 
 impl Applying<'_> {
-    fn read(&self, path: &str, value: &Value) -> Result<(ReflectComponent, Box<dyn PartialReflect>), String> {
+    fn read(&self, world: &World, path: &str, value: &Value, later: u32) -> Result<(ReflectComponent, Box<dyn PartialReflect>), String> {
         let registration = self.registry.get_with_type_path(path).ok_or_else(|| format!("{path}: the game does not know this type"))?;
         let component = registration.data::<ReflectComponent>().ok_or_else(|| format!("{path}: missing #[reflect(Component)]"))?;
-        let mut reader = Reader { here: &self.here, later: self.later };
+        let mut reader = Reader { world, here: &self.here, later: self.later.wrapping_add(later) };
         let value = TypedReflectDeserializer::with_processor(registration, self.registry, &mut reader).deserialize(value).map_err(|err| format!("{path}: {err}"))?;
         Ok((component.clone(), value))
     }
 
     pub(super) fn put(&self, world: &mut World, entity: Entity, saved: &SavedEntity, report: &mut LoadReport) {
         for (path, value) in &saved.components {
-            match self.read(path, value) {
+            match self.read(world, path, value, saved.later) {
                 Ok((component, value)) => {
                     if let Ok(mut entity) = world.get_entity_mut(entity) {
                         component.insert(&mut entity, &*value, self.registry);
@@ -585,6 +729,18 @@ pub(super) fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, St
 
     // What the level does not have, first: the others may speak of it.
     let mut applying = Applying { registry: &registry, here: by_name(world), later };
+    // What is not loaded gets its own when it arrives.
+    let partial = hooks.filter(|hooks| (hooks.is_partial)(world));
+    let waits = |saved: &SavedEntity| {
+        // One that is nobody is a piece of an object that is not loaded.
+        let of_the_level = !saved.made && id_by_name(&saved.id).is_some_and(|id| !id.is_made());
+        !applying.here.contains_key(&saved.id) && partial.is_some_and(|hooks| of_the_level || (hooks.from_away)(world, &saved.id).is_some())
+    };
+    let (left, saved_here): (Vec<&SavedEntity>, Vec<&SavedEntity>) = file.entities.iter().partition(|saved| waits(saved));
+    report.matched += left.len();
+    if let Some(mut behind) = world.get_resource_mut::<LeftBehind>() {
+        left.into_iter().for_each(|saved| behind.keep(SavedEntity { later: saved.later.wrapping_add(later), ..saved.clone() }));
+    }
     let wanted: HashSet<&str> = file.entities.iter().map(|saved| saved.id.as_str()).collect();
     let despawn_missing = world.resource::<SaveSettings>().despawn_missing;
     let extra: Vec<Entity> = world
@@ -595,7 +751,7 @@ pub(super) fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, St
             !controlled && ((*saveable && despawn_missing) || made)
         })
         .map(|(entity, ..)| entity)
-        .filter(|entity| !name_of(world, *entity).is_some_and(|name| wanted.contains(name.as_str())) && !world.get::<ObjectId>(*entity).is_some_and(|id| wanted.contains(number(id).as_str())))
+        .filter(|entity| !names_of(world, *entity).any(|name| wanted.contains(name.as_str())))
         .collect();
     for entity in extra {
         if world.despawn(entity) {
@@ -603,12 +759,12 @@ pub(super) fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, St
         }
     }
     let mut new = Vec::new();
-    for saved in &file.entities {
+    for saved in saved_here.iter().copied() {
         if applying.here.contains_key(&saved.id) {
             report.matched += 1;
             continue;
         }
-        let object = number_of(&saved.id);
+        let object = id_by_name(&saved.id);
         let entity = match object {
             Some(id) => world.spawn(id).id(),
             None => world.spawn((Name::new(saved.id.clone()), Saveable::with_id(saved.id.clone()))).id(),
@@ -634,7 +790,7 @@ pub(super) fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, St
         }
         applying.here = by_name(world);
     }
-    for saved in &file.entities {
+    for saved in saved_here {
         if let Some(entity) = applying.here.get(&saved.id) {
             applying.put(world, *entity, saved, &mut report);
         }
@@ -652,7 +808,7 @@ pub(super) fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, St
             report.skipped.push(format!("resource {path}: not present in this game"));
             continue;
         };
-        match applying.read(path, value) {
+        match applying.read(world, path, value, 0) {
             Ok((_, value)) => {
                 world.insert_reflect_resource(id, value);
                 report.values += 1;

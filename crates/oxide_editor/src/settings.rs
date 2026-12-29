@@ -133,6 +133,8 @@ pub struct Settings {
     pub wrap_tabs: bool,
     /// The Outliner draws the lines of its tree, from the level down.
     pub outliner_tree_lines: bool,
+    /// The map of the Large World panel shows the Player Starts.
+    pub map_player_starts: bool,
     /// While the Outliner scrolls, the open parents of the rows in view stay
     /// pinned under the level row.
     pub outliner_sticky_parents: bool,
@@ -232,6 +234,7 @@ impl Default for Settings {
             view_quality: ViewQuality::default(),
             wrap_tabs: false,
             outliner_tree_lines: true,
+            map_player_starts: true,
             outliner_sticky_parents: true,
             content_thumbnail_size: crate::panels::content_browser::DEFAULT_THUMBNAIL_SIZE,
             scale_locked: false,

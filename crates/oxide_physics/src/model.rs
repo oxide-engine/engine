@@ -52,11 +52,22 @@ pub struct ModelCollision {
     moving: Vec<Piece>,
     has_triangles: bool,
     faces: OnceLock<Vec<[Vec3; 3]>>,
+    /// The box around the shapes that stand still.
+    bounds: Option<(Vec3, Vec3)>,
 }
 
 fn piece(place: Transform, shape: rp::Collider) -> Piece {
     let volume = shape.raw.mass_properties(1.0).mass().abs().max(1e-6);
     Piece { place, shape, volume }
+}
+
+fn piece_bounds(piece: &Piece) -> (Vec3, Vec3) {
+    let bounds = piece.shape.raw.compute_local_aabb();
+    let corners = (0..8).map(|corner| {
+        let pick = |axis: usize| if corner >> axis & 1 == 0 { bounds.mins[axis] } else { bounds.maxs[axis] };
+        piece.place.transform_point(Vec3::new(pick(0), pick(1), pick(2)))
+    });
+    corners.fold((Vec3::MAX, Vec3::MIN), |(low, high), corner| (low.min(corner), high.max(corner)))
 }
 
 fn hull(points: &[Vec3]) -> Option<rp::Collider> {
@@ -66,6 +77,12 @@ fn hull(points: &[Vec3]) -> Option<rp::Collider> {
         let half = ((high - low) / 2.0).max(Vec3::splat(0.005));
         half.is_finite().then(|| rp::Collider::compound(vec![((low + high) / 2.0, Quat::IDENTITY, rp::Collider::cuboid(half.x, half.y, half.z))]))
     })
+}
+
+impl std::fmt::Debug for ModelCollision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ModelCollision of {} shapes", self.still.len())
+    }
 }
 
 impl ModelCollision {
@@ -111,11 +128,17 @@ impl ModelCollision {
             still.push(piece(Transform::IDENTITY, shape.clone()));
             moving.push(piece(Transform::IDENTITY, shape));
         }
-        Self { still, moving, has_triangles, faces: OnceLock::new() }
+        let bounds = still.iter().map(piece_bounds).reduce(|(low, high), (l, h)| (low.min(l), high.max(h)));
+        Self { still, moving, has_triangles, faces: OnceLock::new(), bounds }
     }
 
     pub fn is_empty(&self) -> bool {
         self.still.is_empty()
+    }
+
+    /// The box around all of it, in the space of the model. `None`: it has no shapes.
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.bounds
     }
 
     /// The triangles of all the shapes, in the space of the model: for the

@@ -26,8 +26,6 @@ use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on, futures
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_axes::ground;
 use oxide_remote::EditorOnly;
-#[cfg(not(target_arch = "wasm32"))]
-use oxide_render::facet::core::{dag, encode, hierarchy};
 use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetUse, Foot, OnGround};
 use oxide_render::material_graph::{GraphMaterial, GraphMaterialAsset, GraphMaterials, MaterialState};
 use std::sync::Arc;
@@ -450,7 +448,7 @@ fn update_prototypes(
                         waiting |= recent;
                         continue;
                     };
-                    loading.converting.insert(entity, AsyncComputeTaskPool::get().spawn(async move { convert(&data) }));
+                    loading.converting.insert(entity, AsyncComputeTaskPool::get().spawn(async move { FacetAsset::from_mesh(&data) }));
                 }
                 let Some(done) = loading.converting.get_mut(&entity).and_then(|task| block_on(future::poll_once(task))) else {
                     waiting = true;
@@ -485,47 +483,6 @@ fn update_prototypes(
 fn top_of(local: Affine3A, min: Vec3, max: Vec3) -> f32 {
     let row = Vec3::new(local.x_axis.z, local.y_axis.z, local.z_axis.z);
     local.translation.z + (row * min).max(row * max).element_sum()
-}
-
-/// In a browser nobody can build virtualized geometry, nor draw it: the mesh stays as it is.
-#[cfg(target_arch = "wasm32")]
-fn convert(_: &Mesh) -> Option<FacetAsset> {
-    None
-}
-
-/// The virtualized geometry of a mesh that does not have it from the import.
-#[cfg(not(target_arch = "wasm32"))]
-fn convert(mesh: &Mesh) -> Option<FacetAsset> {
-    use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
-    if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
-        return None;
-    }
-    let positions: Vec<[f32; 3]> = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?.to_vec();
-    let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).and_then(|v| v.as_float3()).map(<[_]>::to_vec).unwrap_or_default();
-    let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
-        Some(Values::Float32x2(uvs)) => uvs.clone(),
-        _ => Vec::new(),
-    };
-    let colors = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
-        Some(Values::Float32x4(colors)) if colors.iter().flatten().any(|&v| v < 0.999) => colors.clone(),
-        _ => Vec::new(),
-    };
-    let indices: Vec<u32> = match mesh.indices() {
-        Some(Indices::U16(i)) => i.iter().map(|&i| i as u32).collect(),
-        Some(Indices::U32(i)) => i.clone(),
-        None => (0..positions.len() as u32).collect(),
-    };
-    let indices = indices.chunks_exact(3).filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).flatten().copied().collect();
-    let mut source = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0 };
-    source.validate().ok()?;
-    if source.normals.is_empty() {
-        source.normals = dag::smooth_normals(&source.positions, &source.indices);
-    }
-    let dag = dag::build(&mut source);
-    let hierarchy = hierarchy::build(&dag);
-    let precision = encode::effective_precision(&source, encode::DEFAULT_POSITION_PRECISION);
-    let encoded = encode::encode("foliage", &source, &dag, &hierarchy, precision);
-    Some(FacetAsset::in_memory(vec![Arc::new(encoded.mesh)], encoded.streaming))
 }
 
 fn update_cells(
@@ -755,7 +712,7 @@ fn update_cells(
                 .map(|plant| {
                     let world_from_local = plant.at * part.local;
                     let offset = Vec3::from(plant.at.translation - world_from_local.translation).truncate();
-                    BulkInstance { world_from_local, draw_distance: plant.reach, foot: Foot { offset, steep: plant.steep, tall: top * plant.at.z_axis.length() } }
+                    BulkInstance { world_from_local, draw_distance: plant.reach, foot: Foot { offset, steep: plant.steep, tall: top * plant.at.z_axis.length() }, shift: Vec3::ZERO }
                 })
                 .collect();
             let instances = FacetInstances {

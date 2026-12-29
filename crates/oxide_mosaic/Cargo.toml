@@ -1,0 +1,15 @@
+[package]
+name = "oxide_mosaic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Large worlds of OxideEngine without Bevy: levels in tiles, the index of their objects, the cells that are loaded and in which order"
+
+[dependencies]
+# What compresses the pieces of a level that is ready to be played.
+oxide_platform.workspace = true
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+serde.workspace = true
+# The text of a level is RON, same version as the scenes.
+ron = "0.12"

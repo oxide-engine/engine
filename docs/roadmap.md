@@ -13,7 +13,11 @@ Things decided or reported, not yet started.
 
 ## Other
 
-- Multiplayer (`docs/multiplayer.md`, #133): a player who hosts or a dedicated server (Windows and Linux), with one way to write the game. Built: hosting and joining, prediction, levels, actors and scripts, worlds that are saved with their players, Play with several players. Next: Steam (invites, relay), then worlds bigger than what everybody can be told of.
+- Multiplayer (`docs/multiplayer.md`, #133): a player who hosts or a dedicated server (Windows and Linux), with one way to write the game. Built: hosting and joining, prediction, levels, actors and scripts, worlds that are saved with their players, Play with several players. In a Large World each machine is told only of what is near who plays there. Next: Steam (invites, relay).
+
+- Procedural content (`docs/procedural.md`, #163): graphs that place models over an area or along a spline, worked out a square at a time. Next: graphs inside graphs, Actors among what is placed, roads that cut blocks and buildings made of pieces, objects taken out or moved by hand without turning the rest into objects, and content worked out during the game.
+
+- Large worlds beyond 8 km (`docs/large-worlds.md`, #156): positions are 32-bit numbers, precise to a millimetre as far as 8 km from the origin and to 4 mm at 60 km. A larger world needs an origin that follows the player.
 
 - Blender add-on (`docs/blender.md`), after Send to Oxide: send a whole Blender scene as a level (each object or linked instance an entity with its transform), then a live link that moves objects in the editor's viewport while they move in Blender.
 

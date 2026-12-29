@@ -694,14 +694,14 @@ mod natives {
     pub(super) fn publish_ai_natives(
         requests: Res<NativeRequests>,
         hooks: Option<ResMut<TarsiaNativeHooks>>,
-        agents: Query<(Entity, Option<&oxide_gameplay::ai::Awareness>, Option<&oxide_gameplay::ai::AiQueries>)>,
+        agents: Query<
+            (Entity, Option<&oxide_gameplay::ai::Awareness>, Option<&oxide_gameplay::ai::AiQueries>),
+            Or<(With<oxide_gameplay::ai::Awareness>, With<oxide_gameplay::ai::AiQueries>)>,
+        >,
     ) {
         let Some(mut hooks) = hooks else { return };
         let mut seen: HashMap<u64, (Option<oxide_gameplay::ai::Awareness>, Vec<String>, Vec<(String, Option<Vec3>)>)> = HashMap::new();
         for (entity, aware, queries) in &agents {
-            if aware.is_none() && queries.is_none() {
-                continue;
-            }
             let waiting = queries.map(|queries| queries.waiting().map(str::to_owned).collect()).unwrap_or_default();
             let answers = queries.map(|queries| queries.answers().iter().map(|answer| (answer.key.clone(), answer.best.map(|best| best.place))).collect()).unwrap_or_default();
             seen.insert(entity.to_bits(), (aware.cloned(), waiting, answers));

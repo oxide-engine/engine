@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }` → PNG of the window.
+    /// "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -125,6 +125,13 @@ pub mod methods {
     pub const SCENE_SAVE: &str = "scene.save";
     /// `{ "path" }`: absolute, or relative to the Content folder.
     pub const SCENE_LOAD: &str = "scene.load";
+    /// `{ "preset"?: id, "force"? }`: a new level from a preset of `scene.presets`, the empty
+    /// one without `preset` (*File › New Scene*). An empty one is open when this answers; the
+    /// level of a template is copied into the project with the assets it needs, and opens when
+    /// they are imported: `{ "path": <level> }`, then `level.current`.
+    pub const SCENE_NEW: &str = "scene.new";
+    /// `{}`: what a new level can start from: `{ "presets": [{ "id", "name", "description" }] }`.
+    pub const SCENE_PRESETS: &str = "scene.presets";
 
     /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error",
     ///   "log"?: "editor" | "package" }`.
@@ -147,7 +154,8 @@ pub mod methods {
 
     /// `{ "players"?: n }`: Play-In-Editor (saves the scene and starts it). With several
     /// players the viewport shows the first and the others have windows of their own;
-    /// without the parameter, as many as `play.players` says.
+    /// without the parameter, as many as `play.players` says. With `at` they start from that point
+    /// of the level, on the ground, and not from the Player Starts.
     pub const PLAY_START: &str = "play.start";
     /// `{ "players"?: n, "network"?: "perfect" | "near" | "far" | "bad" | { "delay_ms"?,
     /// "jitter_ms"?, "lost_percent"? } }`: how many play when Play begins, and the network
@@ -697,6 +705,33 @@ pub mod methods {
     /// `Spline` (`.points`, the outline of a region) and `Zone` (`.strength`,
     /// `.overrides`).
     pub const ZONE_STATE: &str = "zone.state";
+    /// `{ "cells"?: bool }`: the open level as a Large World (`oxide_protocol::mosaic::WorldState`):
+    /// how many objects it has and how many are loaded, what they are loaded around and, with
+    /// `cells`, every cell as `[x, y, side, "loaded" | "arriving" | "leaving" | "away", objects]`.
+    pub const WORLD_STATE: &str = "world.state";
+    /// `{ "on": bool }`: makes the open level a Large World (only what is around the player and
+    /// the camera is loaded; at the next save it becomes many files), or one loaded whole again.
+    pub const WORLD_SET: &str = "world.set";
+    /// `{ "entity": id }` or `{ "name": string }`: why an object is loaded, or is not.
+    pub const WORLD_WHY: &str = "world.why";
+    /// `{ "entities": [id] }`: loads the objects that are not, with what stands near them. Every
+    /// method that names an object does it by itself.
+    pub const WORLD_LOAD: &str = "world.load";
+    /// `{ "x", "y" }`: takes the camera of the viewport above a point of the level, in metres.
+    pub const WORLD_GO: &str = "world.go";
+    /// `{ "x", "y" }`: that point on the landscape, `[x, y, z]`.
+    pub const WORLD_GROUND: &str = "world.ground";
+    /// `{ "x", "y", "on"?: bool }`: keeps loaded what is around a point wherever the camera goes,
+    /// up to eight places, until the level is closed; with `on` false lets it go.
+    pub const WORLD_KEEP: &str = "world.keep";
+    /// `{ "x", "y" }`: selects what stands in the square of the map that the point is in, loaded
+    /// or not.
+    pub const WORLD_SELECT: &str = "world.select";
+    /// `{ "show"?: "whole" | "camera", "zoom"?: number, "player_starts"?: bool }`: the map of the
+    /// Large World panel. The whole level, or the camera in the middle with the same zoom; then
+    /// `zoom` times as large. Replies `{ center, metres_per_pixel, whole, camera_in_view,
+    /// player_starts }`.
+    pub const WORLD_MAP: &str = "world.map";
     /// The Camera Rails of the level (`entity.create kind=camera_rail`):
     /// `{ rails: [{ entity, name, playing, time, seconds, distance, length,
     /// position, rotation }] }`. The rail is the `Spline` of the entity above
@@ -778,6 +813,29 @@ pub mod methods {
     pub const GIT_IGNORE: &str = "git.ignore";
     /// No parameters: makes a git repository of the project ("Start Version Control").
     pub const GIT_START: &str = "git.start";
+    /// No parameters: the nodes of the procedural graphs (`docs/procedural.md`), each with its
+    /// inputs, properties and what comes out of it: `{ nodes }`.
+    pub const PROCEDURAL_NODES: &str = "procedural.nodes";
+    /// `{ "path" }`: a procedural graph (`.oxproc`): `{ graph, text, problems, parameters }`.
+    pub const PROCEDURAL_GET: &str = "procedural.get";
+    /// `{ "path", "graph" }`: writes a graph, given as JSON or as the text of the file; a new
+    /// file is made. The level that uses it follows at once.
+    pub const PROCEDURAL_SET: &str = "procedural.set";
+    /// `{ "path", "edits" }`: changes some nodes and links, all of them or none; a new file is
+    /// made. `add` can give a node a name (`as`) for the edits after it; answers as
+    /// `procedural.get`, and `names`, the numbers of those nodes.
+    pub const PROCEDURAL_EDIT: &str = "procedural.edit";
+    /// No parameters: what every object with a graph has made in the level: `{ contents,
+    /// splines, layers }`, with the models, the parts that wait, the problems, and the points
+    /// and the milliseconds of each node.
+    pub const PROCEDURAL_STATE: &str = "procedural.state";
+    /// `{ "entity" }`: Convert to Objects, with undo: in the place of an object with a graph an
+    /// ordinary object for each model that the graph puts in its area. Answers at once.
+    pub const PROCEDURAL_CONVERT: &str = "procedural.convert";
+    /// `{ "path", "node" }`: Show Points: the points that come out of a node of a graph are drawn
+    /// in the level, around where the camera looks; of a node that places models, those it puts
+    /// them on. Without a `node` they go away.
+    pub const PROCEDURAL_SHOW: &str = "procedural.show";
     /// `{ "path" }`: an AI query (`.oxquery`, `docs/ai.md`): `{ query, text }`, as JSON and
     /// as the text of its file.
     pub const AI_QUERY_GET: &str = "ai.query.get";
@@ -1338,7 +1396,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1411,7 +1469,7 @@ pub mod methods {
         (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
         (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
         (LEVEL_CURRENT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" | "water" | "vertex_paint" | "players" | "ai_debugger" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" | "water" | "vertex_paint" | "players" | "ai_debugger" | "large_world" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -1436,6 +1494,8 @@ pub mod methods {
         (BRP, r#"{ "method": string, "params"?: <json>, "player"?: n }"#),
         (SCENE_SAVE, r#"{ "path": string }"#),
         (SCENE_LOAD, r#"{ "path": string }"#),
+        (SCENE_NEW, r#"{ "preset"?: "empty" | "empty_large_world" | <id from scene.presets>, "force"?: bool }"#),
+        (SCENE_PRESETS, "{}"),
         (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error", "log"?: "editor" | "package" }"#),
         (LOG_CLEAR, "{}"),
         (LOG_FILES, "{}"),
@@ -1443,7 +1503,7 @@ pub mod methods {
         (TOAST_SHOW, r#"{ "kind"?: "info" | "success" | "warning" | "error", "title"?: string, "text"?: string, "progress"?: 0..1 | null, "id"?: <toast> }"#),
         (TOAST_DISMISS, r#"{ "id": <toast> }"#),
         (TOAST_ACTION, r#"{ "id": <toast>, "index"?: 0 | 1 }"#),
-        (PLAY_START, r#"{ "players"?: n }"#),
+        (PLAY_START, r#"{ "players"?: n, "at"?: [x, y] (metres) }"#),
         (PLAY_PLAYERS, r#"{ "players"?: 1..8, "network"?: "perfect" | "near" | "far" | "bad" | { "delay_ms"?, "jitter_ms"?, "lost_percent"? } }"#),
         (NET_STATUS, r#"{ "player"?: n }"#),
         (PLAY_SIMULATE, "{}"),
@@ -1456,7 +1516,7 @@ pub mod methods {
         (PLAY_GAMEPAD, r#"{ "button"?: "South" | ..., "axis"?: "LeftStickX" | ..., "value"?: -1..1, "press"?: "tap" | "down" | "up", "seconds"?: n }"#),
         (PLAY_SEQUENCE, r#"{ "steps": [{ "do": "key" | "mouse" | "text" | "gamepad" | "wait", ...the parameters of that method }] }"#),
         (PLAY_RELEASE, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id>, "viewport"?: [x, y] (0 to 1) }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id>, "viewport"?: [x, y] (0 to 1), "ground"?: [x, y] (metres) }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1631,6 +1691,15 @@ pub mod methods {
         (CAMERA_RAIL_SEEK, r#"{ "seconds": s, "entity"?: <id> | "name"?: string }"#),
         (CAMERA_VIEW, r#"{ "camera"?: <id> | "name"?: string, "transition"?: "glide" | "fade_to_black", "seconds"?: s, "curve"?: <preset> | "x1, y1, x2, y2" }"#),
         (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
+        (WORLD_STATE, r#"{ "cells"?: bool }"#),
+        (WORLD_SET, r#"{ "on": bool }"#),
+        (WORLD_WHY, r#"{ "entity": <id> } | { "name": string }"#),
+        (WORLD_LOAD, r#"{ "entities": [<id>] }"#),
+        (WORLD_GO, r#"{ "x": m, "y": m }"#),
+        (WORLD_GROUND, r#"{ "x": m, "y": m }"#),
+        (WORLD_KEEP, r#"{ "x": m, "y": m, "on"?: bool }"#),
+        (WORLD_SELECT, r#"{ "x": m, "y": m }"#),
+        (WORLD_MAP, r#"{ "show"?: "whole" | "camera", "zoom"?: number, "player_starts"?: bool }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
         (WEATHER_STATE, r#"{ "position"?: [x, y, z] (default: the camera; `here` in the answer is the weather there, zones included) }"#),
@@ -1650,6 +1719,13 @@ pub mod methods {
         (GIT_DISCARD, r#"{ "paths": [<file or folder of the project>] }"#),
         (GIT_IGNORE, r#"{ "apply"?: bool }"#),
         (GIT_START, "{}"),
+        (PROCEDURAL_NODES, "{}"),
+        (PROCEDURAL_GET, r#"{ "path": <.oxproc> }"#),
+        (PROCEDURAL_SET, r#"{ "path": <.oxproc>, "graph": <text of the file> | { "nodes": […], "links": […] } }"#),
+        (PROCEDURAL_EDIT, r#"{ "path": <.oxproc>, "edits": [{ "add": { "kind": "scatter", "as"?: name, "at"?: [x, y], "set"?: { "spacing": 6 } } } | { "set": { "node": n | name, "spacing": 6 } } | { "reset": { "node", "name" } } | { "link": { "from", "to", "output"?, "input"? } } | { "unlink": { "node", "input" } } | { "remove": { "node" } } | { "move": { "node", "to": [x, y] } } | { "describe": { "text" } }] }"#),
+        (PROCEDURAL_STATE, "{}"),
+        (PROCEDURAL_CONVERT, r#"{ "entity": id }"#),
+        (PROCEDURAL_SHOW, r#"{ "path": <.oxproc>, "node": n | null }"#),
         (AI_QUERY_GET, r#"{ "path": <.oxquery> }"#),
         (AI_QUERY_SET, r#"{ "path": <.oxquery>, "query": <text of the file> | { "generators": […], "tests": […], "pick": "Best" } }"#),
         (AI_QUERY_RUN, r#"{ "path"?: <.oxquery>, "query"?: <text> | {…}, "entity"?: id (default: the selected one), "at"?: [x, y, z], "target"?: id, "limit"?: n }"#),

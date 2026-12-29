@@ -6,6 +6,7 @@
 //!   [`Saveable`] marks any other object, and gives it a name of its own if it needs one.
 //! - **Who saves.** Whoever decides what happens: the game played alone, who hosts a match, a
 //!   server. On the machine of a player who joined a save is refused.
+//! - **What is not loaded** of a large world keeps its changes too ([`left`]).
 //! - **The people** of the world have their things under their identity ([`players`]): also
 //!   who is away.
 //! - Reading the world is on the main thread; encoding, writing (atomic), reading, decoding
@@ -24,6 +25,7 @@
 //! ```
 
 mod file;
+mod left;
 mod players;
 mod world;
 
@@ -38,11 +40,12 @@ use oxide_net::{Role, has_authority};
 use serde::{Deserialize, Serialize};
 
 pub use file::{SaveFile, SavedEntity, SavedPlayer, SavedValues, SlotInfo, write_atomic};
+pub use left::{HangsFrom, LeftBehind, arrive, leave, remembers};
 pub use players::AwayPlayers;
 #[cfg(feature = "online")]
 pub(crate) use players::remember;
 pub(crate) use players::forget;
-pub use world::{AsMade, WorldHooks};
+pub use world::{AsMade, WorldHooks, id_by_name, name_by_id};
 
 use crate::flow::GameState;
 use world::Memory;
@@ -242,6 +245,7 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<SaveTasks>()
         .init_resource::<Memory>()
         .init_resource::<AwayPlayers>()
+        .init_resource::<LeftBehind>()
         .init_resource::<Autosave>()
         .register_type::<Saveable>()
         .add_message::<SaveRequest>()
@@ -285,6 +289,7 @@ pub fn level_opened(world: &mut World, from_file: bool) {
         return;
     }
     world.resource_scope(|world, mut memory: Mut<Memory>| memory.begin(world, from_file));
+    world.get_resource_or_init::<LeftBehind>().clear();
     // Whoever is away was somewhere in the other level.
     for player in world.resource_mut::<AwayPlayers>().0.values_mut() {
         for piece in player.pawn.iter_mut().filter(|piece| piece.id.is_empty()) {

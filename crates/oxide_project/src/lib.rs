@@ -34,7 +34,7 @@ pub mod registry;
 pub use db::{AssetDatabase, AssetRecord, ScanReport, SearchHit};
 pub use collision::{CollisionMode, CollisionSettings};
 pub use guid::AssetGuid;
-pub use kind::{AssetKind, companions};
+pub use kind::{AssetKind, companion_files, companions};
 pub use manifest::{Manifest, ManifestEntry};
 pub use registry::{AssetMeta, AssetRegistry, GltfSettings, ModelAxes, Pivot, SplatAxes, SplatSettings, TextureRole, TextureSettings, VectorSource};
 pub use project::{BuildConfiguration, DEFAULT_GAME_ICON, Project, ProjectConfig};

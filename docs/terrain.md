@@ -169,7 +169,8 @@ terrain grid.
   a smooth 140 m weight fade into meadow and slope-driven rock so border paths
   do not streak to the horizon. Spawned with `RenderInternal`, `EditorOnly`,
   `NotShadowCaster`, `NoFrustumCulling` and `Pickable::IGNORE` (zero physics,
-  shadow, Patina SDF/RT or Outliner cost).
+  shadow, Patina SDF/RT or Outliner cost). No tree grows on it: a layer with a
+  canopy shows its crowns there from any distance, not only from afar.
 - **Collisions**: one heightfield per chunk. At load they are prepared on all
   threads; during an edit they are redone on a worker thread. The navmesh
   follows them like any other collider. While the file of a terrain

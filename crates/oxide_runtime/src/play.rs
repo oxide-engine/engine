@@ -54,11 +54,12 @@ pub fn start(world: &mut World) -> Result<(), String> {
         return Err("already playing".to_owned());
     }
     crate::actors::instance::spawn_waiting(world);
+    crate::mosaic::level::play_started(world)?;
     let snapshot = snapshot(world);
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_started(world);
     restart_scripts(world);
-    let selection = world.resource::<EditorState>().selection.clone();
+    let selection = world.resource::<EditorState>().selection.to_vec();
     let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone());
     world.insert_resource(PlaySnapshot(snapshot, selection, level));
     let mut state = world.resource_mut::<EditorState>();
@@ -82,11 +83,21 @@ pub fn simulate(world: &mut World) -> Result<(), String> {
 
 /// Returns the new ids of the entities destroyed while playing and recreated.
 pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
-    let Some(PlaySnapshot(snapshot, selection, level)) = world.remove_resource::<PlaySnapshot>() else {
+    let Some(PlaySnapshot(mut snapshot, selection, level)) = world.remove_resource::<PlaySnapshot>() else {
         return Err("not playing".to_owned());
     };
     world.resource_mut::<Time<Virtual>>().pause();
-    let (restored, entities) = restore(world, snapshot)?;
+    #[cfg(feature = "gameplay")]
+    world.remove_resource::<oxide_gameplay::flow::PlayFrom>();
+    let (restored, entities) = match crate::mosaic::level::reopen(world)? {
+        Some(entities) => (Restored { recreated: entities.len(), ..default() }, entities),
+        None => {
+            crate::mosaic::stream::play_stopped(world, &mut snapshot);
+            let restored = restore(world, snapshot)?;
+            crate::mosaic::stream::is_as_before_play(world);
+            restored
+        }
+    };
     #[cfg(feature = "net")]
     crate::net::close_play(world);
     // A level changed during Play: the scene is the editor's level again, so
@@ -141,7 +152,17 @@ fn start_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             started.join = Some(crate::net::open_play(world, request.players).map_err(internal_error)?);
         }
     }
+    #[cfg(feature = "gameplay")]
+    if let Some(at) = request.at {
+        if !at.iter().all(|metres| metres.is_finite()) {
+            return Err(oxide_remote::invalid_params("the point must be made of two numbers"));
+        }
+        let from = crate::editing::player_at(world, at.into());
+        world.insert_resource(oxide_gameplay::flow::PlayFrom(from));
+    }
     if let Err(err) = if request.simulate { simulate(world) } else { start(world) } {
+        #[cfg(feature = "gameplay")]
+        world.remove_resource::<oxide_gameplay::flow::PlayFrom>();
         #[cfg(feature = "net")]
         crate::net::close_play(world);
         return Err(internal_error(err));
@@ -161,6 +182,11 @@ fn stop_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// paths too.
 pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
     let Some(mut snapshot) = world.remove_resource::<PlaySnapshot>() else { return };
+    if let Some(level) = &mut snapshot.2
+        && let Some((_, to)) = moved.iter().find(|(from, _)| from == level)
+    {
+        *level = to.clone();
+    }
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let server = world.get_resource::<AssetServer>().cloned();
@@ -230,6 +256,10 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let mut identity: EntityHashMap<Entity> = kept.iter().map(|e| (e.entity, e.entity)).collect();
+    // Who is named is somebody: also an object of a large world that is not loaded, and one
+    // that was destroyed and is about to be there again.
+    identity.extend(world.get_resource::<crate::numbers::LevelObjects>().into_iter().flat_map(|objects| objects.iter()).map(|(_, entity)| (entity, entity)));
+    identity.extend(dead.iter().map(|e| (e.entity, world.spawn_empty().id())));
     let mut hierarchy = Vec::new();
     let mut kept_world = DynamicWorld::default();
     for mut entity in kept {

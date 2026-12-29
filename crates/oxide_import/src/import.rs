@@ -545,6 +545,7 @@ pub fn import(
                 | AssetKind::Climate
                 | AssetKind::AiQuery
                 | AssetKind::Actor
+                | AssetKind::ProceduralGraph
         )
     }) {
         if record.kind == AssetKind::Audio {
@@ -562,8 +563,8 @@ pub fn import(
                 continue;
             }
         }
-        // The data of a terrain: same asset, another file.
-        for path in oxide_project::companions(&record.path) {
+        // The data of a terrain, the tiles of a level: same asset, other files.
+        for path in oxide_project::companion_files(&content, &record.path) {
             if let Ok(bytes) = std::fs::read(content.join(&path)) {
                 let entry = write_blob(&imported, record.guid, &path, &bytes, options.force)?;
                 manifest.entries.insert(path, entry);

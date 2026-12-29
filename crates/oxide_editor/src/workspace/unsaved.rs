@@ -96,22 +96,7 @@ fn ask(leaving: Leaving, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let session = Session::global(cx);
     if session.read(cx).playing {
         // Changes made while playing do not count: first it goes back to the level.
-        session.update(cx, |session, cx| session.stop(cx));
-        cx.spawn(async move |cx| {
-            for _ in 0..100 {
-                cx.background_executor().timer(Duration::from_millis(50)).await;
-                if !session.update(cx, |session, _| session.playing) {
-                    break;
-                }
-            }
-            cx.update(|cx| {
-                if !session.read(cx).playing {
-                    ask(leaving, then, cx);
-                }
-            });
-        })
-        .detach();
-        return;
+        return crate::actions::stop_playing(move |cx| ask(leaving, then, cx), cx);
     }
     let level = session.read(cx).has_unsaved_changes();
     let documents: Vec<String> = match leaving {

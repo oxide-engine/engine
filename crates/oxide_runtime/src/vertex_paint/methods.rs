@@ -48,7 +48,7 @@ fn object(world: &World, bits: u64) -> Result<Entity, BrpError> {
 }
 
 fn state(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let selection = world.get_resource::<EditorState>().map(|state| state.selection.clone()).unwrap_or_default();
+    let selection = world.get_resource::<EditorState>().map(|state| state.selection.to_vec()).unwrap_or_default();
     let mut objects = Vec::new();
     for entity in selection {
         let meshes = meshes_of(world, entity);

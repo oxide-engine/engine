@@ -33,9 +33,10 @@ ui = ["gameplay", "dep:oxide_ui"]
 animation = ["dep:oxide_animation"]
 # Tarsia gameplay language (`.ox`): compiler, VM, hot-reload.
 tarsia = ["dep:oxide_tarsia"]
-# Terrain and vegetation (crate oxide_terrain). Collisions from physics,
+# Terrain and vegetation (crate oxide_terrain), and what the procedural graphs place on it
+# (crate oxide_procedural, docs/procedural.md). Collisions from physics,
 # drawing from the renderer. See docs/terrain.md.
-terrain = ["physics", "render", "dep:oxide_terrain"]
+terrain = ["physics", "render", "dep:oxide_terrain", "dep:oxide_procedural", "dep:oxide_spline"]
 # Water (crate oxide_water): oceans, lakes and rivers with waves, Flow
 # domains (shallow water), buoyancy, the camera under water. Needs physics
 # (floating, the bed under a domain) and the renderer. See docs/water.md.
@@ -74,6 +75,8 @@ ron = "0.12"
 # PNGs of the asset thumbnails (same version as Bevy).
 png = "0.18"
 oxide_project.workspace = true
+# Large worlds: the files of a level in tiles and the cells that are loaded.
+oxide_mosaic.workspace = true
 oxide_cvar.workspace = true
 oxide_net.workspace = true
 oxide_physics = { workspace = true, optional = true }
@@ -83,6 +86,8 @@ oxide_ui = { workspace = true, optional = true }
 oxide_animation = { workspace = true, optional = true, default-features = false }
 oxide_tarsia = { workspace = true, optional = true, features = ["bevy"] }
 oxide_terrain = { workspace = true, optional = true }
+oxide_procedural = { workspace = true, optional = true }
+oxide_spline = { workspace = true, optional = true }
 oxide_water = { workspace = true, optional = true }
 oxide_live = { workspace = true, optional = true }
 anyhow.workspace = true

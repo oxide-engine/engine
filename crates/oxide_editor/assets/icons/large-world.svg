@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>large-world</title>
+  <g fill="#ffffff">
+    <rect x="5" y="5" width="16" height="16" rx="2" opacity="0.35"/>
+    <rect x="24" y="5" width="16" height="16" rx="2" opacity="0.7"/>
+    <rect x="43" y="5" width="16" height="16" rx="2" opacity="0.35"/>
+    <rect x="5" y="24" width="16" height="16" rx="2" opacity="0.7"/>
+    <rect x="24" y="24" width="16" height="16" rx="2"/>
+    <rect x="43" y="24" width="16" height="16" rx="2" opacity="0.7"/>
+    <rect x="5" y="43" width="16" height="16" rx="2" opacity="0.35"/>
+    <rect x="24" y="43" width="16" height="16" rx="2" opacity="0.7"/>
+    <rect x="43" y="43" width="16" height="16" rx="2" opacity="0.35"/>
+  </g>
+</svg>

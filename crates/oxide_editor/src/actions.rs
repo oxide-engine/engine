@@ -61,6 +61,7 @@ actions!(
         ShowFindInProject,
         ShowTrackTimeline,
         ShowLevelSettings,
+        ShowLargeWorld,
         ShowReferences,
         ToggleOutputLog,
         ToggleFullscreen,
@@ -95,6 +96,7 @@ actions!(
         AddDecal,
         AddGroundDecal,
         AddLandscapePath,
+        AddProcedural,
         AddAudioEmitter,
         AddParticleEffect,
         AddGaussianSplat,
@@ -150,7 +152,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
     command!("file.package_project", "Package Project…", "File", None, PackageProject),
     command!("tools.install_blender_addon", "Install Blender Add-on…", "Tools", None, InstallBlenderAddon),
-    command!("file.new_scene", "New Scene", "File", Some("ctrl-n"), NewScene),
+    command!("file.new_scene", "New Scene…", "File", Some("ctrl-n"), NewScene),
     command!("file.open_scene", "Open Scene…", "File", Some("ctrl-o"), OpenScene),
     command!("file.save_scene", "Save Scene", "File", Some("ctrl-s"), SaveScene),
     command!("file.save_scene_as", "Save Scene As…", "File", None, SaveSceneAs),
@@ -209,6 +211,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.decal", "Add Decal", "Add", None, AddDecal),
     command!("add.ground_decal", "Add Ground Decal", "Add", None, AddGroundDecal),
     command!("add.landscape_path", "Add Landscape Path", "Add", None, AddLandscapePath),
+    command!("add.procedural", "Add Procedural Content", "Add", None, AddProcedural),
     command!("add.audio_emitter", "Add Audio Emitter", "Add", None, AddAudioEmitter),
     command!("add.particle_effect", "Add Particle Effect", "Add", None, AddParticleEffect),
     command!("add.gaussian_splat", "Add Gaussian Splat", "Add", None, AddGaussianSplat),
@@ -261,6 +264,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.find_in_project", "Find in Project", "Window", Some("ctrl-shift-f"), ShowFindInProject),
     command!("window.track_timeline", "Track Timeline", "Window", None, ShowTrackTimeline),
     command!("window.level_settings", "Level Settings", "Window", None, ShowLevelSettings),
+    command!("window.large_world", "Large World", "Window", None, ShowLargeWorld),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // F11 fills the screen with the editor window, again to go back.
@@ -445,6 +449,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowFindInProject, cx| crate::panels::find_in_project::show(None, cx));
     cx.on_action(|_: &ShowTrackTimeline, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::TrackTimeline, cx)));
     cx.on_action(|_: &ShowLevelSettings, cx| crate::panels::level_settings::show(cx));
+    cx.on_action(|_: &ShowLargeWorld, cx| crate::panels::large_world::show(cx));
     cx.on_action(|_: &ShowLive, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Live, cx)));
     cx.on_action(|_: &ShowReferenceViewer, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ReferenceViewer, cx))
@@ -464,10 +469,7 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|_: &ResetLayout, cx| Workspace::global(cx).update(cx, |this, cx| this.reset_layout(cx)));
     cx.on_action(|_: &Quit, cx| Workspace::global(cx).update(cx, |this, cx| this.request_quit(cx)));
-    cx.on_action(|_: &NewScene, cx| {
-        let new_scene = |cx: &mut App| Session::global(cx).update(cx, |session, cx| session.new_scene(cx));
-        confirm_leaving(Leaving::Level, new_scene, cx)
-    });
+    cx.on_action(|_: &NewScene, cx| crate::new_scene::open(cx));
     cx.on_action(move |_: &FrameSelected, cx| session(cx).update(cx, |session, cx| session.frame_selection(cx)));
     cx.on_action(move |_: &ToggleGameView, cx| session(cx).update(cx, |session, cx| session.toggle_game_view(cx)));
     cx.on_action(move |_: &ToggleLookThrough, cx| session(cx).update(cx, |session, cx| session.toggle_look_through(cx)));
@@ -656,6 +658,7 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::Decal => cx.on_action(move |_: &AddDecal, cx| create(cx)),
         EntityKind::GroundDecal => cx.on_action(move |_: &AddGroundDecal, cx| create(cx)),
         EntityKind::LandscapePath => cx.on_action(move |_: &AddLandscapePath, cx| create(cx)),
+        EntityKind::Procedural => cx.on_action(move |_: &AddProcedural, cx| create(cx)),
         EntityKind::AudioEmitter => cx.on_action(move |_: &AddAudioEmitter, cx| create(cx)),
         EntityKind::ParticleEffect => cx.on_action(move |_: &AddParticleEffect, cx| create(cx)),
         EntityKind::GaussianSplat => cx.on_action(move |_: &AddGaussianSplat, cx| create(cx)),
@@ -675,8 +678,8 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::Screen => cx.on_action(move |_: &AddScreen, cx| create(cx)),
         EntityKind::Laser => cx.on_action(move |_: &AddLaser, cx| create(cx)),
         EntityKind::LaserZone => cx.on_action(move |_: &AddLaserZone, cx| create(cx)),
-        // Created from the Level Settings panel, not from the Add menu.
-        EntityKind::LevelSettings => return,
+        // Created from their panels, not from the Add menu.
+        EntityKind::LevelSettings | EntityKind::LargeWorld => return,
     };
 }
 
@@ -710,8 +713,43 @@ fn open_scene(cx: &mut App) {
     .detach();
 }
 
+/// Play ends, then `then`: the level is there again.
+pub fn stop_playing(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let session = Session::global(cx);
+    session.update(cx, |session, cx| session.stop(cx));
+    cx.spawn(async move |cx| {
+        for _ in 0..100 {
+            cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+            if !session.update(cx, |session, _| session.playing) {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            if !session.read(cx).playing {
+                then(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// What there is while playing is of the match, and not of the level.
+fn is_playing(cx: &mut App) -> bool {
+    let playing = Session::global(cx).read(cx).playing;
+    if playing {
+        crate::toasts::Toast::info(tr("The level is being played"))
+            .text(tr("What happens while playing is not part of the level. Stop, and it can be saved as you left it."))
+            .action(tr("Stop and Save"), |cx| stop_playing(|cx| save_scene(|_| {}, cx), cx))
+            .show(cx);
+    }
+    playing
+}
+
 /// Saves the level (the first time it asks where), then `then`.
 pub fn save_scene(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if is_playing(cx) {
+        return;
+    }
     match Session::global(cx).read(cx).scene_path.clone() {
         Some(path) => Session::global(cx).update(cx, |session, cx| session.save_scene_then(path, then, cx)),
         None => save_scene_as(then, cx),
@@ -719,6 +757,9 @@ pub fn save_scene(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
 }
 
 fn save_scene_as(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if is_playing(cx) {
+        return;
+    }
     let dir = scenes_dir(cx);
     let _ = std::fs::create_dir_all(&dir);
     let receiver = cx.prompt_for_new_path(&dir, Some("scene.scn.ron"));

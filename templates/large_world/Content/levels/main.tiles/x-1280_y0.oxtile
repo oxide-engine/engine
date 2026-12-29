@@ -1,0 +1,455 @@
+(
+  resources: {},
+  entities: {
+    184062210191821: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 242",
+        "bevy_transform::components::transform::Transform": (translation: (-1048.836, 158.92, -56.639), rotation: (-0.01219, -0.03408, 0.94098, 0.33653), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    356062490587363: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 240",
+        "bevy_transform::components::transform::Transform": (translation: (-1044.956, 163.441, -55.952), rotation: (-0.02491, -0.06759, 0.93586, 0.34493), scale: (1.0, 1.004, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    834969220188715: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 27",
+        "bevy_transform::components::transform::Transform": (translation: (-1032.118, 94.237, -59.411), rotation: (-0.00994, -0.00853, 0.92167, -0.38776), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1319882819915725: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 22",
+        "bevy_transform::components::transform::Transform": (translation: (-1027.004, 88.775, -59.514), rotation: (0.00174, -0.01442, 0.89203, 0.45175), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1364636549073573: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Trough 10",
+        "bevy_transform::components::transform::Transform": (translation: (-1027.369, 153.6, -57.556), rotation: (0.0, 0.0, -0.81671, 0.57705), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/trough.gltf"),
+      },
+    ),
+    1416948585870293: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 246",
+        "bevy_transform::components::transform::Transform": (translation: (-1053.179, 148.285, -57.592), rotation: (0.00313, -0.04175, 0.99633, -0.07466), scale: (1.0, 0.988, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    1758510844896559: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 238",
+        "bevy_transform::components::transform::Transform": (translation: (-1041.367, 168.19, -55.834), rotation: (-0.00632, -0.02102, 0.95749, 0.28763), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    1779670079195813: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 48",
+        "bevy_transform::components::transform::Transform": (translation: (-1045.671, 132.563, -58.502), rotation: (0.00925, -0.01181, 0.61813, 0.78593), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    1897617947890595: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Beehives 5",
+        "bevy_transform::components::transform::Transform": (translation: (-1034.704, 184.443, -55.471), rotation: (0.0, 0.0, 0.63362, 0.77365), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/beehives.gltf"),
+      },
+    ),
+    1948744698046605: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 42",
+        "bevy_transform::components::transform::Transform": (translation: (-1033.951, 131.898, -58.172), rotation: (-0.03789, -0.00613, 0.78896, 0.61324), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    2092820807092924: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 26",
+        "bevy_transform::components::transform::Transform": (translation: (-1026.328, 98.993, -59.208), rotation: (-0.00227, -0.01561, 0.92153, 0.38799), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    2711535156194568: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 237",
+        "bevy_transform::components::transform::Transform": (translation: (-1026.258, 180.431, -56.557), rotation: (0.04472, 0.03935, 0.65942, 0.74941), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3213635935983921: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 255",
+        "bevy_transform::components::transform::Transform": (translation: (-1028.845, 127.871, -58.395), rotation: (-0.00012, 0.00016, -0.80991, 0.58655), scale: (1.0, 0.992, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    3349791012957445: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 31",
+        "bevy_transform::components::transform::Transform": (translation: (-1030.995, 105.722, -59.038), rotation: (0.01724, 0.00466, -0.4238, 0.90558), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    3593965181100231: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 13",
+        "bevy_transform::components::transform::Transform": (translation: (-1066.713, 219.368, -40.394), rotation: (0.0, 0.0, 0.6484, 0.7613), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    3614923315611243: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House 19",
+        "bevy_transform::components::transform::Transform": (translation: (-1036.483, 176.69, -55.552), rotation: (0.0, 0.0, 0.89023, -0.4555), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/house_small.gltf"),
+      },
+    ),
+    3723347366515858: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 30",
+        "bevy_transform::components::transform::Transform": (translation: (-1024.912, 109.851, -58.854), rotation: (0.00027, -0.01597, 0.64504, 0.76398), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    3848504627388577: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 254",
+        "bevy_transform::components::transform::Transform": (translation: (-1031.576, 129.031, -58.318), rotation: (-0.01333, 0.02212, -0.85611, 0.51614), scale: (1.0, 0.995, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    3999518175564157: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 12",
+        "bevy_transform::components::transform::Transform": (translation: (-1026.953, 168.856, -56.96), rotation: (0.0, 0.0, 0.99645, -0.08414), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    4380039776445879: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 256",
+        "bevy_transform::components::transform::Transform": (translation: (-1025.962, 127.313, -58.376), rotation: (0.00452, -0.00481, -0.7293, 0.68417), scale: (1.0, 0.982, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    4450760851269513: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 252",
+        "bevy_transform::components::transform::Transform": (translation: (-1041.57, 135.511, -58.391), rotation: (0.00069, -0.00131, 0.88401, -0.46746), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4556918553454857: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 44",
+        "bevy_transform::components::transform::Transform": (translation: (-1046.645, 120.376, -58.831), rotation: (-0.00358, -0.01264, 0.97137, 0.2372), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    4646489136153916: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 47",
+        "bevy_transform::components::transform::Transform": (translation: (-1039.575, 138.664, -58.269), rotation: (0.0071, -0.01413, 0.54645, 0.83734), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    4799898077614908: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 251",
+        "bevy_transform::components::transform::Transform": (translation: (-1044.022, 137.205, -58.384), rotation: (0.00042, -0.00081, 0.88719, -0.46141), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    4909457763070807: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 49",
+        "bevy_transform::components::transform::Transform": (translation: (-1052.678, 125.47, -58.706), rotation: (0.01228, 0.00973, 0.1765, 0.98418), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5172962589731166: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 32",
+        "bevy_transform::components::transform::Transform": (translation: (-1038.044, 99.047, -59.296), rotation: (0.01102, 0.00652, -0.30973, 0.95074), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5487920308215813: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 41",
+        "bevy_transform::components::transform::Transform": (translation: (-1029.458, 138.371, -58.071), rotation: (-0.00909, -0.00551, 0.34441, 0.93876), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5590973766970405: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 38",
+        "bevy_transform::components::transform::Transform": (translation: (-1035.247, 122.341, -58.675), rotation: (-0.01052, -0.01644, 0.91252, 0.40856), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    5625574600723799: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 239",
+        "bevy_transform::components::transform::Transform": (translation: (-1043.088, 165.761, -55.818), rotation: (0.00876, 0.02601, 0.94737, 0.31897), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    5700671999952632: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 245",
+        "bevy_transform::components::transform::Transform": (translation: (-1053.103, 151.206, -57.336), rotation: (-0.00441, -0.04393, 0.99403, 0.09978), scale: (1.0, 0.997, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    5952698599292445: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 248",
+        "bevy_transform::components::transform::Transform": (translation: (-1050.73, 143.035, -58.036), rotation: (0.00908, -0.02563, 0.94222, -0.33389), scale: (1.0, 0.989, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6025977940512768: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 247",
+        "bevy_transform::components::transform::Transform": (translation: (-1052.311, 145.505, -57.835), rotation: (0.00919, -0.03958, 0.97326, -0.22608), scale: (1.0, 0.983, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6052293048870895: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 45",
+        "bevy_transform::components::transform::Transform": (translation: (-1053.209, 115.151, -58.856), rotation: (0.01617, -0.01437, 0.99752, -0.06695), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    6119593011301738: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 241",
+        "bevy_transform::components::transform::Transform": (translation: (-1046.907, 161.189, -56.35), rotation: (-0.02139, -0.05665, 0.93384, 0.35253), scale: (1.0, 1.001, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    6241103874162743: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 250",
+        "bevy_transform::components::transform::Transform": (translation: (-1046.423, 138.968, -58.338), rotation: (0.00633, -0.01284, 0.89682, -0.44216), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6394712266720804: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 253",
+        "bevy_transform::components::transform::Transform": (translation: (-1034.15, 130.527, -58.295), rotation: (-0.00871, 0.01588, 0.87661, -0.48087), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    6549068810079479: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 40",
+        "bevy_transform::components::transform::Transform": (translation: (-1047.932, 108.938, -59.101), rotation: (0.01341, -0.00836, 0.80705, 0.59027), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    7019841051265216: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 243",
+        "bevy_transform::components::transform::Transform": (translation: (-1050.623, 156.544, -56.855), rotation: (-0.01074, -0.03456, 0.95433, 0.29656), scale: (1.0, 0.993, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7131129583149280: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 12",
+        "bevy_transform::components::transform::Transform": (translation: (-1040.501, 175.23, -55.672), rotation: (0.0, 0.0, 0.89023, -0.4555), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/bench.gltf"),
+      },
+    ),
+    7189046212045405: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 244",
+        "bevy_transform::components::transform::Transform": (translation: (-1052.136, 153.993, -57.083), rotation: (-0.00937, -0.03931, 0.97195, 0.23167), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_a.gltf"),
+      },
+    ),
+    7217079957507934: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lamp 14",
+        "bevy_transform::components::transform::Transform": (translation: (-1043.67, 228.384, -46.47), rotation: (0.0, 0.0, -0.71407, 0.70008), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/lamp.gltf"),
+      },
+    ),
+    7458855977617332: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Fence 249",
+        "bevy_transform::components::transform::Transform": (translation: (-1048.701, 140.88, -58.206), rotation: (0.01212, -0.02755, 0.91491, -0.40253), scale: (1.0, 0.994, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/fence_b.gltf"),
+      },
+    ),
+    7506603944522613: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Woodpile 11",
+        "bevy_transform::components::transform::Transform": (translation: (-1032.798, 174.449, -55.672), rotation: (0.0, 0.0, -0.3074, 0.95158), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/woodpile.gltf"),
+      },
+    ),
+    7812268790886660: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 43",
+        "bevy_transform::components::transform::Transform": (translation: (-1039.832, 126.264, -58.635), rotation: (-0.00142, -0.01434, 0.99779, 0.06485), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    7862591550801894: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 34",
+        "bevy_transform::components::transform::Transform": (translation: (-1025.003, 121.648, -58.544), rotation: (0.00811, -0.01335, 0.53152, 0.8469), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    7885431232328201: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 39",
+        "bevy_transform::components::transform::Transform": (translation: (-1040.623, 115.559, -58.896), rotation: (0.00547, -0.01045, 0.16812, 0.9857), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    8186640233000461: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 50",
+        "bevy_transform::components::transform::Transform": (translation: (-1057.232, 120.105, -58.629), rotation: (0.02272, 0.00093, 0.79174, 0.61044), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    8188065374591850: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 37",
+        "bevy_transform::components::transform::Transform": (translation: (-1029.114, 126.925, -58.435), rotation: (-0.0111, -0.01188, 0.89138, -0.45296), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    8236636028744608: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 35",
+        "bevy_transform::components::transform::Transform": (translation: (-1029.585, 115.631, -58.767), rotation: (0.00392, -0.01401, 0.99965, -0.02225), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+    8255676761122017: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Hay Bale 46",
+        "bevy_transform::components::transform::Transform": (translation: (-1033.222, 143.96, -58.047), rotation: (0.01552, -0.00811, 0.10726, 0.99408), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Villages/Larchfield"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/hay_bale.gltf"),
+      },
+    ),
+  },
+)

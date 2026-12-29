@@ -109,6 +109,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("patch-graph", include_bytes!("../assets/icons/patch-graph.svg")),
     ("level-patches", include_bytes!("../assets/icons/level-patches.svg")),
     ("level-settings", include_bytes!("../assets/icons/level-settings.svg")),
+    ("large-world", include_bytes!("../assets/icons/large-world.svg")),
     ("midi-learn", include_bytes!("../assets/icons/midi-learn.svg")),
     ("script", include_bytes!("../assets/icons/script.svg")),
     ("code", include_bytes!("../assets/icons/code.svg")),
@@ -173,6 +174,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("ai-memory", include_bytes!("../assets/icons/ai-memory.svg")),
     ("ai-noise", include_bytes!("../assets/icons/ai-noise.svg")),
     ("ai-query", include_bytes!("../assets/icons/ai-query.svg")),
+    ("procedural-graph", include_bytes!("../assets/icons/procedural-graph.svg")),
     ("ai-senses", include_bytes!("../assets/icons/ai-senses.svg")),
     ("ai-smoke", include_bytes!("../assets/icons/ai-smoke.svg")),
     ("git-branch", include_bytes!("../assets/icons/git-branch.svg")),
@@ -181,6 +183,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("vertex-paint", include_bytes!("../assets/icons/vertex-paint.svg")),
     ("erase", include_bytes!("../assets/icons/erase.svg")),
     ("show-volumes", include_bytes!("../assets/icons/show-volumes.svg")),
+    ("show-points", include_bytes!("../assets/icons/show-points.svg")),
     ("axes-world", include_bytes!("../assets/icons/axes-world.svg")),
     ("axes-local", include_bytes!("../assets/icons/axes-local.svg")),
     ("scale-lock", include_bytes!("../assets/icons/scale-lock.svg")),
@@ -386,6 +389,8 @@ pub enum EntityIcon {
     Animated,
     Terrain,
     LandscapePath,
+    /// What a graph places in an area (`ProceduralContent`).
+    Procedural,
     /// Asks an AI query from where it stands (`AiQueryTester`).
     QueryTester,
     /// Root of the game UI.
@@ -401,8 +406,8 @@ pub enum EntityIcon {
     LaserZone,
     /// Instance of a glTF (imported scene).
     Scene,
-    /// A shape described by data (`Shape`), one icon per shape: the BRP
-    /// query reads its value (`shape_from_value`).
+    /// A shape described by data (`Shape`), one icon per shape: the game says which
+    /// (`shape_called`).
     Cube,
     Sphere,
     Plane,
@@ -420,7 +425,7 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 39] = [
+    pub const DETECTED: [EntityIcon; 40] = [
         Self::Actor,
         Self::LevelSettings,
         Self::CameraRail,
@@ -441,6 +446,7 @@ impl EntityIcon {
         Self::Decal,
         Self::Terrain,
         Self::LandscapePath,
+        Self::Procedural,
         Self::QueryTester,
         Self::UiRoot,
         Self::Fixture,
@@ -493,16 +499,17 @@ impl EntityIcon {
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Terrain => &["Terrain"],
             Self::LandscapePath => &["LandscapeSpline"],
+            Self::Procedural => &["ProceduralContent"],
             Self::QueryTester => &["AiQueryTester"],
             Self::UiRoot => &["UiRoot"],
-            Self::LevelSettings => &["LevelMusic", "LevelPatches"],
+            Self::LevelSettings => &["LevelMusic", "LevelPatches", "LargeWorld"],
             Self::Fixture => &["Fixture"],
             Self::Projector => &["Projector"],
             Self::Screen => &["Screen"],
             Self::Laser => &["LaserProjector"],
             Self::LaserZone => &["LaserZone"],
             // Every shape has the same component: the first one is detected,
-            // then the value of `Shape` says which (`shape_from_value`).
+            // then the value of `Shape` says which (`shape_called`).
             Self::Cube | Self::Sphere | Self::Plane | Self::Cylinder | Self::Capsule => &["Shape"],
             Self::Mesh => &["Mesh3d"],
             Self::Group | Self::Empty => &[],
@@ -535,6 +542,7 @@ impl EntityIcon {
             Self::Animated => "animation",
             Self::Terrain => "terrain",
             Self::LandscapePath => "landscape-path",
+            Self::Procedural => "procedural-graph",
             Self::QueryTester => "ai-query",
             Self::UiRoot => "ui",
             Self::LevelSettings => "level-settings",
@@ -577,6 +585,7 @@ impl EntityIcon {
             Self::Splat => colors::SPLAT,
             Self::Animated => colors::ANIMATED,
             Self::Terrain | Self::LandscapePath => colors::TERRAIN,
+            Self::Procedural => colors::PROCEDURAL,
             Self::QueryTester => colors::AI,
             Self::UiRoot => colors::UI,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
@@ -614,6 +623,7 @@ impl EntityIcon {
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",
             Self::LandscapePath => "Landscape Path",
+            Self::Procedural => "Procedural Content",
             Self::QueryTester => "AI Query Tester",
             Self::UiRoot => "UI Root",
             Self::LevelSettings => "Level Settings",
@@ -695,15 +705,9 @@ pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
     out
 }
 
-/// The shape of a `Shape` value as BRP serves it (`{ "Sphere": { "radius": 0.5 } }`);
-/// a value it cannot read is a cube, `Shape`'s default.
-pub fn shape_from_value(value: Option<&serde_json::Value>) -> EntityIcon {
-    let variant = match value {
-        Some(serde_json::Value::Object(map)) => map.keys().next().map(String::as_str),
-        Some(serde_json::Value::String(name)) => Some(name.as_str()),
-        _ => None,
-    };
-    match variant {
+/// The shape with this name; one that it does not know is a cube, `Shape`'s default.
+pub fn shape_called(name: Option<&str>) -> EntityIcon {
+    match name {
         Some("Sphere") => EntityIcon::Sphere,
         Some("Plane") => EntityIcon::Plane,
         Some("Cylinder") => EntityIcon::Cylinder,
@@ -735,9 +739,18 @@ mod tests {
             let name = crate::component_info::icon(component).unwrap();
             assert!(ICONS.iter().any(|(embedded, _)| *embedded == name), "{component}");
         }
+        for kind in crate::panels::PanelKind::ALL {
+            assert!(ICONS.iter().any(|(name, _)| *name == kind.icon()), "the panel {}", kind.title());
+        }
         for (name, bytes) in ICONS {
             let text = std::str::from_utf8(bytes).unwrap();
             assert!(text.contains("<svg"), "{name}");
+        }
+        // One that is in the folder and not in the list is never seen, and nobody says it.
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons")).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            assert!(path.extension().is_none_or(|kind| kind != "svg") || ICONS.iter().any(|(embedded, _)| *embedded == name), "{name}");
         }
     }
 
@@ -767,19 +780,15 @@ mod tests {
 
     #[test]
     fn shapes_have_their_own_icon() {
-        use serde_json::json;
         // `Shape` is detected once (as the cube), not once per shape.
         let types = detection_types(
             ["oxide_runtime::primitives::Shape", "bevy_mesh::components::Mesh3d"].into_iter().map(str::to_owned),
         );
         let kinds: Vec<EntityIcon> = types.iter().map(|(kind, _)| *kind).collect();
         assert_eq!(kinds, vec![EntityIcon::Cube, EntityIcon::Mesh]);
-        assert_eq!(shape_from_value(Some(&json!({ "Sphere": { "radius": 0.5 } }))), EntityIcon::Sphere);
-        assert_eq!(shape_from_value(Some(&json!({ "Plane": { "size": [1.0, 1.0] } }))), EntityIcon::Plane);
-        assert_eq!(shape_from_value(Some(&json!({ "Cylinder": { "radius": 0.5, "height": 1.0 } }))), EntityIcon::Cylinder);
-        assert_eq!(shape_from_value(Some(&json!({ "Capsule": { "radius": 0.5, "length": 1.0 } }))), EntityIcon::Capsule);
-        assert_eq!(shape_from_value(Some(&json!({ "Cuboid": { "size": [1.0, 1.0, 1.0] } }))), EntityIcon::Cube);
-        assert_eq!(shape_from_value(None), EntityIcon::Cube);
+        let shapes = ["Sphere", "Plane", "Cylinder", "Capsule", "Cuboid"].map(|name| shape_called(Some(name)));
+        assert_eq!(shapes, [EntityIcon::Sphere, EntityIcon::Plane, EntityIcon::Cylinder, EntityIcon::Capsule, EntityIcon::Cube]);
+        assert_eq!(shape_called(None), EntityIcon::Cube);
         // A sphere with its mesh is a sphere, without a Mesh badge; a camera still wins.
         let sphere = [EntityIcon::Sphere, EntityIcon::Mesh, EntityIcon::AudioEmitter];
         assert_eq!(classify(&sphere, false), EntityIcon::Sphere);

@@ -36,12 +36,15 @@ pub enum NewAsset {
     AiQuery,
     /// Objects to place many times (`.oxactor`, `docs/actors.md`).
     Actor,
+    /// Where things go in a level (`.oxproc`, `docs/procedural.md`).
+    ProceduralGraph,
 }
 
 impl NewAsset {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Level,
         Self::Actor,
+        Self::ProceduralGraph,
         Self::Script,
         Self::Patch,
         Self::Material,
@@ -73,13 +76,14 @@ impl NewAsset {
             Self::Climate => AssetKind::Climate,
             Self::AiQuery => AssetKind::AiQuery,
             Self::Actor => AssetKind::Actor,
+            Self::ProceduralGraph => AssetKind::ProceduralGraph,
         }
     }
 
     /// Name and a line of explanation.
     pub fn describe(self) -> (&'static str, &'static str) {
         match self {
-            Self::Level => ("Level", "A new place to build: it starts with a light and a camera."),
+            Self::Level => ("Level", "A new place to build: it starts with a sky, its sun and a camera."),
             Self::Script => ("Tarsia Script", "Gameplay behavior, states and tasks (.ox)."),
             Self::Patch => ("Live Patch", "Turns the music, the clock and the controllers into values for the scene (.ox)."),
             Self::Material => ("Material", "How a surface looks, built by connecting nodes."),
@@ -94,6 +98,7 @@ impl NewAsset {
             Self::Climate => ("Climate", "Which weather each season brings, for a weather that changes by itself."),
             Self::AiQuery => (oxide_protocol::ai::QUERY_LABEL, "Finds the best place for a character: cover, a way around the enemy, where to come back into the game."),
             Self::Actor => (oxide_protocol::actors::LABEL, "Objects made once and placed many times: change the actor and all of them change."),
+            Self::ProceduralGraph => ("Procedural Graph", "Woods, rocks, lamps along a road: rules, made by connecting nodes, that fill an area of the level."),
         }
     }
 
@@ -113,6 +118,7 @@ impl NewAsset {
             Self::Climate => "oxclimate",
             Self::AiQuery => oxide_protocol::ai::QUERY_EXTENSION,
             Self::Actor => oxide_protocol::actors::EXTENSION,
+            Self::ProceduralGraph => oxide_procedural::EXTENSION,
         }
     }
 
@@ -133,6 +139,7 @@ impl NewAsset {
             Self::Climate => "NewClimate",
             Self::AiQuery => "NewQuery",
             Self::Actor => "NewActor",
+            Self::ProceduralGraph => "NewGraph",
         }
     }
 
@@ -164,6 +171,7 @@ impl NewAsset {
             Self::Locale => include_str!("../assets/new/language.oxloc").to_owned(),
             Self::WeatherPreset => oxide_weather_core::WeatherPreset { name: name.to_string(), ..Default::default() }.to_ron() + "\n",
             Self::Actor => crate::actors::new_text(name, parent),
+            Self::ProceduralGraph => oxide_procedural::Graph::example().to_ron(),
             Self::AiQuery => oxide_protocol::ai::AiQuery::example().to_ron() + "\n",
             Self::Climate => {
                 let mut climate = oxide_weather_core::engine_climate("temperate").context("no climate")?;
@@ -247,7 +255,7 @@ pub fn create(what: NewAsset, folder: &str, name: &str, parent: Option<&str>, cx
         state.folder = folder.to_owned();
         state.clear_filters();
         state.selected = Some(path.clone());
-        state.open_when_imported = Some(path.clone());
+        state.open_when_imported = Some(crate::project::OpenWhenImported { path: path.clone(), ask: true });
         state.import_all(trf("New {path}", &[("path", &path)]), cx);
     });
     Ok(path)
@@ -283,7 +291,7 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
     let copy = dir.join(&name);
     std::fs::copy(&source, &copy)?;
     for (from, to) in companions(&source, &copy) {
-        std::fs::copy(from, to)?;
+        copy_whole(&from, &to)?;
     }
     // Another asset: same import settings, its own GUID.
     let copy_path = join(parent_folder(path).unwrap_or_default(), &name);
@@ -296,11 +304,59 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
     Ok(path)
 }
 
-/// The files that go with an asset: where they are and where they would be
+/// The files and folders that go with an asset: where they are and where they would be
 /// under the other name.
 pub(crate) fn companions(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
     let data = |path: &Path| oxide_project::companions(&path.to_string_lossy()).into_iter().map(PathBuf::from);
-    data(from).zip(data(to)).filter(|(from, _)| from.is_file()).collect()
+    data(from).zip(data(to)).filter(|(from, _)| from.exists()).collect()
+}
+
+/// Copies a file, or a folder with the files in it.
+fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_file() {
+        return std::fs::copy(from, to).map(|_| ());
+    }
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        copy_whole(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+/// The texts of an asset that name others by their path: its file and, for a large world, its
+/// tiles. Paths from Content.
+fn texts_of(content: &Path, path: &str) -> Vec<String> {
+    let tiles = if AssetKind::from_path(path) == Some(AssetKind::Scene) { oxide_project::companion_files(content, path) } else { Vec::new() };
+    [path.to_owned()].into_iter().chain(tiles).collect()
+}
+
+/// The text of an asset, with that of the tiles of a large world after it.
+pub(crate) fn whole_text(content: &Path, path: &str) -> Option<String> {
+    let mut texts = texts_of(content, path).into_iter().filter_map(|text| std::fs::read_to_string(content.join(text)).ok());
+    let first = texts.next()?;
+    Some(texts.fold(first, |all, text| all + &text))
+}
+
+/// Whether the text of an asset names another.
+pub(crate) fn names(content: &Path, path: &str, other: &str) -> bool {
+    texts_of(content, path).iter().any(|text| std::fs::read_to_string(content.join(text)).is_ok_and(|text| mentions(&text, other)))
+}
+
+/// The asset at `path`, whose text named the old paths of what moved, names the new ones.
+/// Returns whether something changed.
+pub(crate) fn rewrite_paths(content: &Path, path: &str, moved: &[(String, String)]) -> std::io::Result<bool> {
+    let mut changed = false;
+    for text in texts_of(content, path) {
+        let file = content.join(text);
+        let before = std::fs::read_to_string(&file)?;
+        let after = follow_moves(&before, moved);
+        if after != before {
+            std::fs::write(&file, after)?;
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 /// An instance next to its material, with the material's name.
@@ -317,7 +373,7 @@ pub fn users(project: &OpenProject, path: &str) -> Vec<String> {
     let mut users = project.record(path).map(|record| project.used_by(record)).unwrap_or_default();
     let content = project.content_dir();
     for record in project.db.assets.values().filter(|record| record.path != path && is_text(record.kind)) {
-        if std::fs::read_to_string(content.join(&record.path)).is_ok_and(|text| mentions(&text, path)) {
+        if names(&content, &record.path, path) {
             users.push(record.path.clone());
         }
     }
@@ -366,15 +422,7 @@ pub fn fix_moved_references(content: &Path, db: &oxide_project::AssetDatabase, m
         return fixed;
     }
     for record in db.assets.values().filter(|record| is_text(record.kind)) {
-        let file = content.join(&record.path);
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
-        let mut new_text = text.clone();
-        for (from, to) in moved {
-            if mentions(&new_text, from) {
-                new_text = rewrite_path(&new_text, from, to);
-            }
-        }
-        if new_text != text && std::fs::write(&file, new_text).is_ok() {
+        if rewrite_paths(content, &record.path, moved).unwrap_or(false) {
             fixed.push(record.path.clone());
         }
     }
@@ -502,12 +550,9 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     // The game code and the glTFs stay as they were: whoever wrote them changes them.
     let mut left = Vec::new();
     for user in &users {
-        let file = content.join(user);
-        match std::fs::read_to_string(&file) {
-            Ok(text) if AssetKind::from_path(user).is_some_and(is_text) && mentions(&text, path) => {
-                std::fs::write(&file, rewrite_path(&text, path, &new_path))?;
-            }
-            _ => left.push(format!("• {user}")),
+        let is_text = AssetKind::from_path(user).is_some_and(is_text);
+        if !is_text || !rewrite_paths(&content, user, &[(path.to_owned(), new_path.clone())]).unwrap_or(false) {
+            left.push(format!("• {user}"));
         }
     }
     if !left.is_empty() {

@@ -610,7 +610,7 @@ impl ActorEditor {
         let parent = parent.unwrap_or_else(|| self.parent());
         self.call(trf("Add {kind}", &[("kind", &tr(kind.label()))]), cx, move |client| {
             // What a kind brings along (the sun of a sky) is not what was asked for.
-            Ok(Some(client.create_entities(kind, Some(parent), position, None)?.into_iter().take(1).collect()))
+            Ok(Some(client.create_entities(kind, Some(parent), position, None, None)?.into_iter().take(1).collect()))
         });
     }
 
@@ -618,7 +618,7 @@ impl ActorEditor {
         // A place is in the axes of the actor: there it hangs from its root.
         let parent = parent.unwrap_or_else(|| if position.is_some() { self.tree.root } else { self.parent() });
         let label = trf("Place {name}", &[("name", &crate::project::file_name(&path))]);
-        let request = SpawnAsset { path, viewport: None, position, name: None, parent: Some(parent) };
+        let request = SpawnAsset { path, viewport: None, position, ground: None, name: None, parent: Some(parent) };
         self.call(label, cx, move |client| Ok(Some(vec![client.spawn_asset(&request)?])));
     }
 

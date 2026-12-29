@@ -6,7 +6,7 @@
 use anyhow::{Context as _, Result, bail};
 use oxide_protocol::editing;
 use oxide_protocol::{
-    EditorPoll, GizmoMode, Hello, PickRequest, PickResult, SceneLoaded, ScenePath, SceneSaved, Selection,
+    EditorPoll, EditorPollRequest, GizmoMode, Hello, PickRequest, PickResult, SceneLoaded, ScenePath, SceneSaved, Selection,
     Simulation, ViewportAttach, methods,
 };
 use serde::Serialize;
@@ -17,7 +17,6 @@ use std::time::Duration;
 pub const TRANSFORM: &str = "bevy_transform::components::transform::Transform";
 pub const NAME: &str = "bevy_ecs::name::Name";
 pub const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
-pub const EDITOR_ONLY: &str = "oxide_remote::editor::EditorOnly";
 /// The component that runs a Tarsia script on an entity.
 pub const TARSIA_SCRIPT: &str = "oxide_tarsia::bevy_runtime::TarsiaScript";
 /// The Outliner folder of an entity (`oxide_runtime::folders`).
@@ -46,10 +45,10 @@ fn call_timeout(frame_ms: u32) -> Duration {
     Duration::from_millis((u64::from(frame_ms) * 40).clamp(3_000, 30_000))
 }
 
-/// How long whoever has the whole level read or written waits. The game answers once per
-/// frame, and the frame in which a large level loads or its shaders are made takes as long
-/// as it takes: the time of the frames before says nothing about it. A game that closed
-/// closes the connection, and that is known at once.
+/// How long whoever has the whole level read or written waits, or objects that may all have
+/// to be loaded first. The game answers once per frame, and the frame in which a large level
+/// loads or its shaders are made takes as long as it takes: the time of the frames before says
+/// nothing about it. A game that closed closes the connection, and that is known at once.
 const LEVEL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// An entity for the outliner.
@@ -66,6 +65,8 @@ pub struct EntityRow {
     pub actor: Option<String>,
     /// The Outliner folder (`EditorFolder`), for the roots.
     pub folder: Option<String>,
+    /// An object of a large world that is not loaded, because nobody is near it.
+    pub away: bool,
 }
 
 /// The components of an entity, as BRP serves them.
@@ -149,8 +150,9 @@ impl BrpClient {
         Ok(())
     }
 
-    pub fn poll(&self) -> Result<EditorPoll> {
-        Ok(serde_json::from_value(self.call(methods::EDITOR_POLL, None)?)?)
+    /// `selection_revision`: the selection that the editor knows.
+    pub fn poll(&self, selection_revision: u64) -> Result<EditorPoll> {
+        self.call_typed(methods::EDITOR_POLL, EditorPollRequest { selection_revision: Some(selection_revision) })
     }
 
 
@@ -184,6 +186,11 @@ impl BrpClient {
         self.call_level(methods::SCENE_SAVE, ScenePath { path: path.to_owned() })
     }
 
+    /// What somebody else has changed in the files of the open level.
+    pub fn level_on_disk(&self) -> Result<oxide_protocol::LevelOnDisk> {
+        self.call_level(methods::SCENE_ON_DISK, Value::Null)
+    }
+
     pub fn copy_scene(&self) -> Result<editing::SceneCopy> {
         self.call_level(editing::methods::SCENE_COPY, Value::Null)
     }
@@ -202,8 +209,9 @@ impl BrpClient {
         Ok(())
     }
 
-    pub fn new_scene(&self) -> Result<SceneLoaded> {
-        Ok(serde_json::from_value(self.call(methods::SCENE_NEW, None)?)?)
+    pub fn new_scene(&self, large_world: bool) -> Result<SceneLoaded> {
+        let request = serde_json::to_value(oxide_protocol::NewScene { large_world })?;
+        Ok(serde_json::from_value(self.call(methods::SCENE_NEW, Some(request))?)?)
     }
 
     pub fn load_scene(&self, path: &str) -> Result<SceneLoaded> {
@@ -211,68 +219,53 @@ impl BrpClient {
     }
 
     /// The entities of the scene (with a `Transform`, excluding those of the editor).
-    /// The entities of the scene. `detect` are the components (with the full
-    /// path from the schema) that give the Outliner icon.
-    /// `folders`: the game knows `EditorFolder` (one compiled with an older
-    /// engine does not, and the query would fail).
-    pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)], folders: bool) -> Result<Vec<EntityRow>> {
-        let has: Vec<&str> = detect.iter().map(|(_, path)| path.as_str()).collect();
-        // The script is read (knowing it exists is not enough): the Outliner shows its name.
-        let script = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Script).map(|(_, path)| path.clone());
-        // So is the shape: the Outliner shows a sphere as a sphere.
-        let shape = detect.iter().find(|(kind, _)| kind.is_shape()).map(|(_, path)| path.clone());
-        // And the actor: its name decides the icon.
-        let actor = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Actor).map(|(_, path)| path.clone());
-        let mut option = vec![NAME.to_owned(), CHILD_OF.to_owned()];
-        if folders {
-            option.push(EDITOR_FOLDER.to_owned());
-        }
-        option.extend(script.clone());
-        option.extend(shape.clone());
-        option.extend(actor.clone());
-        let result = self.call(
-            "world.query",
-            Some(json!({
-                "data": { "option": option, "has": has },
-                "filter": { "with": [TRANSFORM], "without": [EDITOR_ONLY, ASSET_PART] },
-            })),
-        )?;
-        let rows = result.as_array().context("world.query: unexpected response")?;
-        let mut entities: Vec<EntityRow> = rows
+    /// `detect` are the components (with the full path from the schema) that give the
+    /// Outliner icon.
+    pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)]) -> Result<Vec<EntityRow>> {
+        use crate::icons::EntityIcon;
+        let path = |is_it: fn(&EntityIcon) -> bool| detect.iter().find(|(kind, _)| is_it(kind)).map(|(_, path)| path.clone()).unwrap_or_default();
+        // In the order of [`rows`]. Knowing that a script, a shape or an actor is there is not
+        // enough: the Outliner shows the name of the first, a sphere as a sphere, and the name
+        // of the actor decides the icon.
+        let read = [
+            (EDITOR_FOLDER.to_owned(), "path"),
+            (path(|kind| *kind == EntityIcon::Script), "script"),
+            (path(|kind| *kind == EntityIcon::Actor), "actor"),
+            (path(|kind| kind.is_shape()), ""),
+        ];
+        let asked = editing::ListEntities {
+            has: detect.iter().map(|(_, path)| path.clone()).collect(),
+            read: read.into_iter().map(|(path, field)| (path, field.to_owned())).collect(),
+        };
+        Ok(rows(self.call_typed(editing::methods::ENTITY_LIST, asked)?, detect))
+    }
+
+    /// The objects of a large world as its files say they are, loaded or not. `detect` as in
+    /// [`Self::list_entities`].
+    pub fn world_objects(&self, detect: &[(crate::icons::EntityIcon, String)]) -> Result<Vec<EntityRow>> {
+        let world: oxide_protocol::mosaic::WorldObjects = serde_json::from_value(self.call_level(oxide_protocol::mosaic::methods::OBJECTS, Value::Null)?)?;
+        let kinds: Vec<Vec<crate::icons::EntityIcon>> = world
+            .kinds
             .iter()
-            .filter_map(|row| {
-                let mut entity = parse_row(row)?;
-                if let Some(flags) = row.get("has").and_then(Value::as_object) {
-                    entity.kinds = detect
-                        .iter()
-                        .filter(|(_, path)| flags.get(path).and_then(Value::as_bool) == Some(true))
-                        .map(|(kind, _)| *kind)
-                        .collect();
-                }
-                if let Some(path) = &shape {
-                    let value = row.get("components").and_then(|components| components.get(path));
-                    for kind in entity.kinds.iter_mut().filter(|kind| kind.is_shape()) {
-                        *kind = crate::icons::shape_from_value(value);
-                    }
-                }
-                if let Some(path) = &actor {
-                    let value = row.get("components").and_then(|components| components.get(path));
-                    entity.actor = value.and_then(|value| value.get("actor")).and_then(Value::as_str).map(str::to_owned);
-                }
-                if let Some(path) = &script {
-                    entity.script = row
-                        .get("components")
-                        .and_then(|components| components.get(path))
-                        .and_then(|value| value.get("script"))
-                        .and_then(Value::as_str)
-                        .filter(|script| !script.is_empty())
-                        .map(str::to_owned);
-                }
-                Some(entity)
+            .map(|types| detect.iter().filter(|(_, path)| types.contains(path)).map(|(kind, _)| *kind).collect())
+            .collect();
+        let word = |index: Option<u32>| world.words.get(index? as usize).cloned();
+        let mut rows: Vec<EntityRow> = world
+            .objects
+            .iter()
+            .map(|object| EntityRow {
+                id: object.entity,
+                name: object.name.clone(),
+                parent: object.parent,
+                kinds: kinds.get(object.kind as usize).cloned().unwrap_or_default(),
+                script: None,
+                actor: word(object.actor),
+                folder: word(object.folder).map(|path| crate::folders::normalize(&path)).filter(|path| !path.is_empty()),
+                away: true,
             })
             .collect();
-        entities.sort_by_key(|row| row.id);
-        Ok(entities)
+        rows.sort_by_key(|row| row.id);
+        Ok(rows)
     }
 
     /// The reflection schema of all the types registered in the game.
@@ -286,9 +279,13 @@ impl BrpClient {
         Ok(serde_json::from_value(self.call(oxide_protocol::material::methods::SLOTS, Some(serde_json::to_value(params)?))?)?)
     }
 
+    /// The full names of the components of an entity.
+    pub fn component_names(&self, entity: u64) -> Result<Vec<String>> {
+        Ok(serde_json::from_value(self.call("world.list_components", Some(json!({ "entity": entity })))?)?)
+    }
+
     pub fn entity_components(&self, entity: u64) -> Result<EntityComponents> {
-        let names = self.call("world.list_components", Some(json!({ "entity": entity })))?;
-        let mut names: Vec<String> = serde_json::from_value(names)?;
+        let mut names = self.component_names(entity)?;
         let all = names.len();
         // Long lists of colours, that the Vertex Paint panel shows: here only that they are there.
         names.retain(|name| name != oxide_protocol::paint::VERTEX_PAINT);
@@ -380,24 +377,44 @@ impl BrpClient {
     }
 }
 
-fn parse_row(row: &Value) -> Option<EntityRow> {
-    let id = row.get("entity")?.as_u64()?;
-    let components = row.get("components")?;
-    // `Name` arrived both as a string and as an object `{ name, hash }`
-    // depending on the Bevy version.
-    let name = match components.get(NAME) {
-        Some(Value::String(name)) => Some(name.clone()),
-        Some(Value::Object(fields)) => fields.get("name").and_then(Value::as_str).map(str::to_owned),
-        _ => None,
+/// The entities as the game lists them ([`BrpClient::list_entities`]), by id.
+fn rows(list: editing::ListedEntities, detect: &[(crate::icons::EntityIcon, String)]) -> Vec<EntityRow> {
+    let icon = |place: &u32| detect.get(*place as usize).map(|(kind, _)| *kind);
+    let kinds: Vec<Vec<crate::icons::EntityIcon>> = list.kinds.iter().map(|kind| kind.iter().filter_map(icon).collect()).collect();
+    let words = &list.words;
+    let row = |entity: editing::ListedEntity| {
+        let word = |place: usize| words.get((*entity.words.get(place)?)? as usize).map(String::as_str).filter(|word| !word.is_empty());
+        let mut kinds = kinds.get(entity.kind as usize).cloned().unwrap_or_default();
+        for kind in kinds.iter_mut().filter(|kind| kind.is_shape()) {
+            *kind = crate::icons::shape_called(word(3));
+        }
+        EntityRow {
+            id: entity.entity,
+            parent: entity.parent,
+            kinds,
+            folder: word(0).map(crate::folders::normalize).filter(|path| !path.is_empty()),
+            script: word(1).map(str::to_owned),
+            actor: word(2).map(str::to_owned),
+            away: false,
+            name: entity.name,
+        }
     };
-    let parent = components.get(CHILD_OF).and_then(Value::as_u64);
-    let folder = components
-        .get(EDITOR_FOLDER)
-        .and_then(|folder| folder.get("path"))
-        .and_then(Value::as_str)
-        .map(crate::folders::normalize)
-        .filter(|path| !path.is_empty());
-    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, actor: None, folder })
+    let mut rows: Vec<EntityRow> = list.entities.into_iter().map(row).collect();
+    rows.sort_by_key(|row| row.id);
+    rows
+}
+
+/// The rows of what is loaded and, for the rest, of what is known of it. Both by id.
+pub fn with_the_rest(live: Vec<EntityRow>, known: &[EntityRow]) -> Vec<EntityRow> {
+    let mut out = Vec::with_capacity(live.len().max(known.len()));
+    let mut known = known.iter().peekable();
+    for row in live {
+        out.extend(std::iter::from_fn(|| known.next_if(|other| other.id < row.id)).cloned());
+        known.next_if(|other| other.id == row.id);
+        out.push(row);
+    }
+    out.extend(known.cloned());
+    out
 }
 
 /// Label of an unnamed entity, in the Bevy format (`index v generation`).
@@ -421,18 +438,24 @@ mod tests {
     }
 
     #[test]
-    fn parses_rows_with_name_and_parent() {
-        let named = json!({
-            "entity": 7,
-            "components": { NAME: "Cube", CHILD_OF: 3 }
+    fn reads_the_list_of_the_game() {
+        use crate::icons::EntityIcon;
+        let detect = [(EntityIcon::Script, "a::Script".to_owned()), (EntityIcon::Cube, "a::Shape".to_owned())];
+        let list = json!({
+            "kinds": [[], [0, 1]],
+            "words": ["Village//Houses", "door.ox", "Sphere", ""],
+            "entities": [{ "e": 9, "k": 0 }, { "e": 7, "n": "Ball", "p": 9, "k": 1, "w": [0, 1, 3, 2] }],
         });
-        assert_eq!(
-            parse_row(&named),
-            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None, actor: None, folder: None })
-        );
-
-        let unnamed = json!({ "entity": 9, "components": {} });
-        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None, actor: None, folder: None }));
+        let plain = |id: u64| EntityRow { id, name: None, parent: None, kinds: Vec::new(), script: None, actor: None, folder: None, away: false };
+        let ball = EntityRow {
+            name: Some("Ball".into()),
+            parent: Some(9),
+            kinds: vec![EntityIcon::Script, EntityIcon::Sphere],
+            script: Some("door.ox".into()),
+            folder: Some("Village/Houses".into()),
+            ..plain(7)
+        };
+        assert_eq!(rows(serde_json::from_value(list).unwrap(), &detect), [ball, plain(9)]);
     }
 
     #[test]
@@ -462,8 +485,8 @@ impl BrpClient {
         self.call_typed(editing::methods::PLAY_INPUT_STATE, editing::PlayInputState { id, ..Default::default() })
     }
 
-    pub fn play_start(&self, simulate: bool, players: u32) -> Result<editing::PlayStarted> {
-        self.call_typed(editing::methods::PLAY_START, &editing::PlayStart { simulate, players })
+    pub fn play_start(&self, request: &editing::PlayStart) -> Result<editing::PlayStarted> {
+        self.call_typed(editing::methods::PLAY_START, request)
     }
 
     pub fn play_stop(&self) -> Result<editing::SceneRecovered> {
@@ -475,12 +498,13 @@ impl BrpClient {
     }
 
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
-        self.create_entities(kind, parent, None, None)?.first().copied().context("nothing was created")
+        self.create_entities(kind, parent, None, None, None)?.first().copied().context("nothing was created")
     }
 
     /// The new entity, then what came with it.
-    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>, viewport: Option<[f32; 2]>) -> Result<Vec<u64>> {
-        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position, viewport })?;
+    /// `position`, `viewport` and `ground`: see [`editing::CreateEntity`].
+    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>, viewport: Option<[f32; 2]>, ground: Option<[f32; 2]>) -> Result<Vec<u64>> {
+        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position, viewport, ground })?;
         Ok(created.entities)
     }
 
@@ -498,20 +522,20 @@ impl BrpClient {
     }
 
     pub fn serialize_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {
-        self.call_typed(editing::methods::ENTITY_SERIALIZE, editing::EntityList { entities: entities.to_vec() })
+        self.call_level(editing::methods::ENTITY_SERIALIZE, editing::EntityList { entities: entities.to_vec() })
     }
 
     pub fn spawn_entities(&self, request: &editing::SpawnEntities) -> Result<editing::SpawnedEntities> {
-        self.call_typed(editing::methods::ENTITY_SPAWN, request)
+        self.call_level(editing::methods::ENTITY_SPAWN, request)
     }
 
     pub fn despawn_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {
-        self.call_typed(editing::methods::ENTITY_DESPAWN, editing::EntityList { entities: entities.to_vec() })
+        self.call_level(editing::methods::ENTITY_DESPAWN, editing::EntityList { entities: entities.to_vec() })
     }
 
     pub fn reparent(&self, entities: &[u64], parent: Option<u64>) -> Result<Vec<u64>> {
         let changed: editing::EntityList =
-            self.call_typed(editing::methods::ENTITY_REPARENT, editing::Reparent { entities: entities.to_vec(), parent })?;
+            self.call_level(editing::methods::ENTITY_REPARENT, editing::Reparent { entities: entities.to_vec(), parent })?;
         Ok(changed.entities)
     }
 

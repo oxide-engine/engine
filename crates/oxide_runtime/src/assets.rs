@@ -175,6 +175,10 @@ impl Plugin for ProjectAssetsPlugin {
             shaders: self.shaders.clone(),
         });
         #[cfg(feature = "render")]
+        if let Some(fields) = ready_fields(&self.backend) {
+            app.insert_resource(fields);
+        }
+        #[cfg(feature = "render")]
         app.insert_resource(facet_sources(&self.backend)).insert_resource(oxide_render::facet::FacetPageSource(
             std::sync::Arc::new(ProjectPageReader { backend: self.backend.clone() }),
         ));
@@ -193,28 +197,32 @@ impl oxide_render::facet::FacetPageReader for ProjectPageReader {
     fn read_range(&self, path: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         let logical = strip_version(path);
         let texture = oxide_project::streamed_texture(logical);
-        let logical = texture.as_deref().unwrap_or(logical);
-        let not_found = || std::io::Error::new(std::io::ErrorKind::NotFound, logical.to_owned());
-        match &self.backend {
-            Backend::Loose { imported, manifest } => {
-                let blob = {
-                    let manifest = manifest.read().map_err(|_| std::io::Error::other("manifest"))?;
-                    manifest.get(logical).ok_or_else(not_found)?.blob.clone()
-                };
-                let file = std::fs::File::open(imported.join(blob))?;
-                let mut bytes = vec![0; len as usize];
-                let mut done = 0;
-                while done < bytes.len() {
-                    let n = oxide_project::pack::read_at(&file, &mut bytes[done..], offset + done as u64)?;
-                    if n == 0 {
-                        return Err(std::io::ErrorKind::UnexpectedEof.into());
-                    }
-                    done += n;
+        read_range(&self.backend, texture.as_deref().unwrap_or(logical), offset, len)
+    }
+}
+
+/// Some bytes of a file, without reading the rest of it.
+fn read_range(backend: &Backend, logical: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+    let not_found = || std::io::Error::new(std::io::ErrorKind::NotFound, logical.to_owned());
+    match backend {
+        Backend::Loose { imported, manifest } => {
+            let blob = {
+                let manifest = manifest.read().map_err(|_| std::io::Error::other("manifest"))?;
+                manifest.get(logical).ok_or_else(not_found)?.blob.clone()
+            };
+            let file = std::fs::File::open(imported.join(blob))?;
+            let mut bytes = vec![0; len as usize];
+            let mut done = 0;
+            while done < bytes.len() {
+                let n = oxide_project::pack::read_at(&file, &mut bytes[done..], offset + done as u64)?;
+                if n == 0 {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
-                Ok(bytes)
+                done += n;
             }
-            Backend::Pack(pack) => pack.read_range(pack.get(logical).ok_or_else(not_found)?, offset, len),
+            Ok(bytes)
         }
+        Backend::Pack(pack) => pack.read_range(pack.get(logical).ok_or_else(not_found)?, offset, len),
     }
 }
 
@@ -225,6 +233,16 @@ fn facet_sources(backend: &Backend) -> oxide_render::facet::FacetSources {
     oxide_render::facet::FacetSources(
         processed_paths(backend).iter().filter_map(|p| p.strip_suffix(".facet")).map(str::to_owned).collect(),
     )
+}
+
+/// The distance fields of the models that came with a packaged game.
+#[cfg(feature = "render")]
+fn ready_fields(backend: &Backend) -> Option<oxide_render::patina::sdf::ReadyFields> {
+    let Backend::Pack(pack) = backend else { return None };
+    let entry = pack.get(oxide_project::pack::FIELDS_ASSET)?.clone();
+    let pack = pack.clone();
+    let book = oxide_render::patina::core::made::Book::open(move |at, len| pack.read_range(&entry, at, len).ok())?;
+    Some(oxide_render::patina::sdf::ReadyFields(Arc::new(book)))
 }
 
 /// The textures whose large levels the import cut into tiles.
@@ -383,6 +401,21 @@ impl ProjectAssets {
     /// The processed bytes of an asset, right away (without the `AssetServer`).
     pub fn read(&self, logical: &str) -> anyhow::Result<Vec<u8>> {
         read_whole(&self.backend, Path::new(logical)).map_err(|error| anyhow::anyhow!("{logical}: {error}"))
+    }
+
+    /// `len` bytes of a file from `offset`.
+    pub fn read_range(&self, logical: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        read_range(&self.backend, logical, offset, len)
+    }
+
+    /// The text of a level. In a project it is the file in the Content, where its tiles are read
+    /// too, and not its last import: after a `git pull` the two would not go together.
+    pub fn read_level(&self, level: &str) -> anyhow::Result<String> {
+        let bytes = match &self.content {
+            Some(content) => std::fs::read(content.join(level)).map_err(|error| anyhow::anyhow!("{level}: {error}"))?,
+            None => self.read(level)?,
+        };
+        Ok(String::from_utf8(bytes)?)
     }
 
     /// `true` if the logical path is among the project's assets.
@@ -555,6 +588,33 @@ mod tests {
     fn the_textures_of_a_model_are_the_assets_they_come_from() {
         assert_eq!(logical(Path::new("@3/props/oak.stream.ktx2")), "props/oak.ktx2");
         assert_eq!(logical(Path::new("props\\oak.ktx2")), "props/oak.ktx2");
+    }
+
+    /// The level was imported, then Git brought another one: its tiles are those of now, and so
+    /// is it.
+    #[test]
+    fn a_level_is_read_where_its_tiles_are() {
+        let folder = std::env::temp_dir().join(format!("oxide-read-level-{}", std::process::id()));
+        let (imported, content) = (folder.join("imported"), folder.join("Content"));
+        std::fs::create_dir_all(&imported).unwrap();
+        std::fs::create_dir_all(content.join("levels")).unwrap();
+        std::fs::write(imported.join("city.ron"), "imported").unwrap();
+        std::fs::write(content.join("levels/city.scn.ron"), "pulled").unwrap();
+        let mut manifest = Manifest::new();
+        let entry = oxide_project::manifest::ManifestEntry { source: default(), blob: "city.ron".into(), size: 8 };
+        manifest.entries.insert("levels/city.scn.ron".into(), entry);
+        let assets = ProjectAssets {
+            backend: Backend::Loose { imported, manifest: Arc::new(RwLock::new(manifest)) },
+            versions: default(),
+            content: Some(content),
+            start_level: None,
+            compile_shaders_first: false,
+            shaders: None,
+        };
+        assert_eq!(assets.read("levels/city.scn.ron").unwrap(), b"imported");
+        assert_eq!(assets.read_level("levels/city.scn.ron").unwrap(), "pulled");
+        assert!(assets.read_level("levels/none.scn.ron").unwrap_err().to_string().contains("none.scn.ron"));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -75,6 +75,14 @@ there. Now a material gives it with a binding number beyond the last index of it
 (`split_shared_bindings`), and the bind group has it once. Without it each material with virtual
 textures was a draw of its own in every pass.
 
+## Textures of who draws in turns
+
+`src/texture/texture_cache.rs`. A texture that nobody asks for is let go after three frames. A view
+that draws in one frame out of twenty, as the captures of the surface cache do, made its depth and
+its prepass textures anew at every turn: ten milliseconds, in a frame that had the turn. A kind of
+texture that is let go and asked for again within 240 frames is now kept that long, up to 128 MiB
+in all: a window that is being resized asks for many sizes, and may come back to each of them.
+
 ## In a browser
 
 A browser gives the program one thread, that cannot wait, and WebGPU in the place of Vulkan.

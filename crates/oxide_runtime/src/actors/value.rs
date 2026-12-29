@@ -218,19 +218,40 @@ fn set(target: &mut dyn PartialReflect, value: Box<dyn PartialReflect>) -> Resul
 
 /// Changes the entities named inside `value`, wherever they are.
 pub fn map_entities(value: &mut dyn PartialReflect, map: &EntityHashMap<Entity>) {
-    if let Some(entity) = value.try_downcast_mut::<Entity>() {
+    each_entity(value, &mut |entity| {
         if let Some(new) = map.get(entity) {
             *entity = *new;
         }
+    });
+}
+
+/// Calls `change` on every entity named inside `value`, wherever it is.
+pub fn each_entity(value: &mut dyn PartialReflect, change: &mut dyn FnMut(&mut Entity)) {
+    if let Some(entity) = value.try_downcast_mut::<Entity>() {
+        change(entity);
         return;
     }
     match value.reflect_mut() {
-        ReflectMut::Struct(value) => (0..value.field_len()).for_each(|i| value.field_at_mut(i).into_iter().for_each(|field| map_entities(field, map))),
-        ReflectMut::TupleStruct(value) => (0..value.field_len()).for_each(|i| value.field_mut(i).into_iter().for_each(|field| map_entities(field, map))),
-        ReflectMut::Tuple(value) => (0..value.field_len()).for_each(|i| value.field_mut(i).into_iter().for_each(|field| map_entities(field, map))),
-        ReflectMut::Enum(value) => (0..value.field_len()).for_each(|i| value.field_at_mut(i).into_iter().for_each(|field| map_entities(field, map))),
-        ReflectMut::List(value) => (0..value.len()).for_each(|i| value.get_mut(i).into_iter().for_each(|item| map_entities(item, map))),
-        ReflectMut::Array(value) => (0..value.len()).for_each(|i| value.get_mut(i).into_iter().for_each(|item| map_entities(item, map))),
+        ReflectMut::Struct(value) => (0..value.field_len()).for_each(|i| value.field_at_mut(i).into_iter().for_each(|field| each_entity(field, change))),
+        ReflectMut::TupleStruct(value) => (0..value.field_len()).for_each(|i| value.field_mut(i).into_iter().for_each(|field| each_entity(field, change))),
+        ReflectMut::Tuple(value) => (0..value.field_len()).for_each(|i| value.field_mut(i).into_iter().for_each(|field| each_entity(field, change))),
+        ReflectMut::Enum(value) => (0..value.field_len()).for_each(|i| value.field_at_mut(i).into_iter().for_each(|field| each_entity(field, change))),
+        ReflectMut::List(value) => (0..value.len()).for_each(|i| value.get_mut(i).into_iter().for_each(|item| each_entity(item, change))),
+        ReflectMut::Array(value) => (0..value.len()).for_each(|i| value.get_mut(i).into_iter().for_each(|item| each_entity(item, change))),
+        // A key cannot change where it is.
+        ReflectMut::Map(value) => {
+            for (mut key, mut item) in value.drain() {
+                each_entity(&mut *key, change);
+                each_entity(&mut *item, change);
+                value.insert_boxed(key, item);
+            }
+        }
+        ReflectMut::Set(value) => {
+            for mut item in value.drain() {
+                each_entity(&mut *item, change);
+                value.insert_boxed(item);
+            }
+        }
         _ => {}
     }
 }

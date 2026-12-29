@@ -7,7 +7,12 @@
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
-use bevy::remote::builtin_methods::BRP_MUTATE_COMPONENTS_METHOD;
+use bevy::remote::builtin_methods::{
+    BRP_DESPAWN_COMPONENTS_METHOD, BRP_GET_COMPONENTS_METHOD, BRP_INSERT_COMPONENTS_METHOD, BRP_LIST_COMPONENTS_METHOD, BRP_MUTATE_COMPONENTS_METHOD,
+    BRP_REMOVE_COMPONENTS_METHOD, BRP_REPARENT_ENTITIES_METHOD, process_remote_despawn_entity_request, process_remote_get_components_request,
+    process_remote_insert_components_request, process_remote_list_components_request, process_remote_remove_components_request,
+    process_remote_reparent_entities_request,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::remote::http::RemoteHttpPlugin;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, error_codes};
@@ -24,7 +29,7 @@ pub mod host_window;
 mod keyboard;
 mod mutate;
 
-pub use editor::{AssetPart, EditorOnly, FramedWith};
+pub use editor::{AssetPart, Away, EditorOnly, FramedAs, FramedWith};
 
 type MethodRegistration = Box<dyn FnOnce(RemotePlugin) -> RemotePlugin + Send + Sync>;
 
@@ -43,6 +48,43 @@ impl CurrentLevel {
         self.path = path;
         self.generation += 1;
     }
+}
+
+/// Loads objects of a large world that are [`Away`]: whoever reads or changes an object does
+/// not have to know that it may not be there.
+#[derive(Resource, Clone, Copy)]
+pub struct Bring(pub fn(&mut World, &[Entity]));
+
+/// These objects are there from here on, for who is about to use them.
+pub(crate) fn bring(world: &mut World, entities: impl IntoIterator<Item = Entity>) {
+    let Some(Bring(bring)) = world.get_resource::<Bring>().copied() else { return };
+    let away: Vec<Entity> = entities.into_iter().filter(|entity| world.get::<Away>(*entity).is_some()).collect();
+    if !away.is_empty() {
+        bring(world, &away);
+    }
+}
+
+/// These name objects without needing what is in them.
+const ONLY_NAMES: [&str; 3] = [oxide_protocol::mosaic::methods::WHY, oxide_protocol::mosaic::methods::STATE, oxide_protocol::mosaic::methods::OBJECTS];
+
+/// What a request names is there when it is answered.
+pub(crate) fn before(In(params): In<Option<Value>>, world: &mut World) -> Option<Value> {
+    fn numbers(value: &Value, found: &mut Vec<u64>) {
+        match value {
+            Value::Number(number) => found.extend(number.as_u64()),
+            Value::Array(items) => items.iter().for_each(|item| numbers(item, found)),
+            Value::Object(fields) => fields.values().for_each(|field| numbers(field, found)),
+            _ => {}
+        }
+    }
+    if let Some(params) = &params
+        && world.contains_resource::<Bring>()
+    {
+        let mut named = Vec::new();
+        numbers(params, &mut named);
+        bring(world, named.into_iter().filter_map(Entity::try_from_bits));
+    }
+    params
 }
 
 pub struct OxideRemotePlugin {
@@ -83,7 +125,9 @@ impl OxideRemotePlugin {
         self.extra_methods
             .lock()
             .unwrap()
-            .push(Box::new(move |plugin: RemotePlugin| plugin.with_method_main(name, handler)));
+            .push(Box::new(move |plugin: RemotePlugin| {
+                if ONLY_NAMES.contains(&name) { plugin.with_method_main(name, handler) } else { plugin.with_method_main(name, before.pipe(handler)) }
+            }));
         self
     }
 }
@@ -112,7 +156,13 @@ impl Plugin for OxideRemotePlugin {
         let mut remote = RemotePlugin::default()
             .with_method_main(methods::HELLO, hello)
             // In place of Bevy's.
-            .with_method_main(BRP_MUTATE_COMPONENTS_METHOD, mutate::mutate_components)
+            .with_method_main(BRP_MUTATE_COMPONENTS_METHOD, before.pipe(mutate::mutate_components))
+            .with_method_main(BRP_GET_COMPONENTS_METHOD, before.pipe(process_remote_get_components_request))
+            .with_method_main(BRP_LIST_COMPONENTS_METHOD, before.pipe(process_remote_list_components_request))
+            .with_method_main(BRP_INSERT_COMPONENTS_METHOD, before.pipe(process_remote_insert_components_request))
+            .with_method_main(BRP_REMOVE_COMPONENTS_METHOD, before.pipe(process_remote_remove_components_request))
+            .with_method_main(BRP_DESPAWN_COMPONENTS_METHOD, before.pipe(process_remote_despawn_entity_request))
+            .with_method_main(BRP_REPARENT_ENTITIES_METHOD, before.pipe(process_remote_reparent_entities_request))
             .with_method_main(methods::VIEWPORT_SET_BOUNDS, set_viewport_bounds)
             .with_method_main(methods::VIEWPORT_ATTACH, attach_viewport);
         remote = editor::register_methods(remote);

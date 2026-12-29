@@ -164,10 +164,16 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// Whether a file is a level, or one of the tiles it is made of.
+pub fn is_of_level(file: &Path, level: &Path) -> bool {
+    file == level || oxide_project::companions(&level.to_string_lossy()).iter().any(|folder| file.starts_with(folder))
+}
+
 /// All the asset types, in the order of the filters.
-pub const ALL_KINDS: [AssetKind; 25] = [
+pub const ALL_KINDS: [AssetKind; 26] = [
     AssetKind::Scene,
     AssetKind::Actor,
+    AssetKind::ProceduralGraph,
     AssetKind::Terrain,
     AssetKind::Gltf,
     AssetKind::Material,
@@ -221,6 +227,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Climate => "Climate",
         AssetKind::AiQuery => oxide_protocol::ai::QUERY_LABEL,
         AssetKind::Actor => oxide_protocol::actors::LABEL,
+        AssetKind::ProceduralGraph => "Procedural Graph",
     }
 }
 
@@ -252,6 +259,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Climate => "climate",
         AssetKind::AiQuery => "ai_query",
         AssetKind::Actor => "actor",
+        AssetKind::ProceduralGraph => "procedural_graph",
     }
 }
 
@@ -300,6 +308,15 @@ struct ImportOutcome {
     scan_lines: Vec<String>,
 }
 
+/// An asset to open as soon as the project knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenWhenImported {
+    pub path: String,
+    /// A level asks first for the changes of the one that is open: not when the control API
+    /// opens it, which has nobody to ask.
+    pub ask: bool,
+}
+
 pub struct ProjectState {
     pub current: Option<OpenProject>,
     /// Scan and import in progress: what they started from.
@@ -309,6 +326,8 @@ pub struct ProjectState {
     /// Files changed on disk waiting for them to settle (one save generates
     /// several events), and since when.
     dirty: Option<(Instant, Vec<String>)>,
+    /// Some of them were of the open level: the session is told when they are imported.
+    level_written: bool,
     pub thumbnails: Thumbnails,
     /// The asset selected in the Content Browser: the one Details and
     /// Import Settings show, the last clicked of a multiple selection.
@@ -327,7 +346,7 @@ pub struct ProjectState {
     /// in the subfolders.
     pub search: String,
     /// A newly created asset, to open when the import has seen it.
-    pub open_when_imported: Option<String>,
+    pub open_when_imported: Option<OpenWhenImported>,
     /// The last asset sought with "Show in Content Browser", numbered.
     pub revealed: Option<(String, u64)>,
     /// Type filters of the Content Browser: none is "All"; with Ctrl more
@@ -377,6 +396,7 @@ impl ProjectState {
                 queued: None,
                 watcher: None,
                 dirty: None,
+                level_written: false,
                 thumbnails: Thumbnails::new(),
                 selected: None,
                 selected_folder: None,
@@ -591,6 +611,9 @@ impl ProjectState {
                     return;
                 }
                 this.busy = None;
+                if std::mem::take(&mut this.level_written) {
+                    Session::global(cx).update(cx, |session, _| session.level_was_written());
+                }
                 match outcome {
                     Ok(mut outcome) => {
                         outcome.summary.reason = reason;
@@ -693,8 +716,11 @@ impl ProjectState {
         open.roles = Arc::new(outcome.roles);
         open.last_import = Some(summary);
         open.imported = true;
-        if let Some(path) = self.open_when_imported.take_if(|path| open.db.by_path(path).is_some()) {
-            cx.defer(move |cx| crate::asset_actions::open_asset(&path, cx));
+        if let Some(OpenWhenImported { path, ask }) = self.open_when_imported.take_if(|asset| open.db.by_path(&asset.path).is_some()) {
+            cx.defer(move |cx| match ask {
+                true => crate::asset_actions::open_asset(&path, cx),
+                false => crate::panels::asset_document::load_scene_in_level(&path, cx),
+            });
         }
         if let Some(selected) = &self.selected
             && open.db.by_path(selected).is_none()
@@ -730,6 +756,10 @@ impl ProjectState {
         {
             paths.sort();
             paths.dedup();
+            let content = self.current.as_ref().map(|open| open.content_dir());
+            if let Some((content, level)) = content.zip(Session::global(cx).read(cx).scene_path.clone()) {
+                self.level_written |= paths.iter().any(|path| is_of_level(&content.join(path), &level));
+            }
             // The asset registry also changes by our own hand (scan, Import
             // Settings): only sources count in the message. With only the
             // registry changed the reimport is silent: the import reports
@@ -1078,6 +1108,14 @@ mod tests {
         assert_eq!(parent_folder("c.png"), Some(""));
         assert_eq!(parent_folder(""), None);
         assert_eq!(file_name("a/b/c.png"), "c.png");
+    }
+
+    #[test]
+    fn a_large_world_is_its_file_and_its_tiles() {
+        let level = Path::new("C:\\game\\content\\levels\\city.scn.ron");
+        let of_level = |file: &str| is_of_level(&Path::new("C:\\game\\content").join(file), level);
+        assert!(of_level("levels/city.scn.ron") && of_level("levels/city.tiles/x0_y-256.oxtile"));
+        assert!(!of_level("levels/city 2.scn.ron") && !of_level("levels/city 2.tiles/x0_y0.oxtile") && !of_level("models/city.glb"));
     }
 
     #[test]

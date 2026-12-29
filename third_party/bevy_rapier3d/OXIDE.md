@@ -1,4 +1,4 @@
-# bevy_rapier3d, with four changes
+# bevy_rapier3d, with five changes
 
 `bevy_rapier3d` 0.37.0 as published on crates.io (Apache-2.0, by
 [Dimforge](https://github.com/dimforge/rapier)), without its examples, assets and
@@ -41,6 +41,15 @@ level included. A fixed or sleeping body that is where it was when it was last w
 `writeback_mass_properties` looks for the body of each message, and panicked when it had been
 removed in the meantime, as happens when a level changes. Such a message is now ignored.
 
+### Masses that nobody needs
+
+`writeback_collider_mass_properties` worked out the mass of every collider that is made, for
+`ReadColliderMassProperties`. Weighing a model of many pieces takes long, and a large world
+brings houses by the hundred: a fifth of the frames in which they arrived. Only what a dynamic
+body holds is weighed now, also when a body becomes dynamic later.
+
+The test is `only_what_moves_is_weighed` in `oxide_physics`.
+
 ### A body that arrives after its collider
 
 `init_colliders` attaches a collider to its body only when it creates the collider: a body added
@@ -53,6 +62,6 @@ The tests are `a_body_added_after_its_collider_falls` and
 
 ## Until when
 
-Until a version of `bevy_rapier3d` does the four things. When the engine moves to another
+Until a version of `bevy_rapier3d` does the five things. When the engine moves to another
 version, look at those systems there: with the corrections in them this folder and
 the `[patch.crates-io]` lines can go.

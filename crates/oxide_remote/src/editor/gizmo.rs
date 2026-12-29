@@ -25,7 +25,8 @@
 //! [`EditorState::pending_duplicates`] and become one undo step in the
 //! editor. Shift while moving takes the camera along with the dragged actor.
 
-use super::{EditorCamera, EditorState, transform_data};
+use super::{Away, EditorCamera, EditorState, transform_data};
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use oxide_protocol::editing::Snap;
@@ -61,6 +62,8 @@ pub struct HiddenHelperGizmos;
 const HANDLE_TOLERANCE: f32 = 9.0;
 /// Gizmo size relative to the distance from the camera: it stays constant on screen.
 const SCREEN_SIZE: f32 = 0.16;
+/// How many of the selected entities beside the main one have a box around them.
+const MOST_BOXES: usize = 500;
 /// Pixels of mouse travel (right or up) that double the uniform scale.
 const UNIFORM_DRAG_PIXELS: f32 = 120.0;
 /// Half the number of grid cells per side.
@@ -561,12 +564,12 @@ pub fn draw(
     if state.looks_through(entity) {
         return;
     }
-    // A box around the other selected entities, to see them.
-    for other in state.selection.iter().filter(|other| **other != entity && Some(**other) != state.primary().filter(|_| target.is_some())) {
-        if let Ok(global) = targets.get(*other) {
-            let size = (camera_transform.translation() - global.translation()).length().max(0.01) * 0.03;
-            strokes.cube(Transform::from_translation(global.translation()).with_scale(Vec3::splat(size)), ACTIVE_COLOR);
-        }
+    // A box around the other selected entities, to see them: the last ones, when there are so many
+    // that the boxes would be all there is to see.
+    let others = state.selection.iter().rev().filter(|other| **other != entity && Some(**other) != state.primary().filter(|_| target.is_some()));
+    for global in others.filter_map(|other| targets.get(*other).ok()).take(MOST_BOXES) {
+        let size = (camera_transform.translation() - global.translation()).length().max(0.01) * 0.03;
+        strokes.cube(Transform::from_translation(global.translation()).with_scale(Vec3::splat(size)), ACTIVE_COLOR);
     }
     let Ok(global) = targets.get(entity) else {
         return;
@@ -693,6 +696,7 @@ pub fn interact(
     mut state: ResMut<EditorState>,
     mut drag: ResMut<GizmoDrag>,
     mut transforms: Query<(&mut Transform, &GlobalTransform)>,
+    away: Query<(), With<Away>>,
     parents: Query<&ChildOf>,
     hook: Option<Res<DuplicateHook>>,
     handles: Res<super::component_handles::Handles>,
@@ -868,11 +872,14 @@ pub fn interact(
             })
             .collect();
         let Some(start_param) = start_param else { return };
+        if target.is_none() && state.selection.iter().any(|entity| away.contains(*entity)) {
+            commands.queue(hold_the_rest);
+        }
         // Alt: the copies are dragged, the originals stay where they are.
-        let duplicate = (super::camera::alt_down(keys, in_front) && hook.is_some() && target.is_none()).then(|| Duplicate { originals: state.selection.clone(), copies: Vec::new() });
+        let duplicate = (super::camera::alt_down(keys, in_front) && hook.is_some() && target.is_none()).then(|| Duplicate { originals: state.selection.to_vec(), copies: Vec::new() });
         if let (Some(_), Some(hook)) = (&duplicate, hook) {
-            let (hook, originals) = (hook.0, held.iter().map(|held| held.entity).collect::<Vec<_>>());
-            commands.queue(move |world: &mut World| start_duplicate(world, hook, &originals));
+            let hook = hook.0;
+            commands.queue(move |world: &mut World| start_duplicate(world, hook));
         }
         drag.active = Some(ActiveDrag {
             handle,
@@ -890,11 +897,26 @@ pub fn interact(
     }
 }
 
+/// The selected objects that were not loaded come, and are dragged with the others: a drag on
+/// part of the selection would be a surprise.
+fn hold_the_rest(world: &mut World) {
+    let selection = world.resource::<EditorState>().selection.to_vec();
+    crate::bring(world, selection.iter().copied());
+    let start = |entity: Entity| Some(Held { entity, start: *world.get::<Transform>(entity)?, start_global: *world.get::<GlobalTransform>(entity)? });
+    let all: Vec<Held> = selection.into_iter().filter_map(start).collect();
+    if let Some(active) = &mut world.resource_mut::<GizmoDrag>().active {
+        let known: EntityHashSet = active.held.iter().map(|held| held.entity).collect();
+        active.held.extend(all.into_iter().filter(|held| !known.contains(&held.entity)));
+    }
+}
+
 /// Makes the copies of an Alt drag and switches the drag (and the selection) to them.
-fn start_duplicate(world: &mut World, hook: fn(&mut World, &[Entity]) -> Vec<(Entity, Entity)>, originals: &[Entity]) {
-    let pairs = hook(world, originals);
-    let copy_of = |entity: Entity| pairs.iter().find(|(original, _)| *original == entity).map(|(_, copy)| *copy);
-    let copies: Vec<Entity> = pairs.iter().map(|(_, copy)| *copy).collect();
+fn start_duplicate(world: &mut World, hook: fn(&mut World, &[Entity]) -> Vec<(Entity, Entity)>) {
+    let Some(active) = &world.resource::<GizmoDrag>().active else { return };
+    let originals: Vec<Entity> = active.held.iter().map(|held| held.entity).collect();
+    let pairs: EntityHashMap<Entity> = hook(world, &originals).into_iter().collect();
+    let copy_of = |entity: Entity| pairs.get(&entity).copied();
+    let copies: EntityHashSet = pairs.values().copied().collect();
     // The roots of the copies: copies of dragged entities whose parent is not a copy.
     let roots: Vec<Entity> = originals
         .iter()
@@ -1234,6 +1256,27 @@ mod tests {
 
     fn on_grid(value: f32, step: f32) -> bool {
         ((value / step).round() * step - value).abs() < 1e-4
+    }
+
+    /// Of a selection of which a part is not loaded everything moves.
+    #[test]
+    fn what_is_not_loaded_is_dragged_too() {
+        fn load(world: &mut World, away: &[Entity]) {
+            for entity in away {
+                let place = Transform::from_xyz(4000.0, 0.0, 0.0);
+                world.entity_mut(*entity).remove::<Away>().insert((place, GlobalTransform::from(place)));
+            }
+        }
+        let mut world = World::new();
+        world.insert_resource(crate::Bring(load));
+        let near = world.spawn((Transform::default(), GlobalTransform::default())).id();
+        let far = world.spawn(Away).id();
+        world.init_resource::<EditorState>();
+        world.resource_mut::<EditorState>().selection = vec![far, near].into();
+        world.insert_resource(GizmoDrag::moving(near, Transform::default(), 0));
+        hold_the_rest(&mut world);
+        let held: Vec<(Entity, f32)> = world.resource::<GizmoDrag>().active.as_ref().unwrap().held.iter().map(|held| (held.entity, held.start.translation.x)).collect();
+        assert_eq!(held, [(near, 0.0), (far, 4000.0)]);
     }
 
     #[test]

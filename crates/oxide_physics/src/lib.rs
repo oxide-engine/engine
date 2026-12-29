@@ -48,7 +48,7 @@ use std::sync::Arc;
 
 pub use character::{CharacterController, CharacterInput, CharacterPresentationSystems, CharacterState, CharacterSystems, RootMotion, StandingOn};
 pub use components::{
-    Collider, CollisionLayers, Damping, Mass, PhysicsMaterial, RigidBody, Sensor, TriggerEntered, TriggerExited,
+    Collider, CollisionLayers, Damping, Held, Mass, PhysicsMaterial, RigidBody, Sensor, TriggerEntered, TriggerExited,
     Velocity,
 };
 pub use forces::Forces;

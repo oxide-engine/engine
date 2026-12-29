@@ -247,7 +247,7 @@ mod tests {
         let seen = resolved(&app, lit).unwrap();
         assert_eq!(seen.settings.sky.mode, SkyMode::Atmosphere);
         assert!(seen.settings.clouds.enabled);
-        assert_eq!((seen.settings.exposure.mode, seen.settings.exposure.ev100), (ExposureMode::Manual, 13.0));
+        assert_eq!((seen.settings.exposure.mode, seen.settings.exposure.ev100), (ExposureMode::Manual, 13.0 - crate::settings::daylight_opening(seen.settings.tonemapping)));
         assert!(seen.sky.is_some());
         let seen = resolved(&app, unlit).unwrap();
         assert!(!seen.settings.clouds.enabled && seen.sky.is_none());

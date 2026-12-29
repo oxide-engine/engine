@@ -111,7 +111,7 @@ pub fn write_query(path: &str, query: &AiQuery, cx: &mut App) -> Result<()> {
 /// Puts a Query Tester with the query in the middle of the viewport.
 pub fn add_tester(path: &str, cx: &mut App) {
     let path = path.to_owned();
-    Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some([0.5, 0.5]), None, cx));
+    Session::global(cx).update(cx, |session, cx| session.spawn_asset(path, Some(crate::session::Spot::Viewport([0.5, 0.5])), None, cx));
 }
 
 /// What the game says of its agents.

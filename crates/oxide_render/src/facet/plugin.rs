@@ -269,7 +269,7 @@ impl Plugin for FacetPlugin {
                     render::extract_scalability,
                     super::bulk::extract_bulk,
                     super::bulk::extract_wind,
-                    material::extract_materials,
+                    material::extract_materials.after(render::extract_instances).after(super::bulk::extract_bulk),
                 ),
             )
             .add_systems(

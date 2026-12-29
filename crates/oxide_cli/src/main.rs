@@ -320,6 +320,12 @@ fn run() -> anyhow::Result<()> {
                 summary.import_time.as_secs_f64(),
                 summary.write_time.as_secs_f64(),
             );
+            for world in &summary.worlds {
+                println!("large world: {} in {} cells, {} of them as the last time", world.path, world.pieces, world.kept);
+            }
+            if summary.fields > 0 {
+                println!("distance fields of {} meshes", summary.fields);
+            }
         }
         "package" => {
             let project = args.project()?;

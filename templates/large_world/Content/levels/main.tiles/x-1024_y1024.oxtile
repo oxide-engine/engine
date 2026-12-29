@@ -1,0 +1,77 @@
+(
+  resources: {},
+  entities: {
+    1024055212120372: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Wall 13",
+        "bevy_transform::components::transform::Transform": (translation: (-780.403, 1151.124, 37.45), rotation: (0.0, 0.0, 0.9975, -0.07073), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_wall.gltf"),
+      },
+    ),
+    1924068973125964: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Rubble 14",
+        "bevy_transform::components::transform::Transform": (translation: (-792.62, 1157.463, 37.841), rotation: (0.0, 0.0, 0.95955, -0.28153), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_rubble.gltf"),
+      },
+    ),
+    3093089360275681: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Window 13",
+        "bevy_transform::components::transform::Transform": (translation: (-787.718, 1140.788, 38.755), rotation: (0.0, 0.0, -0.65532, 0.75535), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_window.gltf"),
+      },
+    ),
+    3240468375682691: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Wall 14",
+        "bevy_transform::components::transform::Transform": (translation: (-794.152, 1144.113, 39.455), rotation: (0.0, 0.0, 0.07073, 0.9975), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_wall.gltf"),
+      },
+    ),
+    3480902625647446: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Window 14",
+        "bevy_transform::components::transform::Transform": (translation: (-795.21, 1151.538, 38.932), rotation: (0.0, 0.0, 0.9975, -0.07073), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_window.gltf"),
+      },
+    ),
+    5073438159935300: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Tower 7",
+        "bevy_transform::components::transform::Transform": (translation: (-781.871, 1160.005, 36.73), rotation: (0.0, 0.0, 0.88449, -0.46656), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_tower.gltf"),
+      },
+    ),
+    5772778120278776: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Rubble 13",
+        "bevy_transform::components::transform::Transform": (translation: (-788.662, 1150.956, 38.207), rotation: (0.0, 0.0, 0.894, 0.44807), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_rubble.gltf"),
+      },
+    ),
+    6353156692653531: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ruin Corner 7",
+        "bevy_transform::components::transform::Transform": (translation: (-778.766, 1141.761, 38.085), rotation: (0.0, 0.0, 0.75535, 0.65532), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Ruins/7"),
+        "oxide_runtime::instances::AssetInstance": (path: "village/ruin_corner.gltf"),
+      },
+    ),
+  },
+)

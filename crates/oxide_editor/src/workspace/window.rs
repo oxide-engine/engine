@@ -1018,6 +1018,7 @@ pub fn command_icon(id: &str) -> Option<&'static str> {
         "add.reflection_probe" => "probe",
         "add.decal" | "add.ground_decal" => "decal",
         "add.landscape_path" => "landscape-path",
+        "add.procedural" => "procedural-graph",
         "add.audio_emitter" => "audio",
         "add.particle_effect" => "particles",
         "add.gaussian_splat" => "splat",
