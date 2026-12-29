@@ -29,6 +29,7 @@ pub mod labels;
 pub mod look_through;
 mod icons;
 mod keystrokes;
+mod listed;
 pub(crate) mod picking;
 mod play_view;
 mod ready;
@@ -304,6 +305,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::VIEW_FRAME, before_frame.pipe(camera::frame))
         .with_method_main(editing_methods::VIEW_LOOK_THROUGH, crate::before.pipe(look_through::set))
         .with_method_main(editing_methods::STATS, stats)
+        .with_method_main(editing_methods::ENTITY_LIST, listed::list)
         .with_method_main(editing_methods::PICK_VERTEX, vertex_snap::pick_method)
         .with_method_main(editing_methods::ENTITY_BOUNDS, crate::before.pipe(vertex_snap::bounds_method))
 }

@@ -1201,12 +1201,11 @@ impl Session {
         let revision = self.large_world.map(|world| world.revision);
         let known = self.known_objects.clone().filter(|(at, _)| Some(*at) == revision);
         let detect = crate::icons::detection_types(self.schema.component_paths());
-        let folders = self.schema.component_paths().any(|path| path == crate::brp::EDITOR_FOLDER);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let live = client.list_entities(&detect, folders)?;
+                    let live = client.list_entities(&detect)?;
                     let Some(revision) = revision else { return anyhow::Ok((Arc::new(live), None)) };
                     let known = match known {
                         Some((_, known)) => known,

@@ -17,7 +17,6 @@ use std::time::Duration;
 pub const TRANSFORM: &str = "bevy_transform::components::transform::Transform";
 pub const NAME: &str = "bevy_ecs::name::Name";
 pub const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
-pub const EDITOR_ONLY: &str = "oxide_remote::editor::EditorOnly";
 /// The component that runs a Tarsia script on an entity.
 pub const TARSIA_SCRIPT: &str = "oxide_tarsia::bevy_runtime::TarsiaScript";
 /// The Outliner folder of an entity (`oxide_runtime::folders`).
@@ -220,68 +219,25 @@ impl BrpClient {
     }
 
     /// The entities of the scene (with a `Transform`, excluding those of the editor).
-    /// The entities of the scene. `detect` are the components (with the full
-    /// path from the schema) that give the Outliner icon.
-    /// `folders`: the game knows `EditorFolder` (one compiled with an older
-    /// engine does not, and the query would fail).
-    pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)], folders: bool) -> Result<Vec<EntityRow>> {
-        let has: Vec<&str> = detect.iter().map(|(_, path)| path.as_str()).collect();
-        // The script is read (knowing it exists is not enough): the Outliner shows its name.
-        let script = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Script).map(|(_, path)| path.clone());
-        // So is the shape: the Outliner shows a sphere as a sphere.
-        let shape = detect.iter().find(|(kind, _)| kind.is_shape()).map(|(_, path)| path.clone());
-        // And the actor: its name decides the icon.
-        let actor = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Actor).map(|(_, path)| path.clone());
-        let mut option = vec![NAME.to_owned(), CHILD_OF.to_owned()];
-        if folders {
-            option.push(EDITOR_FOLDER.to_owned());
-        }
-        option.extend(script.clone());
-        option.extend(shape.clone());
-        option.extend(actor.clone());
-        let result = self.call(
-            "world.query",
-            Some(json!({
-                "data": { "option": option, "has": has },
-                "filter": { "with": [TRANSFORM], "without": [EDITOR_ONLY, ASSET_PART] },
-            })),
-        )?;
-        let rows = result.as_array().context("world.query: unexpected response")?;
-        let mut entities: Vec<EntityRow> = rows
-            .iter()
-            .filter_map(|row| {
-                let mut entity = parse_row(row)?;
-                if let Some(flags) = row.get("has").and_then(Value::as_object) {
-                    entity.kinds = detect
-                        .iter()
-                        .filter(|(_, path)| flags.get(path).and_then(Value::as_bool) == Some(true))
-                        .map(|(kind, _)| *kind)
-                        .collect();
-                }
-                if let Some(path) = &shape {
-                    let value = row.get("components").and_then(|components| components.get(path));
-                    for kind in entity.kinds.iter_mut().filter(|kind| kind.is_shape()) {
-                        *kind = crate::icons::shape_from_value(value);
-                    }
-                }
-                if let Some(path) = &actor {
-                    let value = row.get("components").and_then(|components| components.get(path));
-                    entity.actor = value.and_then(|value| value.get("actor")).and_then(Value::as_str).map(str::to_owned);
-                }
-                if let Some(path) = &script {
-                    entity.script = row
-                        .get("components")
-                        .and_then(|components| components.get(path))
-                        .and_then(|value| value.get("script"))
-                        .and_then(Value::as_str)
-                        .filter(|script| !script.is_empty())
-                        .map(str::to_owned);
-                }
-                Some(entity)
-            })
-            .collect();
-        entities.sort_by_key(|row| row.id);
-        Ok(entities)
+    /// `detect` are the components (with the full path from the schema) that give the
+    /// Outliner icon.
+    pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)]) -> Result<Vec<EntityRow>> {
+        use crate::icons::EntityIcon;
+        let path = |is_it: fn(&EntityIcon) -> bool| detect.iter().find(|(kind, _)| is_it(kind)).map(|(_, path)| path.clone()).unwrap_or_default();
+        // In the order of [`rows`]. Knowing that a script, a shape or an actor is there is not
+        // enough: the Outliner shows the name of the first, a sphere as a sphere, and the name
+        // of the actor decides the icon.
+        let read = [
+            (EDITOR_FOLDER.to_owned(), "path"),
+            (path(|kind| *kind == EntityIcon::Script), "script"),
+            (path(|kind| *kind == EntityIcon::Actor), "actor"),
+            (path(|kind| kind.is_shape()), ""),
+        ];
+        let asked = editing::ListEntities {
+            has: detect.iter().map(|(_, path)| path.clone()).collect(),
+            read: read.into_iter().map(|(path, field)| (path, field.to_owned())).collect(),
+        };
+        Ok(rows(self.call_typed(editing::methods::ENTITY_LIST, asked)?, detect))
     }
 
     /// The objects of a large world as its files say they are, loaded or not. `detect` as in
@@ -417,24 +373,31 @@ impl BrpClient {
     }
 }
 
-fn parse_row(row: &Value) -> Option<EntityRow> {
-    let id = row.get("entity")?.as_u64()?;
-    let components = row.get("components")?;
-    // `Name` arrived both as a string and as an object `{ name, hash }`
-    // depending on the Bevy version.
-    let name = match components.get(NAME) {
-        Some(Value::String(name)) => Some(name.clone()),
-        Some(Value::Object(fields)) => fields.get("name").and_then(Value::as_str).map(str::to_owned),
-        _ => None,
+/// The entities as the game lists them ([`BrpClient::list_entities`]), by id.
+fn rows(list: editing::ListedEntities, detect: &[(crate::icons::EntityIcon, String)]) -> Vec<EntityRow> {
+    let icon = |place: &u32| detect.get(*place as usize).map(|(kind, _)| *kind);
+    let kinds: Vec<Vec<crate::icons::EntityIcon>> = list.kinds.iter().map(|kind| kind.iter().filter_map(icon).collect()).collect();
+    let words = &list.words;
+    let row = |entity: editing::ListedEntity| {
+        let word = |place: usize| words.get((*entity.words.get(place)?)? as usize).map(String::as_str).filter(|word| !word.is_empty());
+        let mut kinds = kinds.get(entity.kind as usize).cloned().unwrap_or_default();
+        for kind in kinds.iter_mut().filter(|kind| kind.is_shape()) {
+            *kind = crate::icons::shape_called(word(3));
+        }
+        EntityRow {
+            id: entity.entity,
+            parent: entity.parent,
+            kinds,
+            folder: word(0).map(crate::folders::normalize).filter(|path| !path.is_empty()),
+            script: word(1).map(str::to_owned),
+            actor: word(2).map(str::to_owned),
+            away: false,
+            name: entity.name,
+        }
     };
-    let parent = components.get(CHILD_OF).and_then(Value::as_u64);
-    let folder = components
-        .get(EDITOR_FOLDER)
-        .and_then(|folder| folder.get("path"))
-        .and_then(Value::as_str)
-        .map(crate::folders::normalize)
-        .filter(|path| !path.is_empty());
-    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, actor: None, folder, away: false })
+    let mut rows: Vec<EntityRow> = list.entities.into_iter().map(row).collect();
+    rows.sort_by_key(|row| row.id);
+    rows
 }
 
 /// The rows of what is loaded and, for the rest, of what is known of it. Both by id.
@@ -471,18 +434,24 @@ mod tests {
     }
 
     #[test]
-    fn parses_rows_with_name_and_parent() {
-        let named = json!({
-            "entity": 7,
-            "components": { NAME: "Cube", CHILD_OF: 3 }
+    fn reads_the_list_of_the_game() {
+        use crate::icons::EntityIcon;
+        let detect = [(EntityIcon::Script, "a::Script".to_owned()), (EntityIcon::Cube, "a::Shape".to_owned())];
+        let list = json!({
+            "kinds": [[], [0, 1]],
+            "words": ["Village//Houses", "door.ox", "Sphere", ""],
+            "entities": [{ "e": 9, "k": 0 }, { "e": 7, "n": "Ball", "p": 9, "k": 1, "w": [0, 1, 3, 2] }],
         });
-        assert_eq!(
-            parse_row(&named),
-            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None, actor: None, folder: None, away: false })
-        );
-
-        let unnamed = json!({ "entity": 9, "components": {} });
-        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None, actor: None, folder: None, away: false }));
+        let plain = |id: u64| EntityRow { id, name: None, parent: None, kinds: Vec::new(), script: None, actor: None, folder: None, away: false };
+        let ball = EntityRow {
+            name: Some("Ball".into()),
+            parent: Some(9),
+            kinds: vec![EntityIcon::Script, EntityIcon::Sphere],
+            script: Some("door.ox".into()),
+            folder: Some("Village/Houses".into()),
+            ..plain(7)
+        };
+        assert_eq!(rows(serde_json::from_value(list).unwrap(), &detect), [ball, plain(9)]);
     }
 
     #[test]

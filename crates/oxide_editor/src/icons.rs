@@ -406,8 +406,8 @@ pub enum EntityIcon {
     LaserZone,
     /// Instance of a glTF (imported scene).
     Scene,
-    /// A shape described by data (`Shape`), one icon per shape: the BRP
-    /// query reads its value (`shape_from_value`).
+    /// A shape described by data (`Shape`), one icon per shape: the game says which
+    /// (`shape_called`).
     Cube,
     Sphere,
     Plane,
@@ -509,7 +509,7 @@ impl EntityIcon {
             Self::Laser => &["LaserProjector"],
             Self::LaserZone => &["LaserZone"],
             // Every shape has the same component: the first one is detected,
-            // then the value of `Shape` says which (`shape_from_value`).
+            // then the value of `Shape` says which (`shape_called`).
             Self::Cube | Self::Sphere | Self::Plane | Self::Cylinder | Self::Capsule => &["Shape"],
             Self::Mesh => &["Mesh3d"],
             Self::Group | Self::Empty => &[],
@@ -705,15 +705,9 @@ pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
     out
 }
 
-/// The shape of a `Shape` value as BRP serves it (`{ "Sphere": { "radius": 0.5 } }`);
-/// a value it cannot read is a cube, `Shape`'s default.
-pub fn shape_from_value(value: Option<&serde_json::Value>) -> EntityIcon {
-    let variant = match value {
-        Some(serde_json::Value::Object(map)) => map.keys().next().map(String::as_str),
-        Some(serde_json::Value::String(name)) => Some(name.as_str()),
-        _ => None,
-    };
-    match variant {
+/// The shape with this name; one that it does not know is a cube, `Shape`'s default.
+pub fn shape_called(name: Option<&str>) -> EntityIcon {
+    match name {
         Some("Sphere") => EntityIcon::Sphere,
         Some("Plane") => EntityIcon::Plane,
         Some("Cylinder") => EntityIcon::Cylinder,
@@ -786,19 +780,15 @@ mod tests {
 
     #[test]
     fn shapes_have_their_own_icon() {
-        use serde_json::json;
         // `Shape` is detected once (as the cube), not once per shape.
         let types = detection_types(
             ["oxide_runtime::primitives::Shape", "bevy_mesh::components::Mesh3d"].into_iter().map(str::to_owned),
         );
         let kinds: Vec<EntityIcon> = types.iter().map(|(kind, _)| *kind).collect();
         assert_eq!(kinds, vec![EntityIcon::Cube, EntityIcon::Mesh]);
-        assert_eq!(shape_from_value(Some(&json!({ "Sphere": { "radius": 0.5 } }))), EntityIcon::Sphere);
-        assert_eq!(shape_from_value(Some(&json!({ "Plane": { "size": [1.0, 1.0] } }))), EntityIcon::Plane);
-        assert_eq!(shape_from_value(Some(&json!({ "Cylinder": { "radius": 0.5, "height": 1.0 } }))), EntityIcon::Cylinder);
-        assert_eq!(shape_from_value(Some(&json!({ "Capsule": { "radius": 0.5, "length": 1.0 } }))), EntityIcon::Capsule);
-        assert_eq!(shape_from_value(Some(&json!({ "Cuboid": { "size": [1.0, 1.0, 1.0] } }))), EntityIcon::Cube);
-        assert_eq!(shape_from_value(None), EntityIcon::Cube);
+        let shapes = ["Sphere", "Plane", "Cylinder", "Capsule", "Cuboid"].map(|name| shape_called(Some(name)));
+        assert_eq!(shapes, [EntityIcon::Sphere, EntityIcon::Plane, EntityIcon::Cylinder, EntityIcon::Capsule, EntityIcon::Cube]);
+        assert_eq!(shape_called(None), EntityIcon::Cube);
         // A sphere with its mesh is a sphere, without a Mesh badge; a camera still wins.
         let sphere = [EntityIcon::Sphere, EntityIcon::Mesh, EntityIcon::AudioEmitter];
         assert_eq!(classify(&sphere, false), EntityIcon::Sphere);

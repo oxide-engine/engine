@@ -55,6 +55,9 @@ pub mod methods {
     /// Parameters: [`super::ChangeMesh`]. Replies with [`super::ChangedMeshes`]:
     /// the components that changed, to undo it.
     pub const ENTITY_CHANGE_MESH: &str = "oxide.entity.change_mesh";
+    /// Parameters: [`super::ListEntities`]. Replies with [`super::ListedEntities`]: what the
+    /// Outliner shows of every entity of the level.
+    pub const ENTITY_LIST: &str = "oxide.entity.list";
     /// Parameters: [`super::EntityId`]. Replies with [`super::EntityAssets`].
     pub const ENTITY_ASSETS: &str = "oxide.entity.assets";
     /// No parameters. Replies with [`super::LevelAssets`]: for each entity
@@ -813,6 +816,41 @@ pub struct LevelEntityAssets {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct EntityList {
     pub entities: Vec<u64>,
+}
+
+/// What to say of the entities of the level, besides their names and parents.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListEntities {
+    /// Types of components: which of them each entity has.
+    pub has: Vec<String>,
+    /// Words to read: the type of a component and one of its fields, a text. Without a field
+    /// it is the name of the variant of an enum.
+    pub read: Vec<(String, String)>,
+}
+
+/// The entities of the level. Thousands have the same components and the same words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListedEntities {
+    /// The lists of components, as places in [`ListEntities::has`].
+    pub kinds: Vec<Vec<u32>>,
+    pub words: Vec<String>,
+    pub entities: Vec<ListedEntity>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListedEntity {
+    #[serde(rename = "e")]
+    pub entity: u64,
+    #[serde(rename = "n", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "p", default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u64>,
+    /// Its list among [`ListedEntities::kinds`].
+    #[serde(rename = "k")]
+    pub kind: u32,
+    /// For each of [`ListEntities::read`] its place in [`ListedEntities::words`]. Empty: none.
+    #[serde(rename = "w", default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Option<u32>>,
 }
 
 /// A root of a serialized group and the parent it had.
