@@ -24,6 +24,7 @@ use oxide_remote::editor::{EditorCamera, EditorState};
 use std::time::Duration;
 
 use super::level::{self, Kinds, Mosaic};
+use super::pace::Pace;
 use super::{Away, LargeWorld, StreamingSource};
 use crate::numbers::{LevelObject, LevelObjects};
 use crate::scene;
@@ -39,9 +40,9 @@ pub enum MosaicSystems {
 #[derive(Resource, Reflect, Clone, Debug)]
 #[reflect(Resource)]
 pub struct MosaicSettings {
-    /// Milliseconds of every frame for the objects that arrive and leave. A tenth of the
-    /// frame when that is more: where frames are long the world does not come slower.
-    #[reflect(@CvarHelp("Milliseconds of every frame for the objects of a large world that arrive and leave (a tenth of the frame, when that is more)."))]
+    /// Milliseconds of every frame for the objects that arrive and leave, at least: as long as
+    /// the frames stay short there is more (`pace`).
+    #[reflect(@CvarHelp("Milliseconds of every frame for the objects of a large world that arrive and leave, at least: more, as long as the frames stay short."))]
     pub budget_ms: f32,
     /// Loaded objects beyond which the range is made shorter.
     #[reflect(@CvarHelp("Loaded objects of a large world beyond which less is loaded around the players; 0 for no limit."))]
@@ -78,8 +79,6 @@ pub(crate) fn plugin(app: &mut App) {
 const EVERY: f32 = 0.1;
 /// How long what an edit asked for stays, although nobody is near (s).
 const PINNED: f32 = 10.0;
-/// The most that a long frame gives to what arrives and leaves (ms).
-const MOST_MS: f32 = 8.0;
 /// The milliseconds of a frame while the level opens: nobody plays yet.
 const OPENING_MS: f32 = 40.0;
 /// Cells that stay because something in them is selected: who selects the whole world does not
@@ -125,6 +124,7 @@ pub(crate) struct Stream {
     stuck: bool,
     /// How many objects of the level had an entity at the last look.
     known: usize,
+    pace: Pace,
     /// What the range is multiplied by, when there would be too much.
     pub(crate) squeeze: f32,
     /// The models of the level, which stay loaded.
@@ -258,7 +258,9 @@ fn run(world: &mut World) {
     let begun = Instant::now();
     let limits = world.resource::<MosaicSettings>().clone();
     let frame = world.resource::<Time<Real>>().delta_secs() * 1000.0;
-    let budget = if mosaic.stream.opening { OPENING_MS } else { limits.budget_ms.max(0.1).max((frame / 10.0).min(MOST_MS)) };
+    let (_, coming, going) = mosaic.stream.count();
+    let pace = mosaic.stream.pace.next(frame, coming + going > 0, limits.budget_ms.max(0.1));
+    let budget = if mosaic.stream.opening { OPENING_MS } else { pace };
     let end = begun + Duration::from_secs_f32(budget / 1000.0);
     read(world, &mut mosaic, limits.readers.max(1) as usize);
     arrive(world, &mut mosaic, end);
@@ -328,6 +330,16 @@ pub(crate) fn keep_models(world: &mut World, mosaic: &mut Mosaic) {
 
 type Cameras = (With<Camera3d>, Without<EditorOnly>, Without<EditorCamera>);
 
+/// The cameras of the game that draw on the window.
+fn game_cameras(world: &mut World) -> Vec<(Entity, String, Vec3)> {
+    world
+        .query_filtered::<(Entity, &Camera, &GlobalTransform, Option<&bevy::camera::RenderTarget>, Option<&Name>), Cameras>()
+        .iter(world)
+        .filter(|(_, camera, _, target, _)| camera.is_active && target.is_none_or(|target| matches!(target, bevy::camera::RenderTarget::Window(_))))
+        .map(|(entity, _, at, _, called)| (entity, called.map_or_else(|| "Camera".to_owned(), |name| name.as_str().to_owned()), at.translation()))
+        .collect()
+}
+
 /// Who the world is loaded around now. `all`: the level is about to be one like the others,
 /// and all of it is wanted.
 fn find_around(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
@@ -340,13 +352,7 @@ fn find_around(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {
         found.extend(world.query_filtered::<(Entity, &Transform), With<EditorCamera>>().iter(world).map(|(entity, at)| (entity, "Editor Camera".to_owned(), at.translation, range)));
     } else {
         let name = |name: Option<&Name>, or: &str| name.map_or_else(|| or.to_owned(), |name| name.as_str().to_owned());
-        found.extend(
-            world
-                .query_filtered::<(Entity, &Camera, &GlobalTransform, Option<&bevy::camera::RenderTarget>, Option<&Name>), Cameras>()
-                .iter(world)
-                .filter(|(_, camera, _, target, _)| camera.is_active && target.is_none_or(|target| matches!(target, bevy::camera::RenderTarget::Window(_))))
-                .map(|(entity, _, at, _, called)| (entity, name(called, "Camera"), at.translation(), range)),
-        );
+        found.extend(game_cameras(world).into_iter().map(|(entity, called, at)| (entity, called, at, range)));
         #[cfg(feature = "gameplay")]
         found.extend(
             world

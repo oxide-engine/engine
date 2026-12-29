@@ -25,11 +25,25 @@ pub struct CachedTexture {
     pub default_view: TextureView,
 }
 
+/// Frames a texture that nobody asks for is kept.
+const KEPT: usize = 3;
+
+/// Oxide: the same for a texture of a kind that was let go and asked for again within as many
+/// frames. Who draws now and then, like the captures of the surface cache, made all of its
+/// textures anew each time: ten milliseconds in one frame out of twenty.
+const KEPT_IF_WANTED_AGAIN: usize = 240;
+
+/// Oxide: what those that wait may take in all. A window that is being resized asks for many
+/// sizes, and may come back to each of them.
+const WAITING_BYTES: u64 = 128 << 20;
+
 /// This resource caches textures that are created repeatedly in the rendering process and
 /// are only required for one frame.
 #[derive(Resource, Default)]
 pub struct TextureCache {
     textures: HashMap<TextureDescriptor<'static>, Vec<CachedTextureMeta>>,
+    /// Oxide: frames since a texture of this kind was let go, and whether one was asked for since.
+    let_go: HashMap<TextureDescriptor<'static>, (usize, bool)>,
 }
 
 impl TextureCache {
@@ -40,6 +54,13 @@ impl TextureCache {
         render_device: &RenderDevice,
         descriptor: TextureDescriptor<'static>,
     ) -> CachedTexture {
+        let let_go = &mut self.let_go;
+        // Oxide: see `KEPT_IF_WANTED_AGAIN`.
+        let mut made = |descriptor: &TextureDescriptor<'static>| {
+            if let Some((_, wanted_again)) = let_go.get_mut(descriptor) {
+                *wanted_again = true;
+            }
+        };
         match self.textures.entry(descriptor) {
             Entry::Occupied(mut entry) => {
                 for texture in entry.get_mut().iter_mut() {
@@ -53,6 +74,7 @@ impl TextureCache {
                     }
                 }
 
+                made(entry.key());
                 let texture = render_device.create_texture(&entry.key().clone());
                 let default_view = texture.create_view(&TextureViewDescriptor::default());
                 entry.get_mut().push(CachedTextureMeta {
@@ -67,6 +89,7 @@ impl TextureCache {
                 }
             }
             Entry::Vacant(entry) => {
+                made(entry.key());
                 let texture = render_device.create_texture(entry.key());
                 let default_view = texture.create_view(&TextureViewDescriptor::default());
                 entry.insert(vec![CachedTextureMeta {
@@ -90,16 +113,42 @@ impl TextureCache {
 
     /// Updates the cache and only retains recently used textures.
     pub fn update(&mut self) {
-        self.textures.retain(|_, textures| {
-            for texture in textures.iter_mut() {
+        let let_go = &mut self.let_go;
+        // Oxide: a kind that is not asked for any more is forgotten.
+        let_go.retain(|_, (frames, _)| {
+            *frames += 1;
+            *frames < KEPT_IF_WANTED_AGAIN
+        });
+        let mut waiting = 0;
+        self.textures.retain(|descriptor, textures| {
+            let waits = let_go.get(descriptor).is_some_and(|(_, wanted_again)| *wanted_again);
+            let count = textures.len();
+            textures.retain_mut(|texture| {
                 texture.frames_since_last_use += 1;
                 texture.taken = false;
+                if texture.frames_since_last_use < KEPT {
+                    return true;
+                }
+                let fits = waits && texture.frames_since_last_use < KEPT_IF_WANTED_AGAIN;
+                waiting += u64::from(fits) * bytes_of(descriptor);
+                fits && waiting <= WAITING_BYTES
+            });
+            if waits && !textures.is_empty() {
+                // As long as there is one its kind is known.
+                let_go.insert(descriptor.clone(), (0, true));
+            } else if textures.len() < count {
+                let_go.insert(descriptor.clone(), (0, false));
             }
-
-            textures.retain(|texture| texture.frames_since_last_use < 3);
             !textures.is_empty()
         });
     }
+}
+
+/// Oxide: more or less what a texture takes on the graphics card.
+fn bytes_of(descriptor: &TextureDescriptor) -> u64 {
+    let size = descriptor.size;
+    let texel = descriptor.format.block_copy_size(None).unwrap_or(4);
+    u64::from(size.width) * u64::from(size.height) * u64::from(size.depth_or_array_layers) * u64::from(texel * descriptor.sample_count)
 }
 
 /// Updates the [`TextureCache`] to only retains recently used textures.

@@ -19,6 +19,7 @@ pub(crate) mod methods;
 pub(crate) mod names;
 #[cfg(feature = "net")]
 pub(crate) mod online;
+mod pace;
 pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
