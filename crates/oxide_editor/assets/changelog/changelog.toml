@@ -10,6 +10,22 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-29"
+title = "Relief where you look, and a sea that does less"
+summary = "Displacement works only near the camera, the sea measures only the shore that changed, and levels with thousands of meshes no longer close the game."
+also = [
+    "Displacement ends at a distance that follows the quality level; a material can have its own (Displacement Distance).",
+    "Large floors and walls with Displacement are detailed only around the camera, and what is no longer seen gives its memory back.",
+    "Characters who walk on the beach no longer make waves and foam as if they were rocks.",
+]
+fixed = [
+    "A level with many meshes to prepare for Patina no longer closes the game.",
+    "With an Ocean in the level, whatever moved made the whole shore be measured again in every frame.",
+    "A body added in Play to an object that already had a collider falls and has its mass, instead of hanging in the air.",
+    "Agents pressed against a wall no longer walk against it to reach a path on the other side.",
+]
+
+[[release]]
 date = "2026-12-28"
 title = "The Materia Editor in your browser"
 summary = "Draw a material on materia.oxideengine.com without installing anything, download it, and use it in your game."
