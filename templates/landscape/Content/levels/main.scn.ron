@@ -139,7 +139,7 @@
             ev100: 9.7,
             auto_min_ev: -8.0,
             auto_max_ev: 8.0,
-            auto_strength: 0.45,
+            auto_strength: 0.7,
             auto_speed_brighten: 3.0,
             auto_speed_darken: 1.0,
           ),

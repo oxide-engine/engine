@@ -185,8 +185,8 @@ pub struct ExposureSettings {
     pub auto_min_ev: f32,
     pub auto_max_ev: f32,
     /// How much of the difference in light the camera makes up for: with 1 every
-    /// picture is as bright as any other, with 0.5 a wood stays darker than a meadow,
-    /// as for an eye.
+    /// picture is as bright as any other (its average at [`exposure_key`]), with
+    /// 0.5 a wood stays darker than a meadow, as for an eye.
     pub auto_strength: f32,
     /// Adaptation speed (EV per second) towards light and towards dark.
     pub auto_speed_brighten: f32,
@@ -654,35 +654,76 @@ struct Managed {
     /// The light that was given the `VolumetricLight`.
     volumetric_light: Option<Entity>,
     /// The last curve of the automatic exposure, with what it was made from.
-    adaptation: Option<([f32; 3], Handle<AutoExposureCompensationCurve>)>,
+    adaptation: Option<([f32; 4], Handle<AutoExposureCompensationCurve>)>,
 }
 
 impl Managed {
-    /// The curve that makes the automatic exposure stop at `auto_strength` of the way.
+    /// The curve that makes the automatic exposure aim at `key` ([`exposure_key`]) and stop
+    /// at `auto_strength` of the way.
     fn adaptation(
         &mut self,
         s: &ExposureSettings,
+        key: f32,
         curves: Option<&mut Assets<AutoExposureCompensationCurve>>,
     ) -> Handle<AutoExposureCompensationCurve> {
-        let (Some(curves), true) = (curves, s.mode == ExposureMode::Auto && s.auto_strength < 1.0) else { return default() };
-        let wanted = [s.auto_min_ev, s.auto_max_ev, s.auto_strength];
+        let (Some(curves), true) = (curves, s.mode == ExposureMode::Auto) else { return default() };
+        let wanted = [s.auto_min_ev, s.auto_max_ev, s.auto_strength, key];
         if let Some((made_from, curve)) = &self.adaptation
             && *made_from == wanted
         {
             return curve.clone();
         }
-        let curve = curves.add(adaptation_curve(s));
+        let curve = curves.add(adaptation_curve(s, key));
         self.adaptation = Some((wanted, curve.clone()));
         curve
     }
 }
 
-/// The compensation, by brightness of the picture in EV: what is left out of the
-/// adaptation.
-fn adaptation_curve(s: &ExposureSettings) -> AutoExposureCompensationCurve {
-    let left = 1.0 - s.auto_strength.clamp(0.0, 1.0);
+/// Where the automatic exposure brings the average of a picture at full strength, in the
+/// linear values of the scene after the camera's exposure.
+///
+/// Under the default tone curve it is 0.26: the value that curve shows as middle grey on
+/// the display (code 118 of 255; it shows the 0.18 of a grey card at 96), measured on
+/// the calibration scene of the study of 2026-12-29 and checked on the Landscape template
+/// (`docs/rendering.md`). The other curves
+/// keep the 1.0 of Bevy's meter, two stops and a half above a grey card, because the
+/// levels that choose them were tuned with it: for them nothing changes.
+pub fn exposure_key(tonemapping: Tonemapping) -> f32 {
+    match tonemapping {
+        Tonemapping::AcesFitted => 0.26,
+        _ => 1.0,
+    }
+}
+
+/// How much the exposure that a sky gives by the height of the sun
+/// ([`crate::sky::daylight_ev100`]) is opened for a tone curve, in stops. The filmic
+/// default shows the middle grey half a stop darker than a neutral curve, and at the same
+/// exposure faces in the shade go dark. Opening by all of that half stop washes pale
+/// ground in the sun and takes the red of a saturated object to the top of its channel;
+/// a third of a stop keeps ground in the sun where a neutral curve shows it and the
+/// shade readable.
+///
+/// Measured on the calibration scene of the study of 2026-12-29 (ground of albedo 0.18,
+/// sun at 40°, clear sky) and on the start level of a first-person demo, with the opening
+/// at 0, 0.3 and 0.53 stops: the ground in the sun at code 119, 135 and 146 of 255 (133
+/// under the neutral curve); the shaded front of a crate at 0.036, 0.049 and 0.063 of the
+/// display's luminance (0.088); the red channel of a saturated red sphere at 255 on 0,
+/// 6.7 and 12.5 % of a close-up (8.3 % in another engine, 15.6 % in a path tracer).
+pub fn daylight_opening(tonemapping: Tonemapping) -> f32 {
+    match tonemapping {
+        Tonemapping::AcesFitted => 0.3,
+        _ => 0.0,
+    }
+}
+
+/// The compensation, by brightness of the picture in EV: the way to `key`
+/// ([`exposure_key`]) for the part the strength asks for, and what is left out of the
+/// adaptation for the rest.
+fn adaptation_curve(s: &ExposureSettings, key: f32) -> AutoExposureCompensationCurve {
+    let strength = s.auto_strength.clamp(0.0, 1.0);
+    let key = key.max(1e-4).log2() * strength;
     let (min, max) = s.auto_range();
-    AutoExposureCompensationCurve::from_curve(LinearSpline::new([min, max].map(|ev| Vec2::new(ev, ev * left)))).unwrap_or_default()
+    AutoExposureCompensationCurve::from_curve(LinearSpline::new([min, max].map(|ev| Vec2::new(ev, ev * (1.0 - strength) + key)))).unwrap_or_default()
 }
 
 /// The medium of the Earth's atmosphere (Mars would want a dust phase
@@ -873,7 +914,7 @@ fn apply_to_cameras(
                     // values. Anything else rebuilds them.
                     let structure = crate::resolved::structure(&key);
                     let rebuild = applied.is_none_or(|applied| applied.structure != structure || applied.sky != sky);
-                    let adaptation = managed.adaptation(&wanted.exposure, curves.as_deref_mut());
+                    let adaptation = managed.adaptation(&wanted.exposure, exposure_key(wanted.tonemapping), curves.as_deref_mut());
                     apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), rebuild, adaptation);
                     managed.applied.insert(camera, Applied { key, structure, sky });
                 } else if exposures.get(camera).is_ok_and(|exposure| (exposure.ev100 - wanted.exposure.ev100).abs() > 1e-4) {
@@ -1147,13 +1188,45 @@ mod tests {
     #[test]
     fn an_eye_adapts_part_of_the_way() {
         use bevy::reflect::structs::GetField;
+        let key = exposure_key(DEFAULT_TONEMAPPING);
+        let ends = |s: &ExposureSettings| {
+            let curve = adaptation_curve(s, key);
+            ["min_compensation", "max_compensation"].map(|field| *curve.get_field::<f32>(field).unwrap())
+        };
+        let close = |ends: [f32; 2], wanted: [f32; 2]| assert!((ends[0] - wanted[0]).abs() < 1e-4 && (ends[1] - wanted[1]).abs() < 1e-4, "{ends:?} {wanted:?}");
+        let key = key.log2();
         let half = ExposureSettings { mode: ExposureMode::Auto, auto_strength: 0.5, ..default() };
-        let curve = adaptation_curve(&half);
-        // Four stops down, the picture comes up by two: two are left out.
-        assert_eq!(curve.get_field::<f32>("min_compensation"), Some(&-4.0));
-        assert_eq!(curve.get_field::<f32>("max_compensation"), Some(&4.0));
+        // Bevy's meter adds the compensation less the brightness of the picture. Eight stops
+        // under 1.0 the picture comes up by four, plus half of the way to the key.
+        close(ends(&half), [-4.0 + key / 2.0, 4.0 + key / 2.0]);
+        // At full strength every picture ends at the key.
+        close(ends(&ExposureSettings { auto_strength: 1.0, ..half.clone() }), [key, key]);
+        // Without strength nothing moves: the compensation is the brightness itself.
+        close(ends(&ExposureSettings { auto_strength: 0.0, ..half.clone() }), [-8.0, 8.0]);
         // An empty range does not break the curve.
-        adaptation_curve(&ExposureSettings { auto_min_ev: 1.0, auto_max_ev: 1.0, ..half });
+        adaptation_curve(&ExposureSettings { auto_min_ev: 1.0, auto_max_ev: 1.0, ..half }, key.exp2());
+    }
+
+    #[test]
+    fn exposure_follows_the_tone_curve() {
+        use bevy::reflect::structs::GetField;
+        assert_eq!(DEFAULT_TONEMAPPING, Tonemapping::AcesFitted);
+        assert_eq!(RenderSettings::default().tonemapping, DEFAULT_TONEMAPPING);
+        // A level that chooses another curve meters as it always did, and its day is not opened.
+        for curve in [Tonemapping::TonyMcMapface, Tonemapping::AgX, Tonemapping::BlenderFilmic, Tonemapping::Reinhard, Tonemapping::None] {
+            assert_eq!((exposure_key(curve), daylight_opening(curve)), (1.0, 0.0), "{curve:?}");
+        }
+        // The default one aims at what it shows as middle grey, above a grey card, and opens
+        // the day by less than the half stop it takes away.
+        let key = exposure_key(DEFAULT_TONEMAPPING);
+        assert!(key > 0.18 && key < 1.0);
+        let opening = daylight_opening(DEFAULT_TONEMAPPING);
+        assert!(opening > 0.0 && opening < (key / 0.18).log2());
+        // Switching the curve of a camera switches where its meter ends.
+        let auto = ExposureSettings { mode: ExposureMode::Auto, ..default() };
+        let ends = |curve| *adaptation_curve(&auto, exposure_key(curve)).get_field::<f32>("min_compensation").unwrap();
+        assert_eq!(ends(Tonemapping::TonyMcMapface), 0.0);
+        assert!((ends(DEFAULT_TONEMAPPING) - key.log2()).abs() < 1e-4);
     }
 
     #[test]
