@@ -52,7 +52,7 @@ No crate generates a navmesh from Rapier colliders with Bevy 0.20, and writing t
 - a way across a world of kilometres is found from square to square, also where nothing is loaded ([large-worlds.md](large-worlds.md));
 - the path comes out already shortened to straight lines.
 
-The limit is memory: one node per surface per cell. A 200 × 200 m level with 25 cm cells is 640,000 columns. It is fine up to a few hundred meters per side. Beyond that you need a hierarchy of regions (HPA\*) or real polygons (`polyanya`); see "What is missing".
+Memory has a ceiling, `NavMeshSettings::memory_mb`. Within it a level is known step by step, one node per surface per cell: a square of 32 m takes 230 kB with 25 cm cells, so the usual 192 MB are enough for a level of 900 × 900 m. Of a larger one the steps are kept only around who walks; of the rest it is known how the squares join, a few hundred bytes each. A path is looked for there first, and is made of steps as the agent gets near.
 
 ### Behavior trees and state machines
 
@@ -280,16 +280,17 @@ Repeat them with:
 cargo run --release -p oxide_gameplay --example bench_gameplay -- <threads>
 ```
 
-The levels are random but repeatable: a floor and N obstacles (rotated boxes and cylinders) with 25 cm cells. Each level runs 1000 paths between random points. Machine: Ryzen 9 5950X, `release` profile.
+The levels are random but repeatable: a floor and N obstacles (rotated boxes and cylinders) with 25 cm cells. Each level runs 1000 paths between random points. Machine: Ryzen 9 5950X, `development` profile, 29 December 2026.
 
-| level | grid | walkable surfaces | generation, 1 thread | generation, 16 threads | one path (serial) | 1000 paths, 1 thread | 1000 paths, 16 threads |
+| level | squares | walkable surfaces | generation, 1 thread | generation, 16 threads | one path (serial) | 1000 paths, 1 thread | 1000 paths, 16 threads |
 |---|---|---|---|---|---|---|---|
-| 20 × 20 m, 20 obstacles | 80 × 80 | 4,327 | 2.5 ms | 1.8 ms | 48 µs | 25 ms | 4.3 ms |
-| 100 × 100 m, 400 obstacles | 400 × 400 | 122,216 | 346 ms | 76 ms | 1.2 ms | 584 ms | 97 ms |
-| 200 × 200 m, 1500 obstacles | 800 × 800 | 500,239 | 4.46 s | 0.80 s | 4.4 ms | 2.24 s | 355 ms |
+| 20 × 20 m, 20 obstacles | 4 | 4,218 | 1.4 ms | 0.8 ms | 0.15 ms | 79 ms | 13 ms |
+| 100 × 100 m, 400 obstacles | 16 | 121,973 | 26 ms | 7 ms | 1.2 ms | 594 ms | 127 ms |
+| 200 × 200 m, 1500 obstacles | 64 | 499,707 | 90 ms | 17 ms | 1.8 ms | 1.08 s | 253 ms |
+| 1 × 1 km, 37,500 obstacles | 1,024 | 12,546,098 | 2.69 s | 0.37 s | 3.2 ms | 1.93 s | 326 ms |
 
-- **Generation.** It scales well: 5.6 times from 1 to 16 threads on the large level. It runs in the async pool, so even 0.8 s does not stop the game: until the new one is ready, the old navmesh applies.
-- **Paths.** Parallel searches scale 6 times. A\* uses per-thread working memory, reused between searches, and each node's column is precomputed. Together these made it 2.6 times faster than the first version, which used a `HashMap` (11.5 ms per path on the large level). A path that crosses a 200 m level still costs a few milliseconds: maps this large need a hierarchy (see "What is missing").
+- **Generation.** Every square is made by itself, and an obstacle is looked at only by the squares it touches: the 200 m level took 0.8 s when the map was one. It runs in the async pool and never stops the game: until the new squares are ready, the old ones apply. After the first time only the squares that something changed are made again.
+- **Paths.** Parallel searches scale 6 to 7 times. The way is looked for among the squares, then step by step in the first ten of them (320 m), so what is beyond costs next to nothing: over 1 km it is 3 ms. A\* counts what is left a fifth more than what is behind: the ways are 2 % longer than the shortest, and take a seventh of the time.
 - **Input.** 200 actions with 3 bindings each cost about 25 µs per frame. A real game has about twenty: a few microseconds.
 
 In the demo (20 × 20 m arena, 11 static colliders) the navmesh has 88 × 88 cells and 5354 walkable surfaces in 5 regions: the floor and the tops of the four pillars. In the development build it generates in 1.9 ms. A path from one corner to the other goes through the ramp and costs 0.5 ms in debug (`oxide.nav.path` live).

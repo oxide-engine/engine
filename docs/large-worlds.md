@@ -56,9 +56,31 @@ level is what belongs to all of it:
 - what has `AlwaysLoaded`;
 - the hierarchy of each of them.
 
-A save writes the files whose text is another one, and only those: each is written whole beside the old one, and takes its
-place when all are there. A tile that cannot be read stops the opening of the level: opened without some of its objects,
-it would be saved without them.
+A tile that cannot be read stops the opening of the level: opened without some of its objects, it would be saved without
+them.
+
+### Who else writes them
+
+A save writes the files whose text is another one than when they were read, or that are not on disk any more, and only
+those: each is written whole beside the old one, and takes its place when all are there. So what others change on disk in
+the meantime, with git or by hand, stays theirs:
+
+| A tile changed | A save |
+|---|---|
+| here | writes it |
+| on disk | leaves it as it is there |
+| in both places | writes ours, and says so in the log |
+| on disk, a new one | leaves it there |
+
+Saved with another name the level is written whole, and what was in the folder with that name goes.
+
+An object goes back to its file letter by letter until it says something else. Spaces, comments and how the lines are
+broken do not count, so a file written by hand or by a script is not laid out again by who saves the level. Nor does what
+depends on the machine: the shape of the window a camera is seen in, how many of its pixels are drawn.
+
+The editor sees that files of the open level were changed by another program (a pull, a branch, a discarded change) and
+brings the level to what is on disk. With changes that are not saved it keeps them: they are in some tiles, and the others
+become those on disk, as a merge would do. Only of a level in one file one has to choose: a notice offers to open the other.
 
 The tiles are companions of the level, not assets: in the Content Browser there is the level alone, and they are moved,
 copied, renamed, thrown away, committed and packaged with it. The assets they name are assets the level uses.
@@ -136,7 +158,8 @@ panel says so.
 ## Play In Editor
 
 Play starts from the level as it is, saved or not. What is loaded at Stop and was not at Play goes away; what went away
-comes back from its text; the rest is put back by the snapshot, as in every level.
+comes back from its text; the rest is put back by the snapshot, as in every level. What is there while playing is of the
+match: *Save* offers to stop first.
 
 With several players the other games get a copy of the level that says only what is not as on disk: the text of the files
 with something changed since the last save, and the names of those that are gone. The rest they read from the project. The
@@ -147,7 +170,14 @@ same copy brings the level back when the game is compiled again.
 What play did to an object is still so when it comes back: a door left open is open, a crate is where it was pushed. When a
 cell goes away, what a save would write of its objects is kept (`save::LeftBehind`), and it is in every save, together with
 what is loaded. So a save holds the places one has been to, and grows with them and not with the world. An object that was
-pushed or that walked elsewhere is in the cell where it is now; one that was destroyed does not come back.
+pushed or that walked elsewhere is in the cell where it is now; one that was destroyed does not come back, nor does a
+piece of an Actor.
+
+- In a save the objects of a Large World are called by their number, whatever `Saveable` says: not everybody is there to
+  say that a name is taken.
+- What was made during play and hangs from an object of the level, a lamp put on a wall, an arrow in a door, stays in the
+  world when that object goes away, and hangs from it again when it is back; also when the world is saved and opened again
+  in the meantime (`save::HangsFrom`).
 
 What a game does not save (`SavePolicy`) is not remembered here either: it is as the level says. A game without saves
 remembers nothing.
@@ -157,7 +187,8 @@ remembers nothing.
 The navigation is made of squares too (`docs/gameplay-framework.md`). What stands still in the level is told to it when the
 level opens, from its text: nothing has to be loaded. Around who walks the ground is known step by step, as much as fits in
 `NavMeshSettings::memory_mb`; of the rest it is known how the squares join. A way across the world goes through what is not
-loaded, and is made precise as one gets there. A character without a player stands still where the world is not loaded.
+loaded, and is made precise as one gets there. A character without a player stands still where the world is not loaded, and
+one that has just arrived waits for the ground under it before it says that it cannot go somewhere.
 
 ## Several players
 
@@ -190,6 +221,70 @@ object that moves costs one piece.
 The world from afar is made from the table, so the horizon is there without reading any object. The distance fields of the
 models, which the global light needs, are made with the package too (`docs/patina.md`): who plays for the first time does not
 wait for them.
+
+## Measures
+
+`tools/large_world/make_world.py` makes the levels: a city with its streets, lamps, trees and cars, suburbs around it, then
+houses and woods up to the borders of 8 × 8 km. `tools/large_world/measure.py` flies over them. Ryzen 9 5950X, 64 GB,
+GeForce RTX 4080, 2560 × 1440 without vsync, quality High, `development` profile, 29 December 2026.
+
+| Objects | In one file | In tiles |
+|---|---|---|
+| 10,006 | 4.9 MB | 125 files, 4.9 MB |
+| 100,006 | 49 MB | 808 files, 49 MB |
+
+### In the editor
+
+| | 10,000, one file | 10,000, tiles | 100,000, one file | 100,000, tiles |
+|---|---|---|---|---|
+| Ready, from the start of the editor | 2.4 s | 1.6 s | 21 s | **2.7 s** |
+| A save, after moving an object | 0.26 s | 0.05 s | 2.5 s | **0.11 s** |
+| … writes | the level, 5.7 MB | a tile, 545 kB | the level, 57 MB | **a tile, 509 kB** |
+| Play begins after | 0.6 s | 0.06 s | 5.8 s | **0.07 s** |
+| … with a frame of | 223 ms | 48 ms | 4.4 s | **163 ms** |
+| Stop, with a frame of | 574 ms | 211 ms | 10 s | **240 ms** |
+| Memory of the game | 3.9 GB | 3.8 GB | 6.7 GB | **3.9 GB** |
+
+- With the 100,000 in tiles, while the camera flies over the city at 50 m/s half of the frames take 10 ms, 99 % less than 23
+  and the longest is of 28. At 200 m/s one frame out of 1,250 is over 50.
+- All of them selected (Ctrl+A), whatever is not loaded included, a frame takes 15 ms.
+- The Outliner reads the loaded objects again as they come and go: 13 ms for 5,400 of them.
+- The 100,000 in one file become a Large World in 3 seconds, and the first save writes the 808 tiles in 2.3. What is far
+  then leaves little by little, in less than a minute: for the first 8 seconds the picture is slow, after that it is at 30
+  frames per second or more.
+
+### Flying over it
+
+The game alone, 45 m above the ground, the camera towards the horizon. Milliseconds for each frame:
+
+| Level | Speed | Entities | Mean | Half are under | 95 % | 99 % | The longest |
+|---|---|---|---|---|---|---|---|
+| 10,000, one file, the engine before Large Worlds | 50 m/s | 61,787 | 26.8 | 26.1 | 31.3 | 39.0 | 43 |
+| 10,000, one file | 50 m/s | 61,825 | 7.2 | 6.9 | 9.4 | 10.7 | 16 |
+| 10,000, tiles | 50 m/s | 33,578 | 7.0 | 6.9 | 9.1 | 11.1 | 27 |
+| 100,000, one file | 50 m/s | 603,716 | 38.0 | 32.8 | 56.6 | 138 | 227 |
+| **100,000, tiles** | 50 m/s | 155,688 | **8.5** | 8.1 | 11.2 | 16.1 | 23 |
+| **100,000, tiles**, across the world | 200 m/s | 171,402 | **8.2** | 7.2 | 15.3 | 26.2 | 33 |
+| **100,000, tiles**, a jump of 3.8 km every 4 s | 50 m/s | 147,082 | **8.3** | 7.4 | 12.5 | 24.9 | 67 |
+
+The engine before Large Worlds does not finish the flight over the 100,000: after 9 seconds it stops answering, and it was
+closed 45 seconds later.
+
+Over the 100,000 in tiles 15,000 meshes of virtual geometry are drawn one by one, and the rest from afar. The process takes
+3.9 GB, the graphics card 1.3 GB: 551 MB for the global light (`docs/patina.md`), 356 for virtual geometry, 196 for
+textures and targets, 70 for the shadows.
+
+### The rest
+
+- **Far from the origin.** The same city 60 km from it: the picture is the same and so are the frames (7.4 ms against 7.0).
+  A character walks at 5.00 m/s, 4.86 to 5.16 from one moment to another (4.85 to 5.20 near the origin), and its height is
+  right within 15 mm.
+- **Several players.** Two of them 8.1 km apart in the same match: the server sends 2.0 to 3.4 kB/s to the other machine,
+  which sends 0.6 to 0.8; it tells it of seven objects; nobody falls.
+- **The package** of the 100,000 is of 64 MB (the level alone is 49 of text) and is made in 5 seconds when the models are
+  imported already. After an object has moved, 5,462 of its 5,463 cells are those of the time before, and it takes 3. The
+  packaged game shows the city, up to the horizon, 3 seconds after its start.
+- **Where one can walk**: `docs/gameplay-framework.md`.
 
 ## Console variables
 

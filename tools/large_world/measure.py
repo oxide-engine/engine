@@ -1,10 +1,12 @@
 """Flies over a world of make_world.py and says where the time of a frame goes.
 
     python tools/large_world/measure.py <large_world program> <project folder> <name>
-           [--route city|cross|jump|still] [--speed 50] [--seconds 12] [--frames 200] [--port 15790] [-- cvar=value ...]
+           [--route city|cross|jump|still] [--speed 50] [--seconds 12] [--frames 200] [--port 15790] [--plain] [-- cvar=value ...]
 
 The game runs by itself (`--bench`, games/large_world/src/bench.rs); its profiler is read over
-the control port while it flies. Everything goes in `<project folder>/../bench/<name>.*`.
+the control port while it flies. Reading the times of the graphics card costs a millisecond or
+two of every frame: with --plain the profiler is off, and the frames are those of who plays.
+Everything goes in `<project folder>/../bench/<name>.*`.
 """
 import argparse
 import json
@@ -36,13 +38,16 @@ def main():
     parser.add_argument("--seconds", type=float, default=12)
     parser.add_argument("--frames", type=int, default=200)
     parser.add_argument("--port", type=int, default=15790)
+    parser.add_argument("--plain", action="store_true")
     parser.add_argument("cvars", nargs="*")
     options = parser.parse_args()
     out = options.project.parent / "bench"
     out.mkdir(exist_ok=True)
     log = out / f"{options.name}.log"
-    args = [options.game, "--oxide-project", options.project, "--oxide-profiler", "--oxide-brp-port", options.port, "--bench", options.seconds, "--route", options.route,
+    args = [options.game, "--oxide-project", options.project, "--oxide-brp-port", options.port, "--bench", options.seconds, "--route", options.route,
             "--speed", options.speed, "--out", out / f"{options.name}.json"]
+    if not options.plain:
+        args.append("--oxide-profiler")
     with open(log, "w", encoding="utf-8") as file:
         game = subprocess.Popen([str(arg) for arg in args], stdout=file, stderr=subprocess.STDOUT)
     text = lambda: re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(encoding="utf-8", errors="replace"))
@@ -60,7 +65,7 @@ def main():
         while "bench: ready" not in text() and game.poll() is None and time.time() - begun < 130:
             time.sleep(0.2)
         time.sleep(2)
-        if game.poll() is None:
+        if game.poll() is None and not options.plain:
             call(options.port, "oxide.profiler.capture", dict(frames=options.frames))
             while game.poll() is None:
                 time.sleep(0.4)

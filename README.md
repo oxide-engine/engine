@@ -52,6 +52,8 @@ OxideEngine pairs a Bevy runtime with an editor laid out: dockable panels, a lev
 | **Tarsia** | A gameplay language (`.ox`) with its own compiler and VM, next to plain Rust | [docs/tarsia.md](docs/tarsia.md) |
 | **Gameplay** | Remappable input actions, game states, physics and character controller, animation with state machines and IK, game UI, audio | [docs/gameplay-framework.md](docs/gameplay-framework.md), [docs/physics.md](docs/physics.md), [docs/animation.md](docs/animation.md), [docs/ui.md](docs/ui.md), [docs/audio.md](docs/audio.md) |
 | **Terrain** | Terrain and foliage | [docs/terrain.md](docs/terrain.md) |
+| **Large World** | Levels of kilometres with a hundred thousand objects: what is around the player is loaded, the rest is drawn from afar; two people can work on the same place and Git merges it | [docs/large-worlds.md](docs/large-worlds.md) |
+| **Procedural graphs** | Nodes that say where things go: woods, orchards, avenues along a road, over kilometres | [docs/procedural.md](docs/procedural.md) |
 | **Live** | Visuals for music and stage: audio analysis and beat grids, MIDI and OSC, DMX, lasers, outputs | [docs/live.md](docs/live.md) |
 | **Asset pipeline** | Asset database with GUIDs and dependencies, KTX2 textures, glTF import, hot reload, `.oxpak` archives, a Blender add-on that sends models to the open project | [docs/asset-pipeline.md](docs/asset-pipeline.md), [docs/blender.md](docs/blender.md) |
 | **Tooling** | The `oxide` command, Windows packaging, profiler, console variables | [docs/profiler.md](docs/profiler.md), [docs/console-variables.md](docs/console-variables.md) |
@@ -101,7 +103,7 @@ From the Project Browser, or from the command line:
 cargo run --release -p oxide_cli -- new C:\OxideProjects\MyGame --template third_person
 ```
 
-`oxide new` creates the game crate from a template, plus `<Name>.oxideprj` and a `Content/` folder with the template's level. The templates are `blank` (the default), `first_person`, `third_person`, `coop` (for one to eight players, with a menu to host and join), `landscape`, `live` and `showcase` (Patina and Facet levels); `oxide templates` lists them. To open the project directly:
+`oxide new` creates the game crate from a template, plus `<Name>.oxideprj` and a `Content/` folder with the template's level. The templates are `blank` (the default), `first_person`, `third_person`, `coop` (for one to eight players, with a menu to host and join), `landscape`, `large_world` (the same valley with seventeen villages, loaded around the player), `live` and `showcase` (Patina and Facet levels); `oxide templates` lists them. To open the project directly:
 
 ```powershell
 .\target\debug\oxide_editor.exe --project C:\OxideProjects\MyGame
