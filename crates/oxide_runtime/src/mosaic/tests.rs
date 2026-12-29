@@ -940,3 +940,331 @@ fn some_things_belong_to_the_whole_level() {
     }
     assert!(!super::belongs_to_the_level("bevy_light::point_light::PointLight"));
 }
+
+/// What a level is called without a project: the path of its file.
+fn called(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn on_disk(app: &mut App) -> Vec<String> {
+    let value = scene::on_disk_method(In(None), app.world_mut()).unwrap();
+    serde_json::from_value::<oxide_protocol::LevelOnDisk>(value).unwrap().changed
+}
+
+/// What is there while playing is of the match, and may even be another level.
+#[test]
+fn a_level_is_not_saved_while_it_is_played() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    app.init_resource::<oxide_remote::CurrentLevel>();
+    settle(&mut app);
+    crate::play::start(app.world_mut()).unwrap();
+    let lamp = object(&app, "Lamp 1").1.unwrap();
+    app.world_mut().get_mut::<Transform>(lamp).unwrap().translation.z = 50.0;
+    let save = |app: &mut App| scene::save_method(In(Some(serde_json::json!({ "path": folder.level() }))), app.world_mut());
+    assert!(save(&mut app).unwrap_err().message.contains("stop Play"));
+    scene::replace_scene(app.world_mut(), "(resources: {}, entities: {})", "levels/cave.scn.ron").unwrap();
+    assert!(save(&mut app).is_err());
+    assert_eq!(folder.files(), files);
+    crate::play::stop(app.world_mut()).unwrap();
+    settle(&mut app);
+    save(&mut app).unwrap();
+    assert_same(&folder.files(), &files, "it is saved as it was before Play");
+}
+
+/// The files of the open level have another name, and the game stops before it is saved again.
+#[test]
+fn a_level_that_changes_name_keeps_all_of_its_files() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let moved = folder.0.join("town.scn.ron");
+    std::fs::rename(folder.level(), &moved).unwrap();
+    std::fs::rename(folder.0.join("city.tiles"), folder.0.join("town.tiles")).unwrap();
+    // The game does not know yet: all of the level is in the copy.
+    let whole = level::copy(app.world_mut()).unwrap();
+    level::follow_moves(app.world_mut(), &[(called(&folder.level()), called(&moved))]);
+    assert_eq!(on_disk(&mut app), [""; 0], "they are the same files");
+    let copy = level::copy(app.world_mut()).unwrap();
+    assert!(copy.len() < whole.len() / 4);
+
+    let mut again = editor();
+    for copy in [&whole, &copy] {
+        level::recover(again.world_mut(), &level::LevelCopy::from_text(copy).unwrap()).unwrap();
+        settle(&mut again);
+        assert_eq!(again.world().resource::<Mosaic>().index().len(), LAMPS + 4);
+    }
+    for app in [&mut app, &mut again] {
+        scene::save(app.world_mut(), &moved).unwrap();
+        let there = |name: &str| std::fs::read_dir(folder.0.join(name)).map_or(0, |entries| entries.count());
+        assert_eq!((there("town.tiles"), there("city.tiles")), (files.len() - 1, 0));
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), files["city.scn.ron"]);
+    }
+    // Neither here nor there: nothing is opened without what is missing.
+    std::fs::remove_dir_all(folder.0.join("town.tiles")).unwrap();
+    let copy = level::LevelCopy::from_text(&copy).unwrap();
+    assert!(level::recover(again.world_mut(), &copy).unwrap_err().contains("not there any more"));
+    std::fs::remove_file(&moved).unwrap();
+    assert!(level::recover(again.world_mut(), &copy).is_err());
+}
+
+/// The game goes from an ordinary level to a large world, and Play ends there.
+#[test]
+fn a_large_world_opened_by_a_match_goes_with_it() {
+    let folder = town();
+    let mut app = editor();
+    app.init_resource::<oxide_remote::CurrentLevel>();
+    app.world_mut().spawn((Name::new("Door"), Transform::from_xyz(1.0, 0.0, 0.0), Visibility::default()));
+    let house = folder.0.join("house.scn.ron");
+    scene::save(app.world_mut(), &house).unwrap();
+    let text = std::fs::read_to_string(&house).unwrap();
+    crate::play::start(app.world_mut()).unwrap();
+    scene::replace_scene(app.world_mut(), &std::fs::read_to_string(folder.level()).unwrap(), &called(&folder.level())).unwrap();
+    look_from_player(app.world_mut(), 0.0);
+    settle(&mut app);
+    assert!(is_there(&app, "Lamp 1"));
+    crate::play::stop(app.world_mut()).unwrap();
+    for _ in 0..5 {
+        app.update();
+    }
+    assert!(!app.world().contains_resource::<Mosaic>());
+    assert_eq!(app.world_mut().query::<&LevelObject>().iter(app.world()).count(), 1, "the door");
+    scene::save(app.world_mut(), &house).unwrap();
+    assert_eq!(std::fs::read_to_string(&house).unwrap(), text);
+}
+
+/// The level was deleted, and is saved again; somebody else changes some of its files while it
+/// is open here.
+#[test]
+fn a_save_knows_what_is_on_disk() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    assert_eq!(on_disk(&mut app), [""; 0]);
+    std::fs::remove_dir_all(folder.0.join("city.tiles")).unwrap();
+    std::fs::remove_file(folder.level()).unwrap();
+    assert_eq!(on_disk(&mut app).len(), files.len());
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_same(&folder.files(), &files, "all of it is written");
+    assert_eq!(on_disk(&mut app), [""; 0]);
+
+    // Written again as it was: nothing has changed.
+    let tile = |name: &str| folder.0.join("city.tiles").join(name);
+    let far = files["x2048_y0.oxtile"].clone();
+    std::fs::write(tile("x2048_y0.oxtile"), &far).unwrap();
+    assert_eq!(on_disk(&mut app), [""; 0]);
+    // Somebody else moves a lamp there, and adds one where there was no file.
+    let lamp = object(&app, "Lamp 42").0;
+    let theirs = far.replace("Lamp 42", "Their Lamp");
+    assert_ne!(theirs, far);
+    std::fs::write(tile("x2048_y0.oxtile"), &theirs).unwrap();
+    let written = oxide_mosaic::text::split(&far).unwrap().objects.into_iter().find(|object| object.number == lamp).unwrap().body.replace("Lamp 42", "Added");
+    std::fs::write(tile("x2048_y512.oxtile"), oxide_mosaic::text::join("{}", [(7777, written.as_str())])).unwrap();
+    assert_eq!(on_disk(&mut app), ["x2048_y0.oxtile", "x2048_y512.oxtile"]);
+    // Here another one is moved, and the level is saved before anybody looks.
+    let mine = object(&app, "Lamp 1").1.unwrap();
+    app.world_mut().get_mut::<Transform>(mine).unwrap().translation.z = 5.0;
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let saved = folder.files();
+    assert_eq!(saved["x2048_y0.oxtile"], theirs, "what was not changed here is theirs");
+    assert!(saved.contains_key("x2048_y512.oxtile") && saved["x0_y0.oxtile"].contains("5.0"));
+
+    // With another change, not saved: the level is as they left it, with what was done here.
+    app.world_mut().get_mut::<Transform>(mine).unwrap().translation.z = 6.0;
+    let copy = level::LevelCopy::from_text(&level::copy(app.world_mut()).unwrap()).unwrap();
+    let map = level::recover(app.world_mut(), &copy).unwrap();
+    settle(&mut app);
+    assert_eq!(app.world().get::<Transform>(map[&mine]).unwrap().translation.z, 6.0);
+    assert_eq!(object(&app, "Their Lamp").0, lamp);
+    assert_eq!(object(&app, "Added").0, 7777);
+    assert_eq!(on_disk(&mut app), [""; 0]);
+}
+
+/// Objects put under one that is far, which leaves before anybody has looked at the level.
+#[test]
+fn what_is_put_under_somebody_goes_away_with_them() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    look_from(&mut app, 3000.0);
+    settle(&mut app);
+    let (lamp, other) = (object(&app, "Lamp 60").1.unwrap(), object(&app, "Lamp 61").1.unwrap());
+    app.world_mut().entity_mut(other).insert((ChildOf(lamp), Transform::from_xyz(0.0, 0.0, 2.0)));
+    app.world_mut().spawn((Name::new("Bulb"), Transform::from_xyz(0.0, 0.0, 3.0), Visibility::default(), ChildOf(lamp)));
+    let gone = app.world_mut().spawn((Name::new("Moth"), Transform::default(), Visibility::default(), ChildOf(other))).id();
+    app.world_mut().despawn(gone);
+    look_from(&mut app, 0.0);
+    settle(&mut app);
+    assert!(!is_there(&app, "Lamp 60"));
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let mut again = editor();
+    open(&mut again, &folder.level());
+    look_from(&mut again, 3000.0);
+    settle(&mut again);
+    let lamp = object(&again, "Lamp 60").1.unwrap();
+    for name in ["Lamp 61", "Bulb"] {
+        assert_eq!(again.world().get::<ChildOf>(object(&again, name).1.unwrap()).map(ChildOf::parent), Some(lamp), "{name}");
+    }
+    assert!(!folder.files().values().any(|text| text.contains("Moth")));
+}
+
+/// It is about to be a level like the others when the game stops; and it is one, loses some
+/// objects, and is a large world again.
+#[test]
+fn a_large_world_can_be_turned_off_and_on() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let settings = object(&app, "World").1.unwrap();
+    app.world_mut().despawn(settings);
+    app.world_mut().resource_mut::<stream::MosaicSettings>().budget_ms = 0.1;
+    app.update();
+    assert!(app.world().contains_resource::<Mosaic>());
+    let copy = level::LevelCopy::from_text(&level::copy(app.world_mut()).unwrap()).unwrap();
+    let mut again = editor();
+    level::recover(again.world_mut(), &copy).unwrap();
+    for app in [&mut again, &mut app] {
+        app.world_mut().resource_mut::<stream::MosaicSettings>().budget_ms = 1000.0;
+        let begun = Instant::now();
+        while app.world().contains_resource::<Mosaic>() && begun.elapsed() < Duration::from_secs(30) {
+            app.update();
+            breathe(Duration::from_millis(1));
+        }
+        assert_eq!(app.world_mut().query_filtered::<&LevelObject, With<Transform>>().iter(app.world()).count(), LAMPS + 3);
+    }
+    for name in ["Lamp 5", "Lamp 60"] {
+        let lamp = object_in(app.world_mut(), name);
+        app.world_mut().despawn(lamp);
+    }
+    app.insert_resource(oxide_remote::CurrentLevel { path: Some(called(&folder.level())), generation: 1 });
+    app.world_mut().spawn((Name::new("World"), Transform::default(), LargeWorld::default()));
+    app.update();
+    settle(&mut app);
+    assert_eq!(app.world().resource::<Mosaic>().index().len(), LAMPS - 2 + 4);
+    assert_eq!(on_disk(&mut app), [""; 0], "nobody else has changed it");
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let mut again = editor();
+    open(&mut again, &folder.level());
+    assert_eq!(again.world().resource::<Mosaic>().index().len(), LAMPS - 2 + 4);
+}
+
+/// Its cell could not be read, and an edit wrote in it all the same.
+#[test]
+fn what_is_not_loaded_is_what_its_text_says() {
+    let folder = town();
+    let files = folder.files();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    let far = object(&app, "Lamp 80").1.unwrap();
+    app.world_mut().entity_mut(far).insert(Transform::from_xyz(1.0, 2.0, 3.0));
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_same(&folder.files(), &files, "nobody has changed it");
+}
+
+/// The cup is taken from its table, which came while playing or was there since before.
+#[test]
+fn what_play_takes_from_where_it_hung_is_back() {
+    let folder = town();
+    let files = folder.files();
+    for from in [0.0, 1010.0] {
+        let mut app = editor();
+        open(&mut app, &folder.level());
+        app.init_resource::<oxide_remote::CurrentLevel>();
+        look_from(&mut app, from);
+        settle(&mut app);
+        crate::play::start(app.world_mut()).unwrap();
+        for x in [1010.0, 3000.0, 1010.0] {
+            look_from_player(app.world_mut(), x);
+            settle(&mut app);
+        }
+        let hand = app.world_mut().spawn((Name::new("Hand"), Transform::from_xyz(1012.0, 8.0, 1.0), Visibility::default())).id();
+        let cup = object(&app, "Cup").1.unwrap();
+        app.world_mut().entity_mut(cup).insert(ChildOf(hand));
+        crate::play::stop(app.world_mut()).unwrap();
+        look_from(&mut app, 1010.0);
+        settle(&mut app);
+        let (cup, table) = (object(&app, "Cup").1.unwrap(), object(&app, "Table").1.unwrap());
+        assert_eq!(app.world().get::<ChildOf>(cup).map(ChildOf::parent), Some(table));
+        scene::save(app.world_mut(), &folder.level()).unwrap();
+        assert_same(&folder.files(), &files, "nothing of the play is in the level");
+    }
+}
+
+/// Play names again who it named: also who is far, and who was destroyed meanwhile.
+#[test]
+fn stop_does_not_forget_who_is_named() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    app.init_resource::<oxide_remote::CurrentLevel>();
+    settle(&mut app);
+    let (far, sun) = (object(&app, "Lamp 80").1.unwrap(), object(&app, "Sun").1.unwrap());
+    app.world_mut().entity_mut(sun).insert(Points { to: Some(far) });
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    let files = folder.files();
+    crate::play::start(app.world_mut()).unwrap();
+    look_from_player(app.world_mut(), 0.0);
+    let broken = object(&app, "Lamp 2").1.unwrap();
+    app.world_mut().despawn(broken);
+    app.update();
+    crate::play::stop(app.world_mut()).unwrap();
+    assert_eq!(app.world().get::<Points>(sun).unwrap().to, Some(far));
+    let (before, again) = (object(&app, "Lamp 1").1.unwrap(), object(&app, "Lamp 2").1.unwrap());
+    assert_eq!(app.world().get::<Points>(before).unwrap().to, Some(again));
+    settle(&mut app);
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_same(&folder.files(), &files, "the same level");
+}
+
+/// An asset changes name while what names it is being read.
+#[test]
+fn what_is_being_read_follows_a_new_name() {
+    let folder = town();
+    let mut app = editor();
+    open(&mut app, &folder.level());
+    settle(&mut app);
+    look_from(&mut app, 3000.0);
+    let begun = Instant::now();
+    while app.world().resource::<Mosaic>().stream.count().1 == 0 {
+        app.update();
+        assert!(begun.elapsed() < Duration::from_secs(10), "nothing is read");
+    }
+    level::follow_moves(app.world_mut(), &[("Lamp 60".to_owned(), "Sixtieth".to_owned())]);
+    settle(&mut app);
+    let (_, lamp) = object(&app, "Sixtieth");
+    assert_eq!(app.world().get::<Name>(lamp.unwrap()).unwrap().as_str(), "Sixtieth");
+    assert_eq!(on_disk(&mut app), ["x2816_y0.oxtile"], "who gives the name writes the file too");
+}
+
+/// A level in one file: whether somebody else has written it.
+#[test]
+fn a_level_in_one_file_knows_who_wrote_it() {
+    let folder = Folder::new();
+    let mut app = editor();
+    app.world_mut().spawn((Name::new("Door"), Transform::from_xyz(1.0, 0.0, 0.0)));
+    assert_eq!(on_disk(&mut app), [""; 0], "it has no file");
+    scene::save(app.world_mut(), &folder.level()).unwrap();
+    assert_eq!(on_disk(&mut app), [""; 0]);
+    let text = std::fs::read_to_string(folder.level()).unwrap();
+    std::fs::write(folder.level(), text.replace("Door", "Gate")).unwrap();
+    assert_eq!(on_disk(&mut app), [""]);
+    std::fs::write(folder.level(), &text).unwrap();
+    assert_eq!(on_disk(&mut app), [""; 0], "as it was");
+    std::fs::write(folder.level(), text.replace("Door", "Gate")).unwrap();
+    open(&mut app, &folder.level());
+    assert_eq!(on_disk(&mut app), [""; 0]);
+    // Who gives an asset another name writes the level too, and may move it.
+    let moved = folder.0.join("house.scn.ron");
+    std::fs::rename(folder.level(), &moved).unwrap();
+    std::fs::write(&moved, text.replace("Door", "Porch")).unwrap();
+    scene::follow_moves(app.world_mut(), &[(called(&folder.level()), called(&moved))]);
+    assert_eq!(on_disk(&mut app), [""; 0]);
+}

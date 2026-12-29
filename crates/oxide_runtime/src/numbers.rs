@@ -36,6 +36,10 @@ impl LevelObjects {
         self.entities.get(&number).copied()
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (u64, Entity)> {
+        self.entities.iter().map(|(number, entity)| (*number, *entity))
+    }
+
     pub fn len(&self) -> usize {
         self.entities.len()
     }

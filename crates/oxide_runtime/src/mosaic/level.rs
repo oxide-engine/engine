@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::{Away, LARGE_WORLD, LargeWorld, belongs_to_the_level, stream};
 use crate::assets::ProjectAssets;
 use crate::numbers::{LevelObject, LevelObjects};
-use crate::scene;
+use crate::scene::{self, Stamp};
 
 /// Where the tiles of a level are.
 #[derive(Clone)]
@@ -51,20 +51,19 @@ impl Tiles {
         }
     }
 
-    /// The names of the files.
-    fn list(&self) -> Vec<String> {
-        let mut names: Vec<String> = match self {
+    /// The names of the files, and how each is now.
+    fn list(&self) -> std::collections::BTreeMap<String, Option<Stamp>> {
+        let mut files: std::collections::BTreeMap<String, Option<Stamp>> = match self {
             Self::Folder(folder) => std::fs::read_dir(folder)
-                .map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
+                .map(|entries| entries.flatten().map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.metadata().ok().map(|file| Stamp::from(&file)))).collect())
                 .unwrap_or_default(),
             Self::Packed(assets, folder) => {
                 let prefix = format!("{folder}/");
-                assets.list(&prefix).into_iter().map(|path| path[prefix.len()..].to_owned()).collect()
+                assets.list(&prefix).into_iter().map(|path| (path[prefix.len()..].to_owned(), None)).collect()
             }
         };
-        names.retain(|name| name.ends_with(Tile::EXTENSION));
-        names.sort();
-        names
+        files.retain(|name, _| name.ends_with(Tile::EXTENSION));
+        files
     }
 
     fn read(&self, name: &str) -> Result<String, String> {
@@ -139,17 +138,25 @@ struct Clean {
     kind: u64,
 }
 
+/// A file as it was last read or written.
+#[derive(Clone)]
+struct OnDisk {
+    text: Arc<str>,
+    /// `None`: it is not known whether it is still so.
+    stamp: Option<Stamp>,
+}
+
 /// The large world that is open.
 #[derive(Resource)]
 pub struct Mosaic {
     pub(crate) level: String,
     pub(crate) settings: LargeWorld,
     pub(crate) index: Index,
-    /// The text of the files, as they are on disk.
-    disk: HashMap<Option<Tile>, Arc<str>>,
+    disk: HashMap<Option<Tile>, OnDisk>,
     /// In a packaged game: where the text of the objects is.
     packed: Option<Packed>,
-    /// Files of tiles of another size: what was in them goes in the right ones.
+    /// Files beside the level that go with the next save: what was in them is written elsewhere,
+    /// or is not in the level any more.
     odd: Vec<String>,
     tile_size: f32,
     /// Every object is in the file of the place it stands in. Of a level that has just been
@@ -401,35 +408,50 @@ pub(crate) fn read(world: &mut World, text: &str, level: &str) -> Result<Option<
     if !text.contains(LARGE_WORLD) {
         return Ok(None);
     }
-    read_changed(world, text, level, &LevelCopy::default())
+    let tiles = Tiles::of(world, level);
+    read_from(world, text, level, Some(tiles), None)
 }
 
-/// [`read`], with some of the files as they are in the copy and not on disk.
-fn read_changed(world: &mut World, on_disk: &str, level: &str, copy: &LevelCopy) -> Result<Option<Mosaic>, String> {
-    let text = copy.files.get("").map_or(on_disk, String::as_str);
-    let tiles = Tiles::of(world, level);
-    let (packed, mut index, mut reach) = match Packed::open(&tiles, level)? {
+/// `on_disk`: the text of the file of the level. `tiles`: where the others are, unless it is
+/// the whole level. Those that are in the copy are as they are there, and not on disk.
+fn read_from(world: &mut World, on_disk: &str, level: &str, tiles: Option<Tiles>, copy: Option<&LevelCopy>) -> Result<Option<Mosaic>, String> {
+    let nothing = LevelCopy::default();
+    let copied = copy.unwrap_or(&nothing);
+    let text = copied.files.get("").map_or(on_disk, String::as_str);
+    let (packed, mut index, mut reach) = match tiles.as_ref().map(|tiles| Packed::open(tiles, level)).transpose()?.flatten() {
         Some((packed, ready)) => (Some(packed), ready.index, ready.radii),
         None => (None, Index::default(), default()),
     };
     index.set(None, text.into()).map_err(|err| format!("{level}: {err}"))?;
-    let Some(settings) = index.objects().find(|object| index.has(object, LARGE_WORLD)) else { return Ok(None) };
-    let settings = settings_in(index.body(settings));
+    let settings = match index.objects().find(|object| index.has(object, LARGE_WORLD)) {
+        Some(settings) => settings_in(index.body(settings)),
+        // It was about to be a level like the others when it was copied, and goes on from there.
+        None => match copy {
+            Some(copy) => LargeWorld { tile_size: copy.tile_size, ..default() },
+            None => return Ok(None),
+        },
+    };
     let tile_size = grid::fit(settings.tile_size);
     let mut odd = Vec::new();
-    let mut disk: HashMap<Option<Tile>, Arc<str>> = HashMap::default();
+    let mut disk: HashMap<Option<Tile>, OnDisk> = HashMap::default();
+    let known = |text: &str, stamp: Option<Stamp>| OnDisk { text: text.into(), stamp: stamp.filter(|stamp| stamp.is_of(text)) };
     if !on_disk.is_empty() {
-        disk.insert(None, on_disk.into());
+        disk.insert(None, known(on_disk, Stamp::of(&scene::level_file(world, level))));
     }
-    let there: HashSet<String> = if packed.is_some() { default() } else { tiles.list().into_iter().collect() };
-    let mut names: Vec<&String> = there.iter().chain(copy.files.keys().filter(|name| !name.is_empty() && !there.contains(*name))).collect();
-    names.sort();
+    let there = tiles.as_ref().filter(|_| packed.is_none()).map(Tiles::list).unwrap_or_default();
+    if copied.left_out > 0 && !there.keys().any(|name| !copied.files.contains_key(name)) {
+        return Err(format!("{level}: the files in {} are not there any more", grid::tiles_folder(level)));
+    }
+    let names: std::collections::BTreeSet<&String> = there.keys().chain(copied.files.keys().filter(|name| !name.is_empty())).collect();
     for name in names {
-        let was = if there.contains(name) { Some(tiles.read(name)?) } else { None };
-        if let (Some(tile), Some(was)) = (Tile::from_file(name, tile_size), &was) {
-            disk.insert(Some(tile), was.as_str().into());
+        let was = match (there.get(name), &tiles) {
+            (Some(stamp), Some(tiles)) => Some((tiles.read(name)?, *stamp)),
+            _ => None,
+        };
+        if let (Some(tile), Some((was, stamp))) = (Tile::from_file(name, tile_size), &was) {
+            disk.insert(Some(tile), known(was, *stamp));
         }
-        let Some(text) = copy.files.get(name).cloned().or(was.filter(|_| !copy.deleted.contains(name))) else { continue };
+        let Some(text) = copied.files.get(name).cloned().or(was.map(|(text, _)| text).filter(|_| !copied.deleted.contains(name))) else { continue };
         let Some(tile) = Tile::from_file(name, tile_size) else {
             odd.push((name.clone(), text));
             continue;
@@ -443,9 +465,9 @@ fn read_changed(world: &mut World, on_disk: &str, level: &str, copy: &LevelCopy)
     // The same text is kept once.
     for tile in index.tiles().map(Some).chain([None]) {
         if let (Some(old), Some(text)) = (disk.get_mut(&tile), index.text(tile))
-            && old == text
+            && old.text == *text
         {
-            *old = text.clone();
+            old.text = text.clone();
         }
     }
     let mut mosaic = Mosaic {
@@ -523,6 +545,14 @@ pub(crate) fn close(world: &mut World) {
     super::far::clear(world);
     #[cfg(feature = "net")]
     super::names::forget(world);
+    // It may have been closed while it was opening: nobody waits for it any more.
+    #[cfg(feature = "physics")]
+    {
+        let settings: Vec<Entity> = world.query_filtered::<Entity, With<LargeWorld>>().iter(world).collect();
+        if let Some(mut waits) = world.get_resource_mut::<oxide_physics::PhysicsWaits>() {
+            settings.into_iter().for_each(|settings| waits.arrived(settings));
+        }
+    }
     let away: Vec<Entity> = world.query_filtered::<Entity, With<Away>>().iter(world).collect();
     for entity in away {
         world.despawn(entity);
@@ -591,9 +621,14 @@ pub(crate) fn open(world: &mut World, mut mosaic: Mosaic) {
 pub(crate) fn adopt(world: &mut World) -> Result<(), String> {
     let (text, _) = scene::serialize(world)?;
     let level = world.get_resource::<oxide_remote::CurrentLevel>().and_then(|level| level.path.clone()).unwrap_or_default();
-    let Some(mut mosaic) = read(world, &text, &level)? else { return Ok(()) };
-    // On disk it is still what it was.
+    // All of it is in the text. If it was a large world before, its tiles are of how it was then.
+    let Some(mut mosaic) = read_from(world, &text, &level, None, None)? else { return Ok(()) };
+    mosaic.odd = if level.is_empty() { Vec::new() } else { Tiles::of(world, &level).list().into_keys().collect() };
+    // On disk it is still what it was, and all of it is to be written.
     mosaic.disk.clear();
+    if let Some(stamp) = Stamp::of(&scene::level_file(world, &level)) {
+        mosaic.disk.insert(None, OnDisk { text: "".into(), stamp: Some(stamp) });
+    }
     let objects: Vec<(u64, Entity)> = {
         let known = world.resource::<LevelObjects>();
         mosaic.index.objects().filter_map(|object| Some((object.number, known.entity(object.number)?))).collect()
@@ -614,6 +649,7 @@ pub(crate) fn take_in(world: &mut World, mosaic: &mut Mosaic, only: Option<&[u64
     let loaded: Vec<(u64, Entity)> = match only {
         Some(numbers) => {
             let known = world.resource::<LevelObjects>();
+            removed.extend(numbers.iter().copied().filter(|number| known.entity(*number).is_none() && mosaic.clean.contains_key(number)));
             numbers.iter().filter_map(|number| Some((*number, known.entity(*number)?))).filter(|(_, entity)| world.get::<Away>(*entity).is_none()).collect()
         }
         None => {
@@ -631,7 +667,8 @@ pub(crate) fn take_in(world: &mut World, mosaic: &mut Mosaic, only: Option<&[u64
                     world.spawn((LevelObject(number), Away));
                 }
             }
-            entities.into_iter().filter_map(|entity| Some((world.get::<LevelObject>(entity)?.0, entity))).collect()
+            // Whatever somebody put on one that is not loaded, its text is what it is.
+            entities.into_iter().filter(|entity| world.get::<Away>(*entity).is_none()).filter_map(|entity| Some((world.get::<LevelObject>(entity)?.0, entity))).collect()
         }
     };
     let touched: Vec<(u64, Entity)> =
@@ -702,31 +739,45 @@ pub(crate) fn save(world: &mut World, path: &Path) -> Result<SceneSaved, String>
 
 fn save_open(world: &mut World, mosaic: &mut Mosaic, path: &Path) -> Result<SceneSaved, String> {
     let skipped_components = take_in(world, mosaic, None)?;
+    let name = |tile: &Tile, side: f32| tile.file(side);
+    let mut old: HashSet<String> = mosaic.disk.keys().flatten().map(|tile| name(tile, mosaic.tile_size)).chain(mosaic.odd.iter().cloned()).collect();
     let settings = world.query::<&LargeWorld>().iter(world).next().cloned();
     let side = settings.as_ref().map(|settings| grid::fit(settings.tile_size));
     if side != Some(mosaic.tile_size) || !mosaic.laid_out {
         // Tiles of another size, a level in one file until now, or in one file again.
+        if side.is_some_and(|side| side != mosaic.tile_size) {
+            mosaic.disk.retain(|tile, _| tile.is_none());
+        }
         mosaic.tile_size = side.unwrap_or(mosaic.tile_size);
         mosaic.change(Changes::default(), side, true)?;
         mosaic.laid_out = side.is_some();
     }
     let level = scene::content_path(world, &path.to_string_lossy());
     let folder = PathBuf::from(grid::tiles_folder(&path.to_string_lossy()));
+    let there = Tiles::Folder(folder.clone()).list();
     if level != mosaic.level {
-        // Under another name all of its files are new.
+        // Under another name all of its files are new, and those that are there of another
+        // level.
         mosaic.disk.clear();
         mosaic.level = level;
+        old = there.keys().cloned().collect();
     }
-    let file_of = |tile: Option<Tile>, side: f32| tile.map_or_else(|| path.to_owned(), |tile| folder.join(tile.file(side)));
-    let mut wrote = 0;
+    let root = Stamp::of(path);
     let mut waiting = Vec::new();
     let files: Vec<(Option<Tile>, Arc<str>)> = mosaic.index.tiles().map(Some).chain([None]).filter_map(|tile| Some((tile, mosaic.index.text(tile)?.clone()))).collect();
     let io = |path: &Path, err: std::io::Error| format!("{}: {err}", path.display());
     for (tile, text) in &files {
-        if mosaic.disk.get(tile).is_some_and(|old| Arc::ptr_eq(old, text) || old == text) {
+        let file = tile.as_ref().map_or_else(|| path.to_owned(), |tile| folder.join(name(tile, mosaic.tile_size)));
+        let now = tile.as_ref().map_or(root, |tile| there.get(&name(tile, mosaic.tile_size)).copied().flatten());
+        let known = mosaic.disk.get(tile);
+        let same = known.is_some_and(|known| Arc::ptr_eq(&known.text, text) || known.text == *text);
+        // One that somebody else has changed, and is as it was here, is theirs.
+        if same && now.is_some() {
             continue;
         }
-        let file = file_of(*tile, mosaic.tile_size);
+        if now.is_some() && known.is_some_and(|known| known.stamp != now) {
+            warn!("{} was changed here and by another program: it is as it is here", file.display());
+        }
         if let Some(parent) = file.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|err| io(parent, err))?;
         }
@@ -734,36 +785,75 @@ fn save_open(world: &mut World, mosaic: &mut Mosaic, path: &Path) -> Result<Scen
         // an object that goes from a file to another is never in neither.
         let new = file.with_extension("new");
         std::fs::write(&new, text.as_bytes()).map_err(|err| io(&new, err))?;
-        waiting.push((new, file));
-        wrote += 1;
+        waiting.push((*tile, text.clone(), new, file));
     }
-    for (new, file) in waiting {
+    let wrote = waiting.len();
+    for (tile, text, new, file) in waiting {
         std::fs::rename(&new, &file).map_err(|err| io(&file, err))?;
+        mosaic.disk.insert(tile, OnDisk { text, stamp: Stamp::of(&file) });
     }
-    let ours: HashSet<String> = files.iter().filter_map(|(tile, _)| Some(tile.as_ref()?.file(mosaic.tile_size))).collect();
-    let deleted = only_these_tiles(path, &ours)?;
+    // A tile that nobody here has read is of somebody else.
+    let ours: HashSet<String> = files.iter().filter_map(|(tile, _)| Some(name(tile.as_ref()?, mosaic.tile_size))).collect();
+    let gone: Vec<&String> = old.iter().filter(|old| !ours.contains(*old) && there.contains_key(*old)).collect();
+    let deleted = delete_tiles(&folder, &gone)?;
     mosaic.odd.clear();
-    mosaic.disk = files.into_iter().collect();
+    let still: HashSet<Option<Tile>> = files.iter().map(|(tile, _)| *tile).collect();
+    mosaic.disk.retain(|tile, _| still.contains(tile));
     info!("large world saved to {}: {} objects, {wrote} files written, {deleted} deleted", path.display(), mosaic.index.len());
     Ok(SceneSaved { entities: mosaic.index.len(), skipped_components })
 }
 
-/// Beside a level there are these tiles and no other: what was in the others is written
-/// elsewhere, or is not in the level any more. A level in one file has none.
-pub(crate) fn only_these_tiles(level: &Path, ours: &HashSet<String>) -> Result<usize, String> {
+fn delete_tiles(folder: &Path, names: &[&String]) -> Result<usize, String> {
+    for name in names {
+        std::fs::remove_file(folder.join(name)).map_err(|err| format!("{}: {err}", folder.join(name).display()))?;
+    }
+    if !names.is_empty() {
+        // Only when nothing else is in it.
+        let _ = std::fs::remove_dir(folder);
+    }
+    Ok(names.len())
+}
+
+/// The level is in one file, and was perhaps a large world until now: there are no tiles
+/// beside it.
+pub(crate) fn no_tiles(level: &Path) -> Result<(), String> {
     let folder = PathBuf::from(grid::tiles_folder(&level.to_string_lossy()));
-    let mut deleted = 0;
-    for name in Tiles::Folder(folder.clone()).list() {
-        if !ours.contains(&name) {
-            std::fs::remove_file(folder.join(&name)).map_err(|err| format!("{}: {err}", folder.join(&name).display()))?;
-            deleted += 1;
+    let there = Tiles::Folder(folder.clone()).list();
+    delete_tiles(&folder, &there.keys().collect::<Vec<_>>()).map(|_| ())
+}
+
+/// The names of the files of the open level that on disk are not as they were last read or
+/// written: changed, added or deleted by somebody else. The level itself is the empty one.
+pub(crate) fn changed_on_disk(world: &World, mosaic: &mut Mosaic) -> Vec<String> {
+    let tiles = Tiles::of(world, &mosaic.level);
+    let Tiles::Folder(folder) = &tiles else { return Vec::new() };
+    if mosaic.level.is_empty() {
+        return Vec::new();
+    }
+    let path = scene::level_file(world, &mosaic.level);
+    let mut there: std::collections::BTreeMap<String, Option<Stamp>> = tiles.list();
+    there.extend(Stamp::of(&path).map(|stamp| (String::new(), Some(stamp))));
+    let side = mosaic.tile_size;
+    let mut changed = Vec::new();
+    for (tile, known) in &mut mosaic.disk {
+        let name = tile.map_or_else(String::new, |tile| tile.file(side));
+        let Some(now) = there.remove(&name) else {
+            changed.push(name);
+            continue;
+        };
+        if now == known.stamp && now.is_some() {
+            continue;
+        }
+        // It may have been written again as it was.
+        let file = if name.is_empty() { path.clone() } else { folder.join(&name) };
+        match std::fs::read_to_string(file) {
+            Ok(text) if text == *known.text => known.stamp = now,
+            _ => changed.push(name),
         }
     }
-    if ours.is_empty() {
-        // Only when nothing else is in it.
-        let _ = std::fs::remove_dir(&folder);
-    }
-    Ok(deleted)
+    changed.extend(there.into_keys().filter(|name| !mosaic.odd.contains(name)));
+    changed.sort();
+    changed
 }
 
 /// What a level has that its files on disk do not, for the editor to put it back when the game
@@ -772,9 +862,12 @@ pub(crate) fn only_these_tiles(level: &Path, ours: &HashSet<String>) -> Result<u
 pub(crate) struct LevelCopy {
     /// The first field: it tells this copy from that of a level in one file.
     large_world: String,
+    tile_size: f32,
     /// By name; the file of the whole level has none.
     files: std::collections::BTreeMap<String, String>,
     deleted: Vec<String>,
+    /// How many are only on disk, because they are the same there.
+    left_out: usize,
     /// The entities the editor may have named, and the numbers of their objects.
     entities: Vec<(u64, u64)>,
 }
@@ -792,12 +885,18 @@ pub(crate) fn copy(world: &mut World) -> Result<String, String> {
     let copy = {
         let known = world.resource::<LevelObjects>();
         let name = |tile: Option<Tile>| tile.map_or_else(String::new, |tile| tile.file(mosaic.tile_size));
-        let files: Vec<Option<Tile>> = mosaic.index.tiles().map(Some).chain([None]).collect();
-        let changed = |tile: &Option<Tile>| mosaic.index.text(*tile) != mosaic.disk.get(tile);
+        // Of a level that has no file, or not any more, all is here.
+        let has_a_file = !mosaic.level.is_empty() && Stamp::of(&scene::level_file(world, &mosaic.level)).is_some();
+        let same = |tile: Option<Tile>, text: &Arc<str>| has_a_file && mosaic.disk.get(&tile).is_some_and(|known| Arc::ptr_eq(&known.text, text) || known.text == *text);
+        let tiles: Vec<Tile> = mosaic.index.tiles().collect();
+        let changed = |tile: Option<Tile>| mosaic.index.text(tile).filter(|text| !same(tile, text)).map(|text| (name(tile), text.to_string()));
+        let files: std::collections::BTreeMap<String, String> = tiles.iter().copied().map(Some).chain([None]).filter_map(changed).collect();
         LevelCopy {
             large_world: mosaic.level.clone(),
+            tile_size: mosaic.tile_size,
             deleted: mosaic.disk.keys().filter(|tile| mosaic.index.text(**tile).is_none()).map(|tile| name(*tile)).chain(mosaic.odd.iter().cloned()).collect(),
-            files: files.into_iter().filter(changed).filter_map(|tile| Some((name(tile), mosaic.index.text(tile)?.to_string()))).collect(),
+            left_out: tiles.len() - files.keys().filter(|name| !name.is_empty()).count(),
+            files,
             entities: mosaic.seen.iter().filter_map(|number| Some((known.entity(*number)?.to_bits(), *number))).collect(),
         }
     };
@@ -810,8 +909,17 @@ pub(crate) fn copy(world: &mut World) -> Result<String, String> {
 pub(crate) fn open_copy(world: &mut World, copy: &LevelCopy, named: &str) -> Result<usize, String> {
     let level = &copy.large_world;
     let file = scene::level_file(world, level);
-    let on_disk = if level.is_empty() { String::new() } else { std::fs::read_to_string(&file).unwrap_or_default() };
-    let Some(mosaic) = read_changed(world, &on_disk, level, copy)? else { return Err(format!("{level} is not a large world any more")) };
+    let on_disk = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        // All that there was of it is in the copy.
+        Err(_) if copy.files.contains_key("") && copy.left_out == 0 => String::new(),
+        Err(err) => return Err(format!("{}: {err}", file.display())),
+    };
+    let tiles = Tiles::of(world, level);
+    let beside = if on_disk.is_empty() && !level.is_empty() { tiles.list().into_keys().collect() } else { Vec::new() };
+    let tiles = (!on_disk.is_empty()).then_some(tiles);
+    let Some(mut mosaic) = read_from(world, &on_disk, level, tiles, Some(copy))? else { return Err(format!("{level} is not a large world")) };
+    mosaic.odd.extend(beside);
     scene::replace_with(world, None, Some(mosaic), named)
 }
 
@@ -839,13 +947,20 @@ pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
     }
     for (tile, text) in changed {
         // Who moved the asset has written the file too.
-        let same = mosaic.index.text(tile) == mosaic.disk.get(&tile);
+        let same = mosaic.index.text(tile).zip(mosaic.disk.get(&tile)).is_some_and(|(here, there)| *here == there.text);
         if let Err(err) = mosaic.index.set(tile, text.clone()) {
             error!("large world: {err}");
         } else if same {
-            mosaic.disk.insert(tile, text);
+            mosaic.disk.insert(tile, OnDisk { text, stamp: None });
         }
     }
+    // The level itself: its files are where they were put, as they were.
+    if let Some((_, to)) = moved.iter().find(|(from, _)| *from == mosaic.level) {
+        mosaic.level = to.clone();
+    }
+    changed_on_disk(world, &mut mosaic);
+    // What was being read has the old names in it.
+    stream::read_again(world, &mut mosaic);
     for (from, to) in moved {
         if let Some(radius) = mosaic.radii.remove(from) {
             mosaic.radii.insert(to.clone(), radius);

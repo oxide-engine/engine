@@ -468,7 +468,7 @@ pub fn discard(files: Vec<String>, done: impl FnOnce(&Result<usize>, &mut App) +
     let level = Session::global(cx).read(cx).scene_path.clone();
     let git = ProjectGit::global(cx);
     let root = git.read(cx).root.clone();
-    let open_level = level.filter(|level| root.as_ref().is_some_and(|root| files.iter().any(|path| root.join(path) == *level)));
+    let open_level = level.filter(|level| root.as_ref().is_some_and(|root| files.iter().any(|path| project::is_of_level(&root.join(path), level))));
     git.update(cx, |git, cx| {
         git.work(
             cx,

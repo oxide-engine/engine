@@ -743,7 +743,14 @@ fn unload(world: &mut World, mosaic: &mut Mosaic, roots: &[u64]) {
     }
     let mut roots = roots.to_vec();
     if is_edited(world) {
-        let numbers: Vec<u64> = roots.iter().flat_map(|root| mosaic.index.with_descendants(*root)).collect();
+        // What was put under them since the level was last looked at goes along with them.
+        let known = world.resource::<LevelObjects>();
+        let below: Vec<Entity> = with_all_below(world, roots.iter().filter_map(|root| known.entity(*root)).collect());
+        let below: Vec<Entity> = below.into_iter().filter(|entity| scene::is_scene_entity(world, *entity)).collect();
+        crate::numbers::give(world, &below);
+        let below = below.into_iter().filter_map(|entity| Some(world.get::<LevelObject>(entity)?.0));
+        let numbers: HashSet<u64> = roots.iter().flat_map(|root| mosaic.index.with_descendants(*root)).chain(below).collect();
+        let numbers: Vec<u64> = numbers.into_iter().collect();
         if let Err(err) = level::take_in(world, mosaic, Some(&numbers)) {
             // Better too much in the world than a change lost.
             if !std::mem::replace(&mut mosaic.stream.stuck, true) {
@@ -807,16 +814,21 @@ fn remembers(world: &World) -> bool {
     }
 }
 
+/// These entities and all that hangs from them, each after the one it hangs from.
+fn with_all_below(world: &World, mut entities: Vec<Entity>) -> Vec<Entity> {
+    let mut next = 0;
+    while next < entities.len() {
+        entities.extend(world.get::<Children>(entities[next]).into_iter().flat_map(|children| children.iter()));
+        next += 1;
+    }
+    entities
+}
+
 /// These hierarchies are not there any more: of each of their objects the entity stays.
 /// `remember`: what play did to them is kept for when they come back.
 pub(super) fn empty(world: &mut World, mosaic: &mut Mosaic, roots: &[u64], remember: bool) {
     let known = world.resource::<LevelObjects>();
-    let mut all: Vec<Entity> = roots.iter().filter_map(|root| known.entity(*root)).collect();
-    let mut next = 0;
-    while next < all.len() {
-        all.extend(world.get::<Children>(all[next]).into_iter().flat_map(|children| children.iter()));
-        next += 1;
-    }
+    let all = with_all_below(world, roots.iter().filter_map(|root| known.entity(*root)).collect());
     #[cfg(feature = "gameplay")]
     if remember {
         #[cfg(all(feature = "net", feature = "tarsia"))]
@@ -943,12 +955,18 @@ fn bring_cells(world: &mut World, mosaic: &mut Mosaic, cells: HashSet<Cell>) -> 
 /// back from the text if somebody is near.
 pub(crate) fn play_stopped(world: &mut World, snapshot: &mut DynamicWorld) {
     let Some(mut mosaic) = world.remove_resource::<Mosaic>() else { return };
-    let left = mosaic.stream.left.take().unwrap_or_default();
+    let Some(left) = mosaic.stream.left.take() else {
+        // It is the game that opened it: the level that is edited is another one.
+        world.insert_resource(mosaic);
+        level::close(world);
+        return;
+    };
     let before: EntityHashSet = snapshot.entities.iter().map(|object| object.entity).collect();
     mosaic.settle_all();
+    // Each by itself: play may have put them under others, or taken them from where they hung.
     let known = world.resource::<LevelObjects>();
-    let came = |root: &u64| left.contains(root) || known.entity(*root).is_some_and(|entity| !before.contains(&entity));
-    let new: Vec<u64> = loaded_roots(world, &mosaic).into_iter().filter(came).collect();
+    let came = |number: &u64| known.entity(*number).is_some_and(|entity| world.get::<Away>(entity).is_none() && (left.contains(number) || !before.contains(&entity)));
+    let new: Vec<u64> = mosaic.index.objects().map(|object| object.number).filter(came).collect();
     empty(world, &mut mosaic, &new, false);
     // The pieces of what went away went with it.
     let parents: EntityHashMap<Option<Entity>> = snapshot.entities.iter().map(|object| (object.entity, crate::play::parent_of(object))).collect();
@@ -964,11 +982,15 @@ pub(crate) fn play_stopped(world: &mut World, snapshot: &mut DynamicWorld) {
         false
     };
     snapshot.entities.retain(|object| !went(object.entity));
-    // Who was destroyed is of the level all the same: what the snapshot has comes back with
-    // it, the rest from the text.
-    let back: HashSet<u64> = snapshot.entities.iter().filter_map(|object| object.components.iter().find_map(|component| LevelObject::from_reflect(&**component))).map(|object| object.0).collect();
+    world.insert_resource(mosaic);
+}
+
+/// Play is over, and what was loaded all the time is as it was.
+pub(crate) fn is_as_before_play(world: &mut World) {
+    let Some(mut mosaic) = world.remove_resource::<Mosaic>() else { return };
+    // Who was destroyed is of the level all the same: it comes back from the text.
     let known = world.resource::<LevelObjects>();
-    let destroyed: Vec<u64> = mosaic.index.objects().map(|object| object.number).filter(|number| known.entity(*number).is_none() && !back.contains(number)).collect();
+    let destroyed: Vec<u64> = mosaic.index.objects().map(|object| object.number).filter(|number| known.entity(*number).is_none()).collect();
     for number in destroyed {
         mosaic.forget_clean(number);
         world.spawn((LevelObject(number), Away));
@@ -1010,12 +1032,19 @@ pub(crate) fn follow_what_was_left(world: &mut World, gone: &[u64]) {
     world.insert_resource(mosaic);
 }
 
+/// Assets have other names: what was being read has the old ones, and is read again.
+pub(super) fn read_again(world: &World, mosaic: &mut Mosaic) {
+    if mosaic.stream.count().1 > 0 {
+        look_again(world, mosaic);
+    }
+}
+
 /// Which cells are there, from the objects that are.
 fn look_again(world: &World, mosaic: &mut Mosaic) {
     let loaded = loaded_roots(world, mosaic);
     mosaic.stream.states.clear();
     for (cell, roots) in &mosaic.cells {
-        if roots.iter().all(|root| loaded.contains(root)) {
+        if roots.iter().all(|root| loaded.contains(root)) && !mosaic.objects_of(*cell).into_iter().any(|number| mosaic.is_missing(world, number)) {
             mosaic.stream.states.insert(*cell, State::In);
         }
     }

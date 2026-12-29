@@ -91,7 +91,9 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
         Some(entities) => (Restored { recreated: entities.len(), ..default() }, entities),
         None => {
             crate::mosaic::stream::play_stopped(world, &mut snapshot);
-            restore(world, snapshot)?
+            let restored = restore(world, snapshot)?;
+            crate::mosaic::stream::is_as_before_play(world);
+            restored
         }
     };
     #[cfg(feature = "net")]
@@ -168,6 +170,11 @@ fn stop_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// paths too.
 pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
     let Some(mut snapshot) = world.remove_resource::<PlaySnapshot>() else { return };
+    if let Some(level) = &mut snapshot.2
+        && let Some((_, to)) = moved.iter().find(|(from, _)| from == level)
+    {
+        *level = to.clone();
+    }
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let server = world.get_resource::<AssetServer>().cloned();
@@ -237,6 +244,10 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let mut identity: EntityHashMap<Entity> = kept.iter().map(|e| (e.entity, e.entity)).collect();
+    // Who is named is somebody: also an object of a large world that is not loaded, and one
+    // that was destroyed and is about to be there again.
+    identity.extend(world.get_resource::<crate::numbers::LevelObjects>().into_iter().flat_map(|objects| objects.iter()).map(|(_, entity)| (entity, entity)));
+    identity.extend(dead.iter().map(|e| (e.entity, world.spawn_empty().id())));
     let mut hierarchy = Vec::new();
     let mut kept_world = DynamicWorld::default();
     for mut entity in kept {

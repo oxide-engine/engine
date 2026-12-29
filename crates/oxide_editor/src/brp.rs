@@ -46,10 +46,10 @@ fn call_timeout(frame_ms: u32) -> Duration {
     Duration::from_millis((u64::from(frame_ms) * 40).clamp(3_000, 30_000))
 }
 
-/// How long whoever has the whole level read or written waits. The game answers once per
-/// frame, and the frame in which a large level loads or its shaders are made takes as long
-/// as it takes: the time of the frames before says nothing about it. A game that closed
-/// closes the connection, and that is known at once.
+/// How long whoever has the whole level read or written waits, or objects that may all have
+/// to be loaded first. The game answers once per frame, and the frame in which a large level
+/// loads or its shaders are made takes as long as it takes: the time of the frames before says
+/// nothing about it. A game that closed closes the connection, and that is known at once.
 const LEVEL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// An entity for the outliner.
@@ -185,6 +185,11 @@ impl BrpClient {
 
     pub fn save_scene(&self, path: &str) -> Result<SceneSaved> {
         self.call_level(methods::SCENE_SAVE, ScenePath { path: path.to_owned() })
+    }
+
+    /// What somebody else has changed in the files of the open level.
+    pub fn level_on_disk(&self) -> Result<oxide_protocol::LevelOnDisk> {
+        self.call_level(methods::SCENE_ON_DISK, Value::Null)
     }
 
     pub fn copy_scene(&self) -> Result<editing::SceneCopy> {
@@ -543,20 +548,20 @@ impl BrpClient {
     }
 
     pub fn serialize_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {
-        self.call_typed(editing::methods::ENTITY_SERIALIZE, editing::EntityList { entities: entities.to_vec() })
+        self.call_level(editing::methods::ENTITY_SERIALIZE, editing::EntityList { entities: entities.to_vec() })
     }
 
     pub fn spawn_entities(&self, request: &editing::SpawnEntities) -> Result<editing::SpawnedEntities> {
-        self.call_typed(editing::methods::ENTITY_SPAWN, request)
+        self.call_level(editing::methods::ENTITY_SPAWN, request)
     }
 
     pub fn despawn_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {
-        self.call_typed(editing::methods::ENTITY_DESPAWN, editing::EntityList { entities: entities.to_vec() })
+        self.call_level(editing::methods::ENTITY_DESPAWN, editing::EntityList { entities: entities.to_vec() })
     }
 
     pub fn reparent(&self, entities: &[u64], parent: Option<u64>) -> Result<Vec<u64>> {
         let changed: editing::EntityList =
-            self.call_typed(editing::methods::ENTITY_REPARENT, editing::Reparent { entities: entities.to_vec(), parent })?;
+            self.call_level(editing::methods::ENTITY_REPARENT, editing::Reparent { entities: entities.to_vec(), parent })?;
         Ok(changed.entities)
     }
 

@@ -713,8 +713,43 @@ fn open_scene(cx: &mut App) {
     .detach();
 }
 
+/// Play ends, then `then`: the level is there again.
+pub fn stop_playing(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let session = Session::global(cx);
+    session.update(cx, |session, cx| session.stop(cx));
+    cx.spawn(async move |cx| {
+        for _ in 0..100 {
+            cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+            if !session.update(cx, |session, _| session.playing) {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            if !session.read(cx).playing {
+                then(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// What there is while playing is of the match, and not of the level.
+fn is_playing(cx: &mut App) -> bool {
+    let playing = Session::global(cx).read(cx).playing;
+    if playing {
+        crate::toasts::Toast::info(tr("The level is being played"))
+            .text(tr("What happens while playing is not part of the level. Stop, and it can be saved as you left it."))
+            .action(tr("Stop and Save"), |cx| stop_playing(|cx| save_scene(|_| {}, cx), cx))
+            .show(cx);
+    }
+    playing
+}
+
 /// Saves the level (the first time it asks where), then `then`.
 pub fn save_scene(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if is_playing(cx) {
+        return;
+    }
     match Session::global(cx).read(cx).scene_path.clone() {
         Some(path) => Session::global(cx).update(cx, |session, cx| session.save_scene_then(path, then, cx)),
         None => save_scene_as(then, cx),
@@ -722,6 +757,9 @@ pub fn save_scene(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
 }
 
 fn save_scene_as(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if is_playing(cx) {
+        return;
+    }
     let dir = scenes_dir(cx);
     let _ = std::fs::create_dir_all(&dir);
     let receiver = cx.prompt_for_new_path(&dir, Some("scene.scn.ron"));

@@ -164,6 +164,11 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// Whether a file is a level, or one of the tiles it is made of.
+pub fn is_of_level(file: &Path, level: &Path) -> bool {
+    file == level || oxide_project::companions(&level.to_string_lossy()).iter().any(|folder| file.starts_with(folder))
+}
+
 /// All the asset types, in the order of the filters.
 pub const ALL_KINDS: [AssetKind; 26] = [
     AssetKind::Scene,
@@ -321,6 +326,8 @@ pub struct ProjectState {
     /// Files changed on disk waiting for them to settle (one save generates
     /// several events), and since when.
     dirty: Option<(Instant, Vec<String>)>,
+    /// Some of them were of the open level: the session is told when they are imported.
+    level_written: bool,
     pub thumbnails: Thumbnails,
     /// The asset selected in the Content Browser: the one Details and
     /// Import Settings show, the last clicked of a multiple selection.
@@ -389,6 +396,7 @@ impl ProjectState {
                 queued: None,
                 watcher: None,
                 dirty: None,
+                level_written: false,
                 thumbnails: Thumbnails::new(),
                 selected: None,
                 selected_folder: None,
@@ -603,6 +611,9 @@ impl ProjectState {
                     return;
                 }
                 this.busy = None;
+                if std::mem::take(&mut this.level_written) {
+                    Session::global(cx).update(cx, |session, _| session.level_was_written());
+                }
                 match outcome {
                     Ok(mut outcome) => {
                         outcome.summary.reason = reason;
@@ -745,6 +756,10 @@ impl ProjectState {
         {
             paths.sort();
             paths.dedup();
+            let content = self.current.as_ref().map(|open| open.content_dir());
+            if let Some((content, level)) = content.zip(Session::global(cx).read(cx).scene_path.clone()) {
+                self.level_written |= paths.iter().any(|path| is_of_level(&content.join(path), &level));
+            }
             // The asset registry also changes by our own hand (scan, Import
             // Settings): only sources count in the message. With only the
             // registry changed the reimport is silent: the import reports

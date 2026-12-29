@@ -81,6 +81,9 @@ pub mod methods {
     /// Optional parameters: [`super::NewScene`]. Replaces the scene with an empty one, with a
     /// light and a camera. Replies with [`super::SceneLoaded`].
     pub const SCENE_NEW: &str = "oxide.scene.new";
+    /// No parameters. Which files of the level somebody else has changed since they were read
+    /// or written. Replies with [`super::LevelOnDisk`].
+    pub const SCENE_ON_DISK: &str = "oxide.scene.on_disk";
     /// Optional parameters: [`super::PhysicsDebugDraw`]; without parameters it
     /// toggles the state. Replies with [`super::PhysicsDebugDraw`]: whether the
     /// collider drawing is on. Exists only in games with physics.
@@ -339,6 +342,16 @@ pub struct ScenePath {
 pub struct NewScene {
     /// Its objects come and go around who looks ([`mosaic`]).
     #[serde(default)]
+    pub large_world: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LevelOnDisk {
+    /// Files that are not as this process last read or wrote them: changed, added or deleted.
+    /// The level itself is the empty name, the others are its tiles.
+    pub changed: Vec<String>,
+    /// The level is in tiles: what others changed in some goes with what was changed here in
+    /// others.
     pub large_world: bool,
 }
 

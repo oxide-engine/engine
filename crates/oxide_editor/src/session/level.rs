@@ -23,6 +23,9 @@ const CRASH_LIMIT: usize = 3;
 /// When opening a project, how long we wait for the build before showing the
 /// level with the executable of the last time.
 const PREVIOUS_AFTER: Duration = Duration::from_secs(4);
+/// After files of the open level were written, it is looked at who did it this much later: the
+/// game may be about to know that assets have other names.
+const DISK_DELAY: Duration = Duration::from_millis(500);
 /// How long a notice stays in the viewport.
 const NOTICE_TIME: Duration = Duration::from_secs(12);
 
@@ -90,6 +93,8 @@ pub struct Level {
     copied: Option<u64>,
     last_change: Option<(u64, Instant)>,
     copying: bool,
+    /// Files of the open level were written, by this editor or by somebody else.
+    written: Option<Instant>,
     /// What was selected at Play.
     pub(super) selection: Vec<u64>,
     /// At the next connection scene, selection and camera are put back.
@@ -330,7 +335,12 @@ impl Session {
             self.level.code = Code::Changed;
             changed = true;
         }
-        if self.state.is_connected() && !self.playing && !self.level.copying {
+        let ready = self.state.is_connected() && !self.playing && !self.level.copying && !self.level.restoring;
+        if ready && !self.is_reloading() && !self.is_building() && self.level.written.is_some_and(|since| since.elapsed() >= DISK_DELAY) {
+            self.level.written = None;
+            self.look_at_disk(cx);
+        }
+        if ready {
             let now = self.undo.changes();
             if self.level.copied != Some(now) {
                 match self.level.last_change {
@@ -344,6 +354,52 @@ impl Session {
             }
         }
         changed
+    }
+
+    /// Files of the open level were written: it is looked at who did it.
+    pub fn level_was_written(&mut self) {
+        self.level.written = Some(Instant::now());
+    }
+
+    /// Somebody else may have changed the open level: git, another program. The level is then
+    /// as it is on disk, with what was changed here and not saved: of a large world, that is
+    /// the tiles with changes.
+    fn look_at_disk(&mut self, cx: &mut Context<Self>) {
+        if self.scene_path.is_none() {
+            return;
+        }
+        self.run_brp("Looking at the level on disk", cx, |client| client.level_on_disk(), |this, on_disk, cx| {
+            let Some(path) = this.scene_path.clone().filter(|_| !on_disk.changed.is_empty()) else { return };
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            if !path.is_file() {
+                return;
+            }
+            this.log.editor(super::Level::Info, trf("{name} was changed by another program: {count} files", &[("name", &name), ("count", &on_disk.changed.len())]));
+            let title = tr("The level was changed by another program");
+            if !this.has_unsaved_changes() {
+                crate::toasts::Toast::info(title).text(trf("{name} is open again as it is now.", &[("name", &name)])).show(cx);
+                this.load_scene(path, cx);
+            } else if on_disk.large_world {
+                this.scene_touched();
+                this.copy_scene(cx, move |this, copied, cx| {
+                    if !copied {
+                        return;
+                    }
+                    crate::toasts::Toast::info(title).text(trf("{name} is as it is now, with the changes you made here and did not save.", &[("name", &name)])).show(cx);
+                    this.level.restore = true;
+                    this.restore_level(cx);
+                });
+            } else {
+                crate::toasts::Toast::warning(title)
+                    .text(trf("{name} has changes here that are not saved. Saving puts this one in place of the other.", &[("name", &name)]))
+                    .action(tr("Open the Other"), move |cx| {
+                        let path = path.clone();
+                        Session::global(cx).update(cx, |session, cx| session.load_scene(path, cx));
+                    })
+                    .show(cx);
+            }
+            cx.notify();
+        });
     }
 
     /// The scene changed without going through undo (loaded, or written
@@ -516,6 +572,10 @@ impl Session {
                     Err(err) => {
                         this.undo.clear();
                         this.log.editor(super::Level::Error, trf("The scene could not be recovered: {error}", &[("error", &format!("{err:#}"))]));
+                        // At least as it was saved.
+                        if let Some(scene) = this.scene_path.clone() {
+                            this.load_scene(scene, cx);
+                        }
                     }
                 }
                 this.refresh_entities(cx);
@@ -578,10 +638,12 @@ impl Session {
 
     /// Renamed assets: the scene put back after a restart names the new paths.
     pub(super) fn copy_follows_moves(&mut self, moved: &[(String, String)]) {
-        let Some(copy) = self.level.copy.as_ref().filter(|copy| moved.iter().any(|(from, _)| crate::asset_actions::mentions(copy, from))) else {
+        let Some(copy) = self.level.copy.as_ref() else { return };
+        let followed = follow_moves_in_copy(copy, moved);
+        if followed == **copy {
             return;
-        };
-        self.level.copy = Some(crate::asset_actions::follow_moves(copy, moved).into());
+        }
+        self.level.copy = Some(followed.into());
         // The one on disk is written again with the next copy.
         self.level.copied = None;
     }
@@ -620,6 +682,19 @@ impl Session {
             },
         );
     }
+}
+
+/// The copy of a large world has the text of files in it, with its quotes written as in a
+/// string.
+fn follow_moves_in_copy(copy: &str, moved: &[(String, String)]) -> String {
+    let copy = crate::asset_actions::follow_moves(copy, moved);
+    moved.iter().fold(copy, |copy, (from, to)| {
+        let (whole, part) = (format!("\\\"{from}\\\""), format!("\\\"{from}#"));
+        if !copy.contains(&whole) && !copy.contains(&part) {
+            return copy;
+        }
+        copy.replace(&whole, &format!("\\\"{to}\\\"")).replace(&part, &format!("\\\"{to}#"))
+    })
 }
 
 fn write_saved(file: &Path, saved: &Saved) -> Result<()> {

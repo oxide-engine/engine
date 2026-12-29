@@ -451,6 +451,7 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     crate::play::follow_moves(world, &request.moved);
     if !request.moved.is_empty() {
         crate::mosaic::level::follow_moves(world, &request.moved);
+        crate::scene::follow_moves(world, &request.moved);
     }
     if followed > 0 {
         info!("{} assets moved: {followed} entities of the level follow them", request.moved.len());

@@ -26,12 +26,12 @@ use bevy::remote::BrpResult;
 use bevy::world_serialization::serde::WorldDeserializer;
 use bevy::world_serialization::{DynamicWorld, DynamicWorldBuilder};
 use oxide_protocol::editing::EntityKind;
-use oxide_protocol::{SceneLoaded, SceneSaved, ScenePath, methods};
-use oxide_remote::editor::EditorCamera;
+use oxide_protocol::{LevelOnDisk, SceneLoaded, SceneSaved, ScenePath, methods};
+use oxide_remote::editor::{EditorCamera, EditorState};
 use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, parse_params};
 use serde::de::DeserializeSeed;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Extension of scene files.
 pub const SCENE_EXTENSION: &str = "scn.ron";
@@ -41,10 +41,15 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::SCENE_SAVE, save_method)
         .with_method(methods::SCENE_LOAD, load_method)
         .with_method(methods::SCENE_NEW, new_method)
+        .with_method(methods::SCENE_ON_DISK, on_disk_method)
 }
 
-fn save_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(crate) fn save_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ScenePath = parse_params(params)?;
+    // What is there now is of the match, and may even be another level.
+    if world.get_resource::<EditorState>().is_some_and(|state| state.playing) {
+        return Err(internal_error("the level cannot be saved while it is played: stop Play first"));
+    }
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::save(world).map_err(internal_error)?;
     let saved = save(world, Path::new(&request.path)).map_err(|err| internal_error(format!("{err:#}")))?;
@@ -100,6 +105,97 @@ fn new_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     serde_json::to_value(SceneLoaded { entities }).map_err(|err| internal_error(err.to_string()))
 }
 
+/// Tells whether somebody wrote a file since it was last looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    len: u64,
+    written: Option<std::time::SystemTime>,
+}
+
+impl Stamp {
+    /// `None`: there is no such file.
+    pub(crate) fn of(file: &Path) -> Option<Self> {
+        std::fs::metadata(file).ok().filter(std::fs::Metadata::is_file).map(|file| Self::from(&file))
+    }
+
+    pub(crate) fn is_of(&self, text: &str) -> bool {
+        self.len == text.len() as u64
+    }
+}
+
+impl From<&std::fs::Metadata> for Stamp {
+    fn from(file: &std::fs::Metadata) -> Self {
+        Self { len: file.len(), written: file.modified().ok() }
+    }
+}
+
+/// The file of the level that is edited, when all of the level is in it.
+#[derive(Resource)]
+struct LevelFile {
+    path: PathBuf,
+    /// As it was last read or written.
+    stamp: Option<Stamp>,
+    text: u64,
+}
+
+impl LevelFile {
+    fn new(path: &Path, stamp: Option<Stamp>, text: &str) -> Self {
+        Self { path: path.to_owned(), stamp: stamp.filter(|stamp| stamp.is_of(text)), text: Self::hash(text) }
+    }
+
+    fn hash(text: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        text.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Whether somebody else has changed or deleted it.
+    fn is_of_somebody_else(&mut self) -> bool {
+        let now = Stamp::of(&self.path);
+        if now.is_some() && now == self.stamp {
+            return false;
+        }
+        // It may have been written again as it was.
+        let same = std::fs::read_to_string(&self.path).is_ok_and(|text| Self::hash(&text) == self.text);
+        if same {
+            self.stamp = now;
+        }
+        !same
+    }
+}
+
+pub(crate) fn on_disk_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let on_disk = match world.remove_resource::<crate::mosaic::Mosaic>() {
+        Some(mut mosaic) => {
+            let changed = crate::mosaic::level::changed_on_disk(world, &mut mosaic);
+            world.insert_resource(mosaic);
+            LevelOnDisk { changed, large_world: true }
+        }
+        None => {
+            let changed = world.get_resource_mut::<LevelFile>().is_some_and(|mut file| file.is_of_somebody_else());
+            LevelOnDisk { changed: if changed { vec![String::new()] } else { Vec::new() }, large_world: false }
+        }
+    };
+    serde_json::to_value(on_disk).map_err(|err| internal_error(err.to_string()))
+}
+
+/// Assets that have another path now, and who moved them has written it in the file of the
+/// level: it may be the level itself that moved.
+pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
+    if let Some(mut level) = world.get_resource_mut::<oxide_remote::CurrentLevel>()
+        && let Some((_, to)) = moved.iter().find(|(from, _)| Some(from) == level.path.as_ref())
+    {
+        level.path = Some(to.clone());
+    }
+    let Some(file) = world.remove_resource::<LevelFile>() else { return };
+    let level = content_path(world, &file.path.to_string_lossy());
+    let path = moved.iter().find(|(from, _)| *from == level).map_or(file.path, |(_, to)| level_file(world, to));
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        world.insert_resource(LevelFile::new(&path, Stamp::of(&path), &text));
+    }
+}
+
 /// Unsaved changes to the terrains go with the level that closes.
 fn forget_terrains(_world: &mut World) {
     #[cfg(feature = "terrain")]
@@ -110,6 +206,7 @@ fn forget_terrains(_world: &mut World) {
 /// Returns the number of entities created.
 pub fn new_scene(world: &mut World, large_world: bool) -> usize {
     crate::mosaic::level::close(world);
+    world.remove_resource::<LevelFile>();
     clear(world);
     let light = crate::editing::create(world, EntityKind::DirectionalLight, None);
     world.entity_mut(light).insert((
@@ -155,6 +252,16 @@ pub(crate) fn scene_entities(world: &mut World) -> Vec<Entity> {
             && !entity.contains::<oxide_render::settings::RenderInternal>()
     });
     entities
+}
+
+/// Whether an entity is one of [`scene_entities`].
+pub(crate) fn is_scene_entity(world: &World, entity: Entity) -> bool {
+    let Ok(entity) = world.get_entity(entity) else { return false };
+    #[cfg(feature = "render")]
+    if entity.contains::<oxide_render::patina::surface_cache::PatinaInternal>() || entity.contains::<oxide_render::settings::RenderInternal>() {
+        return false;
+    }
+    entity.contains::<Transform>() && !entity.contains::<EditorOnly>() && !entity.contains::<AssetPart>()
 }
 
 /// What the entities are called in the text.
@@ -366,6 +473,7 @@ fn is_serializable(component: &dyn PartialReflect, registry: &TypeRegistry) -> b
 
 pub fn save(world: &mut World, path: &Path) -> Result<SceneSaved, String> {
     if world.contains_resource::<crate::mosaic::Mosaic>() {
+        world.remove_resource::<LevelFile>();
         return crate::mosaic::level::save(world, path);
     }
     let (text, saved) = serialize(world)?;
@@ -374,9 +482,10 @@ pub fn save(world: &mut World, path: &Path) -> Result<SceneSaved, String> {
     {
         std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
     }
-    std::fs::write(path, text).map_err(|err| format!("{}: {err}", path.display()))?;
+    std::fs::write(path, &text).map_err(|err| format!("{}: {err}", path.display()))?;
+    world.insert_resource(LevelFile::new(path, Stamp::of(path), &text));
     // It may have been a large world until now.
-    crate::mosaic::level::only_these_tiles(path, &default())?;
+    crate::mosaic::level::no_tiles(path)?;
     info!("scene saved to {} ({} entities)", path.display(), saved.entities);
     Ok(saved)
 }
@@ -405,9 +514,15 @@ pub(crate) fn deserialize_with(registry: &AppTypeRegistry, mut asset_server: Opt
 
 /// Replaces the current scene with the one in the file.
 pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
+    let stamp = Stamp::of(path);
     let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
     let level = content_path(world, &path.to_string_lossy());
     let entities = replace_scene(world, &text, &level)?;
+    if world.contains_resource::<crate::mosaic::Mosaic>() {
+        world.remove_resource::<LevelFile>();
+    } else {
+        world.insert_resource(LevelFile::new(path, stamp, &text));
+    }
     info!("scene loaded from {} ({entities} entities)", path.display());
     Ok(SceneLoaded { entities })
 }
