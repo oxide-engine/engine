@@ -104,6 +104,9 @@ fn spawn_stage(mut commands: Commands) {
     let mut settings = RenderSettings::default();
     // Saturated lights on a dark stage: the neutral curve keeps their hues.
     settings.tonemapping = bevy::core_pipeline::tonemapping::Tonemapping::TonyMcMapface;
+    // Without global illumination the occlusion is the screen-space one, which turns
+    // multisampling off: the stage stays as it was.
+    settings.ambient_occlusion.enabled = false;
     settings.bloom.enabled = true;
     settings.bloom.intensity = 0.25;
     settings.height_fog.enabled = true;

@@ -637,7 +637,7 @@
             mode: EnergyConserving,
           ),
           ambient_occlusion: (
-            enabled: false,
+            enabled: true,
             quality: High,
             radius: 0.7285,
             thickness: 0.25,
