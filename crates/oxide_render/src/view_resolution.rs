@@ -85,6 +85,12 @@ impl Plugin for ViewResolutionPlugin {
 #[derive(Component)]
 struct FollowsScreenPercentage;
 
+/// Whether the [`ViewResolution`] of a camera was given to it, and is to be saved with it. The
+/// others follow who plays: saved, that of who saved would be the one of everybody.
+pub fn is_its_own(camera: EntityRef) -> bool {
+    camera.contains::<ViewResolution>() && !camera.contains::<FollowsScreenPercentage>()
+}
+
 type WindowCameras<'w, 's> = Query<
     'w,
     's,
@@ -302,6 +308,8 @@ mod tests {
         app.update();
         app.update();
         assert_eq!([of(&app, game), of(&app, editor), of(&app, picture)], [Some(0.67), Some(1.0), None]);
+        // Only what somebody gave it is saved with a camera.
+        assert_eq!([game, editor, picture].map(|camera| is_its_own(app.world().entity(camera))), [false, true, false]);
         app.world_mut().resource_mut::<RenderScalability>().screen_percentage = 100.0;
         app.update();
         assert_eq!([of(&app, game), of(&app, editor)], [None, Some(1.0)]);

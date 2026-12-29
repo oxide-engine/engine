@@ -333,6 +333,19 @@ pub fn write_entities(world: &mut World, mut entities: Vec<Entity>, detach: &Ent
                 }
             }
         }
+        // What depends on the machine and on the window of who saves is not of the level: two
+        // people would write the same line, each their own, without having touched it.
+        if keys == Keys::Numbers {
+            #[cfg(feature = "render")]
+            if !world.get_entity(entity.entity).is_ok_and(oxide_render::view_resolution::is_its_own) {
+                entity.components.retain(|component| !component.represents::<oxide_render::view_resolution::ViewResolution>());
+            }
+            for component in &mut entity.components {
+                if let Some(projection) = component.try_downcast_ref::<Projection>() {
+                    *component = Box::new(of_any_window(projection.clone()));
+                }
+            }
+        }
         let root = detach.contains(&entity.entity);
         // The children of an asset instance are the pieces of the glTF, which are not
         // saved: their list would point to entities that do not exist.
@@ -393,6 +406,17 @@ pub fn write_entities(world: &mut World, mut entities: Vec<Entity>, detach: &Ent
             skipped_components: skipped,
         },
     ))
+}
+
+/// A projection as it is before a window gives it its shape: a camera takes it as soon as it
+/// draws.
+fn of_any_window(mut projection: Projection) -> Projection {
+    match &mut projection {
+        Projection::Perspective(view) => view.aspect_ratio = 16.0 / 9.0,
+        Projection::Orthographic(view) => view.area = OrthographicProjection::default_3d().area,
+        Projection::Custom(_) => {}
+    }
+    projection
 }
 
 /// The mesh a level saves for an entity: the original of a mesh subdivided

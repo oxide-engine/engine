@@ -480,6 +480,23 @@ mod tests {
         std::mem::take(app.world_mut())
     }
 
+    /// Each person has a window of their own.
+    #[test]
+    fn the_shape_of_the_window_is_not_saved() {
+        let text = |aspect_ratio: f32, side: f32| {
+            let mut world = world();
+            world.resource::<AppTypeRegistry>().write().register::<Projection>();
+            let seen = PerspectiveProjection { fov: 0.8, aspect_ratio, ..default() };
+            let flat = OrthographicProjection { area: Rect::new(-side, -1.0, side, 1.0), scale: 2.5, ..OrthographicProjection::default_3d() };
+            world.spawn((numbers::LevelObject(1), Transform::default(), Projection::Perspective(seen)));
+            world.spawn((numbers::LevelObject(2), Transform::default(), Projection::Orthographic(flat)));
+            scene::serialize(&mut world).unwrap().0
+        };
+        let one = text(2.1, 3.0);
+        assert_eq!(one, text(1.3, 5.0));
+        assert!(one.contains("fov: 0.8") && one.contains("scale: 2.5"), "{one}");
+    }
+
     #[test]
     fn scene_round_trip_keeps_entities_hierarchy_and_values() {
         let mut source = world();

@@ -59,7 +59,7 @@
     1044102366247447: (
       components: {
         "bevy_camera::components::Camera3d": ( depth_load_op: Clear(0.0), depth_texture_usages: (20), ),
-        "bevy_camera::projection::Projection": Perspective(( fov: 0.7853982, aspect_ratio: 2.164495, near: 0.1, far: 12000.0, near_clip_plane: (0.0, 0.0, -1.0, -0.1), )),
+        "bevy_camera::projection::Projection": Perspective(( fov: 0.7853982, aspect_ratio: 1.7777778, near: 0.1, far: 12000.0, near_clip_plane: (0.0, 0.0, -1.0, -0.1), )),
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Camera",
         "bevy_render::view::Msaa": Off,
