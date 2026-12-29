@@ -157,12 +157,18 @@ pub fn look_from_the_level(world: &mut World) {
 
 /// The cameras of the game. Those on an image (for example the renderer's
 /// capture cameras) are not "the game's view": see [`game_view`].
-type GameCameras<'w, 's, T> =
-    Query<'w, 's, (&'static T, Option<&'static bevy::camera::RenderTarget>, Has<PartOfWindow>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>;
+type GameCameras<'w, 's, T> = Query<
+    'w,
+    's,
+    (&'static T, Option<&'static bevy::camera::RenderTarget>, Has<PartOfWindow>, Has<StandbyCamera>),
+    (With<Camera>, Without<EditorCamera>, Without<EditorOnly>),
+>;
 
-/// Where the first camera that draws on the window is.
+/// Where the first camera that draws on the window is. One the game only looks through at
+/// times (a rail, for a flight over the level) counts when there is no other.
 fn game_view<T: Component + Copy>(cameras: &GameCameras<T>) -> Option<T> {
-    cameras.iter().find(|(_, target, part)| *part || !matches!(target, Some(bevy::camera::RenderTarget::Image(_)))).map(|(place, ..)| *place)
+    let on_window = cameras.iter().filter(|(_, target, part, _)| *part || !matches!(target, Some(bevy::camera::RenderTarget::Image(_))));
+    on_window.min_by_key(|(.., standby)| *standby).map(|(place, ..)| *place)
 }
 
 /// The editor camera starts from where the game camera looks. A level comes
@@ -906,15 +912,19 @@ mod tests {
         arrives(&mut app);
         assert_eq!(view(&mut app).translation, Vec3::X);
 
-        // Another level: from its camera. One without a camera: from where the view was, also
-        // when it gets a camera later.
+        // Another level: from its camera, and not from one that is looked through at times. One
+        // without a camera: from where the view was, also when it gets a camera later.
+        let close = |app: &mut App| {
+            let level: Vec<Entity> = app.world_mut().query_filtered::<Entity, (With<Camera>, Without<EditorCamera>)>().iter(app.world()).collect();
+            level.into_iter().for_each(|camera| _ = app.world_mut().despawn(camera));
+        };
+        close(&mut app);
+        app.world_mut().spawn((Camera::default(), StandbyCamera, GlobalTransform::from_xyz(9.0, 9.0, 9.0)));
+        app.world_mut().spawn((Camera::default(), GlobalTransform::from(level_camera)));
         look_from_the_level(app.world_mut());
         app.update();
         assert!(view(&mut app).translation.abs_diff_eq(level_camera.translation, 0.01));
-        let mut cameras = app.world_mut().query_filtered::<Entity, (With<Camera>, Without<EditorCamera>)>();
-        for camera in cameras.iter(app.world()).collect::<Vec<_>>() {
-            app.world_mut().despawn(camera);
-        }
+        close(&mut app);
         look_from_the_level(app.world_mut());
         app.update();
         app.world_mut().spawn((Camera::default(), GlobalTransform::from_xyz(5.0, 5.0, 5.0)));

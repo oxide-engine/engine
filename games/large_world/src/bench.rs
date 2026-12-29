@@ -1,7 +1,7 @@
 //! `--bench <seconds>`: flies over the world and writes how long the frames took.
 //!
 //! ```text
-//! large_world --oxide-project <folder> --bench 40 [--speed 50] [--height 45] [--route city|cross|still] [--out bench.json]
+//! large_world --oxide-project <folder> --bench 40 [--speed 50] [--height 45] [--route city|cross|jump|still] [--out bench.json]
 //! ```
 //!
 //! What is measured begins when the level is there and nothing is being loaded any more; how
@@ -84,6 +84,12 @@ fn place(route: &str, flown: f32, height: f32) -> Transform {
             let x = -3800.0 + flown;
             Transform::from_translation(at(x, 48.0)).looking_at(at(x + 100.0, 60.0) - UP * 20.0, UP)
         }
+        // From the middle of the city to the woods and back, all at once, every 200 metres of
+        // flight: as somebody who travels by the map of a game.
+        "jump" => {
+            let from = if (flown / 200.0) as u32 % 2 == 0 { at(-200.0, 0.0) } else { at(2600.0, 2600.0) + UP * 60.0 };
+            Transform::from_translation(from).looking_at(from + Vec3::new(300.0, 40.0, -height * 0.8), UP)
+        }
         // Round the city, always over streets not seen yet.
         _ => {
             let radius = 260.0 + flown * 0.05;
@@ -141,6 +147,8 @@ fn measure(mut bench: ResMut<Bench>, time: Res<Time<Real>>, all: Query<Entity>, 
     let mut frames = bench.frames.split_off(begun);
     let last = frames.len() - 1;
     let mean = frames.iter().sum::<f32>() / frames.len() as f32;
+    // In the order they came, to see what happened when.
+    let times: Vec<f32> = frames.iter().map(|ms| (ms * 10.0).round() / 10.0).collect();
     let longer = |limit: f32| frames.iter().filter(|ms| **ms > limit).count();
     let (over_16, over_33) = (longer(1000.0 / 60.0), longer(1000.0 / 30.0));
     frames.sort_by(f32::total_cmp);
@@ -152,10 +160,12 @@ fn measure(mut bench: ResMut<Bench>, time: Res<Time<Real>>, all: Query<Entity>, 
         "over_16.7": over_16, "over_33.3": over_33,
     });
     println!("BENCH {result}");
-    if let Some(out) = &bench.out
-        && let Err(err) = std::fs::write(out, format!("{result:#}\n"))
-    {
-        error!("{out}: {err}");
+    if let Some(out) = &bench.out {
+        let mut result = result;
+        result["times_ms"] = json!(times);
+        if let Err(err) = std::fs::write(out, format!("{result}\n")) {
+            error!("{out}: {err}");
+        }
     }
     exit.write(AppExit::Success);
 }

@@ -1117,7 +1117,7 @@ impl Render for OutlinerPanel {
                     .border_color(rgb(ui::BORDER))
                     .child(div().flex_1().child(Input::new(&search).xsmall()))
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if loaded < count {
-                        trf("{loaded} of {count} entities loaded", &[("loaded", &loaded), ("count", &count)])
+                        trf("{loaded} of {count} loaded", &[("loaded", &super::large_world::grouped(loaded)), ("count", &super::large_world::grouped(count))])
                     } else {
                         trf("{count} entities", &[("count", &count)])
                     }))

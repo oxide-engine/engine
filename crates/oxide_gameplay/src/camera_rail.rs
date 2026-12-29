@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use oxide_axes::{angles_of, look, look_angles};
+use oxide_remote::editor::StandbyCamera;
 use oxide_spline::{MeasuredSpline, Spline};
 
 use crate::camera_tour::CameraTour;
@@ -103,7 +104,7 @@ impl Default for RailPace {
 /// A camera on a rail. See the module and `docs/camera-rail.md`.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
-#[require(Camera3d, RailPlayer)]
+#[require(Camera3d, RailPlayer, StandbyCamera)]
 pub struct CameraRail {
     /// The name of the entity with the spline; empty: the one the camera hangs from.
     pub spline: String,

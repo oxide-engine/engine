@@ -949,6 +949,19 @@ mod tests {
     use oxide_axes::front;
     use oxide_platform::time::Duration;
 
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        fn ok<M>(system: impl IntoSystem<(), (), M>) {
+            IntoSystem::into_system(system).initialize(&mut World::new());
+        }
+        ok(finish_build);
+        ok(plan_paths);
+        ok(follow_paths);
+        ok(follow_shapes);
+        ok(start_build);
+        ok(debug_draw);
+    }
+
     /// The mesh lies on X and Y around a standing cylinder, and an agent
     /// without a character controller walks on it facing where it goes.
     #[test]

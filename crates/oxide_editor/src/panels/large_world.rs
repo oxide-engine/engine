@@ -147,7 +147,7 @@ pub fn loaded_text(cx: &App) -> Option<SharedString> {
 }
 
 /// `100,007`.
-fn grouped(number: usize) -> String {
+pub fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
@@ -400,6 +400,9 @@ impl Render for LargeWorldPanel {
             self.state = None;
         }
         let level = super::level_settings::level_name(cx).unwrap_or_else(|| tr("Untitled level").to_string());
+        let from_afar = self.state.as_ref().map(|state| state.seen_from_afar).filter(|count| *count > 0);
+        let from_afar = from_afar.map(|count| trf("{count} in view from afar", &[("count", &grouped(count))]).into());
+        let counts = loaded_text(cx).into_iter().chain(from_afar);
         let header = div()
             .flex()
             .items_center()
@@ -410,8 +413,28 @@ impl Render for LargeWorldPanel {
             .border_b_1()
             .border_color(rgb(ui::BORDER))
             .child(crate::icons::icon("large-world", crate::icons::SCENE_COLOR, 16.))
-            .child(div().text_sm().font_weight(gpui::FontWeight::BOLD).text_color(rgb(crate::icons::SCENE_COLOR)).child(level))
-            .children(loaded_text(cx).map(|text| div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_xs().text_color(rgb(ui::TEXT_DIM)).child(text)));
+            // Beside the name what fits, the rest under it.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_3()
+                    .child(
+                        div()
+                            .max_w_full()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(crate::icons::SCENE_COLOR))
+                            .child(level),
+                    )
+                    .children(counts.map(|text| div().whitespace_nowrap().text_xs().text_color(rgb(ui::TEXT_DIM)).child(text))),
+            );
         let panel = div().track_focus(&self.focus).size_full().flex().flex_col().bg(rgb(ui::PANEL_BG)).text_color(rgb(ui::TEXT)).child(bounds_tracker(PanelKind::LargeWorld)).child(header);
         if !connected {
             return panel.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Loading level…")));

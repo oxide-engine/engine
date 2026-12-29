@@ -425,15 +425,20 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// The links of the templates' READMEs lead somewhere.
+    /// The links of the templates' READMEs lead somewhere: in the template, or in the one from
+    /// which a new project takes the rest.
     #[test]
     fn template_links_exist() {
         let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates");
         let mut links = 0;
         for template in std::fs::read_dir(&templates).unwrap().flatten().map(|entry| entry.path()) {
             let Ok(text) = std::fs::read_to_string(template.join(FILE)) else { continue };
+            let about: toml::Table = std::fs::read_to_string(template.join("template.toml")).unwrap_or_default().parse().unwrap();
+            let shares = about.get("shares").and_then(toml::Value::as_array).into_iter().flatten();
+            let others: Vec<_> = shares.filter_map(|share| Some(templates.join(share.get("template")?.as_str()?))).collect();
             for link in text.split("](").skip(1).filter_map(|rest| rest.split(')').next()) {
-                assert!(!matches!(resolve(&template, link), Target::Missing(_)), "{}: {link}", template.display());
+                let is_there = std::iter::once(&template).chain(&others).any(|folder| !matches!(resolve(folder, link), Target::Missing(_)));
+                assert!(is_there, "{}: {link}", template.display());
                 links += 1;
             }
         }

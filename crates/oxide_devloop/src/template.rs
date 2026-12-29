@@ -16,6 +16,7 @@
 //! built from.
 
 use anyhow::{Context as _, Result, bail};
+use oxide_project::AssetRegistry;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -208,6 +209,9 @@ pub fn instantiate(new: &NewGame) -> Result<(String, TemplateInfo)> {
         };
         std::fs::write(&to, bytes).with_context(|| format!("writing {}", to.display()))?;
     }
+    if !template.shares.is_empty() {
+        settings(&template, &templates)?.save(&new.dir.join("Content"))?;
+    }
     // The engine's own Cargo.lock: same dependency versions, and the build
     // cache can be shared.
     let lock = new.engine_root.join("Cargo.lock");
@@ -236,6 +240,21 @@ fn all_files(template: &TemplateInfo, templates: &[TemplateInfo]) -> Result<Vec<
         }
     }
     Ok(files.into_iter().map(|(relative, from)| (from, relative)).collect())
+}
+
+/// The import settings of everything a template copies: what its own registry says and, for
+/// the files it shares with another, what the registry of the other says.
+fn settings(template: &TemplateInfo, templates: &[TemplateInfo]) -> Result<AssetRegistry> {
+    let mut registry = AssetRegistry::load(&template.dir.join("Content"))?;
+    for shares in &template.shares {
+        let theirs = AssetRegistry::load(&find_template(templates, Some(&shares.template))?.dir.join("Content"))?;
+        for (path, meta) in &theirs.assets {
+            if shares.paths.iter().any(|shared| Path::new("Content").join(path).starts_with(shared)) {
+                registry.adopt(path, meta);
+            }
+        }
+    }
+    Ok(registry)
 }
 
 /// The templates whose level can be added to a project, as *New Level* shows them.
@@ -283,13 +302,21 @@ pub fn add_level(engine_root: &Path, id: &str, project: &oxide_project::Project)
         }
         terrains.iter().find_map(|(old, new)| path.strip_prefix(old.as_str()).filter(|rest| rest.starts_with('.')).map(|rest| format!("{new}{rest}")))
     };
+    // Another level of the template stays there, and what the project has already stays as it is.
+    files.retain(|(_, path)| place(path).is_some() || !path.starts_with("levels/") && !content.join(path).exists());
+    // Before the files: an open project imports them as soon as they are there.
+    let theirs = settings(template, &templates)?;
+    let mut registry = AssetRegistry::load(&content)?;
+    for (_, path) in files.iter().filter(|(_, path)| place(path).is_none()) {
+        if let Some(meta) = theirs.get(path) {
+            registry.adopt(path, meta);
+        }
+    }
+    registry.save(&content)?;
+
     for (from, path) in files {
         let mine = place(&path);
         let to = content.join(mine.as_deref().unwrap_or(&path));
-        // Another level of the template, and what the project has already.
-        if mine.is_none() && (path.starts_with("levels/") || to.exists()) {
-            continue;
-        }
         std::fs::create_dir_all(to.parent().expect("has a parent"))?;
         let bytes = std::fs::read(&from).with_context(|| format!("reading {}", from.display()))?;
         let bytes = match String::from_utf8(bytes) {
@@ -462,7 +489,7 @@ mod tests {
     fn repository_templates_are_complete() {
         let templates = engine_templates(&engine()).unwrap();
         let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
-        for expected in ["blank", "first_person", "third_person", "coop", "landscape", "live"] {
+        for expected in ["blank", "first_person", "third_person", "coop", "landscape", "large_world", "live"] {
             assert!(ids.contains(&expected), "missing template {expected}: {ids:?}");
         }
         let defaults: Vec<&str> = templates.iter().filter(|t| t.default).map(|t| t.id.as_str()).collect();
@@ -632,6 +659,13 @@ mod tests {
         write("valley/Content/terrains/valley.oxterraindata", "data");
         write("valley/Content/foliage/pine.gltf", "pine");
         write("valley/Content/foliage/oak.gltf", "oak");
+        let [level, pine, oak] = ["11111111", "22222222", "33333333"].map(|id| format!("{id}-0000-4000-8000-000000000000"));
+        write(
+            "valley/Content/.oxassets",
+            &format!(
+                "{{\"path\":\"levels/main.scn.ron\",\"guid\":\"{level}\"}}\n{{\"path\":\"foliage/pine.gltf\",\"guid\":\"{pine}\",\"gltf\":{{\"virtual_geometry\":true}}}}\n{{\"path\":\"foliage/oak.gltf\",\"guid\":\"{oak}\",\"gltf\":{{\"virtual_geometry\":true}}}}\n"
+            ),
+        );
         write(
             "island/template.toml",
             "id = \"island\"\nname = \"Island\"\ndescription = \"\"\nstart_level = \"levels/main.scn.ron\"\n[[shares]]\ntemplate = \"valley\"\npaths = [\"Content/foliage\"]\n[level]\nname = \"Island\"\ndescription = \"\"\n",
@@ -643,6 +677,7 @@ mod tests {
         let list = engine_templates(&engine).unwrap();
         assert_eq!(level_presets(&list).map(|(_, level)| level.name.as_str()).collect::<Vec<_>>(), ["Island", "Valley Sample"]);
         assert_eq!(all_files(&list[0], &list).unwrap().len(), 4, "with the pine of the other");
+        assert_eq!(settings(&list[0], &list).unwrap().assets.keys().collect::<Vec<_>>(), ["foliage/oak.gltf", "foliage/pine.gltf"], "and its settings");
 
         let project = oxide_project::Project::create(&dir.join("Game"), "Game").unwrap();
         let content = project.content_dir();
@@ -652,6 +687,11 @@ mod tests {
         assert_eq!(add_level(&engine, "valley", &project).unwrap(), "levels/valley_sample.scn.ron");
         assert_eq!((read("foliage/pine.gltf").as_str(), read("foliage/oak.gltf").as_str()), ("my pine", "oak"));
         assert_eq!(read("levels/valley_sample.scn.ron"), "(\"terrains/valley.oxterrain\", \"foliage/pine.gltf\")");
+        // The oak has the settings it had there; the pine is this project's own.
+        let registry = AssetRegistry::load(&content).unwrap();
+        assert_eq!(registry.assets.keys().collect::<Vec<_>>(), ["foliage/oak.gltf"]);
+        let kept = registry.get("foliage/oak.gltf").unwrap();
+        assert!(kept.guid.to_string() == oak && kept.gltf.as_ref().unwrap().virtual_geometry == Some(true));
         // A second one is another level, with a terrain of its own.
         assert_eq!(add_level(&engine, "valley", &project).unwrap(), "levels/valley_sample_2.scn.ron");
         assert_eq!(read("levels/valley_sample_2.scn.ron"), "(\"terrains/valley_2.oxterrain\", \"foliage/pine.gltf\")");
