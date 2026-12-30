@@ -231,7 +231,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
         pack_24bit_normal_and_flags(octahedral_encode(normal), flags),
     );
     let unjittered = view.unjittered_clip_from_world * vec4(world, 1.0);
-    var previous = previous_clip(item.x, instance, local);
+    var previous = previous_clip_on(item.x, instance, l0, l1, l2, b);
     if OXMAT_FACET_WPO {
         let prev_time = wind_prev_time();
         let first_dyn = u32(previous_clip_from_local[1][0].x);

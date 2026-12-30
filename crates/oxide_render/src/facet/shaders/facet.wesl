@@ -959,6 +959,20 @@ fn previous_clip(index: u32, instance: Instance, local: vec3<f32>) -> vec4<f32> 
     return previous_clip_from_local[0] * vec4(now - instance_shift(instance), 1.0);
 }
 
+/// The same for the point `b` of the triangle `l0`, `l1`, `l2`. The wind bends the corners and
+/// the triangle between them stays flat, while bending the point itself puts it off the
+/// triangle: compared with where the point is now, that was a motion of up to half a pixel
+/// that is not there, in every frame, and temporal anti-aliasing blurred the leaves with it.
+fn previous_clip_on(index: u32, instance: Instance, l0: vec3<f32>, l1: vec3<f32>, l2: vec3<f32>, b: vec3<f32>) -> vec4<f32> {
+    if (instance.flags & 0x00ffu) == 0u || index >= u32(previous_clip_from_local[1][0].x) {
+        return previous_clip(index, instance, l0 * b.x + l1 * b.y + l2 * b.z);
+    }
+    let phase = wind_prev_phase();
+    let wind = wind_prev_state();
+    let world = place_with(instance, l0, phase, wind) * b.x + place_with(instance, l1, phase, wind) * b.y + place_with(instance, l2, phase, wind) * b.z;
+    return previous_clip_from_local[0] * vec4(world - instance_shift(instance), 1.0);
+}
+
 /// Deterministic per-instance foliage brightness and subtle warm/cool tint
 /// from world position when bits 12..15 of `instance.flags` are non-zero.
 fn instance_tint(instance: Instance) -> vec3<f32> {
@@ -1436,7 +1450,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     // clip space (without jitter) between this frame and the previous one.
     let local = l0 * b.x + l1 * b.y + l2 * b.z;
     let clip = view.unjittered_clip_from_world * vec4(world, 1.0);
-    let previous = previous_clip(item.x, instance, local);
+    let previous = previous_clip_on(item.x, instance, l0, l1, l2, b);
     let motion_vector = (clip.xy / clip.w - previous.xy / previous.w) * vec2(0.5, -0.5);
     return GBuffer(deferred, 1u, vec4(n * 0.5 + 0.5, 1.0), motion_vector);
 }

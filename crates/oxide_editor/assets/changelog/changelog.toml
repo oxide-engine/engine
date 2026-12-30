@@ -12,7 +12,7 @@
 [[release]]
 date = "2026-12-30"
 title = "Sharper leaves and grass"
-summary = "With TSR and TAA, leaves and grass keep about twice the fine detail they had, and the picture is as steady."
+summary = "With TSR and TAA, leaves and grass keep about twice the fine detail they had, and no longer smear while you walk or look around."
 also = [
     "r.temporal_sharpness says how sharp TSR and TAA are: 6 by default, 2.3 for the softer picture of before.",
 ]

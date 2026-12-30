@@ -29,23 +29,38 @@ struct Params {
 /// it was seen, less in every frame after.
 @group(0) @binding(6) var held: texture_2d<f32>;
 
-/// How much the frames before weigh at most, against the 1 of a sample that falls right
-/// on the pixel: where the picture moves, and where it stands still.
-const MOST_MOVING: f32 = 8.0;
+/// How much the frames before weigh at most where the picture stands still, against the 1
+/// of a sample that falls right on the pixel: there more samples only make it better.
+const MOST_STILL: f32 = 20.0;
+/// Where the picture moves the history is moved along with it, and a pixel of it that falls
+/// among four pixels comes out as a little of each: every frame blurs it along the way it
+/// goes, and the more frames it holds the more it is blurred. So there it holds a number of
+/// frames, whatever a frame weighs (which changes with the pixels drawn and with the
+/// filter): with 35, a walk left the leaves of a wood a fifth of their fine contrast.
+const MOVING_FRAMES: f32 = 9.0;
 /// Where it runs, that is by many pixels in a frame: what is near passes in front of what is
 /// far, leaves above all, and the frames before say little. A trail is seen more than some grain.
-const MOST_RUNNING: f32 = 2.0;
+const RUNNING_FRAMES: f32 = 3.5;
 const RUNNING_FROM: f32 = 6.0;
 const RUNNING_TO: f32 = 24.0;
-const MOST_STILL: f32 = 20.0;
+/// What moving the history took from it is put back in the picture that is shown: the
+/// difference between the history read with a sharp filter and with a smooth one, which is
+/// the fine detail around that place, and is nothing where the history falls right on its
+/// pixels and loses nothing. This many times that difference brings the fine contrast of the
+/// ground and of a wood seen while turning back to what they have standing still. Only
+/// where the picture moves: where it all but stands still the history has lost nothing, and
+/// the difference is the grain of the samples.
+const BACK: f32 = 5.0;
 /// How far from the colours around, in standard deviations, the history can be.
 const SPREAD_MOVING: f32 = 1.25;
 const SPREAD_STILL: f32 = 1.5;
 /// The history of something else, uncovered now, is far beyond that: from here on, in times
 /// that distance, it weighs less and less.
 const STRANGE: f32 = 1.5;
-/// The weight of a history that can do without smoothing.
-const GROWN: f32 = 2.0;
+/// The history that can do without smoothing: its weight where the picture stands still,
+/// its frames where it moves.
+const GROWN_STILL: f32 = 2.0;
+const GROWN_FRAMES: f32 = 3.5;
 /// Something thinner than a pixel drawn (the bar of a window, the corner of a wall, a wire)
 /// is in the frames where a sample falls on it and not in the others. In those the colours
 /// around say nothing of it, its history looked like the history of something else, and it
@@ -189,28 +204,44 @@ fn fragment(in: FullscreenInput) -> Output {
     let pace = length(motion * wanted);
     let moving = saturate(pace * 4.0);
     let running = smoothstep(RUNNING_FROM, RUNNING_TO, pace * 1440.0 / wanted.y);
+    // What a frame adds to the weight of a pixel, on average: there is a sample every
+    // `wanted / drawn` pixels of the window a side, and each weighs `exp(-falloff * d * d)`.
+    let a_frame = min(1.0, 3.14159 / params.falloff * (drawn.x * drawn.y) / (wanted.x * wanted.y));
     var kept = 0.0;
     var hold = 0.0;
+    var back = vec3(0.0);
     if params.reset == 0u && all(saturate(before) == before) {
         // Only where the picture stands still: what moves shows all of itself over the frames.
         hold = textureSampleLevel(held, linear_sampler, before, 0.0).r * (1.0 - moving);
         let believed = saturate(hold * 4.0);
-        kept = min(textureSampleLevel(history, linear_sampler, before, 0.0).a, mix(mix(MOST_STILL, MOST_MOVING, moving), MOST_RUNNING, running));
+        let smooth_history = textureSampleLevel(history, linear_sampler, before, 0.0);
+        kept = min(smooth_history.a, mix(mix(MOST_STILL, MOVING_FRAMES * a_frame, moving), RUNNING_FRAMES * a_frame, running));
         // The history cannot have a colour that nothing around has any more.
         var old = to_ycocg(sample_history(before, wanted));
+        let lost = old - to_ycocg(smooth_history.rgb);
         let reach = deviation * mix(SPREAD_STILL, SPREAD_MOVING, moving) + 1e-5;
         let off = mix(largest(abs((old - mean) / reach)), 0.0, believed);
         old = mean + (old - mean) / max(1.0, off);
         kept /= pow(max(1.0, off / STRANGE), 2.0);
         // A pixel with little behind it is as smooth as those around, or the pattern of the
         // pixels drawn shows through while the picture runs.
-        color = mix(mean, color, saturate(kept / GROWN));
+        color = mix(mean, color, saturate(kept / mix(GROWN_STILL, GROWN_FRAMES * a_frame, moving)));
         color = mix(old, color, best / (best + kept));
+        back = BACK * lost * moving * kept / (best + kept);
     }
 
     var out: Output;
     let picture = from_ycocg(color);
-    out.picture = vec4(expand(picture), 1.0);
+    // The history does not get it back, or it would grow at every frame; and what is shown
+    // stays within the samples of this frame around the pixel, so no edge gets a halo.
+    var lowest = color.x;
+    var highest = color.x;
+    for (var i = 0u; i < 9u; i++) {
+        lowest = min(lowest, light[i]);
+        highest = max(highest, light[i]);
+    }
+    back *= select(0.0, (clamp(color.x + back.x, lowest, highest) - color.x) / back.x, abs(back.x) > 1e-6);
+    out.picture = vec4(expand(from_ycocg(color + back)), 1.0);
     out.history = vec4(picture, kept + best);
     out.held = select(max(hold - 1.0 / HELD_FRAMES, 0.0), 1.0, moving < 1.0 && is_thin(light));
     return out;
