@@ -10,6 +10,32 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-30"
+title = "Shadows as far as you can see"
+summary = "Woods keep the shadows of their trees a kilometre away, thin details stand still, and hardware ray tracing starts every time it is turned on."
+also = [
+    "r.shadows.sun_cascades and r.shadows.sun_distance say how many cascades a sun may have (up to 10) and how far its shadows reach. The quality levels set both.",
+    "Models with Virtual Geometry are converted again the first time a project is opened: it takes a minute or two.",
+]
+fixed = [
+    "Roofs made of shingles or stone slabs lost pieces from sixty metres away, and looked full of holes.",
+    "The Triangles view of Virtual Geometry changed its colours at every frame, over triangles that did not change.",
+    "Hardware ray tracing (r.patina.hardware_ray_tracing, or Ultra global illumination) did nothing in some games. It now starts, and the log says so if it does not.",
+    "Light squares no longer come and go in reflections, near small bright objects.",
+]
+
+[[release.highlight]]
+title = "Shadows a kilometre away"
+text = "A sun gets as many cascades as its shadows need. In the Landscape sample the trees keep their shadows a kilometre away, where the wood was flat and bright. Nothing to set: a level says how far its shadows reach and the engine does the rest."
+media = "far-shadows.webp"
+docs = "rendering/overview"
+
+[[release.highlight]]
+title = "Thin details stand still"
+text = "With temporal anti-aliasing (TSR, the default of the samples) the bars of a window, the corner of a wall and wires flickered while the camera stood still. They are now steady and whole."
+docs = "rendering/overview"
+
+[[release]]
 date = "2026-12-29"
 title = "Light with depth"
 summary = "A level keeps the contrast of its light: a filmic tone curve by default, sharper floors and roads, and shade where things touch."

@@ -233,6 +233,10 @@ pub struct ShadowsScalability {
     pub soft_sun: bool,
     #[reflect(@CvarHelp("The shadow map of a spot or point light is drawn again only when something in front of it changes. Off: at every frame."))]
     pub still_lights: bool,
+    #[reflect(@CvarRange::new(1.0, 10.0), @CvarHelp("The most cascades the shadows of a sun are split in. A sun gets as many as it takes for no cascade to be more than three times as deep as the one before, up to this."))]
+    pub sun_cascades: u32,
+    #[reflect(@CvarRange::new(0.05, 4.0), @CvarHelp("How far the shadows of a sun reach, as a share of what its level asks for."))]
+    pub sun_distance: f32,
     #[reflect(@CvarName("virtual"), @CvarHelp("Virtual shadow maps for the sun: every pixel gets a shadow texel of about its own size, near and far, and only what the screen looks at is drawn. Off: the cascades. Needs a graphics card that runs Facet."))]
     pub virtual_maps: bool,
     #[reflect(@CvarRange::new(-2.0, 4.0), @CvarHelp("Virtual shadow maps: 0 is a shadow texel of about a screen pixel; each step up halves the resolution and takes a quarter of the pages."))]
@@ -260,6 +264,8 @@ impl Default for ShadowsScalability {
             point_map_size: 512,
             soft_sun: true,
             still_lights: true,
+            sun_cascades: 6,
+            sun_distance: 1.0,
             virtual_maps: false,
             virtual_resolution_bias: 0.0,
             virtual_pool_pages: 2048,

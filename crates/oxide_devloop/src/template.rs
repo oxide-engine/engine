@@ -504,7 +504,7 @@ mod tests {
             // Without wgpu-hal the memory of the game grows by gigabytes, without bevy_rapier3d
             // bodies under a turned and scaled parent go elsewhere, without bevy_render nothing
             // compiles.
-            for corrected in ["wgpu-hal", "bevy_rapier3d", "bevy_render"] {
+            for corrected in ["wgpu-hal", "bevy_rapier3d", "bevy_render", "bevy_pbr"] {
                 assert!(manifest.contains(&format!("{corrected} = {{ path = \"{{{{engine_path}}}}/third_party/{corrected}\" }}")), "{}: Cargo.toml", template.id);
                 assert!(engine().join("third_party").join(corrected).join("Cargo.toml").is_file());
             }

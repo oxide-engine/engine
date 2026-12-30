@@ -182,9 +182,14 @@ pub(super) fn build(app: &mut App) {
     bevy::shader::load_shader_library!(app, "shaders/radiance_cache_lookup.wesl");
     embedded_asset!(app, "shaders/radiance_cache.wesl");
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
-    render_app
-        .add_systems(RenderStartup, init_radiance_cache.after(super::sdf_gpu::init_sdf_gpu))
-        .add_systems(Render, prepare_radiance_cache.in_set(RenderSystems::PrepareResources));
+    render_app.add_systems(Render, prepare_radiance_cache.in_set(RenderSystems::PrepareResources));
+    add_start_up(render_app);
+}
+
+/// The pipelines, those with hardware rays included.
+pub(super) fn add_start_up(render_app: &mut SubApp) {
+    let init = init_radiance_cache.after(super::sdf_gpu::init_sdf_gpu);
+    render_app.add_systems(RenderStartup, super::hardware_rt::after_the_scene(init));
 }
 
 pub(crate) fn init_radiance_cache(

@@ -26,12 +26,22 @@ use bytemuck::{Pod, Zeroable};
 use super::core::units;
 use super::sdf_gpu::SdfGpu;
 use super::settings::{Patina, PatinaSettings, PatinaQuality};
-use super::surface_cache_gpu::{DIRECT_FORMAT, FINAL_FORMAT, INDIRECT_FORMAT, SurfaceCacheGpu};
+use super::surface_cache_gpu::{DIRECT_FORMAT, FINAL_FORMAT, INDIRECT_FORMAT, SurfaceCacheGpu, TILES_PER_SIDE};
 
 /// Tiles updated per frame: 1/32 of a 2048² atlas (`gi.Scene.DirectLighting.UpdateFactor`).
 pub const TILES_PER_FRAME: usize = 2048;
-/// Radiosity accumulation frames (`gi.Scene.Radiosity.TemporalMaxFramesAccumulated`).
-const RADIOSITY_FRAMES: u32 = 4;
+/// Updates of a tile that the radiosity averages over while the lights change
+/// (`gi.Scene.Radiosity.TemporalMaxFramesAccumulated`).
+const RADIOSITY_UPDATES: u32 = 4;
+/// Frames that the average covers once the lights stand still: what those updates take when
+/// the atlas is full, so a small level is not slower to answer than a full one. With few
+/// tiles it is many more updates: 4 of 16 rays each made whole blocks of the cache light up
+/// when one ray met a small bright object, squares that came and went in the reflections (#192).
+const RADIOSITY_WINDOW: u32 = 128;
+/// Most updates in the average: beyond, the picture gains nothing.
+const RADIOSITY_MOST_UPDATES: u32 = 64;
+/// In the list of tiles of a frame: the tile holds the light of another card, to forget.
+const FRESH_TILE: u32 = 1 << 31;
 /// Maximum lights in the cache (the specification: 8 per tile, chosen by contribution).
 const MAX_LIGHTS: usize = 32;
 
@@ -59,6 +69,70 @@ impl PatinaLights {
         }
         // Not `w`: the ray limit follows the exposure, not the light.
         self.sky[..3].iter().for_each(|v| v.to_bits().hash(hasher));
+    }
+}
+
+/// The lights since they last changed enough to see it.
+#[derive(Default)]
+struct SteadyLights {
+    lights: Vec<GpuLight>,
+    sky: [f32; 4],
+    frames: u32,
+}
+
+impl SteadyLights {
+    /// Frames since the lights were clearly different. A sun that crosses the sky counts as
+    /// still for a degree at a time: the average is short enough to follow it.
+    fn follow(&mut self, now: &PatinaLights) -> u32 {
+        let same = self.lights.len() == now.lights.len()
+            && same_color(&self.sky, &now.sky)
+            && self.lights.iter().zip(&now.lights).all(|(before, now)| same_light(before, now));
+        if same {
+            self.frames = self.frames.saturating_add(1);
+        } else {
+            *self = Self { lights: now.lights.clone(), sky: now.sky, frames: 0 };
+        }
+        self.frames
+    }
+}
+
+fn same_color(a: &[f32; 4], b: &[f32; 4]) -> bool {
+    let peak = a[..3].iter().chain(&b[..3]).fold(0.0f32, |peak, v| peak.max(*v));
+    (0..3).all(|i| (a[i] - b[i]).abs() <= 0.05 * peak)
+}
+
+fn same_light(a: &GpuLight, b: &GpuLight) -> bool {
+    let xyz = |v: &[f32; 4]| Vec3::new(v[0], v[1], v[2]);
+    // One degree, for directions; ten centimetres, for places.
+    let one_degree = 0.99985;
+    let place = match a.position[3] {
+        0.0 => xyz(&a.position).dot(xyz(&b.position)) >= one_degree,
+        _ => xyz(&a.position).distance(xyz(&b.position)) <= 0.1,
+    };
+    let aim = a.position[3] != 2.0 || xyz(&a.direction).dot(xyz(&b.direction)) >= one_degree;
+    a.position[3] == b.position[3] && place && aim && same_color(&a.color, &b.color)
+}
+
+/// Updates of a tile that the radiosity averages over: `tiles` in the list, `per_frame` of them
+/// updated each frame, the lights still for `still` frames. Growing with half of that time it
+/// forgets what came before the change.
+fn radiosity_updates(tiles: usize, per_frame: usize, still: u32) -> u32 {
+    let frames_per_update = tiles.div_ceil(per_frame.max(1)).max(1) as u32;
+    let most = (RADIOSITY_WINDOW / frames_per_update).clamp(RADIOSITY_UPDATES, RADIOSITY_MOST_UPDATES);
+    (still / (2 * frames_per_update)).clamp(RADIOSITY_UPDATES, most)
+}
+
+/// Marks in `fresh` the tiles whose place in the atlas belonged to another card (or to
+/// nobody). `owners` is the card of every place, plus one.
+fn note_fresh_tiles(tiles: &[u32], place: impl Fn(u32) -> [u32; 2], owners: &mut Vec<u32>, fresh: &mut [bool]) {
+    let before = std::mem::replace(owners, vec![0; fresh.len()]);
+    for &tile in tiles {
+        let [x, y] = place(tile);
+        let at = (y * TILES_PER_SIDE + x) as usize;
+        owners[at] = (tile >> 8) + 1;
+        if before.get(at) != Some(&owners[at]) {
+            fresh[at] = true;
+        }
     }
 }
 
@@ -210,6 +284,10 @@ struct LightingGpu {
     cursor: usize,
     frame: u32,
     tiles_revision: u64,
+    steady: SteadyLights,
+    /// Per place of the atlas, in tiles: whose light it holds, and whether it is to forget.
+    owners: Vec<u32>,
+    fresh: Vec<bool>,
     /// Parameters, lights and tiles of the frame.
     buffers: [Option<Buffer>; 3],
 }
@@ -298,6 +376,9 @@ fn init_lighting(
         cursor: 0,
         frame: 0,
         tiles_revision: 0,
+        steady: SteadyLights::default(),
+        owners: Vec::new(),
+        fresh: vec![false; (TILES_PER_SIDE * TILES_PER_SIDE) as usize],
         buffers: Default::default(),
     });
 }
@@ -345,21 +426,32 @@ fn light_surface_cache(
     if sdf.tiles.is_empty() {
         return;
     }
+    let lighting = &mut *lighting;
+    let still = lighting.steady.follow(&lights);
     // Rotating batch over the tiles of the captured cards.
     if lighting.tiles_revision != sdf.tiles_revision {
         lighting.tiles_revision = sdf.tiles_revision;
         lighting.cursor %= sdf.tiles.len();
+        note_fresh_tiles(&sdf.tiles, |tile| sdf.atlas_tile(tile), &mut lighting.owners, &mut lighting.fresh);
     }
     let count = tiles_per_frame.min(sdf.tiles.len());
     let start = lighting.cursor;
-    let batch: Vec<u32> = (0..count).map(|i| sdf.tiles[(start + i) % sdf.tiles.len()]).collect();
+    let fresh = &mut lighting.fresh;
+    let batch: Vec<u32> = (0..count)
+        .map(|i| {
+            let tile = sdf.tiles[(start + i) % sdf.tiles.len()];
+            let [x, y] = sdf.atlas_tile(tile);
+            let forget = std::mem::take(&mut fresh[(y * TILES_PER_SIDE + x) as usize]);
+            if forget { tile | FRESH_TILE } else { tile }
+        })
+        .collect();
     lighting.cursor = (start + count) % sdf.tiles.len();
     lighting.frame = lighting.frame.wrapping_add(1);
 
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let params = GpuLightingParams {
-        counts: [lights.lights.len() as u32, count as u32, lighting.frame, RADIOSITY_FRAMES],
+        counts: [lights.lights.len() as u32, count as u32, lighting.frame, radiosity_updates(sdf.tiles.len(), tiles_per_frame, still)],
         // Shadow bias: one voxel of the finest clipmap of the global SDF.
         values: [pre_exposure, 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0, 50.0 * trace_scale, 0.0],
         sky: lights.sky,
@@ -455,6 +547,83 @@ mod sun_cloud_tests {
     fn gather_lights_initializes_without_conflicts() {
         let mut world = World::new();
         IntoSystem::into_system(gather_lights).initialize(&mut world);
+    }
+}
+
+#[cfg(test)]
+mod radiosity_tests {
+    use super::*;
+
+    #[test]
+    fn the_average_is_long_only_while_the_lights_stand_still() {
+        // A small level: every tile at every frame.
+        assert_eq!(radiosity_updates(1500, TILES_PER_FRAME, 0), RADIOSITY_UPDATES);
+        assert_eq!(radiosity_updates(1500, TILES_PER_FRAME, 40), 20);
+        assert_eq!(radiosity_updates(1500, TILES_PER_FRAME, 10_000), RADIOSITY_MOST_UPDATES);
+        // A full atlas: a tile every 32 frames, no slower to answer than it was.
+        let full = (TILES_PER_SIDE * TILES_PER_SIDE) as usize;
+        assert_eq!(radiosity_updates(full, TILES_PER_FRAME, 10_000), RADIOSITY_UPDATES);
+        // Whatever the level, the average never covers more than the window.
+        for tiles in [1, 2048, 2049, 9000, 30_000, full] {
+            let frames_per_update = tiles.div_ceil(TILES_PER_FRAME) as u32;
+            assert!(radiosity_updates(tiles, TILES_PER_FRAME, u32::MAX) * frames_per_update <= RADIOSITY_WINDOW, "{tiles}");
+        }
+        assert_eq!(radiosity_updates(0, 0, 0), RADIOSITY_UPDATES);
+    }
+
+    #[test]
+    fn only_a_change_that_is_seen_starts_the_average_again() {
+        let sun = |degrees: f32| GpuLight {
+            position: [degrees.to_radians().cos(), 0.0, degrees.to_radians().sin(), 0.0],
+            color: [100_000.0, 90_000.0, 80_000.0, 0.0],
+            ..default()
+        };
+        let lamp = GpuLight { position: [2.0, 1.0, 0.0, 1.0], color: [5.0, 4.0, 3.0, 0.0], ..default() };
+        let scene = |lights| PatinaLights { lights, sky: [0.1, 0.2, 0.3, 7.0], exposure: 1.0 };
+        let mut steady = SteadyLights::default();
+        let still = scene(vec![sun(40.0), lamp]);
+        assert_eq!(steady.follow(&still), 0);
+        assert_eq!((steady.follow(&still), steady.follow(&still)), (1, 2));
+        // The limit of the rays follows the exposure: it is not the light.
+        assert_eq!(steady.follow(&PatinaLights { sky: [0.1, 0.2, 0.3, 90.0], ..still.clone() }), 3);
+        // The sun of a day that goes by, a hundredth of a degree a frame, then a degree away.
+        assert_eq!(steady.follow(&scene(vec![sun(40.01), lamp])), 4);
+        assert_eq!(steady.follow(&scene(vec![sun(41.5), lamp])), 0);
+        // A lamp that goes off, that moves, that dims.
+        for changed in [
+            scene(vec![sun(41.5)]),
+            scene(vec![sun(41.5), GpuLight { position: [2.5, 1.0, 0.0, 1.0], ..lamp }]),
+            scene(vec![sun(41.5), GpuLight { color: [2.0, 1.5, 1.0, 0.0], ..lamp }]),
+        ] {
+            assert_eq!(steady.follow(&changed), 0);
+            assert_eq!(steady.follow(&changed), 1);
+        }
+    }
+
+    /// The parser of WESL is stricter than the one of naga.
+    #[test]
+    fn the_shader_is_wesl() {
+        if let Err(error) = wgsl_parse::parse_str(include_str!("shaders/lighting.wesl")) {
+            panic!("{error}");
+        }
+    }
+
+    #[test]
+    fn a_place_that_changes_card_forgets_its_light() {
+        let mut owners = Vec::new();
+        let mut fresh = vec![false; (TILES_PER_SIDE * TILES_PER_SIDE) as usize];
+        // Card 0 at column 0, card 1 at column 4; one tile each.
+        let place = |tile: u32| [(tile >> 8) * 4 + (tile & 15), (tile >> 4) & 15];
+        note_fresh_tiles(&[0, 1 << 8], place, &mut owners, &mut fresh);
+        assert!(fresh[0] && fresh[4] && !fresh[1]);
+        // The same cards: nothing to forget.
+        fresh.fill(false);
+        note_fresh_tiles(&[0, 1 << 8], place, &mut owners, &mut fresh);
+        assert!(!fresh.contains(&true));
+        // Card 1 goes to the place of card 0.
+        note_fresh_tiles(&[1 << 8], |_| [0, 0], &mut owners, &mut fresh);
+        assert_eq!(fresh.iter().filter(|fresh| **fresh).count(), 1);
+        assert!(fresh[0]);
     }
 }
 

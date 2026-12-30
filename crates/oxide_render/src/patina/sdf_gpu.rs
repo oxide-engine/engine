@@ -748,6 +748,11 @@ impl SdfGpu {
         changes
     }
 
+    /// Where a tile of [`Self::tiles`] is in the atlas, in tiles from its corner.
+    pub fn atlas_tile(&self, tile: u32) -> [u32; 2] {
+        self.lists.atlas_tile(tile)
+    }
+
     fn write_places(&mut self, snapshot: &SdfSceneSnapshot, surface: Option<&SurfaceCacheSnapshot>, places: &[usize]) {
         for &place in places {
             let now = snapshot.places[place].instance.as_ref().and_then(|instance| {

@@ -334,6 +334,12 @@ impl SceneLists {
         }
     }
 
+    /// Where a tile of [`Self::tiles`] is in the atlas, in tiles from its corner.
+    pub fn atlas_tile(&self, tile: u32) -> [u32; 2] {
+        let [x, y, ..] = self.cards[(tile >> 8) as usize].atlas;
+        [x / 8 + (tile & 15), y / 8 + ((tile >> 4) & 15)]
+    }
+
     /// The objects as the grids of the global field see them.
     pub fn objects_seen(&self) -> &[Option<CpuObject>] {
         &self.cpu

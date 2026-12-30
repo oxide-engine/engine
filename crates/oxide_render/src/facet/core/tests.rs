@@ -189,10 +189,10 @@ fn loose_pieces_are_never_larger_than_their_error() {
 }
 
 /// Shingles are not leaves: where one goes the roof under it shows, so a level with fewer
-/// of them comes in when a whole shingle is as small as a pixel. As leaves they went when
-/// they were two pixels wide, and the roofs of a village were full of holes at sixty metres.
+/// of them comes in when a shingle is as wide as a pixel. As leaves they went when they
+/// were two pixels wide.
 #[test]
-fn solid_pieces_go_when_a_whole_one_is_as_small_as_a_pixel() {
+fn solid_pieces_go_when_one_is_as_wide_as_a_pixel() {
     // A roof of 20 by 30 cm shingles, two triangles each.
     let first_error = |solid: bool| {
         let mut mesh = SourceMesh { solid, ..SourceMesh::default() };
@@ -212,8 +212,59 @@ fn solid_pieces_go_when_a_whole_one_is_as_small_as_a_pixel() {
         dag.clusters.iter().filter(|c| c.level == 0).map(|c| c.parent_error).fold(f32::MAX, f32::min)
     };
     let (leaves, shingles) = (first_error(false), first_error(true));
-    assert!(leaves < 0.2, "as leaves: {leaves}");
-    assert!(shingles >= 0.29, "a hole 30 cm long, error {shingles}");
+    assert!(leaves < 0.16 && leaves < shingles, "as leaves: {leaves}");
+    assert!(shingles >= 0.34, "a hole 20 cm wide counts twice, error {shingles}");
+}
+
+/// The same roof with shingles that have a thickness: closed pieces went with an error of
+/// two centimetres, their thickness, when the simplification collapsed them along their own
+/// plane.
+#[test]
+fn closed_plates_go_when_one_is_as_wide_as_a_pixel() {
+    // For every level: its error, and how many of the 1600 pieces are still there.
+    let levels = |size: Vec3| -> Vec<(f32, usize)> {
+        let pitch = size + 0.01;
+        let mut mesh = SourceMesh { solid: true, ..SourceMesh::default() };
+        for i in 0..40 * 40 {
+            let origin = Vec3::new((i % 40) as f32 * pitch.x, (i / 40) as f32 * pitch.y, (i % 7) as f32 * 0.001);
+            let base = mesh.positions.len() as u32;
+            for corner in 0..8u32 {
+                let at = origin + size * Vec3::new((corner & 1) as f32, ((corner >> 1) & 1) as f32, ((corner >> 2) & 1) as f32);
+                mesh.positions.push(at.to_array());
+                mesh.normals.push([0.0, 0.0, 1.0]);
+                mesh.uvs.push([at.x, at.y]);
+            }
+            for quad in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                mesh.indices.extend([quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]].map(|corner: u32| base + corner));
+            }
+        }
+        mesh.validate().unwrap();
+        let dag = dag::build(&mut mesh);
+        validate::check_invariants(&dag).unwrap();
+        let last = dag.clusters.iter().map(|c| c.level).max().unwrap();
+        (1..=last)
+            .map(|level| {
+                let clusters = dag.clusters.iter().filter(|c| c.level == level);
+                let error = clusters.clone().map(|c| c.lod_error).fold(0.0f32, f32::max);
+                let pieces: std::collections::HashSet<(i32, i32)> = clusters
+                    .flat_map(|c| c.indices.chunks_exact(3))
+                    .map(|t| {
+                        let middle = (mesh.position(t[0]) + mesh.position(t[1]) + mesh.position(t[2])) / 3.0;
+                        ((middle.x / pitch.x).floor() as i32, (middle.y / pitch.y).floor() as i32)
+                    })
+                    .collect();
+                (error, pieces.len())
+            })
+            .collect()
+    };
+    let shingles = levels(Vec3::new(0.2, 0.3, 0.02));
+    assert!(shingles.iter().any(|(_, pieces)| *pieces < 1600), "it never gets lighter: {shingles:?}");
+    for (error, pieces) in &shingles {
+        assert!(*pieces == 1600 || *error >= 0.34, "{} shingles gone with an error of {error}: {shingles:?}", 1600 - pieces);
+    }
+    // Square posts 3 cm thick: lines, that go when they are thinner than a pixel.
+    let posts = levels(Vec3::new(0.03, 0.03, 1.0));
+    assert!(posts.iter().any(|(error, pieces)| *pieces < 1600 && *error < 0.1), "{posts:?}");
 }
 
 #[test]

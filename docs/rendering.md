@@ -259,6 +259,12 @@ A directional light has the size of its `SunDisk` (`angular_size`; without one, 
 
 `r.shadows.soft_sun 0` (Low quality) goes back to one narrow edge everywhere. A bigger `angular_size` gives the light of a hazy day.
 
+### The cascades of the sun
+
+A level says how far the shadows of its sun reach and where the first cascade ends (the `CascadeShadowConfig` of the light: its first and last bound). How many cascades lie between the two is the engine's choice (`sun_shadows.rs`, `split`): as many as it takes for no cascade to be more than three times as deep as the one before, never fewer than the level lists, at most `r.shadows.sun_cascades` (6; 10 at Ultra, 3 at Low). The texels of a cascade are as many times larger as it is deeper: the Landscape template listed four cascades over three kilometres, the last one began at 380 m with texels of 3.7 m, and from there on no tree had a shadow. With six (14, 41, 120, 351, 1026, 3000 m) the wood keeps its shadows to a kilometre, for about 0.4 ms of GPU. `r.shadows.sun_distance` shortens or lengthens the reach of every sun (0.5 at Low).
+
+Bevy allows four cascades; `third_party/bevy_pbr` raises the limit to ten. The component of the level keeps what the level asked for, for the Details panel and for a save: the engine's bounds are in it only while Bevy builds the cascades (`PostUpdate`) and while it copies the lights for the renderer. Cascades that start beyond 40 m are not drawn at every frame where there is vegetation (`facet/far_shadows.rs`).
+
 Both read `oxide.render.state` at intervals. The "pinned" inspector is the `DetailsPanel` in `pinned` mode: one entity and a component filter, read by itself via BRP.
 
 **Add** menu and `entity.create`: also `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.

@@ -9,7 +9,7 @@ import package::patina::shaders::sdf_scene::{
 };
 
 struct LightingParams {
-    // x: lights; y: tiles in this batch; z: frame; w: maximum length of the accumulation.
+    // x: lights; y: tiles in this batch; z: frame; w: updates that the radiosity averages over.
     counts: vec4<u32>,
     // x: pre-exposure of the cache; y: shadow bias (m); z: maximum ray distance.
     values: vec4<f32>,
@@ -50,6 +50,12 @@ struct Light {
 
 const PI: f32 = 3.14159265;
 
+// A tile of the batch: 4+4 bits of tile in the card, the index of the card, and in the
+// last bit whether the place holds the light of another card, to forget.
+fn tile_card(packed: u32) -> u32 {
+    return (packed >> 8u) & 0x7FFFFFu;
+}
+
 struct Texel {
     // Inside the rectangle of the card.
     inside: bool,
@@ -64,7 +70,7 @@ struct Texel {
 // The texel `local` (0..7) of the tile: position and normal in the world from the card.
 fn load_texel(packed: u32, local: vec2<u32>) -> Texel {
     var t = Texel(false, false, vec2(0), vec3(0.0), vec3(0.0, 1.0, 0.0), 0u);
-    let card = cards[packed >> 8u];
+    let card = cards[tile_card(packed)];
     let tile = vec2(packed & 15u, (packed >> 4u) & 15u);
     let texel = tile * 8u + local;
     if any(texel >= card.atlas.zw) {
@@ -102,10 +108,29 @@ fn hash(v: u32) -> u32 {
     return (word >> 22u) ^ word;
 }
 
-fn random2(seed: u32) -> vec2<f32> {
-    let a = hash(seed);
-    let b = hash(a);
-    return vec2(f32(a), f32(b)) / 4294967296.0;
+// The ray of a texel among the 16 of its 4×4 block, as a point of the unit square: one in
+// each of 4×4 cells, all moved together at every update by the R2 sequence. So the rays of a
+// block cover the hemisphere evenly, and those of the next updates go in between: a small
+// bright object is met about as often as it should, not in bursts. The cells turn among the
+// texels, or a block cut by the edge of its card would never look in some directions.
+fn block_sample(atlas: vec2<u32>, frame: u32) -> vec2<f32> {
+    let block = atlas / 4u;
+    let seed = hash((block.x * 73856093u) ^ (block.y * 19349663u));
+    let turn = hash(seed ^ (frame * 83492791u));
+    let cell = (atlas % 4u + vec2(turn, turn >> 2u)) % 4u;
+    let shift = vec2(seed + frame * 3242174889u, hash(seed) + frame * 2447445413u) >> vec2(8u);
+    return (vec2<f32>(cell) + vec2<f32>(shift) / 16777216.0) * 0.25;
+}
+
+// Like `vec3_to_rgb9e5`, rounded up or down at random. A long average moves by less than the
+// 9 bits can tell: rounded to the nearest it would stop short of its value.
+fn dithered_rgb9e5(rgb: vec3<f32>, seed: u32) -> u32 {
+    let exponent = vec3_to_rgb9e5(rgb) & 0xF8000000u;
+    let scale = exp2(f32(exponent >> 27u) - 24.0);
+    let r = hash(seed);
+    let dither = vec3(f32(r & 1023u), f32((r >> 10u) & 1023u), f32((r >> 20u) & 1023u)) / 1024.0;
+    let m = min(vec3<u32>(floor(max(rgb, vec3(0.0)) / scale + dither)), vec3(511u));
+    return exponent | (m.b << 18u) | (m.g << 9u) | m.r;
 }
 
 // Cosine-distributed direction around `n`.
@@ -186,8 +211,7 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     // One ray per texel: the 16 texels of a 4×4 block form a probe (R04-15/16).
     var sample = vec4(0.0);
     if t.valid {
-        let seed = (u32(t.atlas.x) * 73856093u) ^ (u32(t.atlas.y) * 19349663u) ^ (params.counts.z * 83492791u);
-        let dir = cosine_direction(t.n, random2(seed));
+        let dir = cosine_direction(t.n, block_sample(vec2<u32>(t.atlas), params.counts.z));
         let bias = params.values.y;
         let hit = trace_global_sdf(t.p + t.n * bias, dir, 0.0, params.values.z);
         var radiance = params.sky.rgb * params.values.x;
@@ -204,13 +228,15 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     workgroupBarrier();
     // The atlas tile and its accumulated frames: the same for the whole group.
     var tile_index = 0u;
+    var forget = false;
     if group.x < params.counts.y {
         let packed = tiles[group.x];
-        let card = cards[packed >> 8u];
+        forget = (packed >> 31u) == 1u;
+        let card = cards[tile_card(packed)];
         let atlas_tile = card.atlas.xy / 8u + vec2(packed & 15u, (packed >> 4u) & 15u);
         tile_index = atlas_tile.y * 256u + atlas_tile.x;
     }
-    let frames = min(radiosity_frames[tile_index], params.counts.w);
+    let frames = select(min(radiosity_frames[tile_index], params.counts.w), 0u, forget);
     if t.valid {
         // Average of the probe of my 4×4 block: irradiance = π · average of the
         // radiance (cosine sampling).
@@ -223,9 +249,11 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
         }
         let irradiance = PI * sum.rgb / max(sum.w, 1.0);
         // Temporal accumulation per tile: alpha = 1/(1 + n), n at most `counts.w` (R04-20).
+        // The first update takes the place of what was there.
         let previous = rgb9e5_to_vec3(textureLoad(indirect_rw, t.atlas).r);
         let alpha = 1.0 / (1.0 + f32(frames));
-        textureStore(indirect_rw, t.atlas, vec4(vec3_to_rgb9e5(mix(previous, irradiance, alpha)), 0u, 0u, 0u));
+        let seed = (u32(t.atlas.x) * 73856093u) ^ (u32(t.atlas.y) * 19349663u) ^ (params.counts.z * 83492791u);
+        textureStore(indirect_rw, t.atlas, vec4(dithered_rgb9e5(mix(previous, irradiance, alpha), seed), 0u, 0u, 0u));
     }
     workgroupBarrier();
     if index == 0u && group.x < params.counts.y {

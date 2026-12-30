@@ -22,7 +22,7 @@ use oxide_protocol::visualization::Visualization;
 use super::gather::GatherTextures;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
 use super::settings::Patina;
-use super::hardware_rt::HardwareRtStatus;
+use super::hardware_rt::{HardwareRtInUse, HardwareRtStatus};
 use super::translucency_volume::TranslucencyVolume;
 use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use super::surface_cache::CardCaptureCamera;
@@ -524,6 +524,7 @@ fn update_labels(
     labels: Query<(Entity, &VisualizeLabel)>,
     patina_cameras: Query<(), With<Patina>>,
     hardware: Res<HardwareRtStatus>,
+    in_use: Res<HardwareRtInUse>,
     options: Res<VisualizeOptions>,
     mut shown: Local<Option<(Visualization, &'static str, bool, bool)>>,
 ) {
@@ -532,6 +533,7 @@ fn update_labels(
     let note = match current {
         Some(Visualization::RtCompare) if !hardware.supported => " (hardware RT not supported by this GPU)",
         Some(Visualization::RtCompare) if hardware.meshes == 0 => " (preparing ray tracing meshes)",
+        Some(Visualization::RtCompare) if in_use.is_off() => " (hardware RT has not started: both halves use the distance fields)",
         _ => "",
     };
     let off = current.is_some_and(needs_patina) && patina_cameras.is_empty();
