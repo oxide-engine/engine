@@ -29,7 +29,7 @@ import bevy_pbr::render::shadow_sampling::{sample_shadow_map_hardware, sample_sh
 import bevy_pbr::render::clustered_forward as clustering;
 import bevy_pbr::render::pbr_lighting::getDistanceAttenuation;
 import bevy_render::maths::orthonormalize;
-import bevy_pbr::render::shadows::{get_cascade_index, world_to_directional_light_local};
+import bevy_pbr::render::shadows::{get_cascade_index, world_to_directional_light_local, vsm_is_virtual, vsm_point_shadow};
 import bevy_pbr::render::utils::interleaved_gradient_noise;
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 
@@ -146,6 +146,10 @@ fn march_range() -> f32 {
         return UNSHADOWED_MARCH_RANGE;
     }
     let light = &lights.directional_lights[sun_index()];
+    // A sun with a virtual shadow map has shadows as far as one sees.
+    if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && vsm_is_virtual((*light).shadow_depth_bias) {
+        return MAX_MARCH_RANGE;
+    }
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u || (*light).num_cascades == 0u {
         return UNSHADOWED_MARCH_RANGE;
     }
@@ -172,6 +176,9 @@ fn sun_visibility(world: vec3<f32>, view_z: f32) -> f32 {
     let light = &lights.directional_lights[sun_index()];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
         return 1.0;
+    }
+    if vsm_is_virtual((*light).shadow_depth_bias) {
+        return vsm_point_shadow(world);
     }
     let cascade = get_cascade_index(sun_index(), view_z);
     if cascade >= (*light).num_cascades {

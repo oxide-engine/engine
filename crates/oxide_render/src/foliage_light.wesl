@@ -37,8 +37,10 @@ fn sun_through_leaf(i: u32, world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, view_z
         shadow = shadows::fetch_directional_shadow(i, vec4<f32>(world + l * 0.08, 1.0), l, view_z, frag);
         // Beyond the shadow maps nobody knows whether a hill is in the way: without
         // this the far trees glow in the shade of the mountain.
+        // (A sun with a virtual shadow map has shadows everywhere, and its cascades are
+        // something else: `virtual_shadows`.)
         let cascades = (*light).num_cascades;
-        if cascades > 0u {
+        if cascades > 0u && !shadows::vsm_is_virtual((*light).shadow_depth_bias) {
             let far = (*light).cascades[cascades - 1u].far_bound;
             shadow *= 1.0 - smoothstep(far * 0.7, far, -view_z);
         }

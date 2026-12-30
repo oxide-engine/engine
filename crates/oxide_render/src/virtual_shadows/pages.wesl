@@ -195,14 +195,11 @@ fn mark(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-/// The four pages around the camera in a few wide levels: fog, glass and water have no depth
-/// to mark their own with, and find these.
+/// The four pages around the camera in the wide levels: fog, particles, glass and water have
+/// no depth to mark their own with, and find these (`vsm_point_shadow` in `sample.wesl`).
 @compute @workgroup_size(1, 1, 1)
 fn coarse() {
     for (var level = 9u; level < 16u; level++) {
-        if level > 12u && level < 15u {
-            continue;
-        }
         let texels = vsm_texels(level, vsm_frame.eye.xyz);
         for (var corner = 0u; corner < 4u; corner++) {
             ask(level, texels + (vec2(f32(corner & 1u), f32(corner >> 1u)) - 0.5) * f32(VSM_PAGE));

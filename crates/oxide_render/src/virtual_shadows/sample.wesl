@@ -299,3 +299,55 @@ fn vsm_sun_shadow(world: vec3<f32>, surface_normal: vec3<f32>, frag_coord_xy: ve
     return lit;
 }
 
+/// What the points of one pixel share when they ask for the shadow of the virtual sun one
+/// after the other (the fog marches along a ray): the light, read once, and the level
+/// and the pages the last point read from.
+var<private> vsm_point_known: bool = false;
+var<private> vsm_point_pool: VsmPool;
+var<private> vsm_point_axes: mat3x3<f32>;
+var<private> vsm_point_anchor: vec3<f32>;
+var<private> vsm_point_level: u32 = 0xffffffffu;
+var<private> vsm_point_here: VsmLevel;
+var<private> vsm_point_kept: VsmKept;
+
+/// The shadow of the virtual sun at a point that is not on a surface: a place in the fog, a
+/// particle. 1 in the light. One texel of a wide level, without a filter: around the camera
+/// the pages of the levels from 9 on are always there (`coarse` in `pages.wesl`), whatever
+/// the pixels ask for, and a point in the air has no pixel to ask for its own. For the fog
+/// of the engine and of Bevy and for the particles, which used to look in the cascades.
+fn vsm_point_shadow(world: vec3<f32>) -> f32 {
+    if !vsm_point_known {
+        let pool = vsm_pool();
+        vsm_point_pool = pool;
+        vsm_point_axes = mat3x3(vsm_axis(pool, 0), vsm_axis(pool, 1), vsm_axis(pool, 2));
+        vsm_point_anchor = vec3<f32>(vec3(i32(vsm_param(pool, 9)), i32(vsm_param(pool, 10)), i32(vsm_param(pool, 11))) - VSM_ZERO);
+        vsm_point_known = true;
+    }
+    let pool = vsm_point_pool;
+    let from_anchor = world - vsm_point_anchor;
+    // (The axes are the columns here.)
+    let along = from_anchor * vsm_point_axes;
+    // The level whose pages around the camera reach the point: half a page at least.
+    let away = distance(world, view_bindings::view.world_position);
+    let first = u32(clamp(ceil(log2(max(away, 1e-3) / (VSM_FIRST_TEXEL * 64.0))), 9.0, 15.0));
+    var kept = vsm_point_kept;
+    var lit = 1.0;
+    for (var level = first; level < VSM_LEVELS; level++) {
+        if level != vsm_point_level {
+            vsm_point_level = level;
+            vsm_point_here = vsm_level(pool, level);
+            kept = vsm_nothing_kept();
+        }
+        let here = vsm_point_here;
+        let at = (along.xy + here.offset) / here.texel;
+        // Two texels towards the light: a point of the fog just over the ground is not under it.
+        let depth = here.anchor_depth + (along.z + 2.0 * here.texel) * here.depth_per_metre;
+        let stored = vsm_stored(pool, level, here, vec2<i32>(floor(at)), &kept);
+        if stored >= 0.0 {
+            lit = f32(stored <= depth);
+            break;
+        }
+    }
+    vsm_point_kept = kept;
+    return lit;
+}

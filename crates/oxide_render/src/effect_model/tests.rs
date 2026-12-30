@@ -328,6 +328,8 @@ const DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT: u32 = 1u;
 const POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE: u32 = 2u;
 fn get_cascade_index(light_id: u32, view_z: f32) -> u32 { return light_id + u32(view_z); }
 fn world_to_directional_light_local(light_id: u32, cascade: u32, p: vec4<f32>) -> vec4<f32> { return p; }
+fn vsm_is_virtual(depth_bias: f32) -> bool { return depth_bias < 0.0; }
+fn vsm_point_shadow(world: vec3<f32>) -> f32 { return world.x; }
 fn sample_shadow_map_hardware(light_local: vec2<f32>, depth: f32, array_index: i32) -> f32 { return depth; }
 fn clustering_view_fragment_cluster_index(frag: vec2<f32>, view_z: f32, ortho: bool) -> u32 { return u32(frag.x + view_z); }
 fn clustering_unpack_clusterable_object_index_ranges(cluster: u32) -> ClusterableObjectIndexRanges {

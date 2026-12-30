@@ -181,6 +181,25 @@ const PATCHES: &[Patch] = &[
     // Not about the mirror: the shadows of the sun end at the last cascade with a cut that
     // slides over a landscape with the camera. They fade out over its last part instead.
     // And they are as soft as the size of the sun makes them (`sun_shadows`).
+    // Bevy's volumetric fog looks in the cascades by itself: a sun with a virtual shadow map
+    // (`virtual_shadows`) has none.
+    Patch {
+        file: "bevy_pbr/volumetric_fog/volumetric_fog.wesl",
+        edits: &[
+            (
+                "import package::render::shadows::{get_cascade_index, world_to_directional_light_local};",
+                "import package::render::shadows::{get_cascade_index, world_to_directional_light_local, vsm_is_virtual, vsm_point_shadow};",
+            ),
+            (
+                "            var local_light_attenuation = f32(light_local.w != 0.0);\n",
+                "            var local_light_attenuation = f32(light_local.w != 0.0);\n            let virtual_sun = vsm_is_virtual((*light).shadow_depth_bias);\n            if virtual_sun {\n                local_light_attenuation = 0.0;\n            }\n",
+            ),
+            (
+                "            if (local_light_attenuation != 0.0) {\n                let light_attenuation = exp(",
+                "            if virtual_sun {\n                local_light_attenuation = vsm_point_shadow(P_world);\n            }\n            if (local_light_attenuation != 0.0) {\n                let light_attenuation = exp(",
+            ),
+        ],
+    },
     // And a sun may have a virtual shadow map in the place of the cascades (`virtual_shadows`).
     Patch {
         file: "bevy_pbr/render/shadows.wesl",
