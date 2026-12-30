@@ -29,6 +29,7 @@ use bevy::prelude::*;
 
 use super::clipmap::{LEVELS, Levels, level_of};
 use super::windows::{Square, VirtualSun};
+use crate::light_shadows::layers_of;
 use crate::material_graph::runtime::GraphMaterialAsset;
 
 /// For a mesh whose vertices move in a shader of its own: its shadow is drawn at every frame
@@ -64,13 +65,14 @@ pub struct StillShadowChanged {
 }
 
 /// On a mesh that stands still and casts a shadow: where it was when it was last looked at,
-/// and the box of the world it filled. Taken away when it moves, hides or goes: the pages
-/// under that box are then drawn again.
-#[derive(Component, Clone, Copy, Debug)]
+/// the box of the world it filled, and the lights that saw it. Taken away when it moves, hides
+/// or goes: the pages under that box are then drawn again.
+#[derive(Component, Clone, Debug)]
 pub(crate) struct StandsAt {
     world_from_local: Affine3A,
     low: Vec3,
     high: Vec3,
+    layers: RenderLayers,
 }
 
 /// What the virtual shadow map is told about Bevy's meshes.
@@ -104,13 +106,14 @@ fn world_box(world_from_local: &Affine3A, aabb: &Aabb, grown: f32) -> (Vec3, Vec
 }
 
 type Caster = (With<Mesh3d>, Without<NotShadowCaster>, Without<ShadowStandsStill>);
-type Looked = Or<(Changed<GlobalTransform>, Changed<Aabb>, Changed<InheritedVisibility>, Changed<Mesh3d>, Changed<MeshMaterial3d<GraphMaterialAsset>>)>;
+type Looked = Or<(Changed<GlobalTransform>, Changed<Aabb>, Changed<InheritedVisibility>, Changed<Mesh3d>, Changed<MeshMaterial3d<GraphMaterialAsset>>, Changed<RenderLayers>)>;
 type OfCaster = (
     Entity,
     &'static GlobalTransform,
     &'static Aabb,
     &'static InheritedVisibility,
     Option<&'static StandsAt>,
+    Option<&'static RenderLayers>,
     Option<&'static MeshMaterial3d<GraphMaterialAsset>>,
     Has<SkinnedMesh>,
     Has<MeshMorphWeights>,
@@ -125,9 +128,8 @@ pub(crate) fn follow_meshes(
     mut told: MessageReader<StillShadowChanged>,
     changed: Query<OfCaster, (Caster, Without<Moves>, Without<MovesShadow>, Looked)>,
     casters: Query<OfCaster, (Caster, Without<Moves>, Without<MovesShadow>)>,
-    mut casts_again: RemovedComponents<NotShadowCaster>,
+    (mut casts_again, mut without_layers): (RemovedComponents<NotShadowCaster>, RemovedComponents<RenderLayers>),
     no_more: Query<Entity, (With<StandsAt>, Or<(With<NotShadowCaster>, With<ShadowStandsStill>, With<MovesShadow>)>)>,
-    other_layers: Query<&StandsAt, Changed<RenderLayers>>,
     movers: Query<(&GlobalTransform, &Aabb, &InheritedVisibility, Has<SkinnedMesh>), (Caster, Mover)>,
 ) {
     for changed in told.read() {
@@ -137,13 +139,11 @@ pub(crate) fn follow_meshes(
     for entity in &no_more {
         commands.entity(entity).remove::<StandsAt>();
     }
-    // Other lights see it now: the sun may be one of them, or not any more.
-    for stood in &other_layers {
-        shadows.stale(stood.low, stood.high);
-    }
-    let again: Vec<Entity> = casts_again.read().filter(|entity| !changed.contains(*entity)).collect();
-    for (entity, transform, aabb, visible, stood, graph, skinned, morphed) in changed.iter().chain(casters.iter_many(&again).flatten()) {
+    let again: Vec<Entity> = casts_again.read().chain(without_layers.read()).filter(|entity| !changed.contains(*entity)).collect();
+    for (entity, transform, aabb, visible, stood, layers, graph, skinned, morphed) in changed.iter().chain(casters.iter_many(&again).flatten()) {
         let world_from_local = transform.affine();
+        // (Without the layer Patina adds for a moment to what it takes a picture of.)
+        let layers = layers_of(layers);
         let waves = graph.and_then(|graph| graphs.as_ref()?.get(graph)).is_some_and(|material| material.extension.moving_outline);
         if skinned || morphed || waves {
             // Taking `StandsAt` away says that the pages under it are stale (`left`).
@@ -159,15 +159,16 @@ pub(crate) fn follow_meshes(
             // It has just appeared, or is shown again.
             None => {
                 shadows.stale(low, high);
-                commands.entity(entity).insert(StandsAt { world_from_local, low, high });
+                commands.entity(entity).insert(StandsAt { world_from_local, low, high, layers });
             }
             Some(stood) if stood.world_from_local != world_from_local => {
                 commands.entity(entity).remove::<StandsAt>().insert(Moves);
             }
-            // Another mesh in the same place.
-            Some(stood) if (stood.low, stood.high) != (low, high) => {
+            // Another mesh in the same place, or other lights see it: the sun may be one of
+            // them, or not any more.
+            Some(stood) if (stood.low, stood.high) != (low, high) || stood.layers != layers => {
                 shadows.stale(stood.low.min(low), stood.high.max(high));
-                commands.entity(entity).insert(StandsAt { world_from_local, low, high });
+                commands.entity(entity).insert(StandsAt { world_from_local, low, high, layers });
             }
             Some(_) => {}
         }
@@ -342,10 +343,19 @@ mod tests {
         app.world_mut().entity_mut(rock).remove::<NotShadowCaster>();
         assert_eq!(stale(&mut app), [place]);
         assert!(app.world().get::<StandsAt>(rock).is_some());
-        // Other lights see it.
+        // Other lights see it, and then those of before.
         app.world_mut().entity_mut(rock).insert(RenderLayers::layer(3));
         assert_eq!(stale(&mut app), [place]);
         assert_eq!(stale(&mut app), []);
+        app.world_mut().entity_mut(rock).remove::<RenderLayers>();
+        assert_eq!(stale(&mut app), [place]);
+        // Patina takes a picture of it: at every frame, for some objects.
+        for _ in 0..2 {
+            app.world_mut().entity_mut(rock).insert(RenderLayers::default().with(crate::patina::surface_cache::CAPTURE_LAYER_BASE + 1));
+            assert_eq!(stale(&mut app), []);
+            app.world_mut().entity_mut(rock).remove::<RenderLayers>();
+            assert_eq!(stale(&mut app), []);
+        }
         // The game says that its shader moves it: it is not among what stands still any more.
         app.world_mut().entity_mut(rock).insert(MovesShadow);
         assert_eq!(stale(&mut app), [place]);
