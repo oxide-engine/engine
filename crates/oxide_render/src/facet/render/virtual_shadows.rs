@@ -9,7 +9,11 @@
 //! draws the larger clusters once for every block of four by four pages they touch, with the
 //! block as its viewport, and writes in the same way from its fragments.
 //!
-//! The levels are done one after another and share the buffers of the shadow maps.
+//! **One culling serves all the levels.** A culling for each of the sixteen cost ten
+//! milliseconds of CPU and three of GPU a frame in the Landscape template with nothing to
+//! draw: some two hundred passes. Now an instance goes down the hierarchy once for each
+//! level that has a page of it to draw, with the level beside it, and one software dispatch
+//! and one hardware draw take the clusters of all the levels.
 
 use bevy::diagnostic::FrameCount;
 use bevy::ecs::system::SystemParam;
@@ -135,19 +139,19 @@ impl FacetPipelines {
     }
 }
 
-/// One level of the virtual shadow map, as a light view of Facet.
-struct VirtualLevel {
-    level: u32,
-    cull: BindGroup,
-    blocks: InstanceBlocks,
-    /// Offset of its view in the uniforms.
-    view: u32,
-}
+/// The error allowed in the shape of what casts, in texels of its level. The texels of a
+/// virtual shadow map are about as large as the pixels, and the lighting reads them a
+/// texel or two off the surface: with the four texels of the cascades (whose texels are
+/// far smaller than a pixel near the camera) a coarser tree would shade the one on screen.
+const TEXEL_ERROR: f32 = 1.0;
 
 /// On the camera the levels follow: what draws Facet into the pages of this frame.
 #[derive(Component)]
 pub(crate) struct FacetVirtualGroups {
-    levels: Vec<VirtualLevel>,
+    cull: BindGroup,
+    blocks: InstanceBlocks,
+    /// Offset of the view in the uniforms.
+    view: u32,
     raster: BindGroup,
     /// What the hardware raster has to have as a target. Nothing is written to it.
     target: TextureView,
@@ -178,7 +182,7 @@ pub(crate) fn prepare_virtual_shadow_groups(
     (gpu, paint): (Res<FacetGpuMeshes>, Res<super::super::paint::PaintBuffers>),
     bulk: Res<super::super::bulk::BulkInstances>,
     shadow: Option<Res<FacetShadowBuffers>>,
-    (options, pixel_error): (Res<ShadowOptions>, Res<PixelError>),
+    pixel_error: Res<PixelError>,
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     (ground, tiles): (Option<Res<GroundBindings>>, Option<Res<VirtualTextureBindings>>),
@@ -197,84 +201,72 @@ pub(crate) fn prepare_virtual_shadow_groups(
         let b = &shadow.buffers;
         let camera = lod_camera(view, pixel_error.0);
         let camera_pos = view.world_from_view.translation();
-        // The views of the levels, then their groups: the buffer of the views has to be whole
-        // before anything binds it.
+        // Everything that casts, whichever level it falls in: the pages decide on the GPU.
+        // The view is the widest level's: of a view the culling reads the frame, and the
+        // first level gives the size of a texel.
+        let widest = level_view(targets.levels, LEVELS - 1, view);
+        let light_clip = widest.clip_from_view * widest.world_from_view.to_matrix().inverse();
+        let mut ranges = if res.uses_bulk { bulk.visible_ranges(light_clip, 4, camera_pos, true) } else { Vec::new() };
+        if res.dynamic_range.1 > 0 {
+            ranges.push(res.dynamic_range);
+        }
+        let blocks = InstanceBlocks::new(&device, &ranges);
+        let mut uniform = light_view_uniform(&widest, camera_pos);
+        // The pages of the models that are used are stamped with the frame.
+        uniform.frame_count = frame.0;
         uniforms.clear();
-        let level_views: Vec<(usize, ExtractedView, u32, InstanceBlocks)> = (0..LEVELS)
-            .filter_map(|level| {
-                let light_view = level_view(targets.levels, level, view);
-                let light_clip = light_view.clip_from_view * light_view.world_from_view.to_matrix().inverse();
-                let mut ranges = if res.uses_bulk { bulk.visible_ranges(light_clip, 4, camera_pos, true) } else { Vec::new() };
-                if res.dynamic_range.1 > 0 {
-                    ranges.push(res.dynamic_range);
-                }
-                // Nothing of Facet in the window of this level.
-                if ranges.is_empty() {
-                    return None;
-                }
-                let mut uniform = light_view_uniform(&light_view, camera_pos);
-                // The pages of the models that a level uses are stamped with the frame.
-                uniform.frame_count = frame.0;
-                let offset = uniforms.push(&uniform);
-                Some((level, light_view, offset, InstanceBlocks::new(&device, &ranges)))
-            })
-            .collect();
+        let offset = uniforms.push(&uniform);
         uniforms.write_buffer(&device, &queue);
         if let Some(view_binding) = uniforms.binding() {
             let layout = |l: &BindGroupLayoutDescriptor| pipeline_cache.get_bind_group_layout(l);
-            let levels = level_views
-                .into_iter()
-                .map(|(level, light_view, offset, blocks)| {
-                    let occlusion = device.create_buffer_with_data(&BufferInitDescriptor {
-                        label: Some("facet_virtual_occlusion"),
-                        contents: bytemuck::bytes_of(&GpuOcclusion {
-                            clip_from_world: Mat4::IDENTITY.to_cols_array_2d(),
-                            viewport: [1.0, 1.0],
-                            enabled: 0,
-                            pass_index: 1,
-                            levels: 1,
-                            frustum_planes: 4,
-                            prefetch_threshold: 0.0,
-                            lod_with_camera: !options.camera_lod as u32,
-                            lod_camera: if options.camera_lod { camera } else { lod_light(&light_view, options.texel_error) },
-                            camera,
-                            virtual_level: level as u32,
-                            pad: [0; 3],
-                        }),
-                        usage: BufferUsages::STORAGE,
-                    });
-                    let cull = device.create_bind_group(
-                        "facet_virtual_cull",
-                        &layout(&virtual_pipelines.cull_layout),
-                        &BindGroupEntries::with_indices((
-                            (0, mesh.pages.as_entire_binding()),
-                            (2, res.instances.as_entire_binding()),
-                            (3, mesh.mesh_info.as_entire_binding()),
-                            (5, view_binding.clone()),
-                            (8, mesh.nodes.as_entire_binding()),
-                            (9, mesh.page_table.as_entire_binding()),
-                            (10, mesh.group_bits.as_entire_binding()),
-                            (11, b.queue_a.as_entire_binding()),
-                            (12, b.queue_b.as_entire_binding()),
-                            (13, b.leaves.as_entire_binding()),
-                            (14, b.visible.as_entire_binding()),
-                            (15, b.args[0].as_entire_binding()),
-                            (20, mesh.zero_args.as_entire_binding()),
-                            (21, &shadow.dummy_hzb),
-                            (22, occlusion.as_entire_binding()),
-                            (23, shadow.dummy_post.as_entire_binding()),
-                            (24, shadow.dummy_post.as_entire_binding()),
-                            (25, shadow.dummy_post.as_entire_binding()),
-                            (27, mesh.requests.as_entire_binding()),
-                            (28, mesh.page_usage.as_entire_binding()),
-                            (36, blocks.buffer.as_entire_binding()),
-                            (37, targets.frame.as_entire_binding()),
-                            (38, targets.places.as_entire_binding()),
-                        )),
-                    );
-                    VirtualLevel { level: level as u32, cull, blocks, view: offset }
-                })
-                .collect();
+            let occlusion = device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("facet_virtual_occlusion"),
+                contents: bytemuck::bytes_of(&GpuOcclusion {
+                    clip_from_world: Mat4::IDENTITY.to_cols_array_2d(),
+                    viewport: [1.0, 1.0],
+                    enabled: 0,
+                    pass_index: 1,
+                    levels: 1,
+                    // The pages are the frustum of a level.
+                    frustum_planes: 0,
+                    prefetch_threshold: 0.0,
+                    lod_with_camera: 1,
+                    lod_camera: lod_light(&level_view(targets.levels, 0, view), TEXEL_ERROR),
+                    camera,
+                    virtual_level: 0,
+                    pad: [0; 3],
+                }),
+                usage: BufferUsages::STORAGE,
+            });
+            let cull = device.create_bind_group(
+                "facet_virtual_cull",
+                &layout(&virtual_pipelines.cull_layout),
+                &BindGroupEntries::with_indices((
+                    (0, mesh.pages.as_entire_binding()),
+                    (2, res.instances.as_entire_binding()),
+                    (3, mesh.mesh_info.as_entire_binding()),
+                    (5, view_binding.clone()),
+                    (8, mesh.nodes.as_entire_binding()),
+                    (9, mesh.page_table.as_entire_binding()),
+                    (10, mesh.group_bits.as_entire_binding()),
+                    (11, b.queue_a.as_entire_binding()),
+                    (12, b.queue_b.as_entire_binding()),
+                    (13, b.leaves.as_entire_binding()),
+                    (14, b.visible.as_entire_binding()),
+                    (15, b.args[0].as_entire_binding()),
+                    (20, mesh.zero_args.as_entire_binding()),
+                    (21, &shadow.dummy_hzb),
+                    (22, occlusion.as_entire_binding()),
+                    (23, shadow.dummy_post.as_entire_binding()),
+                    (24, shadow.dummy_post.as_entire_binding()),
+                    (25, shadow.dummy_post.as_entire_binding()),
+                    (27, mesh.requests.as_entire_binding()),
+                    (28, mesh.page_usage.as_entire_binding()),
+                    (36, blocks.buffer.as_entire_binding()),
+                    (37, targets.frame.as_entire_binding()),
+                    (38, targets.places.as_entire_binding()),
+                )),
+            );
             let raster = device.create_bind_group(
                 "facet_virtual_raster",
                 &layout(&virtual_pipelines.raster_layout),
@@ -318,7 +310,7 @@ pub(crate) fn prepare_virtual_shadow_groups(
                     })
                     .create_view(&TextureViewDescriptor::default())
             });
-            groups = Some((targets.camera, FacetVirtualGroups { levels, raster, target: target.clone() }));
+            groups = Some((targets.camera, FacetVirtualGroups { cull, blocks, view: offset, raster, target: target.clone() }));
         }
     }
     for (entity, _, _, had) in &views {
@@ -375,36 +367,34 @@ impl VirtualCasters<'_, '_> {
         let diagnostics = ctx.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
         let span = diagnostics.time_span(ctx.command_encoder(), "facet_virtual_shadows");
-        for level in &groups.levels {
-            let (g, offset) = (&level.cull, level.view);
-            ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(ARGS_BYTES));
-            cull_all_instances(ctx, g, offset, cull_instances, &level.blocks);
-            for node_level in 0..depth {
-                sync(ctx);
-                cull_dispatch(ctx, g, offset, cull_nodes, [node_level, 0], |pass| {
-                    pass.dispatch_workgroups_indirect(&b.indirect[0], node_level as u64 * 16);
-                });
-            }
+        let (g, offset) = (&groups.cull, groups.view);
+        ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(ARGS_BYTES));
+        cull_all_instances(ctx, g, offset, cull_instances, &groups.blocks);
+        for node_level in 0..depth {
             sync(ctx);
-            // `--facet-shadow-raster sw|hw`, to compare: otherwise the small clusters go to the
-            // software raster.
-            let raster_choice = if matches!(self.options.raster, 1 | 2) { self.options.raster } else { 0 };
-            cull_dispatch(ctx, g, offset, cull_clusters, [0, raster_choice], |pass| {
-                pass.dispatch_workgroups_indirect(&b.indirect[0], ARGS_LEAVES as u64 * 4);
-                pass.set_pipeline(cull_finish);
-                pass.dispatch_workgroups(1, 1, 1);
+            cull_dispatch(ctx, g, offset, cull_nodes, [node_level, 0], |pass| {
+                pass.dispatch_workgroups_indirect(&b.indirect[0], node_level as u64 * 16);
             });
-            sync(ctx);
-            // `immediates.b >> 8` in `facet.wesl`.
-            let mode = [0u32, level.level << 8];
-            {
-                let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("facet_virtual_raster_software"), timestamp_writes: None });
-                pass.set_pipeline(software);
-                pass.set_immediates(0, bytemuck::bytes_of(&mode));
-                pass.set_bind_group(0, &groups.raster, &[offset]);
-                pass.set_bind_group(1, alpha, &[]);
-                pass.dispatch_workgroups_indirect(&b.indirect[0], ARGS_SOFTWARE as u64 * 4);
-            }
+        }
+        sync(ctx);
+        // `--facet-shadow-raster sw|hw`, to compare: otherwise the small clusters go to the
+        // software raster.
+        let raster_choice = if matches!(self.options.raster, 1 | 2) { self.options.raster } else { 0 };
+        cull_dispatch(ctx, g, offset, cull_clusters, [0, raster_choice], |pass| {
+            pass.dispatch_workgroups_indirect(&b.indirect[0], ARGS_LEAVES as u64 * 4);
+            pass.set_pipeline(cull_finish);
+            pass.dispatch_workgroups(1, 1, 1);
+        });
+        sync(ctx);
+        {
+            let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("facet_virtual_raster_software"), timestamp_writes: None });
+            pass.set_pipeline(software);
+            pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
+            pass.set_bind_group(0, &groups.raster, &[offset]);
+            pass.set_bind_group(1, alpha, &[]);
+            pass.dispatch_workgroups_indirect(&b.indirect[0], ARGS_SOFTWARE as u64 * 4);
+        }
+        {
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("facet_virtual_raster_hardware"),
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -419,7 +409,7 @@ impl VirtualCasters<'_, '_> {
                 multiview_mask: None,
             });
             pass.set_render_pipeline(hardware);
-            pass.set_immediates(0, bytemuck::bytes_of(&mode));
+            pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
             pass.set_bind_group(0, &groups.raster, &[offset]);
             pass.set_bind_group(1, alpha, &[]);
             pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);

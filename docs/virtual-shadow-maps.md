@@ -36,7 +36,9 @@ through a **page table**; where a page is missing it uses the next wider level.
 | Pool | layers of the sun's shadow map size (2048: 256 pages each); `r.shadows.virtual_pool_pages` 2048 (128 MB) | another engine: 2048 at High, 4096 at Epic |
 | Pages drawn in a frame | at most 1024 (`r.shadows.virtual_pages_per_frame`) | The rest waits a frame and shows the wider level meanwhile: no frame pays for a cut alone |
 | Depth | 32-bit float, 1 towards the sun; each level `2^(n+11)` cm deep each way around the camera | Fixed while the camera stays within half of it, so that kept pages stay comparable |
-| Bevy's meshes | windows of the sun's shadow map size (16 x 16 pages), as many a frame as Bevy has cascades | See [Bevy's meshes and the terrain](#bevys-meshes-and-the-terrain) |
+| Bevy's meshes | squares of the sun's shadow map size (16 x 16 pages), as many a frame as the sun has cascades | See [Bevy's meshes and the terrain](#bevys-meshes-and-the-terrain) |
+| Facet's detail | an error of 1 texel in the shape of what casts | The cascades allow 4 of their texels, which near the camera are far smaller than a pixel; here a texel is a pixel, and a coarser tree would shade the one on screen |
+| Read off the surface | 1.5 texels along the normal and 1.5 towards the sun (`r.shadows.virtual_normal_offset`, `r.shadows.virtual_depth_offset`) | |
 
 A level does not move with the camera. Pages have absolute addresses (page `(x, y)` of level `n` is always the same
 square of the world, as long as the sun does not turn) and the page table of a level is addressed around
@@ -56,9 +58,10 @@ After the depth of the frame is there (prepasses and Facet), before the lighting
    without memory takes a free physical page, or the one nobody asked for the longest; a requested page that is not
    valid gets one of the places of the frame, coarse levels first.
 3. **Draw** what has a place:
-   - Facet, one level at a time: its culling takes the level as a light view and throws away what touches no page to
-     draw; the software raster writes the depth through the page table; large clusters go to the hardware raster in
-     windows of 4 x 4 pages.
+   - Facet, with one culling for all the levels: an instance goes down the hierarchy once for each level that has a
+     page of it to draw, and what touches no such page is thrown away; the software raster writes the depth through
+     the page table; large clusters go to the hardware raster in blocks of 4 x 4 pages. (A culling for each level,
+     the first version, cost 10 ms of CPU and 3 of GPU a frame with nothing to draw.)
    - Bevy's meshes and the terrain: see below.
 4. **Resolve**: the pages drawn go from the scratch texture into the pool, and the page table into its texels.
 5. The **lighting** reads it.
@@ -95,12 +98,12 @@ that depends on the text of Bevy's shader, as the others do.
 
 The terrain is a grid moved by its own vertex shader, and Bevy's meshes have skins, masks and materials with vertex
 stages of their own: only their own shadow pipelines draw them right, and those are driven by Bevy's light views. So in
-virtual mode **the cascades of the sun become windows**: each is a square of 16 x 16 pages of one level, with the same
-texels and the same depth, and Bevy draws its meshes into it as into any cascade. A pass of ours then merges the window
-into the pages it covers.
+virtual mode **the cascades of the sun become squares**: each is a square of 16 x 16 pages of one level, with the same
+texels and the same depth, and Bevy draws its meshes into it as into any cascade. A pass of ours then puts the square
+into the pages it covers, where it is nearer to the sun than what is there.
 
 Bevy's views are decided on the CPU a frame ahead, so this half has a delay: the pages waiting for Bevy's meshes are
-read back (two or three frames), windows are placed over them, coarse levels first. A page that is valid for Facet and
+read back (two or three frames), squares are placed over them, coarse levels first. A page that is valid for Facet and
 still waits for its window is marked, and the lighting also looks at the wider level there, so the shadow of the ground
 is blurred for those frames and never missing.
 
@@ -118,17 +121,67 @@ content of a page kept apart.
 - **A second sun with shadows** has none in virtual mode for now.
 - **Forward cameras without a depth prepass** have no depth when the pages are marked.
 
+## Soft shadows
+
+The sun is a disc: what is far above a point leaves a soft shadow, what touches it a sharp one. The filter is that of
+the cascades (`shaders/sun_shadow.wesl`: sixteen texels to find how high what hides the sun is, then thirty-two over a
+penumbra as wide as that makes it, at most 16 texels and 21 cm), read through the page table. Where the texels of a
+level are larger than the penumbra (from about 6 cm, some 50 m from the camera) sixteen texels weighted as the point
+sits among them.
+
+It matters more here than in the cascades: with texels as small as pixels every needle and leaf is in the shadow map,
+and without a penumbra each counted as a wall. A wood came out visibly darker than with the cascades.
+
+## Order of the systems
+
+The sets of Bevy's render schedules are in *weak* order in our copy of `bevy_render`: two systems of different sets run
+in that order only when the scheduler sees them touch the same data. Three places where that was not so, each found as
+a wrong picture:
+
+- `prepare` reads the shadow texture and the light views that `prepare_lights` gives a camera through commands: it
+  says `.after(prepare_lights)`.
+- the pass reads what Bevy's shadow passes drew into the squares: it says `.after(per_view_shadow_pass)`.
+- Facet's `prepare_shadow_bind_groups` returned before it took its bind groups off a camera whose cascades are now
+  squares, and went on drawing the trees of the old cascades into them.
+
 ## Milestones
 
-1. **Pages on screen**: this document; marking, pool and page table; Facet and the terrain into pages; the lighting
-   reads them; pictures and times next to six cascades.
+1. **Pages on screen** (done): this document; marking, pool and page table; Facet and the terrain into pages; the
+   lighting reads them, with the soft sun; pictures and times next to the cascades.
 2. **What moves**: static and moving content of a page apart; pages invalidated by Facet instances that move
    (`ExtractedInstance::moving`) and by the wind near the camera; the sun that turns.
-3. **Bevy's meshes that move**, masked graph materials of Facet, windows only for what changed.
-4. **Soft shadows** as `sun_shadow.wesl` makes them (sharp at contact, wider with distance), at the cost the cascades have.
-5. **Budget**: the pool when it is full (the bias follows the load), several cameras, quality levels, one culling for
-   all the levels.
+3. **Bevy's meshes that move**, masked graph materials of Facet, squares only for what changed.
+4. **The other readers**: the height fog, the particles and Bevy's volumetric fog read the cascades by themselves, not
+   through `fetch_directional_shadow`; forward cameras; a second sun.
+5. **Budget**: the pool when it is full (the bias follows the load), several cameras, quality levels.
 
 ## State
 
-Nothing is drawn yet: milestone 1 is being written.
+2026-12-30, milestone 1. Landscape template, window of 1920 x 1080 (drawn at 67 %), development build, RTX 4080. The
+cascades are the four of this branch: the six of `shadows/far-cascades` were not merged when this was measured.
+
+| | Cascades: frame / GPU | Virtual: frame / GPU | Shadows alone on the GPU, cascades / virtual |
+|---|---|---|---|
+| Standing, three viewpoints on the ground | 8.9 / 7.9, 9.5 / 9.0, 10.1 / 9.7 ms | 9.2 / 5.7, 8.8 / 6.2, 8.9 / 6.7 ms | 3.1 to 4.3 / 0.45 ms |
+| Walking, 5 m/s | 10.0 / 8.8 ms | 9.7 / 7.1 ms | 3.2 / 1.0 ms |
+| Flying low, 40 m/s | 10.8 / 8.4 ms | 11.3 / 5.9 ms | 3.4 / 0.8 ms |
+| Flying high, 120 m/s | 10.4 / 7.1 ms | 10.4 / 5.0 ms | 2.8 / 0.5 ms |
+
+Some 130 to 520 pages are in use at a time, of 2048.
+
+**These times flatter it.** A page is drawn once and kept until it leaves the window of its level: the trees sway in
+the wind and their shadows stand still. The cascades draw the near ones again at every frame; milestone 2 will have to
+do the same for the pages near the camera, and will pay for it.
+
+What is wrong or missing:
+
+- Nothing that moves moves its shadow: wind, objects, a sun that turns only by throwing everything away.
+- A tree seen against the sun is darker than with the cascades, also with cascades of 8192 texels: the pages hold more
+  of its own crown between it and the sun. Which of the two is right is not settled.
+- The height fog, the particles and Bevy's volumetric fog read the cascades directly and find none.
+- Masked graph materials of Facet cast no shadow into the pages.
+- One camera; a second sun with shadows has none; forward cameras without a depth prepass are not marked.
+- Far from the origin (kilometres) the finest levels of Bevy's meshes lose precision: their vertex shaders work from
+  the origin, not from the anchor.
+- The copy of Bevy's layers for the spot lights is made at every frame, whether they were drawn or not.
+- Not tried: the Large World template, the editor, a level with spot lights, cards other than the RTX 4080.

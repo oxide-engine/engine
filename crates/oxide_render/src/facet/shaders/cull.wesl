@@ -86,8 +86,8 @@ struct Occlusion {
     /// The main camera, position and scale like `lod_camera`. Bulk instances
     /// disappear beyond their draw distance from it, in its shadows too.
     camera: vec4<f32>,
-    /// The level of a virtual shadow map this view is (`VIRTUAL_SHADOWS`).
-    virtual_level: u32,
+    /// Not used.
+    pad3: u32,
     pad0: u32,
     pad1: u32,
     pad2: u32,
@@ -131,10 +131,23 @@ struct Immediates {
 @group(0) @binding(28) var<storage, read_write> page_usage: array<u32>;
 /// Instances to examine: (first, how many), at most 64, one block per workgroup.
 @group(0) @binding(36) var<storage, read> instance_blocks: array<vec2<u32>>;
-/// A level of a virtual shadow map (`virtual_shadows`): for each of its pages the place it is
-/// drawn into in this frame, and the coarser tables.
+/// The levels of a virtual shadow map (`virtual_shadows`): for each page of each level the
+/// place it is drawn into in this frame, and the coarser tables.
 @if(VIRTUAL_SHADOWS)
 @group(0) @binding(38) var<storage, read> vsm_places: array<u32>;
+
+// One culling serves all the levels of a virtual shadow map (`render/virtual_shadows.rs`):
+// an instance enters the queues once for each level that has something of it to draw, and
+// the level travels with it, in four bits above the number of the instance, then in the
+// fourth word of its leaves and of its clusters.
+@if(VIRTUAL_SHADOWS)
+const VIRTUAL: bool = true;
+@if(!VIRTUAL_SHADOWS)
+const VIRTUAL: bool = false;
+const VSM_LEVEL_SHIFT: u32 = 27u;
+const VSM_INSTANCE: u32 = 0x07ffffffu;
+/// The level this thread is working for.
+var<private> vsm_level: u32;
 
 var<immediate> immediates: Immediates;
 
@@ -202,14 +215,16 @@ fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
     if occlusion.lod_with_camera == 0u {
         return error;
     }
-    return min(error, projected_from(err, sphere, instance, occlusion.camera));
+    // Each level has texels twice as large as the one before: half the error, in texels.
+    let in_level = select(error, error * exp2(-f32(vsm_level)), VIRTUAL);
+    return min(in_level, projected_from(err, sphere, instance, occlusion.camera));
 }
 
-/// The pages of the level of this view that a box of the world touches: the first and the
+/// The pages of the level of this thread that a box of the world touches: the first and the
 /// last, counted from the first page of the window. None when the first is after the last.
 @if(VIRTUAL_SHADOWS)
 fn vsm_pages_of(center: vec3<f32>, extent: vec3<f32>) -> vec4<i32> {
-    let level = occlusion.virtual_level;
+    let level = vsm_level;
     let middle = vsm_texels(level, center);
     let half = vec2(dot(abs(vsm_frame.axis_x.xyz), extent), dot(abs(vsm_frame.axis_y.xyz), extent)) / vsm_texel(level) + 1.0;
     let anchor = vsm_frame.levels[level].anchor_page - vsm_frame.levels[level].window;
@@ -224,7 +239,7 @@ fn vsm_any_to_draw(pages: vec4<i32>) -> bool {
     if any(pages.xy > pages.zw) {
         return false;
     }
-    let level = occlusion.virtual_level;
+    let level = vsm_level;
     let window = vsm_frame.levels[level].window;
     let first = pages.xy + window;
     let last = pages.zw + window;
@@ -393,7 +408,7 @@ fn push_post(counter: u32) -> u32 {
 
 /// Bulk instances disappear beyond a distance and may cast no shadow.
 fn wanted(instance: Instance) -> bool {
-    if (instance.flags & 0x80000000u) != 0u && occlusion.frustum_planes == 4u {
+    if (instance.flags & 0x80000000u) != 0u && (occlusion.frustum_planes == 4u || VIRTUAL) {
         return false;
     }
     return instance.draw_distance <= 0.0
@@ -413,6 +428,26 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
         return;
     }
     let mesh = meshes[instance.mesh];
+@if(VIRTUAL_SHADOWS) {
+    // Once for each level in which it touches a page that is drawn, and is not smaller than
+    // a quarter of a texel.
+    let m = instance.world_from_local;
+    let center = (m * vec4((mesh.aabb_min + mesh.aabb_max) * 0.5, 1.0)).xyz;
+    let extent = mat3x3<f32>(abs(m[0].xyz), abs(m[1].xyz), abs(m[2].xyz)) * ((mesh.aabb_max - mesh.aabb_min) * 0.5 + wpo_growth(instance));
+    let radius = length(extent);
+    for (var level = 0u; level < 16u; level++) {
+        // The coarsest table of a level: whether anything of it is drawn.
+        if vsm_places[level * VSM_LEVEL_WORDS + vsm_mip_offset(7u)] == 0u || radius < vsm_texel(level) * 0.25 {
+            continue;
+        }
+        vsm_level = level;
+        if vsm_any_to_draw(vsm_pages_of(center, extent)) {
+            push_node(0u, vec2(i | (level << VSM_LEVEL_SHIFT), mesh.node_offset + mesh.root_node));
+        }
+    }
+    return;
+}
+@if(!VIRTUAL_SHADOWS) {
     if !instance_in_frustum(mesh.aabb_min, mesh.aabb_max, instance) {
         return;
     }
@@ -424,6 +459,7 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
         return;
     }
     push_node(0u, vec2(i, mesh.node_offset + mesh.root_node));
+}
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -452,7 +488,14 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
         return;
     }
     var prefetch = (tagged_instance & PREFETCH_BIT) != 0u;
-    let instance_index = tagged_instance & ~PREFETCH_BIT;
+    var instance_index = tagged_instance & ~PREFETCH_BIT;
+    var level_tag = 0u;
+@if(VIRTUAL_SHADOWS) {
+    vsm_level = (tagged_instance >> VSM_LEVEL_SHIFT) & 15u;
+    level_tag = tagged_instance & ~VSM_INSTANCE;
+    instance_index = tagged_instance & VSM_INSTANCE;
+    prefetch = false;
+}
     let instance = instances[instance_index];
     let mesh = meshes[instance.mesh];
     var error = 0.0;
@@ -486,7 +529,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
     }
     if (slot.child & LEAF_BIT) == 0u {
         if level + 1u < MAX_LEVELS {
-            let tag = select(0u, PREFETCH_BIT, prefetch);
+            let tag = select(0u, PREFETCH_BIT, prefetch) | level_tag;
             push_node(level + 1u, vec2(instance_index | tag, mesh.node_offset + slot.child));
         }
         return;
@@ -520,7 +563,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
         atomicAdd(&args[ARGS_OVERFLOW + 1u], 1u);
         return;
     }
-    leaves[index] = vec4(instance_index, page, slot.clusters, 0u);
+    leaves[index] = vec4(instance_index, page, slot.clusters, level_tag >> VSM_LEVEL_SHIFT);
     atomicMax(&args[ARGS_LEAVES], min((index * 32u) / 64u + 1u, MAX_GROUPS));
 }
 
@@ -559,10 +602,23 @@ fn cull_post_slots(@builtin(global_invocation_id) id: vec3<u32>) {
 // ---------------------------------------------------------------------------
 // Clusters.
 
+/// In a level of a virtual shadow map: small in its texels. A level has no near plane to cross.
+@if(VIRTUAL_SHADOWS)
+fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
+    if immediates.count == 2u {
+        return false;
+    }
+    let m = instance.world_from_local;
+    let scale = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
+    let radius = length(aabb_max - aabb_min) * 0.5 * scale;
+    return immediates.count == 1u || radius < SOFTWARE_RADIUS * vsm_texel(vsm_level);
+}
+
 /// Software raster if the cluster is small on screen and entirely in front of the near
 /// plane (the software raster does not clip). In `cull_clusters`
 /// `immediates.count` chooses the raster for comparisons (`--facet-raster`):
 /// 0 automatic, 1 software only, 2 hardware only.
+@if(!VIRTUAL_SHADOWS)
 fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
     if immediates.count == 2u {
         return false;
@@ -613,7 +669,7 @@ fn emit_blocks(item: vec4<u32>, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instan
     if any(pages.xy > pages.zw) {
         return;
     }
-    let level = occlusion.virtual_level;
+    let level = vsm_level;
     let window = vsm_frame.levels[level].window;
     let first = (pages.xy + window) >> vec2(2u);
     // A cluster this large in a level this fine is rare: what is left out waits for a wider level.
@@ -623,7 +679,7 @@ fn emit_blocks(item: vec4<u32>, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instan
     for (var y = first.y; y <= last.y; y++) {
         for (var x = first.x; x <= last.x; x++) {
             if vsm_places[table + u32((y & 31) * 32 + (x & 31))] != 0u {
-                emit_hardware(vec4(item.xyz, u32(x - start.x) | (u32(y - start.y) << 8u)));
+                emit_hardware(vec4(item.xyz, u32(x - start.x) | (u32(y - start.y) << 8u) | (level << 16u)));
             }
         }
     }
@@ -637,7 +693,7 @@ fn emit_visible(item: vec4<u32>, c: u32, aabb_min: vec3<f32>, aabb_max: vec3<f32
             atomicAdd(&args[ARGS_OVERFLOW + 2u], 1u);
             return;
         }
-        visible[index] = item;
+        visible[index] = vec4(item.xyz, select(item.w, vsm_level, VIRTUAL));
     } else {
 @if(VIRTUAL_SHADOWS)
         emit_blocks(item, aabb_min, aabb_max, instance);
@@ -670,6 +726,7 @@ fn cull_cluster(thread: u32) {
     let cluster = (leaf.z & 0xffffu) + k;
     let page = leaf.y;
     let c = page + PAGE_HEADER_WORDS + cluster * CLUSTER_HEADER_WORDS;
+    vsm_level = leaf.w;
     let instance = instances[leaf.x];
     let mesh = meshes[instance.mesh];
 

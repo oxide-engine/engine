@@ -741,10 +741,9 @@ fn virtual_shadow_pass(
         }
     }
 
-    // Facet's clusters, into the places of the frame. (`r.shadows.virtual_debug 3`: without
+    // Facet's clusters, into the places of the frame. (`r.shadows.virtual_debug` 16: without
     // them, to see what Bevy's meshes cast by themselves.)
-    let drew = settings.debug == 3
-        || (settings.debug & 16) != 0
+    let drew = (settings.debug & 16) != 0
         || shadows.active.as_ref().is_some_and(|(_, levels)| {
             let targets = VirtualTargets { camera: entity, levels, frame: &buffers.frame, places: &buffers.places, scratch: &buffers.scratch };
             casters.draw(&mut ctx, &targets)
@@ -910,11 +909,18 @@ mod tests {
 
     #[test]
     fn the_shader_of_the_lighting_is_valid() {
+        // As it goes into Bevy's `shadows.wesl`: after the filter of the sun of the cascades,
+        // whose samples it shares.
         let source = format!(
-            "struct View {{ clip_from_view: mat4x4<f32>, viewport: vec4<f32>, world_position: vec3<f32> }}
+            "struct Globals {{ frame_count: u32 }}
+            struct View {{ clip_from_view: mat4x4<f32>, viewport: vec4<f32>, world_position: vec3<f32>, mip_bias: f32 }}
             @group(0) @binding(0) var directional_shadow_textures: texture_depth_2d_array;
-            @group(0) @binding(1) var<uniform> view: View;\n{}",
-            include_str!("sample.wesl").replace("view_bindings::", "")
+            @group(0) @binding(1) var directional_shadow_textures_comparison_sampler: sampler_comparison;
+            @group(0) @binding(2) var<uniform> globals: Globals; @group(0) @binding(3) var<uniform> view: View;
+            const PI_2: f32 = 6.2831855; fn interleaved_gradient_noise(at: vec2<f32>, frame: u32) -> f32 {{ return at.x; }}
+            fn sample_shadow_map_castano_thirteen(at: vec2<f32>, depth: f32, layer: i32) -> f32 {{ return depth; }}\n{}\n{}",
+            include_str!("../shaders/sun_shadow.wesl").replace("view_bindings::", "").replace("utils::", ""),
+            include_str!("sample.wesl").replace("view_bindings::", "").replace("utils::", "")
         );
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();

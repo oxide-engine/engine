@@ -73,16 +73,18 @@ struct Immediates {
 /// Arguments of pass 1 (in pass 1: zeros): where the
 /// halves of the visible list continue in pass 2.
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
-/// A level of a virtual shadow map (`virtual_shadows`): for each of its pages the place it is
-/// drawn into in this frame, in `overdraw_atomic`. The level is `immediates.b >> 8`.
+/// The levels of a virtual shadow map (`virtual_shadows`): for each page of each level the
+/// place it is drawn into in this frame, in `overdraw_atomic`.
 @if(VIRTUAL_SHADOWS)
 @group(0) @binding(38) var<storage, read> vsm_places: array<u32>;
+/// The level of the cluster this thread draws: it comes with the cluster (`cull.wesl`).
+var<private> vsm_level: u32;
 
 /// A point of the world in a level of a virtual shadow map: the texel, counted from the
 /// first page of its window, and the depth.
 @if(VIRTUAL_SHADOWS)
 fn vsm_pixel(world: vec3<f32>) -> vec3<f32> {
-    let level = immediates.b >> 8u;
+    let level = vsm_level;
     let from_window = vsm_frame.levels[level].anchor_page - vsm_frame.levels[level].window;
     return vec3(vsm_texels(level, world) + vec2<f32>(from_window * VSM_PAGE), vsm_depth(level, world));
 }
@@ -91,7 +93,7 @@ fn vsm_pixel(world: vec3<f32>) -> vec3<f32> {
 /// texels from the first page of the window (`emit_blocks` in `cull.wesl`).
 @if(VIRTUAL_SHADOWS)
 fn vsm_block(packed: u32) -> vec2<i32> {
-    let window = vsm_frame.levels[immediates.b >> 8u].window;
+    let window = vsm_frame.levels[vsm_level].window;
     let block = vec2(i32(packed & 0xffu), i32((packed >> 8u) & 0xffu)) + (window >> vec2(2u));
     return (block * 4 - window) * VSM_PAGE;
 }
@@ -517,6 +519,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
     }
 @if(VIRTUAL_SHADOWS) {
     // The block is the viewport: 512 texels.
+    vsm_level = item.w >> 16u;
     let texel = vsm_pixel(world.xyz);
     let block = vec2<f32>(vsm_block(item.w));
     let in_block = vec4((texel.x - block.x) / 256.0 - 1.0, 1.0 - (texel.y - block.y) / 256.0, texel.z, 1.0);
@@ -556,6 +559,7 @@ fn shadow_fragment(in: RasterOutput) {
 fn virtual_fragment(in: RasterOutput) {
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);
+    vsm_level = in.packed_ids >> 16u;
     let at = vec2<i32>(in.position.xy) + vsm_block(in.packed_ids);
     if any(at < vec2(0)) || any(at >= vec2(VSM_LEVEL_PAGES * VSM_PAGE)) {
         discard;
@@ -579,7 +583,7 @@ fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
     if any(pixel >= vec2(u32(VSM_LEVEL_PAGES * VSM_PAGE))) {
         return;
     }
-    let level = immediates.b >> 8u;
+    let level = vsm_level;
     let page = vec2<i32>(pixel >> vec2(7u)) + vsm_frame.levels[level].window;
     let slot = u32((page.y & (VSM_LEVEL_PAGES - 1)) * VSM_LEVEL_PAGES + (page.x & (VSM_LEVEL_PAGES - 1)));
     let place = vsm_places[level * VSM_LEVEL_WORDS + slot];
@@ -647,6 +651,8 @@ fn raster_software(
     }
     let page = item.y;
     let c = cluster_base(page, item.z);
+@if(VIRTUAL_SHADOWS)
+    vsm_level = item.w;
     let instance = instances[item.x];
     let grid = meshes[instance.mesh].grid;
     let vertex_count = pages[c] & 255u;

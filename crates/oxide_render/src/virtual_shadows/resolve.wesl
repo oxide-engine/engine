@@ -140,16 +140,7 @@ fn square_fragment(in: SquareVertex) -> @builtin(frag_depth) f32 {
     let inside = vec2<u32>(in.position.xy) - in.origin;
     let at = in.source.xy + inside;
     let rows = textureDimensions(theirs).y;
-    var from_theirs = vec2(at.x, rows - 1u - at.y);
-    // To try the other ways round (`r.shadows.virtual_debug` 4 to 6).
-    let debug = vsm_frame.params[15];
-    if debug == 4u || debug == 6u {
-        from_theirs.y = at.y;
-    }
-    if debug == 5u || debug == 6u {
-        from_theirs.x = rows - 1u - at.x;
-    }
-    let depth = textureLoad(theirs, from_theirs, in.source.z, 0);
+    let depth = textureLoad(theirs, vec2(at.x, rows - 1u - at.y), in.source.z, 0);
     if depth <= 0.0 {
         discard;
     }

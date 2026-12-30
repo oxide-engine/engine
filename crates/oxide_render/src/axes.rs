@@ -191,7 +191,7 @@ const PATCHES: &[Patch] = &[
             // A sun with a virtual shadow map (`virtual_shadows`) has no cascades to look in.
             (
                 "    let light = &view_bindings::lights.directional_lights[light_id];\n    let cascade_index = get_cascade_index(light_id, view_z);\n",
-                "    let light = &view_bindings::lights.directional_lights[light_id];\n    if vsm_is_virtual((*light).shadow_depth_bias) {\n        return vsm_sun_shadow(frag_position.xyz, surface_normal);\n    }\n    let cascade_index = get_cascade_index(light_id, view_z);\n",
+                "    let light = &view_bindings::lights.directional_lights[light_id];\n    if vsm_is_virtual((*light).shadow_depth_bias) {\n        return vsm_sun_shadow(frag_position.xyz, surface_normal, frag_coord_xy, (*light).soft_shadow_size);\n    }\n    let cascade_index = get_cascade_index(light_id, view_z);\n",
             ),
             (
                 "        return sample_shadow_map_pcss(\n            light_local.xy,\n            light_local.z,\n            array_index,\n            frag_coord_xy,\n            texel_size,\n            (*light).soft_shadow_size,\n        );",
