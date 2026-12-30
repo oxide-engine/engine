@@ -41,6 +41,7 @@ use oxide_render::material_graph::{GraphParams, LayerMaterial, LayerMaterials, L
 use oxide_render::materials::{shader_by_index, shader_index};
 use oxide_render::patina::surface_cache::PatinaInternal;
 use oxide_render::settings::RenderInternal;
+use oxide_render::virtual_shadows::StillShadowChanged;
 use std::sync::{Arc, Mutex};
 
 /// Mip levels of the normals and weights.
@@ -1131,6 +1132,7 @@ fn update_chunks(
     near_pipelines: Res<NearPipelines>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut views: ResMut<Views>,
+    mut shadows: Option<ResMut<Messages<StillShadowChanged>>>,
     scene: Query<(Entity, &Terrain, &GlobalTransform, &InheritedVisibility)>,
     cameras: Query<(&Camera, &Projection, &GlobalTransform), SceneCamera>,
     mut chunks: Query<
@@ -1271,6 +1273,8 @@ fn update_chunks(
                 near: Near::default(),
             }
         });
+        // Where the ground is another one, from its lowest to its highest point, before and now.
+        let mut range = (f32::INFINITY, f32::NEG_INFINITY);
         for (i, chunk) in coords.enumerate() {
             // Those just born are not here yet: they were born as they must be.
             let Ok((mut mesh, mut current, mut bounds, mut place, mut visibility, mut inherited)) = chunks.get_mut(view.chunks[i]) else { continue };
@@ -1281,8 +1285,12 @@ fn update_chunks(
             let now = shown_as(lods[i]);
             visibility.set_if_neq(now.0);
             inherited.set_if_neq(now.1);
-            if state.current.heights.is_some() {
-                bounds.set_if_neq(aabb(chunk));
+            if let Some(rect) = &state.current.heights {
+                let now = aabb(chunk);
+                if rect.min.cmple((chunk + UVec2::ONE) * CHUNK_QUADS).all() && rect.max.cmpge(chunk * CHUNK_QUADS).all() {
+                    range = (range.0.min(bounds.min().z).min(now.min().z), range.1.max(bounds.max().z).max(now.max().z));
+                }
+                bounds.set_if_neq(now);
             }
             if place.set_if_neq(local)
                 && let Ok(mut global) = globals.get_mut(view.chunks[i])
@@ -1291,6 +1299,16 @@ fn update_chunks(
             }
         }
         view.lods = lods;
+        if let (Some(rect), Some(shadows)) = (&state.current.heights, &mut shadows)
+            && range.0 <= range.1
+        {
+            let corners = [rect.min, rect.max].map(|corner| state.scale().to_local(corner.as_vec2()));
+            let world = |x: usize, y: usize, z: f32| transform.transform_point(over_ground(Vec2::new(corners[x].x, corners[y].y), z));
+            let points: Vec<Vec3> = [range.0, range.1].into_iter().flat_map(|z| [world(0, 0, z), world(1, 0, z), world(0, 1, z), world(1, 1, z)]).collect();
+            let low = points.iter().copied().fold(Vec3::INFINITY, Vec3::min);
+            let high = points.iter().copied().fold(Vec3::NEG_INFINITY, Vec3::max);
+            shadows.write(StillShadowChanged { low, high });
+        }
 
         let near = &mut view.near;
         let changed = near.assign(patches);

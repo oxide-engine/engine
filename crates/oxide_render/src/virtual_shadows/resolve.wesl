@@ -104,6 +104,18 @@ fn drawn_fragment(in: PageVertex) -> @builtin(frag_depth) f32 {
     return bitcast<f32>(bits);
 }
 
+/// A layer of Bevy's texture into ours, whole: the shadow map of a spot light, or a cascade of
+/// another sun. (Bevy's texture may not be copied from.) `immediates.layer` is the layer.
+@vertex
+fn mirror_vertex(@builtin(vertex_index) corner: u32) -> @builtin(position) vec4<f32> {
+    return vec4(f32(corner & 1u) * 4.0 - 1.0, f32(corner >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn mirror_fragment(@builtin(position) at: vec4<f32>) -> @builtin(frag_depth) f32 {
+    return textureLoad(theirs, vec2<i32>(at.xy), i32(immediates.layer), 0);
+}
+
 @vertex
 fn table_vertex(@builtin(instance_index) page: u32, @builtin(vertex_index) corner: u32) -> PageVertex {
     return page_square(page, corner, page);

@@ -300,6 +300,12 @@ impl BulkInstances {
         }
     }
 
+    /// Something of what stays moves without going anywhere: the wind bends it, or its material
+    /// waves it.
+    pub(crate) fn sways(&self) -> bool {
+        self.settled.sways() || self.batches.values().any(|batch| !batch.range.is_empty() && (batch.source.wind > 0.0 || batch.motion.by_itself))
+    }
+
     pub(crate) fn buffer(&self) -> Option<&Buffer> {
         self.buffer.as_ref()
     }

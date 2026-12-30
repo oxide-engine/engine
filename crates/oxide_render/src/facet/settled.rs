@@ -110,6 +110,11 @@ impl Settled {
         self.materials.contains_key(material)
     }
 
+    /// A material goes on moving some of them.
+    pub(crate) fn sways(&self) -> bool {
+        self.materials.values().any(|(_, motion)| motion.is_some_and(|motion| motion.by_itself))
+    }
+
     /// Puts an instance in the page of the place it stands in. `end`: the length of the part
     /// that stays, which grows for a new page. False: there is no room before `limit`.
     pub(crate) fn settle(&mut self, still: Still, free: &mut RangeAllocator, end: &mut u32, limit: u32) -> bool {

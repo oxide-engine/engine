@@ -258,11 +258,11 @@ pub struct ShadowsScalability {
     pub virtual_normal_offset: f32,
     #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, towards the sun, in shadow texels."))]
     pub virtual_depth_offset: f32,
-    #[reflect(@CvarRange::new(0.0, 1.0), @CvarHelp("Virtual shadow maps: where a shadow texel is up to this many metres wide, what moves (leaves in the wind, objects) is drawn again at every frame and its shadow moves with it. Farther away the shadow of what sways stands still. 0: nothing is drawn again."))]
+    #[reflect(@CvarRange::new(0.0, 1000.0), @CvarHelp("Virtual shadow maps: where a shadow texel is up to this many millimetres wide, what moves (leaves in the wind, objects) is drawn again at every frame and its shadow moves with it. Farther away the shadow of what sways stands still. 0: nothing is drawn again."))]
     pub virtual_moving_texel: f32,
     #[reflect(@CvarRange::new(0.0, 2048.0), @CvarHelp("Virtual shadow maps: the most pages drawn again at every frame for what moves."))]
     pub virtual_moving_pages: u32,
-    #[reflect(@CvarRange::new(0.0, 0.1), @CvarHelp("Virtual shadow maps: what moves is not drawn with shadow texels finer than this many metres, however near the camera is. Finer costs more at every frame; what stands still is as fine as the screen either way."))]
+    #[reflect(@CvarRange::new(0.0, 100.0), @CvarHelp("Virtual shadow maps: what moves is not drawn with shadow texels finer than this many millimetres, however near the camera is. Finer costs more at every frame; what stands still is as fine as the screen either way."))]
     pub virtual_moving_finest_texel: f32,
     #[reflect(@CvarRange::new(1.0, 8.0), @CvarHelp("Virtual shadow maps: shadow texels the shape of what moves may be off by. What stands still is drawn once, to a texel; what moves is drawn at every frame, and its shadow goes through a penumbra and moves."))]
     pub virtual_moving_error: f32,
@@ -286,18 +286,21 @@ impl Default for ShadowsScalability {
             virtual_meshes: true,
             virtual_normal_offset: 1.5,
             virtual_depth_offset: 1.5,
-            virtual_moving_texel: 0.05,
+            virtual_moving_texel: 50.0,
             virtual_moving_pages: 1024,
-            virtual_moving_finest_texel: 0.005,
+            virtual_moving_finest_texel: 5.0,
             virtual_moving_error: 2.0,
         }
     }
 }
 
 impl ShadowsScalability {
-    /// The sizes to give to the shadow maps: powers of two.
+    /// The sizes to give to the shadow maps: powers of two. The pool of the virtual shadow maps
+    /// is made of layers of the size of the sun's, each drawn by a pass of its own: not of
+    /// small ones, whatever the cascades would have.
     pub fn sizes(&self) -> (usize, usize) {
-        (power_of_two(self.directional_map_size), power_of_two(self.point_map_size))
+        let sun = power_of_two(self.directional_map_size);
+        (if self.virtual_maps { sun.max(2048) } else { sun }, power_of_two(self.point_map_size))
     }
 }
 
@@ -557,6 +560,7 @@ mod tests {
         assert_eq!(power_of_two(1), 1);
         let shadows = ShadowsScalability { directional_map_size: 1000, point_map_size: 500, ..default() };
         assert_eq!(shadows.sizes(), (1024, 512));
+        assert_eq!(ShadowsScalability { virtual_maps: true, ..shadows }.sizes(), (2048, 512));
     }
 
     #[test]

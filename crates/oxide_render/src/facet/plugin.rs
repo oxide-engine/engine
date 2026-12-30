@@ -63,6 +63,19 @@ impl FacetSupport {
         }
     }
 
+    /// A card that lacks some features, for the tests.
+    #[cfg(test)]
+    pub(crate) fn lacking(missing: WgpuFeatures) -> Self {
+        Self {
+            adapter: String::new(),
+            missing,
+            max_buffer_size: 0,
+            max_storage_buffer_binding_size: 0,
+            max_compute_workgroups_per_dimension: 0,
+            max_binding_array_elements: material::MAX_ALPHA_TEXTURES,
+        }
+    }
+
     fn tell(&self) {
         if self.supported() {
             info!(

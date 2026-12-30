@@ -96,8 +96,11 @@ fn apply_to_shadows(
         QualityLevel::Low => 4,
     };
     let (sun, lamps) = scalability.shadows.sizes();
+    // A virtual shadow map draws what the view shows and no more, whatever this size is: a
+    // smaller one only cuts its pool into more pieces.
+    let of_the_sun = if scalability.shadows.virtual_maps { 1 } else { divisor };
     // The minimum of the editor view never raises the game's shadows.
-    let wanted = ((sun / divisor).max(256.min(sun)), (lamps / divisor).max(128.min(lamps)));
+    let wanted = ((sun / of_the_sun).max(256.min(sun)), (lamps / divisor).max(128.min(lamps)));
     if (directional.size, point.size) != wanted {
         directional.size = wanted.0;
         point.size = wanted.1;

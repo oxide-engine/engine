@@ -35,13 +35,13 @@ use std::sync::{Arc, Mutex};
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::cascade::Cascade;
-use bevy::light::{CascadeShadowConfig, Cascades, DirectionalLightShadowMap};
+use bevy::light::{Cascades, DirectionalLightShadowMap};
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::view::Msaa;
 
-use super::MOST_CHANGES;
+use super::{MOST_CHANGES, SQUARES};
 use super::clipmap::{Clipmap, LEVEL_PAGES, LEVELS, Levels, PAGE, texel};
 use super::movers::{Eye, MeshShadows, squares_of_movers};
 use crate::patina::surface_cache::PatinaInternal;
@@ -315,7 +315,7 @@ pub(crate) fn place_squares(
     shadow_map: Res<DirectionalLightShadowMap>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Option<&RenderLayers>, Option<&Msaa>, Has<DepthPrepass>), Looks>,
     had_levels: Query<Entity, With<VirtualShadowView>>,
-    mut lights: Query<(Entity, &GlobalTransform, &DirectionalLight, &CascadeShadowConfig, Option<&RenderLayers>, &mut Cascades, Has<VirtualSunLight>)>,
+    mut lights: Query<(Entity, &GlobalTransform, &DirectionalLight, Option<&RenderLayers>, &mut Cascades, Has<VirtualSunLight>)>,
 ) {
     let scalability = scalability.as_deref().map(|scalability| &scalability.shadows);
     let enabled = scalability.is_some_and(|shadows| shadows.virtual_maps) && support.is_some_and(|support| support.supported());
@@ -331,7 +331,7 @@ pub(crate) fn place_squares(
         let layers = layers.cloned().unwrap_or_default();
         lights
             .iter()
-            .filter(|(_, _, light, _, of_light, ..)| light.shadow_maps_enabled && of_light.cloned().unwrap_or_default().intersects(&layers))
+            .filter(|(_, _, light, of_light, ..)| light.shadow_maps_enabled && of_light.cloned().unwrap_or_default().intersects(&layers))
             .max_by(|a, b| a.2.illuminance.total_cmp(&b.2.illuminance))
             .map(|(entity, ..)| entity)
     });
@@ -356,15 +356,20 @@ pub(crate) fn place_squares(
         }
         return;
     };
+    // (A camera that does not see the sun is not one that looks at its shadows.)
+    let of_the_sun = lights.get(light).ok().and_then(|(_, _, _, layers, ..)| layers.cloned()).unwrap_or_default();
     let eyes: Vec<Eye> = looking
         .iter()
+        .filter(|(_, _, _, layers, ..)| of_the_sun.intersects(&layers.cloned().unwrap_or_default()))
         .map(|(_, camera, transform, ..)| {
             let rows = camera.physical_viewport_size().map_or(1080.0, |size| size.y as f32);
             Eye { at: transform.translation(), pixel: 2.0 / (camera.clip_from_view().y_axis.y.abs() * rows).max(1e-6) }
         })
         .collect();
     let Eye { at: eye, pixel } = eyes[0];
-    let Ok((_, light_transform, _, config, _, mut cascades, had)) = lights.get_mut(light) else { return };
+    // Another light with shadow maps that these cameras see.
+    let another = lights.iter().any(|(entity, _, other, layers, ..)| entity != light && other.shadow_maps_enabled && layers.cloned().unwrap_or_default().intersects(&of_the_sun));
+    let Ok((_, light_transform, _, _, mut cascades, had)) = lights.get_mut(light) else { return };
     if !had {
         commands.entity(light).insert(VirtualSunLight);
     }
@@ -428,13 +433,12 @@ pub(crate) fn place_squares(
     let known = sun.waiting.0;
     sun.asked.retain(|(asked, _)| serial.wrapping_sub(*asked) < PATIENCE && known.wrapping_sub(*asked) > u32::MAX / 2);
     let skip: Vec<Square> = sun.asked.iter().map(|(_, square)| *square).collect();
-    // As many squares as the light has cascades: Bevy makes a view for each.
-    let most = config.bounds.len().min(bevy::pbr::MAX_CASCADES_PER_LIGHT);
+    let most = SQUARES;
     let meshes = scalability.is_none_or(|shadows| shadows.virtual_meshes);
     // Bevy's meshes that move come first of all: they are drawn at every frame.
     let movers = match (&moving_meshes, scalability) {
         (Some(moving), Some(shadows)) if meshes && shadows.virtual_moving_pages > 0 => {
-            let finest = super::clipmap::level_not_finer(shadows.virtual_moving_finest_texel);
+            let finest = super::clipmap::level_not_finer(shadows.virtual_moving_finest_texel / 1000.0);
             squares_of_movers(&levels, &moving.moving, &eyes, finest, square_pages, MOVER_SQUARES.min(most.saturating_sub(1)))
         }
         _ => Vec::new(),
@@ -483,10 +487,16 @@ pub(crate) fn place_squares(
 
     // The squares in the place of the cascades of this camera; the other cameras read the
     // same pages and need none.
+    // Bevy tells the shaders where the cascades of the next light begin by how many this one
+    // may have: with another light the ones left are there too, squares of the first level
+    // that see next to nothing.
+    let left = if another { SQUARES - squares.len() } else { 0 };
+    let nothing = Square { level: 0, first: levels.levels[0].window };
     for (of, cascades) in cascades.cascades.iter_mut() {
         cascades.clear();
         if *of == camera {
-            cascades.extend(squares.iter().map(|square| cascade(&levels, square, square_pages)));
+            let squares = squares.iter().chain(std::iter::repeat_n(&nothing, left));
+            cascades.extend(squares.map(|square| cascade(&levels, square, square_pages)));
         }
     }
     let changed_at = sun.ages.changed_at;
@@ -619,11 +629,34 @@ mod tests {
         let camera = world.spawn((Camera3d::default(), Camera::default(), GlobalTransform::from_xyz(10.0, 20.0, 2.0))).id();
         let mut cascades = Cascades::default();
         cascades.cascades.insert(camera, vec![Cascade::default(); 4]);
-        let config = CascadeShadowConfig { bounds: vec![10.0, 30.0, 90.0, 270.0], overlap_proportion: 0.2, minimum_distance: 0.1 };
-        let light = world.spawn((DirectionalLight { shadow_maps_enabled: true, ..default() }, GlobalTransform::default(), config, cascades)).id();
+        let sun = |illuminance| DirectionalLight { shadow_maps_enabled: true, illuminance, ..default() };
+        let light = world.spawn((sun(100_000.0), GlobalTransform::default(), cascades)).id();
+        let of_the_sun = |world: &World| world.get::<Cascades>(light).unwrap().cascades[&camera].len();
         // Without Facet's features the cascades stay.
         world.run_system_cached(place_squares).unwrap();
-        assert_eq!(world.get::<Cascades>(light).unwrap().cascades[&camera].len(), 4);
+        assert_eq!(of_the_sun(&world), 4);
         assert!(world.get::<VirtualShadowView>(camera).is_none());
+        // With them but without a depth to know the pixels from, too.
+        world.insert_resource(crate::facet::FacetSupport::lacking(bevy::render::settings::WgpuFeatures::empty()));
+        world.run_system_cached(place_squares).unwrap();
+        assert_eq!(of_the_sun(&world), 4);
+        // Then they are the squares, and with nothing on screen yet there are none.
+        world.entity_mut(camera).insert(DepthPrepass);
+        world.run_system_cached(place_squares).unwrap();
+        assert_eq!(of_the_sun(&world), 0);
+        assert!(world.get::<VirtualShadowView>(camera).unwrap().squares.is_empty() && world.get::<VirtualSunLight>(light).is_some());
+        // A weaker light with shadows keeps its cascades, and those of the sun are as many as
+        // Bevy counts, so that the shaders find the others after them.
+        let mut cascades = Cascades::default();
+        cascades.cascades.insert(camera, vec![Cascade::default(); 2]);
+        let moon = world.spawn((sun(1_000.0), GlobalTransform::default(), cascades)).id();
+        world.run_system_cached(place_squares).unwrap();
+        assert_eq!(of_the_sun(&world), SQUARES);
+        assert_eq!(world.get::<Cascades>(moon).unwrap().cascades[&camera].len(), 2);
+        assert!(world.get::<VirtualSunLight>(moon).is_none());
+        // Unless the camera does not see it.
+        world.entity_mut(moon).insert(RenderLayers::layer(3));
+        world.run_system_cached(place_squares).unwrap();
+        assert_eq!(of_the_sun(&world), 0);
     }
 }

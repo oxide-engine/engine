@@ -1435,6 +1435,7 @@ pub(crate) fn prepare_views(
     let instances = instances.in_order();
     let dynamic = instances.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
+    shadow_changes.sways = bulk.sways() || instances.iter().any(|instance| extracted_materials.motion(&instance.material).by_itself);
     // (The batches of foliage say nothing here: they are made again all the time while the
     // camera moves, and the virtual shadow maps draw the pages on screen again in turn while
     // they do. `windows.rs`.) Meshes that have just loaded may be those of a batch.
@@ -3203,18 +3204,24 @@ pub(crate) fn prepare_shadow_bind_groups(
         .collect();
     // With a virtual shadow map the cascades of the sun are squares of pages that Bevy draws
     // its meshes into (`virtual_shadows::windows`): Facet draws into the pages themselves.
-    let virtual_camera = virtual_shadows.camera();
-    // What that camera had for its cascades goes at once: when nothing else has a shadow
-    // map this returns before it gets to it, and Facet went on drawing the trees of the
-    // cascades of before into the squares.
-    if let Some(camera) = virtual_camera {
-        commands.entity(camera).try_remove::<FacetShadowBindGroups>();
-    }
-    let mut cameras: Vec<_> = views.iter().map(|(entity, view, res, lights_of)| (entity, view, res, lights_of.filter(|_| virtual_camera != Some(entity)))).collect();
+    let mut cameras: Vec<_> = views
+        .iter()
+        .map(|(entity, view, res, lights_of)| {
+            let mut light_views = shadow_light_views(&lights, lights_of);
+            light_views.retain(|(light_view, _)| !virtual_shadows.is_square(*light_view));
+            // What the camera had for its cascades goes at once: when nothing else has a
+            // shadow map this returns before it gets to it, and Facet went on drawing the
+            // trees of the cascades of before into the squares.
+            if light_views.is_empty() {
+                commands.entity(entity).try_remove::<FacetShadowBindGroups>();
+            }
+            (entity, view, res, light_views)
+        })
+        .collect();
     cameras.sort_by_key(|(entity, ..)| *entity);
     let largest = cameras
         .iter()
-        .flat_map(|(_, _, _, lights_of)| shadow_light_views(&lights, *lights_of))
+        .flat_map(|(.., light_views)| light_views.iter().copied())
         .chain(shared.iter().copied())
         .fold(UVec2::ZERO, |size, (_, light)| size.max(light.viewport.zw()));
     if largest == UVec2::ZERO {
@@ -3358,9 +3365,9 @@ pub(crate) fn prepare_shadow_bind_groups(
     // of the shadow map while the next map is being made.
     far_views.clear();
     let mut far_pieces = HashMap::new();
-    for (_, view, _, lights_of) in &cameras {
+    for (_, view, _, light_views) in &cameras {
         let camera_pos = view.world_from_view.translation();
-        for (light, light_view) in shadow_light_views(&lights, *lights_of) {
+        for &(light, light_view) in light_views {
             let size = light_view.viewport.zw();
             let Some(piece) = far_maps.prepare(light_view.retained_view_entity, size, &far_cascades, &device, &far_layout) else { continue };
             let piece = piece.map(|(piece, of)| {
@@ -3376,11 +3383,11 @@ pub(crate) fn prepare_shadow_bind_groups(
     let far_binding = far_views.binding();
     // Counter slots: the cascades of the first camera, then the shared views.
     let mut next_slot = 0u32;
-    for (index, (entity, view, res, lights_of)) in cameras.iter().enumerate() {
+    for (index, (entity, view, res, light_views)) in cameras.iter().enumerate() {
         let camera = lod_camera(view, pixel_error.0);
         let camera_pos = view.world_from_view.translation();
         let (mut cull, mut far) = (HashMap::new(), HashMap::new());
-        for (light, light_view) in shadow_light_views(&lights, *lights_of) {
+        for &(light, light_view) in light_views {
             let slot = if index == 0 { next_slot } else { u32::MAX };
             next_slot += (index == 0) as u32;
             let blocks = match far_pieces.remove(&light) {
@@ -3403,8 +3410,7 @@ pub(crate) fn prepare_shadow_bind_groups(
         }
         // The first camera keeps its groups with shared lights alone: its
         // shadow pass copies the counters of all the light views.
-        let any = lights_of.is_some_and(|lights| !lights.lights.is_empty());
-        if !any && cull.is_empty() && far.is_empty() && (index > 0 || shared.is_empty()) {
+        if light_views.is_empty() && cull.is_empty() && far.is_empty() && (index > 0 || shared.is_empty()) {
             commands.entity(*entity).remove::<FacetShadowBindGroups>();
         } else {
             commands.entity(*entity).insert(groups(res, cull, far, far_binding.as_ref()));

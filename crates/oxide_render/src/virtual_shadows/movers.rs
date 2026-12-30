@@ -46,6 +46,15 @@ pub struct MovesShadow;
 #[reflect(Component, Default)]
 pub struct ShadowStandsStill;
 
+/// Says that what casts a shadow changed shape in a box of the world, where nothing else would:
+/// the ground of a terrain under the brush of the editor, whose meshes have
+/// [`ShadowStandsStill`] and whose heights are read by their shader.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct StillShadowChanged {
+    pub low: Vec3,
+    pub high: Vec3,
+}
+
 /// On a mesh that stands still and casts a shadow: where it was when it was last looked at,
 /// and the box of the world it filled. Taken away when it moves, hides or goes: the pages
 /// under that box are then drawn again.
@@ -105,9 +114,13 @@ pub(crate) fn follow_meshes(
     mut commands: Commands,
     mut shadows: ResMut<MeshShadows>,
     graphs: Option<Res<Assets<GraphMaterialAsset>>>,
+    mut told: MessageReader<StillShadowChanged>,
     changed: Query<OfCaster, (Caster, Without<MovesShadow>, Looked)>,
     movers: Query<(&GlobalTransform, &Aabb, &InheritedVisibility, Has<SkinnedMesh>), (Caster, With<MovesShadow>)>,
 ) {
+    for changed in told.read() {
+        shadows.stale(changed.low, changed.high);
+    }
     for (entity, transform, aabb, visible, stood, graph, skinned, morphed) in &changed {
         let world_from_local = transform.affine();
         let waves = graph.and_then(|graph| graphs.as_ref()?.get(graph)).is_some_and(|material| material.extension.moving_outline);
@@ -244,7 +257,7 @@ mod tests {
     #[test]
     fn a_mesh_that_moves_is_told_apart_and_leaves_its_place_stale() {
         let mut app = App::new();
-        app.init_resource::<MeshShadows>().add_systems(Update, follow_meshes).add_observer(left);
+        app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_systems(Update, follow_meshes).add_observer(left);
         let aabb = Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(1.0));
         let crate_ = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::from_xyz(10.0, 0.0, 0.0), aabb, InheritedVisibility::VISIBLE)).id();
         let ground = app.world_mut().spawn((Mesh3d::default(), ShadowStandsStill, GlobalTransform::default(), aabb, InheritedVisibility::VISIBLE)).id();
@@ -264,14 +277,19 @@ mod tests {
         assert_eq!(shadows.stale, [(Vec3::new(9.0, -1.0, -1.0), Vec3::new(11.0, 1.0, 1.0))]);
         assert_eq!(shadows.moving, [(Vec3::new(11.0, -1.0, -1.0), Vec3::new(13.0, 1.0, 1.0))]);
         assert!(app.world().get::<MovesShadow>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_none());
-        // What stands still in the world though its entity moves says nothing.
+        // What stands still in the world though its entity moves says nothing..
         assert!(app.world().get::<MovesShadow>(ground).is_none() && app.world().get::<StandsAt>(ground).is_none());
+        // ..until who draws it says that it is another shape.
+        app.world_mut().resource_mut::<MeshShadows>().stale.clear();
+        app.world_mut().write_message(StillShadowChanged { low: Vec3::ZERO, high: Vec3::ONE });
+        app.update();
+        assert_eq!(app.world().resource::<MeshShadows>().stale, [(Vec3::ZERO, Vec3::ONE)]);
     }
 
     #[test]
     fn a_mesh_that_stood_still_and_goes_leaves_its_place_stale() {
         let mut app = App::new();
-        app.init_resource::<MeshShadows>().add_systems(Update, follow_meshes).add_observer(left);
+        app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_systems(Update, follow_meshes).add_observer(left);
         let aabb = Aabb::from_min_max(Vec3::ZERO, Vec3::ONE);
         let rock = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::default(), aabb, InheritedVisibility::VISIBLE)).id();
         app.update();
