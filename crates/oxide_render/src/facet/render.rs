@@ -762,8 +762,9 @@ impl ExtractedInstances {
 
     /// An instance that stands still is not as the shadow maps that stay have it.
     fn changes(&mut self, asset: AssetId<FacetAsset>, mesh: u32, world_from_local: Affine3A, material: super::material::InstanceMaterial, appeared: bool) {
-        // A level that loads: more than anybody would follow one by one.
-        if self.changes.len() < MOST_STILL_CHANGES {
+        // With the virtual shadow maps off nobody asks, and what moves would say it at every
+        // frame. (On, more than so many is a level that loads: nobody follows them one by one.)
+        if self.keeps_moved && self.changes.len() < MOST_STILL_CHANGES {
             self.changes.push(StillChange { asset, mesh, world_from_local, material, appeared });
         }
     }
@@ -1406,7 +1407,11 @@ pub(crate) fn prepare_views(
         })
         .map(|(_, view, ..)| view.world_from_view.translation());
     // What the virtual shadow maps are told: where what stands still changed, and where what
-    // has moved is now.
+    // has moved is now. Nothing when they are off.
+    let told = instances.keeps_moved;
+    if !told {
+        instances.changes.clear();
+    }
     let box_of = |asset, mesh, world_from_local: &Affine3A, material: &super::material::InstanceMaterial| {
         let (low, high) = gpu.mesh_aabb(gpu.mesh_index(asset, mesh)?)?;
         let (low, high) = super::bulk::world_aabb(world_from_local, low, high);
@@ -1431,13 +1436,13 @@ pub(crate) fn prepare_views(
     });
     shadow_changes.moving.clear();
     let instances = &*instances;
-    for instance in instances.live.values().map(|live| &live.instance).filter(|instance| instance.moved) {
+    for instance in instances.live.values().map(|live| &live.instance).filter(|instance| told && instance.moved) {
         shadow_changes.moving.extend(box_of(instance.asset, instance.mesh, &instance.world_from_local, &instance.material));
     }
     let instances = instances.in_order();
     let dynamic = instances.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
-    shadow_changes.sways = bulk.sways() || instances.iter().any(|instance| extracted_materials.motion(&instance.material).by_itself);
+    shadow_changes.sways = told && (bulk.sways() || instances.iter().any(|instance| extracted_materials.motion(&instance.material).by_itself));
     // (The batches of foliage say nothing here: they are made again all the time while the
     // camera moves, and the virtual shadow maps draw the pages on screen again in turn while
     // they do. `windows.rs`.) Meshes that have just loaded may be those of a batch.
@@ -3234,6 +3239,7 @@ pub(crate) fn prepare_shadow_bind_groups(
         .chain(shared.iter().copied())
         .fold(UVec2::ZERO, |size, (_, light)| size.max(light.viewport.zw()));
     if largest == UVec2::ZERO {
+        far_maps.clear();
         return;
     }
     // Without the software raster the texture is only bound, never written.

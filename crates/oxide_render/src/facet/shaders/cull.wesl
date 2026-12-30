@@ -314,9 +314,11 @@ const MOVES_ITSELF: u32 = 0x02000000u;
 
 /// By how many metres World Position Offset, the relief of the ground and the weather wind
 /// can move the vertices of the instance: bits 16–24 of `flags` are the margin of the first
-/// two in tenths of a metre, bits 0–7 the wind.
+/// two (`motion_flags` in `bulk.rs`: tenths of a metre up to 25.6 m, then four at a time), bits
+/// 0–7 the wind.
 fn moved(instance: Instance) -> f32 {
-    let margin = f32((instance.flags >> 16u) & 0x1ffu) * 0.1;
+    let steps = f32((instance.flags >> 16u) & 0x1ffu);
+    let margin = min(steps, 256.0) * 0.1 + max(steps - 256.0, 0.0) * 0.4;
     let wind = f32(instance.flags & 0x00ffu) / 32.0;
     return margin + select(0.0, clamp(wind * 2.0, 0.5, 4.0), wind > 0.0);
 }

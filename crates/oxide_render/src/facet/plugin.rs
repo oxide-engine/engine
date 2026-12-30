@@ -241,6 +241,10 @@ impl Plugin for FacetPlugin {
             .init_resource::<render::FacetViewBufferCache>()
             .init_resource::<render::PixelError>()
             .init_resource::<super::far_shadows::FarShadowMaps>()
+            // Of `virtual_shadows`, which Facet asks and tells: off where its plugin is not.
+            .init_resource::<crate::virtual_shadows::VirtualShadowSettings>()
+            .init_resource::<crate::virtual_shadows::VirtualShadows>()
+            .init_resource::<crate::virtual_shadows::ShadowChanges>()
             .init_resource::<render::FacetReadbacks>()
             .init_resource::<render::StreamingFeedback>()
             .init_resource::<super::texture_feedback::TextureFeedback>()

@@ -113,11 +113,14 @@ pub struct Foot {
 }
 
 /// Bits 16–25 of the instances' `flags`: by how much the material and the relief of the
-/// ground (`relief`, in metres) can move the vertices, in tenths of a metre, rounded up
-/// (`wpo_growth` in `cull.wesl`), and whether the material goes on moving them by itself.
+/// ground (`relief`, in metres) can move the vertices, rounded up (`moved` in `cull.wesl`), and
+/// whether the material goes on moving them by itself. In tenths of a metre up to 25.6 m, and
+/// four tenths at a time from there on: a material may ask for a hundred metres.
 pub(crate) fn motion_flags(motion: Motion, relief: f32) -> u32 {
-    let tenths = ((motion.margin + relief) * 10.0).ceil().clamp(0.0, 511.0) as u32;
-    (tenths << 16) | if motion.by_itself { MOVES_ITSELF } else { 0 }
+    let metres = motion.margin + relief;
+    let tenths = (metres * 10.0).ceil().max(0.0);
+    let steps = if tenths <= 256.0 { tenths } else { (256.0 + ((metres - 25.6) * 2.5).ceil()).min(511.0) };
+    ((steps as u32) << 16) | if motion.by_itself { MOVES_ITSELF } else { 0 }
 }
 
 /// Its shadow in the pages of a virtual shadow map near the camera is drawn at every frame.
@@ -686,6 +689,12 @@ mod tests {
         // Rounded up: what moves by less than a step still moves.
         assert_eq!(still(0.01) >> 16, 1);
         assert_eq!((still(1e9), margin ^ still(1e9)), (0x01ff_0000, MOVES_ITSELF));
+        // As `moved` reads it: never less than asked for, up to the most a material may ask.
+        for metres in [0.0, 0.05, 1.0, 25.55, 25.6, 25.7, 51.2, 99.9, 100.0, 127.0] {
+            let steps = (still(metres) >> 16) as f32;
+            let read = if steps <= 256.0 { steps * 0.1 } else { 25.6 + (steps - 256.0) * 0.4 };
+            assert!(read >= metres - 1e-4 && read <= metres + 0.4001, "{metres} is read as {read}");
+        }
     }
 
     #[test]

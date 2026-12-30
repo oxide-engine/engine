@@ -119,6 +119,8 @@ pub(crate) struct FromRenderer {
     /// Something changed and nobody can say where: too much of it, or meshes or finer detail
     /// that have just loaded.
     pub everywhere: bool,
+    /// Something of Facet's changed, wherever.
+    pub something: bool,
 }
 
 /// From the renderer to here.
@@ -150,6 +152,7 @@ pub(crate) struct VirtualSun {
     /// The squares over those pages, to draw again as soon as there is room.
     next: VecDeque<Square>,
     ages: Ages,
+    late: Late,
     /// The squares over the old pages still to draw again in this round, how many it had,
     /// and the frame the last of them was drawn in.
     round: (VecDeque<Square>, usize, u32),
@@ -201,6 +204,42 @@ impl Ages {
                 self.owed[level] = false;
             }
         }
+    }
+}
+
+/// When all the pages on screen are drawn again though nobody says that anything changed: some
+/// time after the last change, for what arrives late and says nothing (the texture with the
+/// holes of a leaf, a mesh that Bevy does not draw until its material has loaded), and
+/// every now and then, for all that could change in a way nobody looks for. A page is wrong for
+/// as long as it is kept. (`light_shadows.rs` does the same for the lamps.)
+#[derive(Clone, Copy, Debug, Default)]
+struct Late {
+    changed: u32,
+    settled: bool,
+    round: u32,
+}
+
+/// Frames after the last change, and between a round and the next with nothing changed.
+const SETTLE: u32 = 60;
+const REFRESH: u32 = 900;
+
+impl Late {
+    /// Whether it is time. `changed`: something did in this frame. `everywhere`: the pages are
+    /// drawn again anyway.
+    fn is_time(&mut self, serial: u32, changed: bool, everywhere: bool) -> bool {
+        if changed || everywhere {
+            self.changed = serial;
+            self.settled = false;
+        }
+        let settles = !self.settled && serial.wrapping_sub(self.changed) >= SETTLE;
+        let time = settles || serial.wrapping_sub(self.round) >= REFRESH;
+        if settles {
+            self.settled = true;
+        }
+        if time || everywhere {
+            self.round = serial;
+        }
+        time
     }
 }
 
@@ -390,8 +429,10 @@ pub(crate) fn place_squares(
     let square_pages = (shadow_map.size as u32 / PAGE).clamp(1, LEVEL_PAGES);
 
     // Where Bevy's meshes changed, from this frame on.
+    let mut something = false;
     if let Some(meshes) = &mut moving_meshes {
         let stale = std::mem::take(&mut meshes.stale);
+        something |= !stale.is_empty();
         sun.changed.extend(stale.iter().map(|&(low, high)| Changed { serial, low, high }));
         meshes.sent.extend(stale);
     }
@@ -402,6 +443,7 @@ pub(crate) fn place_squares(
         report = from.report.take();
         sun.changed.append(&mut from.changed);
         everywhere = std::mem::take(&mut from.everywhere);
+        something |= std::mem::take(&mut from.something);
     }
     if let Some(report) = report
         && let Some((_, windows)) = sun.windows.iter().find(|(of, _)| *of == report.serial)
@@ -452,7 +494,9 @@ pub(crate) fn place_squares(
     // while the sun turns is thrown away and waits, which would leave the round even less
     // room.
     let remade = !remade.is_empty() || batches_gone.read().count() > 0;
-    sun.ages.advance(serial, eyes[0], everywhere || remade, !batches.is_empty());
+    let everywhere = everywhere || remade;
+    let late = sun.late.is_time(serial, something, everywhere);
+    sun.ages.advance(serial, eyes[0], everywhere || late, !batches.is_empty());
     // (A report from before the last square of the round before was drawn calls old what it
     // has just drawn.)
     if sun.round.0.is_empty() && sun.waiting.0.wrapping_sub(sun.round.2) < u32::MAX / 2 {
@@ -573,6 +617,23 @@ mod tests {
         assert!((2..=8).contains(&pages.len()), "{pages:?}");
         // Another, a kilometre away, touches nothing that is seen.
         assert!(changed_pages(&levels, &on_screen, &[Changed { serial: 3, low: eye + 1000.0, high: eye + 1001.0 }]).is_empty());
+    }
+
+    #[test]
+    fn what_arrives_late_is_drawn_too() {
+        let mut late = Late::default();
+        let mut rounds = Vec::new();
+        for serial in 1..=2000 {
+            // Something changes in ten frames in a row.
+            if late.is_time(serial, (100..110).contains(&serial), false) {
+                rounds.push(serial);
+            }
+        }
+        // Once when it has settled, and then every now and then. (The first is that of the start.)
+        assert_eq!(rounds, [SETTLE, 109 + SETTLE, 109 + SETTLE + REFRESH, 109 + SETTLE + 2 * REFRESH]);
+        // Where everything changes all the time there is nothing to add.
+        let mut late = Late::default();
+        assert!((1..=2000).all(|serial| !late.is_time(serial, true, true)));
     }
 
     #[test]

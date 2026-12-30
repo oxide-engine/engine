@@ -40,6 +40,7 @@ use bevy::render::view::{RenderShadowMapVisibleEntities, RetainedViewEntity};
 use bevy::render::{Extract, ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 
 use crate::scalability::RenderScalability;
+use crate::virtual_shadows::VirtualSunLight;
 
 /// Metres above what the camera sees where a cascade still tells the heights apart. Bevy
 /// ends it at the top of what is seen, and flattens there the crowns that cast the shadow.
@@ -159,12 +160,20 @@ pub(crate) fn give_back_what_was_asked(mut lights: Query<(&mut CascadeShadowConf
 }
 
 /// While Bevy copies the lights for the renderer the component holds the bounds of the
-/// cascades that were built: it copies them with the cascades, and lists what each sees.
-fn lend_engine_cascades(mut main: ResMut<MainWorld>, mut lights: Local<Option<QueryState<(&'static mut CascadeShadowConfig, &'static mut EngineCascades)>>>) {
+/// cascades that were built: it copies them with the cascades, and lists what each sees. A sun
+/// with a virtual shadow map has squares of pages in the place of the cascades, always as many
+/// however many cascades its level asks for: Bevy draws one for each bound, and none without.
+fn lend_engine_cascades(
+    mut main: ResMut<MainWorld>,
+    mut lights: Local<Option<QueryState<(&'static mut CascadeShadowConfig, &'static mut EngineCascades, Has<VirtualSunLight>)>>>,
+) {
     let lights = lights.get_or_insert_with(|| main.query());
-    for (mut config, mut engine) in lights.iter_mut(&mut main) {
+    for (mut config, mut engine, virtual_sun) in lights.iter_mut(&mut main) {
         if !engine.bounds.is_empty() {
-            let bounds = engine.bounds.clone();
+            let mut bounds = engine.bounds.clone();
+            if virtual_sun {
+                bounds.resize(crate::virtual_shadows::SQUARES, 1.0);
+            }
             engine.bypass_change_detection().asked = std::mem::replace(&mut config.bypass_change_detection().bounds, bounds);
         }
     }
@@ -351,6 +360,27 @@ mod tests {
         let near = split(&[14.0, 70.0, 380.0, 3000.0], 8, 0.5);
         assert!(near.len() == 6 && near[0] == 14.0 && (near[5] - 1500.0).abs() < 0.01, "{near:?}");
         assert!(split(&[], 8, 1.0).is_empty());
+    }
+
+    #[test]
+    fn a_virtual_sun_has_a_view_for_each_square() {
+        let asked = vec![10.0, 40.0, 150.0];
+        let mut main = MainWorld::default();
+        let light = (DirectionalLight::default(), CascadeShadowConfig { bounds: asked.clone(), overlap_proportion: 0.2, minimum_distance: 0.1 });
+        let [sun, moon] = [(); 2].map(|()| main.spawn(light.clone()).id());
+        main.entity_mut(sun).insert(VirtualSunLight);
+        for _ in 0..2 {
+            main.run_system_cached(split_sun_cascades).unwrap();
+            main.run_system_cached(give_back_what_was_asked).unwrap();
+        }
+        let mut world = World::new();
+        world.insert_resource(main);
+        let bounds = |world: &World, light| world.resource::<MainWorld>().get::<CascadeShadowConfig>(light).unwrap().bounds.clone();
+        world.run_system_cached(lend_engine_cascades).unwrap();
+        assert_eq!(bounds(&world, sun).len(), crate::virtual_shadows::SQUARES);
+        assert_eq!(bounds(&world, moon), split(&asked, MAX_CASCADES_PER_LIGHT, 1.0));
+        world.run_system_cached(take_back_engine_cascades).unwrap();
+        assert_eq!((bounds(&world, sun), bounds(&world, moon)), (asked.clone(), asked));
     }
 
     #[test]

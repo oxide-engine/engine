@@ -9,18 +9,18 @@
 //! - a mesh that **stands still** is drawn into the squares of the pages that stand still,
 //!   once. When it appears, goes away, is hidden or moves for the first time, the pages it
 //!   fell on are drawn again ([`MeshShadows::stale`]);
-//! - a mesh that **moves** ([`MovesShadow`]: it has a skin or morph targets, a graph material
-//!   that waves it, or it has moved since it was first seen) is left out of those squares, for
-//!   good, and drawn at every frame into squares of its own, placed around it
-//!   ([`squares_of_movers`]). The renderer
-//!   puts those into the pages of what moves (`moved_meshes` in `resolve.wesl`).
+//! - a mesh that **moves** ([`Moves`]: it has a skin or morph targets, a graph material that
+//!   waves it, or it has moved since it was first seen; or the game says so, [`MovesShadow`]) is
+//!   left out of those squares, for good, and drawn at every frame into squares of its own,
+//!   placed around it ([`squares_of_movers`]). The renderer puts those into the pages of what
+//!   moves (`moved_meshes` in `resolve.wesl`).
 //!
 //! Which meshes a cascade of a light draws is a list Bevy makes in the main world
 //! (`CascadesVisibleEntities`): [`sort_casters`] takes from each square the meshes that are
 //! not for it.
 
 use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::CascadesVisibleEntities;
+use bevy::camera::visibility::{CascadesVisibleEntities, RenderLayers};
 use bevy::light::NotShadowCaster;
 use bevy::math::Affine3A;
 use bevy::mesh::morph::MeshMorphWeights;
@@ -31,13 +31,21 @@ use super::clipmap::{LEVELS, Levels, level_of};
 use super::windows::{Square, VirtualSun};
 use crate::material_graph::runtime::GraphMaterialAsset;
 
-/// On a mesh whose shadow moves: it is drawn at every frame into the pages of what moves of
-/// the virtual shadow map of the sun. The engine puts it on the meshes with a skin, morph
-/// targets or a graph material that changes their outline by itself, and on those that move;
-/// a game may put it on a mesh whose vertices move in a shader of its own.
+/// For a mesh whose vertices move in a shader of its own: its shadow is drawn at every frame
+/// into the pages of what moves of the virtual shadow map of the sun. A mesh with a skin, morph
+/// targets or a graph material that changes its outline by itself does not need it, nor one
+/// whose entity moves: the engine finds those.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default)]
 pub struct MovesShadow;
+
+/// The same, on what the engine has found by itself. Not a type that can be reflected: it is
+/// about this run of the game, and a level saved in the editor must not have it.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct Moves;
+
+/// Every mesh whose shadow moves, whoever said so.
+type Mover = Or<(With<Moves>, With<MovesShadow>)>;
 
 /// On a mesh whose entity moves while what it draws stands still in the world (the patches
 /// of a terrain, handed from place to place as the camera goes): its shadow is drawn once,
@@ -109,24 +117,37 @@ type OfCaster = (
 );
 
 /// Looks at the meshes that changed: which stand still and where, which have begun to move.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn follow_meshes(
     mut commands: Commands,
     mut shadows: ResMut<MeshShadows>,
     graphs: Option<Res<Assets<GraphMaterialAsset>>>,
     mut told: MessageReader<StillShadowChanged>,
-    changed: Query<OfCaster, (Caster, Without<MovesShadow>, Looked)>,
-    movers: Query<(&GlobalTransform, &Aabb, &InheritedVisibility, Has<SkinnedMesh>), (Caster, With<MovesShadow>)>,
+    changed: Query<OfCaster, (Caster, Without<Moves>, Without<MovesShadow>, Looked)>,
+    casters: Query<OfCaster, (Caster, Without<Moves>, Without<MovesShadow>)>,
+    mut casts_again: RemovedComponents<NotShadowCaster>,
+    no_more: Query<Entity, (With<StandsAt>, Or<(With<NotShadowCaster>, With<ShadowStandsStill>, With<MovesShadow>)>)>,
+    other_layers: Query<&StandsAt, Changed<RenderLayers>>,
+    movers: Query<(&GlobalTransform, &Aabb, &InheritedVisibility, Has<SkinnedMesh>), (Caster, Mover)>,
 ) {
     for changed in told.read() {
         shadows.stale(changed.low, changed.high);
     }
-    for (entity, transform, aabb, visible, stood, graph, skinned, morphed) in &changed {
+    // It casts no more, or not among what stands still. (Taking `StandsAt` away says it: `left`.)
+    for entity in &no_more {
+        commands.entity(entity).remove::<StandsAt>();
+    }
+    // Other lights see it now: the sun may be one of them, or not any more.
+    for stood in &other_layers {
+        shadows.stale(stood.low, stood.high);
+    }
+    let again: Vec<Entity> = casts_again.read().filter(|entity| !changed.contains(*entity)).collect();
+    for (entity, transform, aabb, visible, stood, graph, skinned, morphed) in changed.iter().chain(casters.iter_many(&again).flatten()) {
         let world_from_local = transform.affine();
         let waves = graph.and_then(|graph| graphs.as_ref()?.get(graph)).is_some_and(|material| material.extension.moving_outline);
         if skinned || morphed || waves {
             // Taking `StandsAt` away says that the pages under it are stale (`left`).
-            commands.entity(entity).remove::<StandsAt>().insert(MovesShadow);
+            commands.entity(entity).remove::<StandsAt>().insert(Moves);
             continue;
         }
         if !visible.get() {
@@ -141,7 +162,7 @@ pub(crate) fn follow_meshes(
                 commands.entity(entity).insert(StandsAt { world_from_local, low, high });
             }
             Some(stood) if stood.world_from_local != world_from_local => {
-                commands.entity(entity).remove::<StandsAt>().insert(MovesShadow);
+                commands.entity(entity).remove::<StandsAt>().insert(Moves);
             }
             // Another mesh in the same place.
             Some(stood) if (stood.low, stood.high) != (low, high) => {
@@ -232,7 +253,7 @@ pub(crate) fn squares_of_movers(levels: &Levels, boxes: &[(Vec3, Vec3)], eyes: &
 /// Takes from each square of the sun the meshes that are not for it: those that move from
 /// the squares of the pages that stand still, the others from the squares of what moves.
 /// After Bevy has listed what each cascade of the light sees.
-pub(crate) fn sort_casters(sun: Res<VirtualSun>, mut lights: Query<&mut CascadesVisibleEntities>, movers: Query<(), With<MovesShadow>>) {
+pub(crate) fn sort_casters(sun: Res<VirtualSun>, mut lights: Query<&mut CascadesVisibleEntities>, movers: Query<(), Mover>) {
     let Some((light, camera, moving_from)) = sun.drawn() else { return };
     let Ok(mut visible) = lights.get_mut(light) else { return };
     let Some(squares) = visible.entities.get_mut(&camera) else { return };
@@ -265,7 +286,7 @@ mod tests {
         // It appeared: the pages there are drawn again, with it.
         let stale = std::mem::take(&mut app.world_mut().resource_mut::<MeshShadows>().stale);
         assert_eq!(stale, [(Vec3::new(9.0, -1.0, -1.0), Vec3::new(11.0, 1.0, 1.0))]);
-        assert!(app.world().get::<StandsAt>(crate_).is_some() && app.world().get::<MovesShadow>(crate_).is_none());
+        assert!(app.world().get::<StandsAt>(crate_).is_some() && app.world().get::<Moves>(crate_).is_none());
         app.update();
         assert!(app.world().resource::<MeshShadows>().stale.is_empty());
         // It moves: where it stood is stale, and from now on it is one of those that move.
@@ -276,9 +297,11 @@ mod tests {
         let shadows = app.world().resource::<MeshShadows>();
         assert_eq!(shadows.stale, [(Vec3::new(9.0, -1.0, -1.0), Vec3::new(11.0, 1.0, 1.0))]);
         assert_eq!(shadows.moving, [(Vec3::new(11.0, -1.0, -1.0), Vec3::new(13.0, 1.0, 1.0))]);
-        assert!(app.world().get::<MovesShadow>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_none());
+        assert!(app.world().get::<Moves>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_none());
+        // (Not with the component of the games, which a level would be saved with.)
+        assert!(app.world().get::<MovesShadow>(crate_).is_none());
         // What stands still in the world though its entity moves says nothing..
-        assert!(app.world().get::<MovesShadow>(ground).is_none() && app.world().get::<StandsAt>(ground).is_none());
+        assert!(app.world().get::<Moves>(ground).is_none() && app.world().get::<StandsAt>(ground).is_none());
         // ..until who draws it says that it is another shape.
         app.world_mut().resource_mut::<MeshShadows>().stale.clear();
         app.world_mut().write_message(StillShadowChanged { low: Vec3::ZERO, high: Vec3::ONE });
@@ -297,6 +320,36 @@ mod tests {
         app.world_mut().despawn(rock);
         app.update();
         assert_eq!(app.world().resource::<MeshShadows>().stale, [(Vec3::ZERO, Vec3::ONE)]);
+    }
+
+    #[test]
+    fn a_mesh_that_stops_casting_or_changes_lights_leaves_its_place_stale() {
+        let mut app = App::new();
+        app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_systems(Update, follow_meshes).add_observer(left);
+        let aabb = Aabb::from_min_max(Vec3::ZERO, Vec3::ONE);
+        let place = (Vec3::ZERO, Vec3::ONE);
+        let rock = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::default(), aabb, InheritedVisibility::VISIBLE)).id();
+        let stale = |app: &mut App| {
+            app.update();
+            std::mem::take(&mut app.world_mut().resource_mut::<MeshShadows>().stale)
+        };
+        assert_eq!(stale(&mut app), [place]);
+        assert_eq!(stale(&mut app), []);
+        // It casts no more, and then again.
+        app.world_mut().entity_mut(rock).insert(NotShadowCaster);
+        assert_eq!(stale(&mut app), [place]);
+        assert!(app.world().get::<StandsAt>(rock).is_none());
+        app.world_mut().entity_mut(rock).remove::<NotShadowCaster>();
+        assert_eq!(stale(&mut app), [place]);
+        assert!(app.world().get::<StandsAt>(rock).is_some());
+        // Other lights see it.
+        app.world_mut().entity_mut(rock).insert(RenderLayers::layer(3));
+        assert_eq!(stale(&mut app), [place]);
+        assert_eq!(stale(&mut app), []);
+        // The game says that its shader moves it: it is not among what stands still any more.
+        app.world_mut().entity_mut(rock).insert(MovesShadow);
+        assert_eq!(stale(&mut app), [place]);
+        assert_eq!(app.world().resource::<MeshShadows>().moving, [place]);
     }
 
     #[test]

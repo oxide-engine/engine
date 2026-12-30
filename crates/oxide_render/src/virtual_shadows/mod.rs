@@ -37,13 +37,14 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, ViewUniform, ViewUniformOffset, ViewUniforms};
-use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 
 use crate::facet::readback::ReadbackRing;
 use crate::scalability::RenderScalability;
 use clipmap::{CODE_ZERO, LEVEL_PAGES, LEVELS, Levels, PAGE};
-use windows::{Changed, Report, Reports, VirtualShadowView, VirtualSun, VirtualSunLight};
+pub(crate) use windows::VirtualSunLight;
+use windows::{Changed, Report, Reports, VirtualShadowView, VirtualSun};
 
 /// Words of a level in the places of a frame: `VSM_LEVEL_WORDS` in `frame.wesl`.
 const LEVEL_WORDS: u64 = 21845;
@@ -58,8 +59,8 @@ const CULLED: u64 = 16;
 /// Words of the requests: a bit for each page of each level.
 const REQUEST_WORDS: u64 = LEVELS as u64 * 512;
 /// The squares of Bevy's meshes in a frame. Each is a view of the light and a layer of Bevy's
-/// texture, whatever cascades the light has ([`make_room_for_squares`]).
-const SQUARES: usize = 6;
+/// texture, whatever cascades the light has (`lend_engine_cascades` in `sun_shadows.rs`).
+pub(crate) const SQUARES: usize = 6;
 /// More places than this where something changed at a time are everywhere.
 const MOST_CHANGES: usize = 256;
 /// What moves has the shapes that a picture of so many rows asks for, and as far as in one it
@@ -114,12 +115,11 @@ impl Plugin for VirtualShadowsPlugin {
             .init_resource::<VirtualShadowSettings>()
             .init_resource::<VirtualShadows>()
             .init_resource::<ShadowChanges>()
-            .add_systems(RenderStartup, init_pipelines)
-            .add_systems(ExtractSchedule, (extract_settings, extract_meshes, make_room_for_squares.after(bevy::pbr::extract_lights)))
+            .add_systems(ExtractSchedule, (extract_settings, extract_meshes))
             .add_systems(
                 Render,
                 (
-                    mark_the_sun.before(prepare_lights).in_set(RenderSystems::CreateViews),
+                    (make_pipelines, mark_the_sun).before(prepare_lights).in_set(RenderSystems::CreateViews),
                     // The sets of the renderer are in order only for systems the scheduler sees
                     // touching the same data, and `prepare_lights` gives the views their shadow
                     // textures and light views through commands: without saying so this ran
@@ -203,6 +203,48 @@ impl ShadowChanges {
 
 /// The words of a bit for each page of each level.
 const MASK_WORDS: usize = LEVELS * 512;
+
+/// Where something that stands still went away or appeared in the last frames: a bit for each
+/// page. A page that is on screen then waits for its turn to be drawn again; if it leaves the
+/// screen meanwhile it is freed, or it would keep what is not there any more for as long as
+/// pages are kept.
+#[derive(Default)]
+struct Stale {
+    /// Since [`Self::since`], and in as many frames before that.
+    now: Vec<u32>,
+    before: Vec<u32>,
+    since: u32,
+}
+
+/// The frames a round over what changed may take, from the change to its last square.
+const TURN: u32 = 64;
+
+impl Stale {
+    /// Adds the pages of this frame, and gives those of the last ones: none, when nothing
+    /// changed for a while.
+    fn follow(&mut self, frame: u32, changed: Option<&[u32]>) -> Option<Vec<u32>> {
+        if frame.wrapping_sub(self.since) >= TURN {
+            self.before = std::mem::take(&mut self.now);
+            self.since = frame;
+        }
+        if let Some(changed) = changed {
+            self.now.resize(MASK_WORDS, 0);
+            self.now.iter_mut().zip(changed).for_each(|(all, word)| *all |= word);
+        }
+        match (self.now.is_empty(), self.before.is_empty()) {
+            (true, true) => None,
+            (true, false) => Some(self.before.clone()),
+            (false, true) => Some(self.now.clone()),
+            (false, false) => Some(self.now.iter().zip(&self.before).map(|(a, b)| a | b).collect()),
+        }
+    }
+}
+
+/// Whether the main world counts its frames anew: it had no sun with shadows, or no camera
+/// to look at them, for a while, and did not follow what changed meanwhile.
+fn started_over(before: u32, now: u32) -> bool {
+    now.wrapping_sub(before) as i32 <= 0
+}
 
 /// Sets the bits of the pages a box falls on, in some levels.
 fn mark_pages(mask: &mut [u32], levels: &Levels, among: std::ops::Range<usize>, low: Vec3, high: Vec3) {
@@ -458,7 +500,12 @@ struct Pipelines {
     mirror: CachedRenderPipelineId,
 }
 
-fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_server: Res<AssetServer>) {
+/// The first time the mode is on: most games never need them, and a card without Facet's features
+/// may not even be able to make them.
+fn make_pipelines(mut commands: Commands, settings: Res<VirtualShadowSettings>, made: Option<Res<Pipelines>>, cache: Res<PipelineCache>, asset_server: Res<AssetServer>) {
+    if !settings.enabled || made.is_some() {
+        return;
+    }
     let pages = load_embedded_asset!(asset_server.as_ref(), "pages.wesl");
     let resolve = load_embedded_asset!(asset_server.as_ref(), "resolve.wesl");
     let write = || storage_buffer_sized(false, None);
@@ -641,6 +688,11 @@ pub(crate) struct VirtualShadows {
     moving_first: u32,
     /// How far the plants of the pages cast ([`VirtualShadowSettings::plant_reach`]).
     plant_reach: f32,
+    /// The last frame of the main world that was drawn (`VirtualShadowView::serial`).
+    serial: u32,
+    /// Of the squares the main world placed in it, how many Bevy drew: all of them.
+    drawn_squares: (usize, usize),
+    stale: Stale,
     /// Nothing drawn before is of use: the pool or the textures are new.
     reset: bool,
     /// Layers of Bevy's own texture that were drawn in this frame and are not squares: spot
@@ -714,31 +766,33 @@ impl VirtualShadows {
     }
 }
 
-/// As many views, and layers of Bevy's texture, as the squares of a frame may be: Bevy makes
-/// one for each bound of the cascades. In the copy of the light that the renderer has.
-fn make_room_for_squares(settings: Res<VirtualShadowSettings>, mut lights: Query<&mut ExtractedDirectionalLight, With<VirtualSunLight>>) {
-    if settings.enabled {
-        for mut light in &mut lights {
-            light.cascade_shadow_config.bounds.resize(SQUARES, 1.0);
-        }
-    }
-}
+/// The depth bias that says to Bevy's shaders that a light has a virtual shadow map
+/// (`vsm_is_virtual` in `sample.wesl`): one that nobody gives to a light.
+const VIRTUAL_BIAS: f32 = -1e9;
 
 /// Tells Bevy's shaders which light has a virtual shadow map: the one the main world chose
-/// (`windows::place_squares`). `vsm_is_virtual` in `sample.wesl`.
+/// (`windows::place_squares`).
 fn mark_the_sun(
     settings: Res<VirtualShadowSettings>,
     mut shadows: ResMut<VirtualShadows>,
+    pipelines: Option<Res<Pipelines>>,
+    cameras: Query<&ViewPrepassTextures, With<VirtualShadowView>>,
     mut lights: Query<(Entity, &mut ExtractedDirectionalLight), With<VirtualSunLight>>,
 ) {
     shadows.sun = None;
     if !settings.enabled {
         return;
     }
-    if let Some((entity, mut sun)) = lights.iter_mut().find(|(_, light)| light.shadow_maps_enabled) {
-        sun.shadow_depth_bias = -1.0;
-        shadows.sun = Some(entity);
+    let Some((entity, mut sun)) = lights.iter_mut().find(|(_, light)| light.shadow_maps_enabled) else { return };
+    // In the first frame of the mode there are no pipelines yet, and in the first one of a
+    // camera no depth to ask for pages with, while its cascades are squares of pages already:
+    // read as either they are nonsense. The sun has no shadow in that frame.
+    if pipelines.is_none() || !cameras.iter().any(|prepass| depth_to_mark(prepass).is_some()) {
+        sun.shadow_maps_enabled = false;
+        return;
     }
+    sun.shadow_depth_bias = VIRTUAL_BIAS;
+    shadows.sun = Some(entity);
 }
 
 /// The levels of the frame, the textures and the buffers, and our texture in the place of
@@ -859,6 +913,11 @@ fn prepare(
     }
     let (Some(carrier), Some(buffers)) = (&shadows.carrier, &shadows.buffers) else { return };
 
+    if started_over(shadows.serial, placed.serial) {
+        shadows.reset = true;
+        shadows.stale = default();
+    }
+    shadows.serial = placed.serial;
     let eye = view.world_from_view.translation();
     let levels = placed.levels.clone();
     if settings.stats && shadows.light_epoch != levels.light_epoch {
@@ -882,37 +941,41 @@ fn prepare(
             if crowd { ": the pages on screen are drawn again in turn" } else { "" }
         );
     }
-    if everywhere || !changes.gone.is_empty() {
+    if everywhere || !(changes.gone.is_empty() && changes.appeared.is_empty()) {
         let mut to_main = reports.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         to_main.everywhere |= everywhere;
+        to_main.something = true;
         if !crowd {
             to_main.changed.extend(changes.gone.iter().map(|&(low, high)| Changed { serial: placed.serial, low, high }));
         }
     }
     let moving = moving_pages > 0 && !(changes.moving.is_empty() && changes.moving_meshes.is_empty());
-    let marked = moving || !(changes.appeared.is_empty() && changes.gone.is_empty() && changes.meshes.is_empty());
     shadows.adds = !crowd && !changes.appeared.is_empty();
+    let mut masks = vec![0u32; 3 * MASK_WORDS];
+    let (goes, rest) = masks.split_at_mut(MASK_WORDS);
+    let (stale, added) = rest.split_at_mut(MASK_WORDS);
+    if moving {
+        for (low, high) in changes.moving.iter().chain(&changes.moving_meshes) {
+            mark_pages(goes, &levels, moving_levels as usize..LEVELS, *low, *high);
+        }
+    }
+    // (Of too many the pages nobody looks at are only old: `keep` in `pages.wesl`.)
+    let some = !crowd && !(changes.gone.is_empty() && changes.meshes.is_empty() && changes.appeared.is_empty());
+    if some {
+        for (low, high) in changes.gone.iter().chain(&changes.meshes) {
+            mark_pages(stale, &levels, 0..LEVELS, *low, *high);
+        }
+        for (low, high) in &changes.appeared {
+            mark_pages(added, &levels, 0..LEVELS, *low, *high);
+        }
+        stale.iter_mut().zip(&*added).for_each(|(stale, added)| *stale |= added);
+    }
+    let lately = shadows.stale.follow(shadows.frame, some.then_some(&*stale));
+    let marked = moving || lately.is_some();
+    if let Some(lately) = lately {
+        stale.copy_from_slice(&lately);
+    }
     if marked || shadows.marked {
-        let mut masks = vec![0u32; 3 * MASK_WORDS];
-        let (goes, rest) = masks.split_at_mut(MASK_WORDS);
-        let (stale, added) = rest.split_at_mut(MASK_WORDS);
-        if moving {
-            for (low, high) in changes.moving.iter().chain(&changes.moving_meshes) {
-                mark_pages(goes, &levels, moving_levels as usize..LEVELS, *low, *high);
-            }
-        }
-        // (Of too many the pages nobody looks at are only old: `keep` in `pages.wesl`.)
-        if !crowd {
-            for (low, high) in changes.gone.iter().chain(&changes.meshes) {
-                mark_pages(stale, &levels, 0..LEVELS, *low, *high);
-            }
-        }
-        if shadows.adds {
-            for (low, high) in &changes.appeared {
-                mark_pages(added, &levels, 0..LEVELS, *low, *high);
-            }
-            stale.iter_mut().zip(&*added).for_each(|(stale, added)| *stale |= added);
-        }
         queue.write_buffer(&buffers.changes, 0, bytemuck::cast_slice(&masks));
     }
     changes.appeared.clear();
@@ -943,6 +1006,7 @@ fn prepare(
         squares[count] = GpuSquare { level: square.level, layer: layer as u32 | again, first: square.first.to_array() };
         count += 1;
     }
+    shadows.drawn_squares = (count, placed.squares.len());
     queue.write_buffer(&buffers.squares, 0, bytemuck::cast_slice(&squares));
     // The size of a pixel a metre away.
     let pixel = 2.0 / (view.clip_from_view.y_axis.y.abs() * view.viewport.w as f32).max(1e-6);
@@ -1401,7 +1465,7 @@ fn read_report(mut shadows: ResMut<VirtualShadows>, settings: Res<VirtualShadowS
     }
     shadows.told = shadows.frame;
     info!(
-        "virtual shadows: {} pages asked for, {} kept, {} drawn, {} wait for a place, {} without memory; Bevy's meshes are in {}, came into {} in this frame, {} wait for them; {} are old; {} of {} pages free or to take; {} of {} pages for what moves; texels {:.2} levels coarser for want of pages; {} small and {} large clusters, {} triangles{}",
+        "virtual shadows: {} pages asked for, {} kept, {} drawn, {} wait for a place, {} without memory; Bevy's meshes are in {}, came into {} in this frame ({} of {} squares drawn), {} wait for them; {} are old; {} of {} pages free or to take; {} of {} pages for what moves; texels {:.2} levels coarser for want of pages; {} small and {} large clusters, {} triangles{}",
         counters[5],
         counters[8],
         counters[15],
@@ -1409,6 +1473,8 @@ fn read_report(mut shadows: ResMut<VirtualShadows>, settings: Res<VirtualShadowS
         counters[6],
         counters[12],
         counters[11],
+        shadows.drawn_squares.0,
+        shadows.drawn_squares.1,
         waits,
         is_old,
         counters[0] + counters[1] + counters[2],
@@ -1432,11 +1498,10 @@ mod tests {
         // `extract_settings` reads the main world, which a test has not: it takes one
         // resource of each world and nothing else.
         let mut world = World::new();
-        IntoSystem::into_system(make_room_for_squares).initialize(&mut world);
         IntoSystem::into_system(mark_the_sun).initialize(&mut world);
         IntoSystem::into_system(prepare).initialize(&mut world);
         IntoSystem::into_system(read_report).initialize(&mut world);
-        IntoSystem::into_system(init_pipelines).initialize(&mut world);
+        IntoSystem::into_system(make_pipelines).initialize(&mut world);
     }
 
     #[test]
@@ -1496,6 +1561,29 @@ mod tests {
                 assert!(mask[level * 512..][..512] == one_by_one[..], "level {level}, {low} to {high}");
             }
         }
+    }
+
+    #[test]
+    fn a_page_that_leaves_the_screen_after_a_change_is_not_kept() {
+        let mut stale = Stale::default();
+        let mut mask = vec![0; MASK_WORDS];
+        assert!(stale.follow(1, None).is_none());
+        mask[7] = 4;
+        assert_eq!(stale.follow(2, Some(&mask)).unwrap()[7], 4);
+        // Another change some frames later: both, for a turn at least, and for two at most.
+        mask[7] = 0;
+        mask[9] = 1;
+        let both = stale.follow(30, Some(&mask)).unwrap();
+        assert_eq!((both[7], both[9]), (4, 1));
+        let last = (31..=30 + 2 * TURN).take_while(|frame| stale.follow(*frame, None).is_some()).last().unwrap();
+        assert!((30 + TURN..30 + 2 * TURN).contains(&last), "{last}");
+        assert!(stale.follow(last + 1, None).is_none());
+    }
+
+    #[test]
+    fn a_main_world_that_counts_anew_is_noticed() {
+        assert!(!started_over(0, 1) && !started_over(41, 42) && !started_over(41, 60) && !started_over(u32::MAX, 0));
+        assert!(started_over(41, 1) && started_over(1, 1));
     }
 
     #[test]

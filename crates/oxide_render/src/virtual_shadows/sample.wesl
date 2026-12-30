@@ -20,9 +20,10 @@ const VSM_PARAMS: i32 = 16;
 /// `VSM_SOFT_LEVEL` in `virtual_shadows/frame.wesl`.
 const VSM_SOFT_LEVEL: u32 = 6u;
 
-/// A virtual light: `mark_the_sun` in `virtual_shadows/mod.rs`.
+/// A virtual light: `VIRTUAL_BIAS` in `virtual_shadows/mod.rs`. (A light may well have been given a
+/// bias a little below zero.)
 fn vsm_is_virtual(depth_bias: f32) -> bool {
-    return depth_bias < 0.0;
+    return depth_bias < -1e8;
 }
 
 /// Where the pool is in the texture.
