@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 /// Changes whenever the format or the builder changes: it invalidates the blobs.
-pub const FACET_PIPELINE_VERSION: u32 = 27;
+pub const FACET_PIPELINE_VERSION: u32 = 28;
 
 /// Numbers of a conversion.
 #[derive(Clone, Debug, Default)]
@@ -182,7 +182,9 @@ impl Accessors<'_> {
             Some(a) => self.indices(a as usize)?,
             None => (0..positions.len() as u32).collect(),
         };
-        let mut mesh = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0 };
+        // Leaves, needles and blades are seen from both sides; what has a body is not.
+        let solid = !primitive["material"].as_u64().is_some_and(|material| self.doc["materials"][material as usize]["doubleSided"].as_bool().unwrap_or(false));
+        let mut mesh = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0, solid };
         if let Some(parts) = primitive.pointer(crate::assembly::PARTS).and_then(Value::as_array) {
             for part in parts {
                 self.place(part, &mut mesh).context("assembly")?;

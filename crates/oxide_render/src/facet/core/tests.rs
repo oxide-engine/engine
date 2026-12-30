@@ -188,6 +188,34 @@ fn loose_pieces_are_never_larger_than_their_error() {
     }
 }
 
+/// Shingles are not leaves: where one goes the roof under it shows, so a level with fewer
+/// of them comes in when a whole shingle is as small as a pixel. As leaves they went when
+/// they were two pixels wide, and the roofs of a village were full of holes at sixty metres.
+#[test]
+fn solid_pieces_go_when_a_whole_one_is_as_small_as_a_pixel() {
+    // A roof of 20 by 30 cm shingles, two triangles each.
+    let first_error = |solid: bool| {
+        let mut mesh = SourceMesh { solid, ..SourceMesh::default() };
+        for i in 0..64 * 64 {
+            let (x, y) = ((i % 64) as f32 * 0.21, (i / 64) as f32 * 0.31);
+            let base = mesh.positions.len() as u32;
+            for (dx, dy) in [(0.0f32, 0.0f32), (0.2, 0.0), (0.2, 0.3), (0.0, 0.3)] {
+                mesh.positions.push([x + dx, y + dy, (i % 7) as f32 * 0.001]);
+                mesh.normals.push([0.0, 0.0, 1.0]);
+                mesh.uvs.push([dx * 5.0, dy / 0.3]);
+            }
+            mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        mesh.validate().unwrap();
+        let dag = dag::build(&mut mesh);
+        validate::check_invariants(&dag).unwrap();
+        dag.clusters.iter().filter(|c| c.level == 0).map(|c| c.parent_error).fold(f32::MAX, f32::min)
+    };
+    let (leaves, shingles) = (first_error(false), first_error(true));
+    assert!(leaves < 0.2, "as leaves: {leaves}");
+    assert!(shingles >= 0.29, "a hole 30 cm long, error {shingles}");
+}
+
 #[test]
 fn costruzione_deterministica() {
     let mesh = testmesh::islands(9, 16);
@@ -206,6 +234,7 @@ fn mesh_minima() {
         colors: vec![],
         indices: vec![0, 1, 2],
         detail_floor: 0.0,
+        solid: false,
     };
     let dag = built(&mesh);
     assert_eq!(dag.clusters.len(), 1);

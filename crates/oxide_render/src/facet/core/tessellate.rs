@@ -365,6 +365,7 @@ mod tests {
             colors: Vec::new(),
             indices: vec![0, 1, 2],
             detail_floor: 0.0,
+            solid: false,
         };
         let result = tessellate_source(&mut source, 0.25, 100_000);
         assert!(result.triangles_after >= 16);
@@ -387,6 +388,7 @@ mod tests {
             colors: Vec::new(),
             indices: vec![0, 1, 2, 0, 2, 3],
             detail_floor: 0.0,
+            solid: false,
         };
         let mut floored = plane();
         tessellate_source(&mut floored, 0.05, 1_000_000);

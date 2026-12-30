@@ -57,6 +57,12 @@ pub struct SourceMesh {
     /// tessellated surface would otherwise simplify for free, so the
     /// displaced bumps would vanish a few metres away.
     pub detail_floor: f32,
+    /// Its loose pieces are things with a body (shingles, planks, stones) and not sheets
+    /// seen from both sides (leaves, needles, blades of grass). Where one of them goes it
+    /// leaves a hole as large as itself on what it covered: a level with fewer of them comes
+    /// in when a whole piece is as small as a pixel, not when it is two pixels wide as for a
+    /// leaf among leaves. The roofs of a village lost half their shingles sixty metres away.
+    pub solid: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]

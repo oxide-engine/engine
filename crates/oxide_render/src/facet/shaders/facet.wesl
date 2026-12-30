@@ -764,6 +764,12 @@ fn id_color(id: u32) -> vec3<f32> {
     return mix(rgb, vec3(1.0), 0.15);
 }
 
+/// A number for a triangle that is the same in every frame: its place among the clusters to
+/// draw (`packed >> 7`) is not, the culling fills that list in the order its threads end.
+fn triangle_id(item: vec4<u32>, packed: u32) -> u32 {
+    return hash(item.x) ^ ((item.y * 256u + item.z) * 128u + (packed & 127u));
+}
+
 fn ramp(t: f32) -> vec3<f32> {
     let c = clamp(t, 0.0, 1.0);
     return clamp(vec3(1.5 - abs(4.0 * c - 3.0), 1.5 - abs(4.0 * c - 2.0), 1.5 - abs(4.0 * c - 1.0)), vec3(0.0), vec3(1.0));
@@ -793,7 +799,7 @@ fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> 
         behind = behind || clip.w <= 1e-4;
         screen[i] = (clip.xy / clip.w * vec2(0.5, -0.5) + 0.5) * view.viewport.zw;
     }
-    let tone = 0.75 + 0.5 * id_color(packed).x;
+    let tone = 0.75 + 0.5 * id_color(triangle_id(item, packed)).x;
     let fill = vec3(0.03, 0.033, 0.04) * tone;
     // A triangle that passes behind the camera has no edges on screen.
     if behind {
@@ -810,7 +816,7 @@ fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> 
     let height = area / max(sqrt(max(dot(e0, e0), max(dot(e1, e1), dot(e2, e2)))), 1e-3);
     let wire = vec3(1.0, 0.262, 0.01);
     // Small triangles: from the solid wire to the tone of each triangle.
-    let dense = wire * 0.55 * (0.35 + 0.9 * id_color(packed).x);
+    let dense = wire * 0.55 * (0.35 + 0.9 * id_color(triangle_id(item, packed)).x);
     let line = 1.0 - smoothstep(0.35, 1.1, distance);
     return mix(dense, mix(fill, wire, line), smoothstep(2.0, 6.0, height));
 }
@@ -834,7 +840,7 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
 
     var color = vec3(0.0);
     if mode == MODE_TRIANGLES {
-        color = id_color(packed);
+        color = id_color(triangle_id(item, packed));
     } else if mode == MODE_CLUSTERS {
         color = id_color(page * 256u + item.z);
     } else if mode == MODE_INSTANCES {
@@ -842,7 +848,7 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     } else if mode == MODE_VIS_BUFFER {
         // Depth (reverse-Z) on a logarithmic scale, tinted by id.
         let d = clamp(log2(depth * 1e5) / 17.0, 0.0, 1.0);
-        color = vec3(d) * mix(vec3(1.0), id_color(packed), 0.35);
+        color = vec3(d) * mix(vec3(1.0), id_color(triangle_id(item, packed)), 0.35);
     } else if mode == MODE_GROUPS {
         color = id_color(pages[c + 19u] ^ (item.x << 20u));
     } else if mode == MODE_LOD_LEVEL {
@@ -850,7 +856,7 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     } else if mode == MODE_RASTER {
         // Green: software raster. Red: hardware.
         let software = index < VISIBLE_CAPACITY / 2u;
-        color = select(vec3(0.85, 0.2, 0.15), vec3(0.2, 0.8, 0.3), software) * (0.6 + 0.4 * id_color(packed).x);
+        color = select(vec3(0.85, 0.2, 0.15), vec3(0.2, 0.8, 0.3), software) * (0.6 + 0.4 * id_color(triangle_id(item, packed)).x);
     } else if mode == MODE_PAGES {
         // One tint per page: the streaming pages are seen coming and going.
         color = id_color(page / 32768u + 17u);
@@ -863,7 +869,7 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         } else {
             second = VISIBLE_CAPACITY - 1u - index >= first_args[ARGS_DRAW + 1u];
         }
-        color = select(vec3(0.55), vec3(0.15, 0.45, 1.0), second) * (0.7 + 0.3 * id_color(packed).x);
+        color = select(vec3(0.55), vec3(0.15, 0.45, 1.0), second) * (0.7 + 0.3 * id_color(triangle_id(item, packed)).x);
     } else if mode == MODE_OVERDRAW {
         let writes = textureLoad(overdraw_read, pixel).r;
         color = ramp(f32(writes) / 12.0);

@@ -438,10 +438,14 @@ fn island_shapes(indices: &[u32], positions: &[[f32; 3]], locks: &[bool], of_tri
 /// needles made every level of a pine wait until it was four times farther than it had
 /// to be, with sixteen triangles in every pixel. The worst is still never off by more
 /// than [`LOOSE_OUTLIER`] errors. `None` if there are too few pieces.
+///
+/// With `solid` pieces ([`SourceMesh::solid`]) the error is at least the length of the
+/// longest one that goes: the hole it leaves.
 fn thin_islands(
     indices: &[u32],
     positions: &[[f32; 3]],
     locks: &[bool],
+    solid: bool,
 ) -> Option<(Vec<u32>, Vec<(u32, [f32; 3])>, f32)> {
     let triangles = indices.len() / 3;
     let (of_triangle, count) = islands(indices, positions);
@@ -512,9 +516,10 @@ fn thin_islands(
     let mut grown: Vec<(f32, f32)> = Vec::new();
     // Where the triangles of the twigs are in `out`, to drop those too thin to be seen.
     let mut twigs: Vec<(Range<usize>, f32)> = Vec::new();
+    let mut hole = 0.0f32;
     for (island, fate) in all.iter().zip(fate) {
         match fate {
-            Fate::Goes => {}
+            Fate::Goes => hole = hole.max(island.length),
             Fate::AsItIs => {
                 if island.round && !island.locked {
                     twigs.push((out.len()..out.len() + island.triangles.len() * 3, island.width));
@@ -560,6 +565,7 @@ fn thin_islands(
     });
     let worst = grown.last().map_or(0.0, |(error, _)| *error);
     let error = typical.map_or(worst, |(error, _)| *error).max(worst / LOOSE_OUTLIER);
+    let error = if solid { error.max(hole) } else { error };
     // Twigs do not grow, or from afar a crown would be full of brown sausages: they go
     // when they are thinner than a pixel.
     for (place, _) in twigs.into_iter().rev().filter(|(_, width)| *width <= error) {
@@ -741,7 +747,7 @@ fn reduce_group(
     // triangle or two each), and when it costs less than what simplification did. A
     // branch that is pruned counts as an error as long as the branch, however thin.
     if stalled(&simplified) || !loose {
-        if let Some((thinned, new, error)) = thin_islands(&indices, &positions, &locks) {
+        if let Some((thinned, new, error)) = thin_islands(&indices, &positions, &locks, mesh.solid) {
             if !stalled(&thinned) && (stalled(&simplified) || error < simplify_error) {
                 for (source, position) in new {
                     let source = global[source as usize] as usize;

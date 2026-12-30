@@ -86,7 +86,7 @@ impl FacetAsset {
             None => (0..positions.len() as u32).collect(),
         };
         let indices = indices.chunks_exact(3).filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).flatten().copied().collect();
-        let mut source = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0 };
+        let mut source = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0, solid: false };
         source.validate().ok()?;
         if source.normals.is_empty() {
             source.normals = dag::smooth_normals(&source.positions, &source.indices);
