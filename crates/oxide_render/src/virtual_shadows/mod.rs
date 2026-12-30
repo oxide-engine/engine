@@ -20,7 +20,7 @@ mod windows;
 
 pub use movers::{MovesShadow, ShadowStandsStill, StillShadowChanged};
 
-use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::asset::{AssetEventSystems, embedded_asset, load_embedded_asset};
 use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems, RootNonCameraView};
@@ -29,6 +29,7 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::light::SimulationLightSystems;
 use bevy::pbr::{ExtractedDirectionalLight, LightEntity, ShadowView, ViewLightEntities, ViewShadowBindings, prepare_lights};
 use bevy::prelude::*;
+use bevy::shader::Source;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::ExtractComponentPlugin;
 use bevy::render::render_resource::binding_types::{
@@ -73,6 +74,39 @@ const DEPTH_FORMAT: TextureFormat = bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT;
 /// What the rasters write the depth of a frame into, with `atomicMax`.
 const SCRATCH_FORMAT: TextureFormat = TextureFormat::R32Uint;
 
+/// What reads the pages, in Bevy's `shadows.wesl` (`axes.rs` puts it there), and what stands there
+/// until the mode is on for the first time.
+const IN_SHADERS: &str = include_str!("sample.wesl");
+pub(crate) const NOT_IN_SHADERS: &str = include_str!("none.wesl");
+
+/// Whether the shaders with light in them can read the pages.
+#[derive(Resource, Default)]
+pub(crate) struct ShadersReadPages {
+    /// Bevy's `shadows.wesl`, once it has loaded.
+    pub shader: Option<AssetId<Shader>>,
+    changed: bool,
+    /// The renderer has the changed one too: from this frame on.
+    pub ready: bool,
+}
+
+/// Puts the code that reads the pages into the shaders the first time the mode is on. It stays there:
+/// every shader with light in it is compiled again when it goes in, and it costs time in all of
+/// them, which who never switches the mode on does not pay.
+fn read_pages(mut pages: ResMut<ShadersReadPages>, mut shaders: ResMut<Assets<Shader>>) {
+    if pages.changed {
+        // The renderer hears of a change when the assets have said it: a frame later.
+        if !pages.ready {
+            pages.ready = true;
+        }
+        return;
+    }
+    let Some(mut shader) = pages.shader.and_then(|id| shaders.get_mut(id)) else { return };
+    let (Source::Wesl(text) | Source::Wgsl(text)) = &shader.source else { return };
+    let text = text.replacen(NOT_IN_SHADERS, IN_SHADERS, 1);
+    shader.source = Source::Wesl(text.into());
+    pages.changed = true;
+}
+
 pub struct VirtualShadowsPlugin;
 
 impl Plugin for VirtualShadowsPlugin {
@@ -81,7 +115,8 @@ impl Plugin for VirtualShadowsPlugin {
         embedded_asset!(app, "pages.wesl");
         embedded_asset!(app, "resolve.wesl");
         let reports = Reports::default();
-        app.init_resource::<VirtualSun>()
+        app.init_resource::<ShadersReadPages>()
+            .init_resource::<VirtualSun>()
             .init_resource::<movers::MeshShadows>()
             .add_message::<StillShadowChanged>()
             .register_type::<MovesShadow>()
@@ -93,18 +128,21 @@ impl Plugin for VirtualShadowsPlugin {
                     // Off, nobody asks which meshes move. The first time it runs it looks at
                     // all of them: they are new to it.
                     movers::follow_meshes
-                        .run_if(windows::wanted)
+                        .run_if(windows::is_on)
+                        .after(read_pages)
                         .after(TransformSystems::Propagate)
                         .after(bevy::camera::visibility::VisibilitySystems::CalculateBounds)
                         .before(windows::place_squares),
                     movers::sort_casters.after(SimulationLightSystems::CheckLightVisibility),
                 ),
             )
+            .add_systems(PostUpdate, read_pages.run_if(windows::wanted).after(AssetEventSystems).after(crate::axes::patch_shaders))
             .insert_resource(reports.clone())
             .add_plugins((ExtractComponentPlugin::<VirtualShadowView>::default(), ExtractComponentPlugin::<VirtualSunLight>::default()))
             .add_systems(
                 PostUpdate,
                 windows::place_squares
+                    .after(read_pages)
                     .after(SimulationLightSystems::UpdateDirectionalLightCascades)
                     .after(crate::sun_shadows::raise_cascades)
                     .before(SimulationLightSystems::UpdateLightFrusta),
@@ -290,7 +328,8 @@ impl Default for VirtualShadowSettings {
     fn default() -> Self {
         let shadows = crate::scalability::ShadowsScalability::default();
         Self {
-            enabled: shadows.virtual_maps,
+            // Until the main world says that it can be.
+            enabled: false,
             bias: shadows.virtual_resolution_bias,
             pool_pages: shadows.virtual_pool_pages,
             pages_per_frame: shadows.virtual_pages_per_frame,
@@ -306,12 +345,17 @@ impl Default for VirtualShadowSettings {
     }
 }
 
-fn extract_settings(scalability: Extract<Option<Res<RenderScalability>>>, support: Option<Res<crate::facet::FacetSupport>>, mut settings: ResMut<VirtualShadowSettings>) {
+fn extract_settings(
+    scalability: Extract<Option<Res<RenderScalability>>>,
+    pages: Extract<Option<Res<ShadersReadPages>>>,
+    support: Option<Res<crate::facet::FacetSupport>>,
+    mut settings: ResMut<VirtualShadowSettings>,
+) {
     let Some(scalability) = scalability.as_ref() else { return };
     let shadows = &scalability.shadows;
     let now = VirtualShadowSettings {
-        // The rasters write the depth with atomics on textures, as Facet does.
-        enabled: shadows.virtual_maps && support.is_some_and(|support| support.supported()),
+        // The rasters write the depth with atomics on textures, as Facet does. (`windows::is_on`.)
+        enabled: shadows.virtual_maps && support.is_some_and(|support| support.supported()) && pages.as_ref().is_some_and(|pages| pages.ready),
         bias: shadows.virtual_resolution_bias.clamp(-2.0, 4.0),
         pool_pages: shadows.virtual_pool_pages.clamp(256, MOST_PAGES),
         pages_per_frame: shadows.virtual_pages_per_frame.clamp(64, 4096),
@@ -1561,6 +1605,34 @@ mod tests {
                 assert!(mask[level * 512..][..512] == one_by_one[..], "level {level}, {low} to {high}");
             }
         }
+    }
+
+    #[test]
+    fn the_shaders_read_the_pages_once_the_mode_is_on() {
+        // The two texts say the same functions, with the same arguments.
+        let says = |text: &str| -> Vec<String> {
+            let names = ["fn vsm_is_virtual(", "fn vsm_sun_shadow(", "fn vsm_point_shadow("];
+            names.map(|name| text.lines().find(|line| line.starts_with(name)).unwrap_or_else(|| panic!("no {name}")).to_owned()).to_vec()
+        };
+        assert_eq!(says(NOT_IN_SHADERS), says(IN_SHADERS));
+        let mut world = World::new();
+        let mut shaders = Assets::<Shader>::default();
+        let id = shaders.add(Shader::from_wesl(format!("fn before() {{}}\n{NOT_IN_SHADERS}fn after() {{}}\n"), "shadows.wesl")).id();
+        world.insert_resource(shaders);
+        // Nothing before Bevy's shader is there.
+        world.init_resource::<ShadersReadPages>();
+        world.run_system_cached(read_pages).unwrap();
+        world.resource_mut::<ShadersReadPages>().shader = Some(id);
+        world.run_system_cached(read_pages).unwrap();
+        let text = |world: &World| match &world.resource::<Assets<Shader>>().get(id).unwrap().source {
+            Source::Wesl(text) | Source::Wgsl(text) => text.to_string(),
+            _ => String::new(),
+        };
+        assert_eq!(text(&world), format!("fn before() {{}}\n{IN_SHADERS}fn after() {{}}\n"));
+        // The renderer has it in the next frame.
+        assert!(!world.resource::<ShadersReadPages>().ready);
+        world.run_system_cached(read_pages).unwrap();
+        assert!(world.resource::<ShadersReadPages>().ready);
     }
 
     #[test]

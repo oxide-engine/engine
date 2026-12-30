@@ -332,6 +332,11 @@ pub(crate) fn wanted(scalability: Option<Res<RenderScalability>>, support: Optio
     scalability.is_some_and(|scalability| scalability.shadows.virtual_maps) && support.is_some_and(|support| support.supported())
 }
 
+/// The same, once the shaders can read the pages (`read_pages`).
+pub(crate) fn is_on(scalability: Option<Res<RenderScalability>>, support: Option<Res<crate::facet::FacetSupport>>, pages: Res<super::ShadersReadPages>) -> bool {
+    pages.ready && wanted(scalability, support)
+}
+
 /// The cameras of the game and of the editor, not those the renderer makes for itself.
 type Looks = (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>);
 
@@ -342,7 +347,7 @@ type Looks = (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>);
 pub(crate) fn place_squares(
     mut commands: Commands,
     scalability: Option<Res<RenderScalability>>,
-    support: Option<Res<crate::facet::FacetSupport>>,
+    (support, pages): (Option<Res<crate::facet::FacetSupport>>, Res<super::ShadersReadPages>),
     mut sun: ResMut<VirtualSun>,
     reports: Res<Reports>,
     mut moving_meshes: Option<ResMut<MeshShadows>>,
@@ -357,7 +362,8 @@ pub(crate) fn place_squares(
     mut lights: Query<(Entity, &GlobalTransform, &DirectionalLight, Option<&RenderLayers>, &mut Cascades, Has<VirtualSunLight>)>,
 ) {
     let scalability = scalability.as_deref().map(|scalability| &scalability.shadows);
-    let enabled = scalability.is_some_and(|shadows| shadows.virtual_maps) && support.is_some_and(|support| support.supported());
+    // (As `is_on`.)
+    let enabled = pages.ready && scalability.is_some_and(|shadows| shadows.virtual_maps) && support.is_some_and(|support| support.supported());
     let tells = scalability.is_some_and(|shadows| shadows.virtual_stats);
     // The cameras that look, first the one that draws the most pixels: the levels are around
     // it. Its pixels say which pages there have to be, by the depth of a prepass. A camera
@@ -685,6 +691,7 @@ mod tests {
         world.init_resource::<VirtualSun>();
         world.init_resource::<Reports>();
         world.insert_resource(DirectionalLightShadowMap { size: 2048 });
+        world.insert_resource(crate::virtual_shadows::ShadersReadPages { ready: true, ..default() });
         let mut scalability = RenderScalability::default();
         scalability.shadows.virtual_maps = true;
         world.insert_resource(scalability);

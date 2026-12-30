@@ -206,13 +206,14 @@ const PATCHES: &[Patch] = &[
             ),
         ],
     },
-    // And a sun may have a virtual shadow map in the place of the cascades (`virtual_shadows`).
+    // And a sun may have a virtual shadow map in the place of the cascades (`virtual_shadows`). The
+    // code that reads it goes in only when it is on (`virtual_shadows::read_pages`).
     Patch {
         file: "bevy_pbr/render/shadows.wesl",
         edits: &[
             ("    mesh_view_bindings as view_bindings,\n", "    mesh_view_bindings as view_bindings,\n    utils,\n"),
             ("        sample_shadow_map, sample_shadow_map_pcss,\n", "        sample_shadow_map, sample_shadow_map_pcss, sample_shadow_map_castano_thirteen,\n"),
-            ("fn sample_directional_cascade(\n", concat!(include_str!("shaders/sun_shadow.wesl"), include_str!("virtual_shadows/sample.wesl"), "fn sample_directional_cascade(\n")),
+            ("fn sample_directional_cascade(\n", concat!(include_str!("shaders/sun_shadow.wesl"), include_str!("virtual_shadows/none.wesl"), "fn sample_directional_cascade(\n")),
             // A sun with a virtual shadow map (`virtual_shadows`) has no cascades to look in.
             (
                 "    let light = &view_bindings::lights.directional_lights[light_id];\n    let cascade_index = get_cascade_index(light_id, view_z);\n",
@@ -346,7 +347,12 @@ fn apply(patch: &Patch, source: &str) -> Result<String, &'static str> {
 }
 
 /// Corrects Bevy's shaders in the frame they load, before the renderer sees them.
-fn patch_shaders(mut events: MessageReader<AssetEvent<Shader>>, mut shaders: ResMut<Assets<Shader>>, mut done: Local<Vec<AssetId<Shader>>>) {
+pub(crate) fn patch_shaders(
+    mut events: MessageReader<AssetEvent<Shader>>,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut done: Local<Vec<AssetId<Shader>>>,
+    mut pages: Option<ResMut<crate::virtual_shadows::ShadersReadPages>>,
+) {
     for event in events.read() {
         let AssetEvent::Added { id } = event else { continue };
         let Some(shader) = shaders.get(*id) else { continue };
@@ -358,6 +364,11 @@ fn patch_shaders(mut events: MessageReader<AssetEvent<Shader>>, mut shaders: Res
         match apply(patch, source) {
             Ok(text) => {
                 done.push(*id);
+                if text.contains(crate::virtual_shadows::NOT_IN_SHADERS)
+                    && let Some(pages) = &mut pages
+                {
+                    pages.shader = Some(*id);
+                }
                 if let Some(mut shader) = shaders.get_mut(*id) {
                     shader.source = Source::Wesl(text.into());
                 }
