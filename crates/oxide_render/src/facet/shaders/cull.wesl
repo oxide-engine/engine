@@ -153,6 +153,15 @@ fn vsm_coarser() -> f32 {
 fn vsm_coarser() -> f32 {
     return 1.0;
 }
+/// How much of the error in pixels of the camera counts, for that thread.
+@if(VIRTUAL_SHADOWS)
+fn vsm_seen() -> f32 {
+    return select(1.0, vsm_frame.moving_seen, vsm_level >= VSM_MOVING);
+}
+@if(!VIRTUAL_SHADOWS)
+fn vsm_seen() -> f32 {
+    return 1.0;
+}
 @if(VIRTUAL_SHADOWS)
 const VIRTUAL: bool = true;
 @if(!VIRTUAL_SHADOWS)
@@ -232,7 +241,7 @@ fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
     // In the texels of its level; what moves may be off by more of them (it is drawn at
     // every frame, and seen through a penumbra).
     let in_level = select(error, error * exp2(-f32(vsm_level & 15u)) / vsm_coarser(), VIRTUAL);
-    return min(in_level, projected_from(err, sphere, instance, occlusion.camera));
+    return min(in_level, projected_from(err, sphere, instance, occlusion.camera) * vsm_seen());
 }
 
 /// The pages of the level of this thread that a box of the world touches: the first and the

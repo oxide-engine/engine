@@ -326,7 +326,8 @@ pub(crate) fn place_squares(
     let mut looking: Vec<_> = cameras.iter().filter(|(_, camera, ..)| enabled && camera.is_active).collect();
     let pixels = |camera: &Camera| camera.physical_viewport_size().map_or(0, |size| size.x * size.y);
     looking.sort_by_key(|(entity, camera, ..)| (std::cmp::Reverse(pixels(camera)), *entity));
-    let chosen_camera = looking.first().filter(|(.., msaa, depth)| *depth && msaa.is_none_or(|msaa| *msaa == Msaa::Off));
+    // (The pool has layers as large as Bevy's shadow maps, and its shaders count on a power of two.)
+    let chosen_camera = looking.first().filter(|(.., msaa, depth)| *depth && msaa.is_none_or(|msaa| *msaa == Msaa::Off) && shadow_map.size.is_power_of_two());
     let chosen_light = chosen_camera.and_then(|(_, _, _, layers, ..)| {
         let layers = layers.cloned().unwrap_or_default();
         lights

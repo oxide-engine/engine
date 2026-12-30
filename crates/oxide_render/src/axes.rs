@@ -164,6 +164,12 @@ const PATCHES: &[Patch] = &[
                 "utils::interleaved_gradient_noise(frag_coord, view_bindings::globals.frame_count)",
                 "utils::interleaved_gradient_noise(frag_coord, select(0u, view_bindings::globals.frame_count, view_bindings::view.mip_bias < 0.0))",
             ),
+            // A surface turned away from a sun with a virtual shadow map (`virtual_shadows`) has
+            // none of its light, and no shadow worth looking up.
+            (
+                "            shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);\n",
+                "            let sun_from = view_bindings::lights.directional_lights[i].direction_to_light.xyz;\n            if shadows::vsm_is_virtual(view_bindings::lights.directional_lights[i].shadow_depth_bias) && max(dot(in.world_normal, sun_from), dot(in.N, sun_from)) <= 0.0 {\n                shadow = 0.0;\n            } else {\n                shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);\n            }\n",
+            ),
         ],
     },
     // Not about the mirror: sharpening looks for the room left before black and white in the

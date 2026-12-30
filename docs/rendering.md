@@ -265,6 +265,8 @@ A level says how far the shadows of its sun reach and where the first cascade en
 
 Bevy allows four cascades; `third_party/bevy_pbr` raises the limit to ten. The component of the level keeps what the level asked for, for the Details panel and for a save: the engine's bounds are in it only while Bevy builds the cascades (`PostUpdate`) and while it copies the lights for the renderer. Cascades that start beyond 40 m are not drawn at every frame where there is vegetation (`facet/far_shadows.rs`).
 
+With `r.shadows.virtual` the brightest sun has a virtual shadow map in place of the cascades: a shadow texel of about a pixel at any distance, drawn only where the screen looks and kept until something changes ([virtual-shadow-maps.md](virtual-shadow-maps.md)). Off for now.
+
 Both read `oxide.render.state` at intervals. The "pinned" inspector is the `DetailsPanel` in `pinned` mode: one entity and a component filter, read by itself via BRP.
 
 **Add** menu and `entity.create`: also `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.

@@ -27,20 +27,23 @@ fn vsm_is_virtual(depth_bias: f32) -> bool {
 
 /// Where the pool is in the texture.
 struct VsmPool {
-    /// Pages along the side of a layer.
-    side: i32,
+    /// How many pages the side of a layer has is a power of two: which one.
+    side: u32,
     /// The first layer of the pool: the others are before it.
     layer: i32,
 }
 
 fn vsm_pool() -> VsmPool {
-    let size = vec2<i32>(textureDimensions(view_bindings::directional_shadow_textures));
-    return VsmPool(size.x / VSM_PAGE, i32(textureNumLayers(view_bindings::directional_shadow_textures)) - 1);
+    let size = textureDimensions(view_bindings::directional_shadow_textures).x;
+    return VsmPool(firstTrailingBit(size) - 7u, i32(textureNumLayers(view_bindings::directional_shadow_textures)) - 1);
 }
 
-/// The corner of a physical page in its layer, and the layer.
+/// The corner of a physical page in its layer, and the layer. (With shifts: dividing by a
+/// number that the compiler does not know takes tens of instructions, and the fog looks up
+/// pages all along its rays.)
 fn vsm_physical(pool: VsmPool, page: i32) -> vec3<i32> {
-    return vec3((page % pool.side) * VSM_PAGE, ((page / pool.side) % pool.side) * VSM_PAGE, pool.layer - page / (pool.side * pool.side));
+    let in_row = (1 << pool.side) - 1;
+    return vec3((page & in_row) * VSM_PAGE, ((page >> pool.side) & in_row) * VSM_PAGE, pool.layer - (page >> (2u * pool.side)));
 }
 
 /// A number of 24 bits from a texel. The texel holds it over 2^24 with nothing lost, and the
@@ -55,7 +58,7 @@ fn vsm_code(at: vec3<i32>) -> u32 {
 /// Parameter `index`: `GpuFrame::params` in `virtual_shadows/mod.rs`.
 fn vsm_param(pool: VsmPool, index: i32) -> u32 {
     let page = vsm_physical(pool, VSM_PARAMS);
-    return vsm_code(vec3(page.x + index % VSM_PAGE, page.y + index / VSM_PAGE, page.z));
+    return vsm_code(vec3(page.x + (index & (VSM_PAGE - 1)), page.y + (index >> 7u), page.z));
 }
 
 fn vsm_axis(pool: VsmPool, row: i32) -> vec3<f32> {
@@ -200,9 +203,6 @@ fn vsm_widest() -> f32 {
     return select(SUN_WIDEST_STILL, SUN_WIDEST, view_bindings::view.mip_bias < 0.0);
 }
 
-/// Metres above a point that nothing reaches.
-const VSM_ANY_HEIGHT: f32 = 1e9;
-
 /// A level opened around a point.
 struct VsmOpen {
     here: VsmLevel,
@@ -233,10 +233,9 @@ fn vsm_there(open: VsmOpen) -> bool {
     return vsm_stored(open.pages, vec2<i32>(floor(open.at))) >= 0.0;
 }
 
-/// What hides the sun around a point, up to `highest`, a depth of the level: how high it is on
-/// average, in texels, and in how many of `SUN_SEARCH` places it is, over a disc `reach` texels
-/// wide.
-fn vsm_search(open: VsmOpen, slope: f32, reach: f32, highest: f32) -> vec2<f32> {
+/// What hides the sun around a point: how high it is on average, in texels, and in how many of
+/// `SUN_SEARCH` places it is, over a disc `reach` texels wide.
+fn vsm_search(open: VsmOpen, slope: f32, reach: f32) -> vec2<f32> {
     var above = 0.0;
     var found = 0.0;
     for (var i = 0u; i < SUN_SEARCH; i++) {
@@ -245,7 +244,7 @@ fn vsm_search(open: VsmOpen, slope: f32, reach: f32, highest: f32) -> vec2<f32> 
         let height = (stored - open.depth) / open.texel_depth;
         // Before the disc of the sun only when it is high enough for how far aside it is.
         // (Where there is no page `stored` is below everything.)
-        if height > 0.0 && stored <= highest && height * slope >= p.z - SUN_NARROWEST {
+        if height > 0.0 && height * slope >= p.z - SUN_NARROWEST {
             above += height;
             found += 1.0;
         }
@@ -255,7 +254,7 @@ fn vsm_search(open: VsmOpen, slope: f32, reach: f32, highest: f32) -> vec2<f32> 
 
 /// How lit a point is, over a disc of `radius` texels, or where that is narrower than the texels
 /// can show over sixteen of them, weighted as the point sits among them.
-fn vsm_filter(open: VsmOpen, radius: f32, highest: f32, frag_coord_xy: vec2<f32>) -> f32 {
+fn vsm_filter(open: VsmOpen, radius: f32, frag_coord_xy: vec2<f32>) -> f32 {
     var lit = 0.0;
     var known = 0.0;
     if radius >= SUN_NARROWEST {
@@ -271,7 +270,7 @@ fn vsm_filter(open: VsmOpen, radius: f32, highest: f32, frag_coord_xy: vec2<f32>
             // A page that is not there is not light: it is not counted.
             if stored >= 0.0 {
                 known += 1.0;
-                lit += f32(stored <= lean || stored > highest);
+                lit += f32(stored <= lean);
             }
         }
         return lit / max(known, 1.0);
@@ -285,29 +284,27 @@ fn vsm_filter(open: VsmOpen, radius: f32, highest: f32, frag_coord_xy: vec2<f32>
             let stored = vsm_stored(open.pages, corner + vec2(x, y));
             if stored >= 0.0 {
                 known += weight_x * weight_y;
-                lit += f32(stored <= open.depth || stored > highest) * weight_x * weight_y;
+                lit += f32(stored <= open.depth) * weight_x * weight_y;
             }
         }
     }
     return lit / max(known, 1e-4);
 }
 
-/// The shadow at a point in one level, of what is up to `high` metres above it towards the
-/// light.
+/// The shadow at a point in one level.
 ///
 /// The sun is a disc: what is far above a point leaves a soft shadow, what touches it a sharp
 /// one, as in the cascades (`shaders/sun_shadow.wesl`, whose samples and limits these are).
 /// First how high what hides the sun is, then as wide a filter as that makes the penumbra.
-fn vsm_level_shadow(pool: VsmPool, level: u32, point: VsmPoint, high: f32) -> VsmLit {
+fn vsm_level_shadow(pool: VsmPool, level: u32, point: VsmPoint) -> VsmLit {
     let reach = min(point.slope * SUN_REACH / (VSM_FIRST_TEXEL * f32(1u << level)), vsm_widest());
     let open = vsm_open(pool, level, point, reach);
     if !vsm_there(open) {
         return VsmLit(-1.0, false);
     }
-    let highest = open.depth + high * open.here.depth_per_metre;
     var radius = 0.0;
     if reach >= SUN_NARROWEST * 1.75 {
-        let over = vsm_search(open, point.slope, reach, highest);
+        let over = vsm_search(open, point.slope, reach);
         if over.y == 0.0 {
             return VsmLit(1.0, open.pages.whole);
         }
@@ -321,15 +318,15 @@ fn vsm_level_shadow(pool: VsmPool, level: u32, point: VsmPoint, high: f32) -> Vs
             radius = select(radius, 0.0, radius < reach * 0.5);
         }
     }
-    return VsmLit(vsm_filter(open, radius, highest, point.frag_coord_xy), open.pages.whole);
+    return VsmLit(vsm_filter(open, radius, point.frag_coord_xy), open.pages.whole);
 }
 
 /// The same in level `first`, or in the next wider one that has the page. A page without
 /// Bevy's meshes yet says what it knows, and a wider one adds the rest.
-fn vsm_shadow_from(pool: VsmPool, first: u32, point: VsmPoint, high: f32) -> f32 {
+fn vsm_shadow_from(pool: VsmPool, first: u32, point: VsmPoint) -> f32 {
     var lit = 1.0;
     for (var level = first; level < VSM_LEVELS; level++) {
-        let here = vsm_level_shadow(pool, level, point, high);
+        let here = vsm_level_shadow(pool, level, point);
         if here.lit < 0.0 {
             continue;
         }
@@ -347,15 +344,14 @@ fn vsm_shadow_from(pool: VsmPool, first: u32, point: VsmPoint, high: f32) -> f32
 /// most, and the penumbra of a tree fifteen metres high is ten: under it the ground had
 /// spots of light with sharp edges. So how high what hides the sun is, is asked first in a
 /// wider level (`mark` in `pages.wesl` asks for its page too), and a penumbra that does not fit
-/// the level of the pixel is made in one in which it does. What is low casts a sharp shadow
-/// all the same, grass under the trees: that is still read in the level of the pixel.
+/// the level of the pixel is made in one in which it does.
 fn vsm_near_shadow(pool: VsmPool, first: u32, point: VsmPoint) -> f32 {
     let widest = vsm_widest();
     let texel = VSM_FIRST_TEXEL * f32(1u << VSM_SOFT_LEVEL);
     let reach = min(point.slope * SUN_REACH / texel, widest);
     let open = vsm_open(pool, VSM_SOFT_LEVEL, point, reach);
     if vsm_there(open) && open.pages.whole {
-        let over = vsm_search(open, point.slope, reach, 1.0);
+        let over = vsm_search(open, point.slope, reach);
         if over.y == f32(SUN_SEARCH) && over.x * point.slope >= reach {
             // In the shade of a wood nothing else is to be read.
             return 0.0;
@@ -364,33 +360,26 @@ fn vsm_near_shadow(pool: VsmPool, first: u32, point: VsmPoint) -> f32 {
         let radius = min(over.x * point.slope, reach) * texel;
         let fits = widest * VSM_FIRST_TEXEL * f32(1u << first);
         if over.y > 0.0 && radius > fits {
-            var lit = -1.0;
             // A level between the two, where the finer pixels have one: that of what moves.
             if first < VSM_SOFT_LEVEL - 2u && radius <= widest * texel * 0.25 {
                 let between = vsm_open(pool, VSM_SOFT_LEVEL - 2u, point, radius * 4.0 / texel);
                 if vsm_there(between) && between.pages.whole {
-                    lit = vsm_filter(between, radius * 4.0 / texel, 1.0, point.frag_coord_xy);
+                    return vsm_filter(between, radius * 4.0 / texel, point.frag_coord_xy);
                 }
             }
-            if lit < 0.0 {
-                lit = vsm_filter(open, radius / texel, 1.0, point.frag_coord_xy);
-            }
-            if lit <= 0.0 {
-                return 0.0;
-            }
-            return min(lit, vsm_shadow_from(pool, first, point, 0.5 * fits / point.slope));
+            return vsm_filter(open, radius / texel, point.frag_coord_xy);
         }
     }
-    return vsm_shadow_from(pool, first, point, VSM_ANY_HEIGHT);
+    return vsm_shadow_from(pool, first, point);
 }
 
 /// `r.shadows.virtual_debug`, from 1 to 5: what the pixel reads from.
 fn vsm_look_inside(pool: VsmPool, first: u32, point: VsmPoint, debug: u32) -> f32 {
     var level = first;
-    var here = vsm_level_shadow(pool, level, point, VSM_ANY_HEIGHT);
+    var here = vsm_level_shadow(pool, level, point);
     while here.lit < 0.0 && level + 1u < VSM_LEVELS {
         level++;
-        here = vsm_level_shadow(pool, level, point, VSM_ANY_HEIGHT);
+        here = vsm_level_shadow(pool, level, point);
     }
     let info = vsm_level(pool, level);
     let texels = (point.across + info.offset) / info.texel;
@@ -451,7 +440,7 @@ fn vsm_sun_shadow(world: vec3<f32>, surface_normal: vec3<f32>, frag_coord_xy: ve
     }
 
     if first >= VSM_SOFT_LEVEL || slope <= 0.0 {
-        return vsm_shadow_from(pool, first, point, VSM_ANY_HEIGHT);
+        return vsm_shadow_from(pool, first, point);
     }
     return vsm_near_shadow(pool, first, point);
 }

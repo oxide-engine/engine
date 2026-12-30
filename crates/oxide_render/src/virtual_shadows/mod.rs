@@ -62,6 +62,11 @@ const REQUEST_WORDS: u64 = LEVELS as u64 * 512;
 const SQUARES: usize = 6;
 /// More places than this where something changed at a time are everywhere.
 const MOST_CHANGES: usize = 256;
+/// What moves has the shapes that a picture of so many rows asks for, and as far as in one it
+/// is drawn at every frame, however many more rows the screen has: those of 1080 drawn at two
+/// thirds. On a larger screen its cost grew with the pixels, while its penumbra stayed as wide
+/// and what sways far away as small.
+const MOVING_ROWS: f32 = 724.0;
 /// The depth of the pool, and of Bevy's shadow maps.
 const DEPTH_FORMAT: TextureFormat = bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT;
 /// What the rasters write the depth of a frame into, with `atomicMax`.
@@ -314,11 +319,26 @@ struct GpuFrame {
     turn: f32,
     moving_error: f32,
     smallest: f32,
+    moving_seen: f32,
+    pad: [f32; 3],
     changed_at: [u32; LEVELS],
     levels: [GpuLevel; LEVELS],
     /// What the lighting reads (`sample.wesl`): 0 to 8 the axes, 9 to 11 the anchor, 12 the
     /// bias, 13 and 14 how far off a surface it is read, then eight for each level from 16 on.
     params: [u32; 144],
+}
+
+/// How much larger than those of a picture of `rows` rows the pixels are that what moves is
+/// drawn for, the other way around: 1, or less with more than [`MOVING_ROWS`]. By the rows and
+/// not by how small a pixel is: a spyglass has small pixels too, and there the shadow of a leaf
+/// has to be that of the leaf on screen.
+fn moving_seen(rows: f32) -> f32 {
+    (MOVING_ROWS / rows.max(1.0)).min(1.0)
+}
+
+/// How many levels, from the finest on, have texels of `texel` metres at most.
+fn moving_levels(texel: f32) -> u32 {
+    (0..LEVELS).take_while(|level| clipmap::texel(*level) as f32 <= texel).count() as u32
 }
 
 impl GpuFrame {
@@ -376,6 +396,8 @@ impl GpuFrame {
             // What is lower than the shadow is read at has none on what it stands on. (Not
             // less than a quarter of a texel: that much is never in the middle of one.)
             smallest: (offsets[0] * 0.5).max(0.25),
+            moving_seen: 1.0,
+            pad: [0.0; 3],
             changed_at: [0; LEVELS],
             levels: gpu_levels,
             params,
@@ -763,7 +785,8 @@ fn prepare(
     let pool_pages = (pool_layers * per_layer).min(MOST_PAGES);
     // The pages for what moves are the physical pages after those of the pool, in layers of
     // their own: the first of them is the first of a layer.
-    let moving_levels = (0..LEVELS).take_while(|level| clipmap::texel(*level) as f32 <= settings.moving_texel).count() as u32;
+    let moving_seen = moving_seen(view.viewport.w as f32);
+    let moving_levels = moving_levels(settings.moving_texel * moving_seen);
     let moving_pages = if pool_pages != pool_layers * per_layer { 0 } else { settings.moving_pages.min(MOST_PAGES - pool_pages) };
     let moving_layers = moving_pages.div_ceil(per_layer);
     let moving_levels = if moving_pages == 0 { 0 } else { moving_levels };
@@ -918,6 +941,7 @@ fn prepare(
     let pixel = 2.0 / (view.clip_from_view.y_axis.y.abs() * view.viewport.w as f32).max(1e-6);
     let mut frame = GpuFrame::new(&levels, eye, pixel, settings.bias + shadows.pressure.bias, settings.offsets);
     frame.params[15] = settings.debug;
+    frame.moving_seen = moving_seen;
     frame.frame = placed.serial;
     frame.squares = count as u32;
     frame.square_pages = placed.square_pages.min(layer_pages).max(1);
@@ -1412,10 +1436,10 @@ mod tests {
     fn the_frame_is_laid_out_as_the_shaders_read_it() {
         assert_eq!(size_of::<GpuLevel>(), 32);
         // A multiple of 16, as the shader counts it.
-        assert_eq!(size_of::<GpuFrame>(), 1296);
-        assert_eq!(std::mem::offset_of!(GpuFrame, changed_at), 144);
-        assert_eq!(std::mem::offset_of!(GpuFrame, levels), 208);
-        assert_eq!(std::mem::offset_of!(GpuFrame, params), 720);
+        assert_eq!(size_of::<GpuFrame>(), 1312);
+        assert_eq!(std::mem::offset_of!(GpuFrame, changed_at), 160);
+        assert_eq!(std::mem::offset_of!(GpuFrame, levels), 224);
+        assert_eq!(std::mem::offset_of!(GpuFrame, params), 736);
         assert_eq!(size_of::<GpuSquare>(), 16);
         assert_eq!(size_of::<GpuPage>(), 32);
         // The words of a level: its table and the seven coarser ones.
@@ -1465,6 +1489,23 @@ mod tests {
                 assert!(mask[level * 512..][..512] == one_by_one[..], "level {level}, {low} to {high}");
             }
         }
+    }
+
+    #[test]
+    fn what_moves_is_not_finer_on_a_larger_screen() {
+        // A window of 1080 rows drawn at two thirds, half of one in split screen: all of it counts.
+        assert_eq!((moving_seen(724.0), moving_seen(362.0), moving_seen(0.0)), (1.0, 1.0, 1.0));
+        // Twice as many rows: twice as many pixels of error are the same shape.
+        assert_eq!(moving_seen(1448.0), 0.5);
+        assert!(moving_seen(2160.0) > 0.3);
+        // And what sways does so as far away, between 45 and 75 m, with any number of rows. (The
+        // last level that moves is read where a pixel is up to twice as wide as its texel.)
+        for rows in [724.0, 965.0, 1080.0, 1440.0, 2160.0] {
+            let last = clipmap::texel(moving_levels(0.05 * moving_seen(rows)) as usize - 1) as f32;
+            let pixel = 2.0 * std::f32::consts::FRAC_PI_8.tan() / rows;
+            assert!((45.0..75.0).contains(&(2.0 * last / pixel)), "{rows}: {}", 2.0 * last / pixel);
+        }
+        assert_eq!(moving_levels(0.0), 0);
     }
 
     #[test]

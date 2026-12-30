@@ -57,6 +57,13 @@ struct VsmFrame {
     /// What has a smaller radius than this, in texels, is not drawn: where it stands the
     /// lighting reads the shadow from above it (`r.shadows.virtual_normal_offset`).
     smallest: f32,
+    /// Of the error the camera sees in the shape of what moves, how much counts: 1 up to the
+    /// rows of a window of 1080 with upscaling, less the more there are. The penumbra it is
+    /// seen through is as wide on any screen.
+    moving_seen: f32,
+    pad_a: f32,
+    pad_b: f32,
+    pad_c: f32,
     /// For each level the last frame in which what stands still changed and nobody said
     /// where: a page drawn before it may not be as it would be drawn now.
     changed_at: array<u32, 16>,

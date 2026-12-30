@@ -42,6 +42,16 @@ quality limits, the lowest always applies.
 | `r.shadows.sun_cascades` | 6 | the most cascades the shadows of a sun are split in, 1 to 10. A sun gets as many as it takes for none to be more than three times as deep as the one before ([the cascades of the sun](rendering.md#the-cascades-of-the-sun)) |
 | `r.shadows.sun_distance` | 1 | how far the shadows of a sun reach, as a share of what its level asks for |
 | `r.shadows.still_lights` | 1 | point and spot lights draw their shadow map again only when something that they reach changes ([the lamps at rest](rendering.md#the-lamps-at-rest)); 0: at every frame |
+| `r.shadows.virtual` | 0 | virtual shadow maps for the sun in place of its cascades: a shadow texel of about a pixel, near and far ([virtual-shadow-maps.md](virtual-shadow-maps.md)). Needs a card that runs Facet |
+| `r.shadows.virtual_resolution_bias` | 0 | levels coarser (up to 4) or finer (down to -2) than a texel for a pixel; a level coarser is a quarter of the pages |
+| `r.shadows.virtual_pool_pages` | 2048 | pages of 128 texels kept, 64 kB each; when a picture needs more its shadow texels get coarser |
+| `r.shadows.virtual_moving_pages` | 1024 | pages drawn at every frame for what moves, 64 kB each |
+| `r.shadows.virtual_moving_texel` | 50 | the shadow of what sways moves with it where a texel is up to so many millimetres in a picture of 1080 rows with upscaling, some 50 to 70 m from the camera; farther away it stands still. 0: nowhere |
+| `r.shadows.virtual_moving_finest_texel` | 5 | what moves is not drawn with texels finer than so many millimetres |
+| `r.shadows.virtual_moving_error` | 2 | texels the shape of what moves may be off (1–8) |
+| `r.shadows.virtual_pages_per_frame` | 1024 | the most pages drawn in a frame |
+| `r.shadows.virtual_normal_offset`, `r.shadows.virtual_depth_offset` | 1.5 | how far off a surface its shadow is read, in texels, along its normal and towards the sun |
+| `r.shadows.virtual_stats`, `r.shadows.virtual_debug`, `r.shadows.virtual_meshes` | 0, 0, 1 | to look inside: the counts in the log, what each pixel reads, the pages without the terrain and Bevy's meshes |
 | `r.displacement.max_triangles` | 8000000 | triangles that the meshes subdivided for Displacement have together (100,000–100,000,000); beyond it the heaviest get longer edges ([material-graph.md](material-graph.md)) |
 | `r.displacement.max_distance` | 25 | how far from the camera Displacement moves and subdivides the meshes, in metres (0–1000; 0 has no end); it fades before it ends, and a material can have a distance of its own |
 | `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |
@@ -112,6 +122,10 @@ changes (a test checks it, variable by variable).
 | `r.shadows.sun_cascades` | 3 | 4 | 6 | 10 |
 | `r.shadows.sun_distance` | 0.5 | 0.75 | 1 | 1 |
 | `r.facet.shadow_error` | 4 | 4 | 4 | 2.5 |
+| `r.shadows.virtual_resolution_bias` | 1 | 0.5 | 0 | 0 |
+| `r.shadows.virtual_pool_pages` | 1024 | 1536 | 2048 | 4096 |
+| `r.shadows.virtual_moving_pages` | 512 | 768 | 1024 | 2048 |
+| `r.shadows.virtual_moving_finest_texel` | 20 | 10 | 5 | 5 |
 | `r.contact_shadows.enabled` | 0 | 1 | 1 | 1 |
 | `r.ssr.enabled` | 0 | 1 | 1 | 1 |
 | `r.motion_blur.max_samples` | 1 | 1 | 16 | 32 |
