@@ -12,7 +12,7 @@
 [[release]]
 date = "2026-12-30"
 title = "Sharper leaves, and grass with shadows"
-summary = "With TSR and TAA, leaves and grass keep about twice the fine detail they had, and no longer smear while you walk or look around. Grass casts shadows and is seen farther."
+summary = "Leaves and grass keep their fine detail, also while you walk, and grass casts shadows and is seen farther."
 also = [
     "r.temporal_sharpness says how sharp TSR and TAA are: 6 by default, 2.3 for the softer picture of before.",
     "r.shadows.plant_reach says how far a plant casts a shadow, in times its height. The quality levels set it.",
@@ -23,6 +23,17 @@ fixed = [
     "Some blades of grass of the Landscape template were wide triangles.",
     "Roofs of thick stone slabs lost pieces from 60 metres away.",
 ]
+
+[[release.highlight]]
+title = "Grass with depth"
+text = "Grass and flowers of the Landscape and Large World samples cast shadows, near the camera where they are seen, and end half as far again. In your own levels turn on Cast Shadows on any plant: how far it casts goes with its height."
+media = "grass-shadows.webp"
+docs = "rendering/overview"
+
+[[release.highlight]]
+title = "Sharp while you move"
+text = "Temporal anti-aliasing (TSR and TAA) blurred leaves as soon as the camera moved. Walking or looking around, a wood now keeps three to six times the fine detail it had."
+docs = "rendering/overview"
 
 [[release]]
 date = "2026-12-30"
