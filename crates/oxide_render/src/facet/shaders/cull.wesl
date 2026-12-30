@@ -86,12 +86,13 @@ struct Occlusion {
     /// The main camera, position and scale like `lod_camera`. Bulk instances
     /// disappear beyond their draw distance from it, in its shadows too.
     camera: vec4<f32>,
+    /// How far from the camera a plant casts a shadow, in times its height (0 = no limit).
+    plant_reach: f32,
     /// The instances that have moved by themselves, in a virtual shadow map: the first and
     /// how many.
     moving_first: u32,
     moving_count: u32,
-    pad1: u32,
-    pad2: u32,
+    _pad: f32,
 }
 
 struct Immediates {
@@ -435,11 +436,29 @@ fn push_post(counter: u32) -> u32 {
 
 /// Bulk instances disappear beyond a distance and may cast no shadow.
 fn wanted(instance: Instance) -> bool {
-    if (instance.flags & 0x80000000u) != 0u && (occlusion.frustum_planes == 4u || VIRTUAL) {
+    let shadow = occlusion.frustum_planes == 4u;
+    if (instance.flags & 0x80000000u) != 0u && (shadow || VIRTUAL) {
         return false;
     }
-    return instance.draw_distance <= 0.0
-        || distance(instance.world_from_local[3].xyz, occlusion.camera.xyz) <= instance.draw_distance;
+    let away = distance(instance.world_from_local[3].xyz, occlusion.camera.xyz);
+    // The height of the whole plant (`Foot::tall`), 0 for what is not one. (In a virtual shadow
+    // map its level says it, `vsm_plant_texel`: a page is kept while the camera goes.)
+    let tall = instance.local_from_world[0].w;
+    if shadow && occlusion.plant_reach > 0.0 && tall > 0.0 && away > tall * occlusion.plant_reach {
+        return false;
+    }
+    return instance.draw_distance <= 0.0 || away <= instance.draw_distance;
+}
+
+/// The largest texel of the levels a plant casts in, metres: of those that are read, as
+/// `vsm_level_of` chooses them, from nearer than as many times its height as `plant_reach`.
+@if(VIRTUAL_SHADOWS)
+fn vsm_plant_texel(tall: f32) -> f32 {
+    // (An orthographic view reads one level, however far away.)
+    if occlusion.plant_reach <= 0.0 || tall <= 0.0 || occlusion.camera.w <= 0.0 {
+        return 1e30;
+    }
+    return tall * occlusion.plant_reach * vsm_frame.eye.w * exp2(vsm_frame.bias);
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -466,7 +485,8 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
     // texels are fine enough to show it, is drawn at every frame into pages of its own.
     let goes = i >= occlusion.moving_first && i - occlusion.moving_first < occlusion.moving_count;
     let sways = (instance.flags & (0xffu | MOVES_ITSELF)) != 0u;
-    for (var level = 0u; level < 16u; level++) {
+    let widest = vsm_plant_texel(instance.local_from_world[0].w);
+    for (var level = 0u; level < 16u && vsm_texel(level) <= widest; level++) {
         var into = level;
         if vsm_frame.moving_pages > 0u && (goes || (sways && level < vsm_frame.moving_levels)) {
             into += VSM_MOVING;

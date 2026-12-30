@@ -1141,11 +1141,13 @@ struct GpuOcclusion {
     /// The main camera, like `lod_camera`: draw distance of the bulk
     /// instances, and the second LOD of the shadow views.
     camera: [f32; 4],
+    /// See [`ShadowOptions::plant_reach`]; only the shadow views read it.
+    plant_reach: f32,
     /// In a virtual shadow map (`render/virtual_shadows.rs`): the instances that move by
     /// themselves, the first and how many. They are drawn at every frame.
     moving_first: u32,
     moving_count: u32,
-    pad: [u32; 2],
+    _pad: f32,
 }
 
 /// Depth pyramid of a view: two textures that alternate (the one
@@ -1555,9 +1557,10 @@ pub(crate) fn prepare_views(
             lod_with_camera: 0,
             lod_camera,
             camera: lod_camera,
+            plant_reach: 0.0,
             moving_first: 0,
             moving_count: 0,
-            pad: [0; 2],
+            _pad: 0.0,
         };
         let enabled = !no_occlusion.0 && !cpu_cut.0;
         let first = match buffers.previous_clip_from_world {
@@ -2932,6 +2935,7 @@ pub(crate) fn extract_scalability(
     let Some(scalability) = scalability.as_ref() else { return };
     error.0 = scalability.facet.pixel_error.clamp(0.1, 100.0);
     shadows.texel_error = scalability.facet.shadow_error.clamp(0.1, 100.0);
+    shadows.plant_reach = scalability.shadows.plant_reach.max(0.0);
     log.0 = scalability.facet.stats;
 }
 
@@ -2976,11 +2980,16 @@ pub(crate) struct ShadowOptions {
     /// texel of error drew trees into the shadow maps at a detail no one can see,
     /// and in a wood that was the largest cost of the frame.
     pub texel_error: f32,
+    /// How far from the camera a plant casts a shadow, in times its height
+    /// (`r.shadows.plant_reach`; 0: as far as it is seen). At 150 times the shadow is some
+    /// seven pixels tall in a window 1080 high: the grass of a meadow casts for some tens of
+    /// metres, in the cascades that have texels for it, and a wood as far as it is seen.
+    pub plant_reach: f32,
 }
 
 impl Default for ShadowOptions {
     fn default() -> Self {
-        Self { camera_lod: false, raster: SHADOW_RASTER_BY_CONTENT, texel_error: crate::scalability::FacetScalability::default().shadow_error }
+        Self { camera_lod: false, raster: SHADOW_RASTER_BY_CONTENT, texel_error: crate::scalability::FacetScalability::default().shadow_error, plant_reach: crate::scalability::ShadowsScalability::default().plant_reach }
     }
 }
 
@@ -3254,9 +3263,10 @@ pub(crate) fn prepare_shadow_bind_groups(
                 lod_with_camera: !options.camera_lod as u32,
                 lod_camera: if options.camera_lod { camera } else { lod_light(light_view, options.texel_error) },
                 camera,
+                plant_reach: options.plant_reach,
                 moving_first: 0,
                 moving_count: 0,
-                pad: [0; 2],
+                _pad: 0.0,
             }),
             usage: BufferUsages::STORAGE,
         });

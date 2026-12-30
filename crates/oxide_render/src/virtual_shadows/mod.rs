@@ -240,6 +240,8 @@ pub(crate) struct VirtualShadowSettings {
     pub moving_finest: f32,
     /// Texels the shape of what moves may be off by.
     pub moving_error: f32,
+    /// `r.shadows.plant_reach`, which the culling reads (`vsm_plant_texel` in `cull.wesl`).
+    pub plant_reach: f32,
 }
 
 impl Default for VirtualShadowSettings {
@@ -257,6 +259,7 @@ impl Default for VirtualShadowSettings {
             moving_pages: shadows.virtual_moving_pages,
             moving_finest: shadows.virtual_moving_finest_texel / 1000.0,
             moving_error: shadows.virtual_moving_error,
+            plant_reach: shadows.plant_reach,
         }
     }
 }
@@ -277,6 +280,7 @@ fn extract_settings(scalability: Extract<Option<Res<RenderScalability>>>, suppor
         moving_pages: shadows.virtual_moving_pages.clamp(0, 2048),
         moving_finest: shadows.virtual_moving_finest_texel.clamp(0.0, 100.0) / 1000.0,
         moving_error: shadows.virtual_moving_error.clamp(1.0, 8.0),
+        plant_reach: shadows.plant_reach.max(0.0),
     };
     if *settings != now {
         *settings = now;
@@ -635,6 +639,8 @@ pub(crate) struct VirtualShadows {
     /// The levels that draw what moves at every frame, and the finest it is drawn in.
     moving_levels: u32,
     moving_first: u32,
+    /// How far the plants of the pages cast ([`VirtualShadowSettings::plant_reach`]).
+    plant_reach: f32,
     /// Nothing drawn before is of use: the pool or the textures are new.
     reset: bool,
     /// Layers of Bevy's own texture that were drawn in this frame and are not squares: spot
@@ -792,9 +798,10 @@ fn prepare(
     let moving_levels = if moving_pages == 0 { 0 } else { moving_levels };
     // The level what moves is drawn in for those finer than it: one of those that draw it.
     let moving_first = (clipmap::level_not_finer(settings.moving_finest) as u32).min(moving_levels.saturating_sub(1));
-    if shadows.moving_levels != moving_levels {
+    if shadows.moving_levels != moving_levels || shadows.plant_reach != settings.plant_reach {
         // What the pages that stand still hold is another thing now.
         shadows.moving_levels = moving_levels;
+        shadows.plant_reach = settings.plant_reach;
         shadows.reset = true;
     }
     // With nothing that sways only what goes from place to place has pages of its own. (What the

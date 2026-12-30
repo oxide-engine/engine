@@ -7,7 +7,7 @@
 //! on the scene (a material of another kind on a model, a model made much smaller) the game
 //! still makes by itself.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use anyhow::Context;
 use oxide_project::{AssetDatabase, AssetGuid, AssetKind, Manifest, Project, gltf};
 use oxide_render::facet::core::format::FacetFile;
-use oxide_render::patina::core::made::{self, Book, Folder, Keep, Name, Want};
+use oxide_render::patina::core::made::{self, Book, Folder, Keep, Name, Things, Want};
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -100,28 +100,37 @@ fn look_of(doc: &Value, name: &str) -> Option<(usize, Look)> {
 }
 
 /// What there was is looked for in the last package and in the folder that the games on this
-/// machine share; what is used is kept.
+/// machine share; what is used is kept, in the file of this project only.
 struct Shelf {
     old: Option<Book>,
     folder: Option<Folder>,
-    used: Mutex<BTreeMap<Name, Vec<u8>>>,
+    used: Mutex<Things>,
 }
 
 impl Keep for Shelf {
-    fn get(&self, name: Name) -> Option<Vec<u8>> {
-        if let Some(bytes) = self.used.lock().unwrap().get(&name) {
-            return Some(bytes.clone());
+    fn get(&self, mesh: u64, names: &[Name]) -> Things {
+        let mut things = Things::new();
+        {
+            let used = self.used.lock().unwrap();
+            things.extend(names.iter().filter_map(|name| Some((*name, used.get(name)?.clone()))));
         }
-        let bytes = self.old.as_ref().and_then(|old| old.get(name)).or_else(|| self.folder.as_ref()?.get(name))?;
-        self.used.lock().unwrap().insert(name, bytes.clone());
-        Some(bytes)
+        if let Some(old) = &self.old {
+            for name in names {
+                if !things.contains_key(name) && let Some(bytes) = old.get(*name) {
+                    things.insert(*name, bytes);
+                }
+            }
+        }
+        let missing: Vec<Name> = names.iter().filter(|name| !things.contains_key(name)).copied().collect();
+        if !missing.is_empty() && let Some(folder) = &self.folder {
+            things.extend(folder.get(mesh, &missing));
+        }
+        self.used.lock().unwrap().extend(things.iter().map(|(name, bytes)| (*name, bytes.clone())));
+        things
     }
 
-    fn put(&self, name: Name, bytes: &[u8]) {
-        if let Some(folder) = &self.folder {
-            folder.put(name, bytes);
-        }
-        self.used.lock().unwrap().insert(name, bytes.to_vec());
+    fn put(&self, _: u64, things: Things, _: bool) {
+        self.used.lock().unwrap().extend(things);
     }
 }
 

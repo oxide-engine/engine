@@ -405,6 +405,7 @@ fn update_prototypes(
                     graph_plain_only = true;
                 }
             }
+            let solid = material.and_then(|material| standard_materials.get(&material.0)).is_some_and(|material| !material.double_sided);
             let mut facet_part = |asset: Handle<FacetAsset>, mesh: u32, graph: Option<Handle<GraphMaterialAsset>>| {
                 let material = material.map_or_else(|| standard_materials.add(StandardMaterial::default()), |m| m.0.clone());
                 Part { local, top: 0.0, geometry: Geometry::Facet { asset, mesh, material, graph } }
@@ -448,7 +449,7 @@ fn update_prototypes(
                         waiting |= recent;
                         continue;
                     };
-                    loading.converting.insert(entity, AsyncComputeTaskPool::get().spawn(async move { FacetAsset::from_mesh(&data) }));
+                    loading.converting.insert(entity, AsyncComputeTaskPool::get().spawn(async move { FacetAsset::from_mesh(&data, solid) }));
                 }
                 let Some(done) = loading.converting.get_mut(&entity).and_then(|task| block_on(future::poll_once(task))) else {
                     waiting = true;

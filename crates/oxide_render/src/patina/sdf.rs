@@ -2,15 +2,14 @@
 //! disk cache and list of the instances to extract into the render world.
 //!
 //! The bake starts the first time a mesh appears in a world with at least one
-//! Patina camera. The result is saved in `OxideEngine/patina-cache/<key>.psdf`, in the user's
-//! folder (`%LOCALAPPDATA%` on Windows), with the key taken from the contents of the mesh: the
-//! second time it is read from disk.
+//! Patina camera. The result is saved in `OxideEngine/patina-cache`, in the user's
+//! folder (`%LOCALAPPDATA%` on Windows), with a name taken from the contents of the mesh: the
+//! second time it is read from disk ([`super::saved`]).
 //!
 //! A packaged game has those of its models already ([`ReadyFields`]): they are made with the
 //! package. See `docs/patina.md`.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bevy::asset::{AssetId, RenderAssetUsages};
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
@@ -23,8 +22,9 @@ use super::core::cards::Card;
 #[cfg(test)]
 use super::core::mesh_sdf::{self, MeshSdfSettings};
 pub use super::core::made::ChunkData;
-use super::core::made::{self, Folder, Keep, Want};
+use super::core::made::{self, Book, Folder, Keep, Name, Things, Want};
 use super::facet_fallback::{FacetFallbackMeshes, PatinaFoliageProxy};
+use super::saved::{self, SavedFields, Unsaved};
 use super::sdf_fit::{self, Bricks};
 use super::settings::Patina;
 use super::surface_cache::PatinaCardProxy;
@@ -63,7 +63,8 @@ impl MeshData {
     }
 }
 
-type Bake = Pending<Option<Arc<MeshData>>>;
+/// The data of a mesh, and what of it is not in a file.
+type Bake = Pending<Option<(Arc<MeshData>, Option<Unsaved>)>>;
 
 /// What a mesh is in the scene, for its bake.
 #[derive(Clone, Copy)]
@@ -132,11 +133,12 @@ impl MeshSdfLibrary {
 }
 
 pub(super) fn build(app: &mut App) {
+    saved::build(app);
     app.init_resource::<MeshSdfLibrary>()
         .init_resource::<super::scene::SdfSceneSnapshot>()
         .add_systems(
             PostUpdate,
-            (request_bakes, collect_bakes, super::scene::follow, sdf_fit::fit)
+            (request_bakes, collect_bakes, saved::save, super::scene::follow, sdf_fit::fit)
                 .chain()
                 .after(TransformSystems::Propagate)
                 .in_set(super::PatinaPrepares),
@@ -203,10 +205,6 @@ fn translucent_mode(mode: AlphaMode) -> bool {
     matches!(mode, AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply)
 }
 
-fn cache_dir() -> Option<PathBuf> {
-    oxide_platform::folders::engine_cache("patina-cache")
-}
-
 fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
     if !mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
         || mesh.primitive_topology() != PrimitiveTopology::TriangleList
@@ -266,6 +264,7 @@ fn request_bakes(
     scene_materials: SceneMaterials,
     cameras: Query<(), With<Patina>>,
     ready_fields: Option<Res<ReadyFields>>,
+    mut saved: ResMut<SavedFields>,
     mut frame: Local<u32>,
 ) {
     if library.ready_fields.is_none() && let Some(ready) = ready_fields {
@@ -276,6 +275,7 @@ fn request_bakes(
         if let AssetEvent::Removed { id } = event
             && library.entries.remove(id).is_some()
         {
+            saved.gone(*id);
             removed = true;
         }
     }
@@ -322,15 +322,15 @@ fn request_bakes(
                 .map(|(_, _, t)| t.scale()),
         );
         let kind = Kind { unit, two_sided, foliage };
-        let ready = library.ready_fields.clone();
-        library.entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0, ready), kind));
+        let shelf = Shelf::new(library.ready_fields.clone(), &saved);
+        library.entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0, shelf), kind));
     }
 }
 
 /// Makes the field of a mesh again with the detail of `level`, if it has another: whether
 /// it is on its way.
-pub(super) fn bake_again(library: &mut MeshSdfLibrary, id: AssetId<Mesh>, level: u8, meshes: &Assets<Mesh>) -> bool {
-    let fields = library.ready_fields.clone();
+pub(super) fn bake_again(library: &mut MeshSdfLibrary, saved: &SavedFields, id: AssetId<Mesh>, level: u8, meshes: &Assets<Mesh>) -> bool {
+    let shelf = Shelf::new(library.ready_fields.clone(), saved);
     let Some(Entry::Ready(ready)) = library.entries.get_mut(&id) else { return false };
     if ready.again.is_some() {
         return true;
@@ -342,16 +342,16 @@ pub(super) fn bake_again(library: &mut MeshSdfLibrary, id: AssetId<Mesh>, level:
         ready.fixed = true;
         return false;
     };
-    ready.again = Some(bake(positions, indices, ready.kind, level, fields));
+    ready.again = Some(bake(positions, indices, ready.kind, level, shelf));
     true
 }
 
 /// Distance field and cards of a mesh, in the background.
-fn bake(positions: Vec<[f32; 3]>, indices: Vec<u32>, Kind { unit, two_sided, foliage }: Kind, level: u8, ready: Option<ReadyFields>) -> Bake {
+fn bake(positions: Vec<[f32; 3]>, indices: Vec<u32>, Kind { unit, two_sided, foliage }: Kind, level: u8, shelf: Shelf) -> Bake {
     bake_pool().spawn(move || {
         let started = Instant::now();
-        let shelf = Shelf { ready, folder: cache_dir().map(Folder) };
-        made::make(positions, &indices, Want { unit, two_sided, foliage, level }, &shelf).map(|chunks| {
+        let made = made::make(positions, &indices, Want { unit, two_sided, foliage, level }, &shelf);
+        made.map(|chunks| {
             debug!(
                 "patina: {} triangles, {} chunks, {} bricks, {} cards in {:.0} ms",
                 indices.len() / 3,
@@ -360,7 +360,7 @@ fn bake(positions: Vec<[f32; 3]>, indices: Vec<u32>, Kind { unit, two_sided, fol
                 chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
                 started.elapsed().as_secs_f64() * 1000.0
             );
-            Arc::new(MeshData { chunks, level })
+            (Arc::new(MeshData { chunks, level }), shelf.unsaved.into_inner().ok().flatten())
         })
     })
 }
@@ -369,20 +369,36 @@ fn bake(positions: Vec<[f32; 3]>, indices: Vec<u32>, Kind { unit, two_sided, fol
 #[derive(Resource, Clone)]
 pub struct ReadyFields(pub Arc<made::Book>);
 
-/// Where the fields are looked for: in the package, then in the folder of the user.
+/// Where the fields of a mesh are looked for: in the package, then in the folder of the user.
 struct Shelf {
     ready: Option<ReadyFields>,
     folder: Option<Folder>,
+    /// What was in neither, and is worth a file if the mesh stays.
+    unsaved: Mutex<Option<Unsaved>>,
+}
+
+impl Shelf {
+    fn new(ready: Option<ReadyFields>, saved: &SavedFields) -> Self {
+        Self { ready, folder: saved.folder(), unsaved: Mutex::default() }
+    }
 }
 
 impl Keep for Shelf {
-    fn get(&self, name: made::Name) -> Option<Vec<u8>> {
-        self.ready.as_ref().and_then(|ready| ready.0.get(name)).or_else(|| self.folder.as_ref()?.get(name))
+    fn get(&self, mesh: u64, names: &[Name]) -> Things {
+        let mut things: Things = names.iter().filter_map(|name| Some((*name, self.ready.as_ref()?.0.get(*name)?))).collect();
+        if things.len() < names.len() && let Some(folder) = &self.folder {
+            let missing: Vec<Name> = names.iter().filter(|name| !things.contains_key(name)).copied().collect();
+            things.extend(folder.get(mesh, &missing));
+        }
+        things
     }
 
-    fn put(&self, name: made::Name, bytes: &[u8]) {
-        if let Some(folder) = &self.folder {
-            folder.put(name, bytes);
+    fn put(&self, mesh: u64, things: Things, quick: bool) {
+        if quick || self.folder.is_none() {
+            return;
+        }
+        if let (Ok(book), Ok(mut unsaved)) = (Book::write(&things), self.unsaved.lock()) {
+            *unsaved = Some(Unsaved { mesh, book });
         }
     }
 }
@@ -398,11 +414,17 @@ fn bake_pool() -> &'static Pool {
     })
 }
 
-fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
+fn collect_bakes(mut library: ResMut<MeshSdfLibrary>, mut saved: ResMut<SavedFields>) {
     let mut changed = false;
-    for entry in library.entries.values_mut() {
+    for (id, entry) in &mut library.entries {
         // A bake that was lost is one of a mesh that cannot be made.
-        let arrived = |bake: &mut Bake| bake.poll().map(|data| data.ok().flatten());
+        let mut arrived = |bake: &mut Bake| {
+            let (data, unsaved) = bake.poll()?.ok().flatten().unzip();
+            if let Some(unsaved) = unsaved.flatten() {
+                saved.made(*id, unsaved);
+            }
+            Some(data)
+        };
         match entry {
             Entry::Baking(bake, kind) => {
                 let Some(result) = arrived(bake) else { continue };
@@ -416,7 +438,7 @@ fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
                 };
             }
             Entry::Ready(ready) => {
-                let Some(result) = ready.again.as_mut().and_then(arrived) else { continue };
+                let Some(result) = ready.again.as_mut().and_then(&mut arrived) else { continue };
                 ready.again = None;
                 match result {
                     Some(data) => {
@@ -473,8 +495,9 @@ mod tests {
         let (positions, indices) = mesh_triangles(meshes.get(id).unwrap()).unwrap();
         let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
         let mut app = App::new();
-        app.init_resource::<MeshSdfLibrary>().add_systems(Update, collect_bakes);
-        app.world_mut().resource_mut::<MeshSdfLibrary>().entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0, None), kind));
+        app.init_resource::<MeshSdfLibrary>().init_resource::<SavedFields>().add_systems(Update, collect_bakes);
+        let nowhere = SavedFields::default();
+        app.world_mut().resource_mut::<MeshSdfLibrary>().entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0, Shelf::new(None, &nowhere)), kind));
         let arrive = |app: &mut App| {
             let before = app.world().resource::<MeshSdfLibrary>().revision;
             for _ in 0..2000 {
@@ -489,12 +512,12 @@ mod tests {
         };
         let (level, fine) = arrive(&mut app);
         assert_eq!(level, 0);
-        assert!(bake_again(&mut app.world_mut().resource_mut(), id, 1, &meshes));
+        assert!(bake_again(&mut app.world_mut().resource_mut(), &nowhere, id, 1, &meshes));
         let (level, coarse) = arrive(&mut app);
         assert_eq!(level, 1);
         assert!(coarse * 2 < fine, "{coarse} of {fine}");
-        assert!(!bake_again(&mut app.world_mut().resource_mut(), id, 1, &meshes), "it is that already");
-        assert!(bake_again(&mut app.world_mut().resource_mut(), id, 0, &meshes));
+        assert!(!bake_again(&mut app.world_mut().resource_mut(), &nowhere, id, 1, &meshes), "it is that already");
+        assert!(bake_again(&mut app.world_mut().resource_mut(), &nowhere, id, 0, &meshes));
         assert_eq!(arrive(&mut app), (0, fine));
     }
 

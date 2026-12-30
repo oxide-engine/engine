@@ -248,6 +248,12 @@ fn closed_plates_go_when_one_is_as_wide_as_a_pixel() {
                 let error = clusters.clone().map(|c| c.lod_error).fold(0.0f32, f32::max);
                 let pieces: std::collections::HashSet<(i32, i32)> = clusters
                     .flat_map(|c| c.indices.chunks_exact(3))
+                    // Seen from above: a slab left with its lower face is a hole.
+                    .filter(|t| {
+                        let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.position(i));
+                        let normal = (b - a).cross(c - a);
+                        normal.z > 0.5 * normal.length()
+                    })
                     .map(|t| {
                         let middle = (mesh.position(t[0]) + mesh.position(t[1]) + mesh.position(t[2])) / 3.0;
                         ((middle.x / pitch.x).floor() as i32, (middle.y / pitch.y).floor() as i32)
@@ -261,6 +267,15 @@ fn closed_plates_go_when_one_is_as_wide_as_a_pixel() {
     assert!(shingles.iter().any(|(_, pieces)| *pieces < 1600), "it never gets lighter: {shingles:?}");
     for (error, pieces) in &shingles {
         assert!(*pieces == 1600 || *error >= 0.34, "{} shingles gone with an error of {error}: {shingles:?}", 1600 - pieces);
+    }
+    // Slabs of stone as thick as a third of their width: they passed for branches, and went when
+    // they were as wide as two pixels.
+    let slabs = levels(Vec3::new(0.3, 0.4, 0.1));
+    assert!(slabs.iter().any(|(_, pieces)| *pieces < 1600), "it never gets lighter: {slabs:?}");
+    for (error, pieces) in &slabs {
+        assert!(*pieces == 1600 || *error >= 0.45, "{} slabs gone with an error of {error}: {slabs:?}", 1600 - pieces);
+        // One in a hundred of them is not the roof from where one in two is.
+        assert!(*pieces > 200 || *error >= 0.9, "only {pieces} slabs with an error of {error}: {slabs:?}");
     }
     // Square posts 3 cm thick: lines, that go when they are thinner than a pixel.
     let posts = levels(Vec3::new(0.03, 0.03, 1.0));

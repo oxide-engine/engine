@@ -18,9 +18,12 @@ fn local_data_from(variable: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf
     variable("XDG_DATA_HOME").or_else(|| Some(variable("HOME")?.join(".local/share")))
 }
 
-/// Where the engine keeps what it can make again, for all the games of this user.
+/// Where the engine keeps what it can make again, for all the games of this user: in
+/// `OxideEngine` in [`local_data`], or in the folder that `OXIDE_CACHE_DIR` says, for who
+/// measures a first start or does not want to touch what the others use.
 pub fn engine_cache(name: &str) -> Option<PathBuf> {
-    Some(local_data()?.join("OxideEngine").join(name))
+    let own = std::env::var_os("OXIDE_CACHE_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    Some(own.or_else(|| Some(local_data()?.join("OxideEngine")))?.join(name))
 }
 
 #[cfg(test)]

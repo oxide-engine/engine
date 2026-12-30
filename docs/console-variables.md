@@ -41,6 +41,7 @@ quality limits, the lowest always applies.
 | `r.shadows.soft_sun` | 1 | shadows of the sun as soft as its size makes them ([the shadows of the sun](rendering.md#the-shadows-of-the-sun)); 0: the same narrow edge everywhere |
 | `r.shadows.sun_cascades` | 6 | the most cascades the shadows of a sun are split in, 1 to 10. A sun gets as many as it takes for none to be more than three times as deep as the one before ([the cascades of the sun](rendering.md#the-cascades-of-the-sun)) |
 | `r.shadows.sun_distance` | 1 | how far the shadows of a sun reach, as a share of what its level asks for |
+| `r.shadows.plant_reach` | 150 | how far from the camera a plant of the terrain casts a shadow, in times its height: grass for some tens of metres, trees as far as they are seen; 0: every plant as far as it is seen |
 | `r.shadows.still_lights` | 1 | point and spot lights draw their shadow map again only when something that they reach changes ([the lamps at rest](rendering.md#the-lamps-at-rest)); 0: at every frame |
 | `r.shadows.virtual` | 0 | virtual shadow maps for the sun in place of its cascades: a shadow texel of about a pixel, near and far ([virtual-shadow-maps.md](virtual-shadow-maps.md)). Needs a card that runs Facet |
 | `r.shadows.virtual_resolution_bias` | 0 | levels coarser (up to 4) or finer (down to -2) than a texel for a pixel; a level coarser is a quarter of the pages |
@@ -82,7 +83,8 @@ system rewrites them when they change.
 Patina GI (`PatinaSettings`): `r.patina.cached_lighting_pre_exposure_ev`,
 `r.patina.hardware_ray_tracing`, `r.patina.lighting_data_format`,
 `r.patina.radiance_cache`, `r.patina.trace_distance_scale`, `r.patina.sky_occlusion`
-(how much trees, hills and walls shade the light of the sky, 0 = off).
+(how much trees, hills and walls shade the light of the sky, 0 = off),
+`r.patina.saved_fields_mib` (2048: disk space of the distance fields kept between runs, 0 keeps nothing).
 
 Tarsia: `tarsia.instruction_budget`, `tarsia.time_travel`,
 `tarsia.time_travel_ticks` (see [tarsia.md](tarsia.md)).
@@ -121,6 +123,7 @@ changes (a test checks it, variable by variable).
 | `r.shadows.soft_sun` | 0 | 1 | 1 | 1 |
 | `r.shadows.sun_cascades` | 3 | 4 | 6 | 10 |
 | `r.shadows.sun_distance` | 0.5 | 0.75 | 1 | 1 |
+| `r.shadows.plant_reach` | 20 | 60 | 150 | 300 |
 | `r.facet.shadow_error` | 4 | 4 | 4 | 2.5 |
 | `r.shadows.virtual_resolution_bias` | 1 | 0.5 | 0 | 0 |
 | `r.shadows.virtual_pool_pages` | 1024 | 1536 | 2048 | 4096 |

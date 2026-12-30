@@ -222,8 +222,13 @@ works on a picture as large as the window:
   drawn; the textures are read as sharp as the window wants them (`MipBias` + log2 of the scale);
 - `temporal_upscale` takes the place of Bevy's `taa`, at full resolution too, where Bevy's lets woods in the wind flicker: each pixel of the window takes the samples around it by how near they
   fall, and adds them to its history, followed along the motion vectors and kept within the colours that are around it now.
-  Where the picture runs (more than six pixels in a frame) the history counts for less: over a wood, at speed, the near leaves
-  pass in front of the far ones, and left a trail;
+  Where the picture stands still the history holds as many samples as it can, and more only make it better. Where it moves,
+  the history is moved along with it, and a pixel of it that falls among four comes out as a little of each: every frame
+  blurs it along the way it goes. So there it holds nine frames, whatever a frame weighs (with thirty-five, a walk left the
+  leaves of a wood a fifth of their fine contrast), and what the move took is put back in the picture that is shown, never
+  in the history: the difference between the history read with a sharp filter and with a smooth one, kept within the
+  samples of this frame so no edge gets a halo. Where the picture runs (more than six pixels in a frame) the history holds
+  fewer frames still: over a wood, at speed, the near leaves pass in front of the far ones, and left a trail;
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
 - the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of
@@ -264,6 +269,11 @@ A directional light has the size of its `SunDisk` (`angular_size`; without one, 
 A level says how far the shadows of its sun reach and where the first cascade ends (the `CascadeShadowConfig` of the light: its first and last bound). How many cascades lie between the two is the engine's choice (`sun_shadows.rs`, `split`): as many as it takes for no cascade to be more than three times as deep as the one before, never fewer than the level lists, at most `r.shadows.sun_cascades` (6; 10 at Ultra, 3 at Low). The texels of a cascade are as many times larger as it is deeper: the Landscape template listed four cascades over three kilometres, the last one began at 380 m with texels of 3.7 m, and from there on no tree had a shadow. With six (14, 41, 120, 351, 1026, 3000 m) the wood keeps its shadows to a kilometre, for about 0.4 ms of GPU. `r.shadows.sun_distance` shortens or lengthens the reach of every sun (0.5 at Low).
 
 Bevy allows four cascades; `third_party/bevy_pbr` raises the limit to ten. The component of the level keeps what the level asked for, for the Details panel and for a save: the engine's bounds are in it only while Bevy builds the cascades (`PostUpdate`) and while it copies the lights for the renderer. Cascades that start beyond 40 m are not drawn at every frame where there is vegetation (`facet/far_shadows.rs`).
+
+A plant of the terrain casts a shadow up to a distance that goes with its height, `r.shadows.plant_reach` times (150; `wanted` in
+`cull.wesl`): there the shadow is some seven pixels tall in a window 1080 high. So the grass of a meadow casts for some tens of metres, in
+the cascades that have texels for it, and a wood as far as it is seen. In the meadow of the Landscape template the grass casts at the price
+its shadows had without it: the far shadows of shrubs and saplings, that nobody saw, cost as much.
 
 With `r.shadows.virtual` the brightest sun has a virtual shadow map in place of the cascades: a shadow texel of about a pixel at any distance, drawn only where the screen looks and kept until something changes ([virtual-shadow-maps.md](virtual-shadow-maps.md)). Off for now.
 

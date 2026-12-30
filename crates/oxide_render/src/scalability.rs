@@ -240,6 +240,8 @@ pub struct ShadowsScalability {
     pub sun_cascades: u32,
     #[reflect(@CvarRange::new(0.05, 4.0), @CvarHelp("How far the shadows of a sun reach, as a share of what its level asks for."))]
     pub sun_distance: f32,
+    #[reflect(@CvarRange::new(0.0, 2000.0), @CvarHelp("How far from the camera a plant casts a shadow, in times its height: grass near, trees far. 0: as far as it is seen."))]
+    pub plant_reach: f32,
     #[reflect(@CvarName("virtual"), @CvarHelp("Virtual shadow maps for the sun: every pixel gets a shadow texel of about its own size, near and far, and only what the screen looks at is drawn. Off: the cascades. Needs a graphics card that runs Facet."))]
     pub virtual_maps: bool,
     #[reflect(@CvarRange::new(-2.0, 4.0), @CvarHelp("Virtual shadow maps: 0 is a shadow texel of about a screen pixel; each step up halves the resolution and takes a quarter of the pages."))]
@@ -277,6 +279,7 @@ impl Default for ShadowsScalability {
             still_lights: true,
             sun_cascades: 6,
             sun_distance: 1.0,
+            plant_reach: 150.0,
             virtual_maps: false,
             virtual_resolution_bias: 0.0,
             virtual_pool_pages: 2048,
