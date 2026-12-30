@@ -22,6 +22,7 @@ fixed = [
     "Plants in the wind had a motion that was not there, and TSR and TAA blurred them.",
     "Some blades of grass of the Landscape template were wide triangles.",
     "Roofs of thick stone slabs lost pieces from 60 metres away.",
+    "What global illumination saves on the disk only grew. It now stays under 2 GB, for all games together (r.patina.saved_fields_mib).",
 ]
 
 [[release.highlight]]
