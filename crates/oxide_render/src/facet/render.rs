@@ -1081,9 +1081,11 @@ struct GpuOcclusion {
     /// The main camera, like `lod_camera`: draw distance of the bulk
     /// instances, and the second LOD of the shadow views.
     camera: [f32; 4],
-    /// The level of a virtual shadow map this view is (`render/virtual_shadows.rs`).
-    virtual_level: u32,
-    pad: [u32; 3],
+    /// In a virtual shadow map (`render/virtual_shadows.rs`): the instances that move by
+    /// themselves, the first and how many. They are drawn at every frame.
+    moving_first: u32,
+    moving_count: u32,
+    pad: [u32; 2],
 }
 
 /// Depth pyramid of a view: two textures that alternate (the one
@@ -1453,8 +1455,9 @@ pub(crate) fn prepare_views(
             lod_with_camera: 0,
             lod_camera,
             camera: lod_camera,
-            virtual_level: 0,
-            pad: [0; 3],
+            moving_first: 0,
+            moving_count: 0,
+            pad: [0; 2],
         };
         let enabled = !no_occlusion.0 && !cpu_cut.0;
         let first = match buffers.previous_clip_from_world {
@@ -3144,8 +3147,9 @@ pub(crate) fn prepare_shadow_bind_groups(
                 lod_with_camera: !options.camera_lod as u32,
                 lod_camera: if options.camera_lod { camera } else { lod_light(light_view, options.texel_error) },
                 camera,
-                virtual_level: 0,
-                pad: [0; 3],
+                moving_first: 0,
+                moving_count: 0,
+                pad: [0; 2],
             }),
             usage: BufferUsages::STORAGE,
         });

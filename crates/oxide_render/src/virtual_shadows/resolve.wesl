@@ -4,9 +4,10 @@
 // The pool is a depth texture of several layers; each pass draws into one of them
 // (`immediates.layer`) a square for every page that is of that layer: first the pages drawn
 // in this frame, whole, then on top of them what Bevy drew of its meshes, where it is nearer
-// to the light.
+// to the light. The pages for what moves come last, in layers of their own: what moved in this
+// frame over what their page holds of what stands still.
 
-import oxide_render::virtual_shadows::frame::{vsm_frame, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_slot, VSM_DEPTH_TEXELS, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
 
 struct Immediates {
     /// The layer of the pool this pass draws into.
@@ -29,11 +30,22 @@ struct Square {
 @group(0) @binding(6) var<storage, read> squares: array<Square>;
 /// Bevy's own shadow texture: the cascades of the sun are the squares.
 @group(0) @binding(7) var theirs: texture_depth_2d_array;
+/// `moving` in `pages.wesl`.
+@group(0) @binding(8) var<storage, read> moving: array<u32>;
+/// The layers of the pool with the pages that stand still, the first one last: only where
+/// the pass draws into the layers of what moves.
+@if(MOVING)
+@group(0) @binding(9) var still: texture_depth_2d_array;
+/// `places` in `pages.wesl`.
+@if(MOVING)
+@group(0) @binding(0) var<storage, read> places: array<u32>;
 
 var<immediate> immediates: Immediates;
 
 const PLACED: u32 = 4u;
+const MOVING_PLACED: u32 = 13u;
 const LISTS: u32 = 16u;
+const WHOLE: u32 = 0x4000u;
 const RESERVED: u32 = 17u;
 const PHYSICAL: u32 = 0x1fffu;
 const VALID: u32 = 0x2000u;
@@ -89,7 +101,14 @@ fn table_fragment(in: PageVertex) -> @builtin(frag_depth) f32 {
     let inside = vec2<u32>(in.position.xy) - in.origin;
     var code = 0u;
     if in.number < 16u {
-        code = table[in.number * 16384u + inside.y * u32(VSM_PAGE) + inside.x] & 0xffffffu;
+        let index = in.number * 16384u + inside.y * u32(VSM_PAGE) + inside.x;
+        code = table[index] & 0xffffffu;
+        // Where a page has what moves the lighting reads that one: it holds the rest too,
+        // once the page that stands still is drawn, and whether everything that stands
+        // still is in it is what that one says.
+        if moving[index] != 0u && (code & VALID) != 0u {
+            code = moving[index] | VALID | (code & WHOLE);
+        }
     } else {
         // Parameter `i` is at `(i % 128, i / 128)` of its page.
         let index = inside.y * u32(VSM_PAGE) + inside.x;
@@ -145,4 +164,95 @@ fn square_fragment(in: SquareVertex) -> @builtin(frag_depth) f32 {
         discard;
     }
     return depth;
+}
+
+struct MovingVertex {
+    @builtin(position) position: vec4<f32>,
+    /// The corner of the page in its layer of the pool, in texels, its place in the scratch
+    /// and its level and place in the table (`level * 16384 + slot`).
+    @location(0) @interpolate(flat) origin: vec2<u32>,
+    @location(1) @interpolate(flat) place: u32,
+    @location(3) @interpolate(flat) entry: u32,
+    /// The corner of the page that stands still in its layer, and that layer of the pool;
+    /// `z` below zero: there is none drawn.
+    @location(2) @interpolate(flat) under: vec3<i32>,
+}
+
+/// A page for what moves: instance `n` is the `n`th of the frame, physical page
+/// `pool_pages + n`, place `places + n`.
+@vertex
+fn moving_vertex(@builtin(instance_index) page: u32, @builtin(vertex_index) corner: u32) -> MovingVertex {
+    if page >= min(lists[MOVING_PLACED], vsm_frame.moving_pages) {
+        return MovingVertex(vec4(0.0, 0.0, 0.0, 1.0), vec2(0u), 0u, 0u, vec3(-1));
+    }
+    let at = page_square(vsm_frame.pool_pages + page, corner, 0u);
+    let index = lists[LISTS + 3u * vsm_frame.pool_pages + 2u * vsm_frame.places + page];
+    let entry = table[index];
+    var under = vec3(-1);
+    if (entry & VALID) != 0u {
+        let side = vsm_frame.layer_pages;
+        let physical = (entry & PHYSICAL) - 1u;
+        under = vec3<i32>(vec3((physical % side) * u32(VSM_PAGE), ((physical / side) % side) * u32(VSM_PAGE), physical / (side * side)));
+    }
+    return MovingVertex(at.position, at.origin, vsm_frame.places + page, index, under);
+}
+
+/// How far behind itself what moves is put in a level finer than the one it is drawn in, in
+/// texels of that one: a texel there covers many here, and a leaf would shade itself.
+const MOVING_BEHIND: f32 = 1.5;
+
+/// What moves in a texel of a page: as it was drawn in this frame, or, in a level finer
+/// than what moves is drawn in, the texel of the wider level that covers it.
+@if(MOVING)
+fn moved(in: MovingVertex, inside: vec2<u32>) -> f32 {
+    let level = in.entry / 16384u;
+    let first = vsm_frame.moving_first;
+    if level >= first {
+        let place = vec2(in.place % vsm_frame.scratch_pages, in.place / vsm_frame.scratch_pages);
+        return bitcast<f32>(textureLoad(scratch, place * u32(VSM_PAGE) + inside).r);
+    }
+    let shift = first - level;
+    let slot = in.entry % 16384u;
+    let window = vsm_frame.levels[level].window;
+    let page = window + ((vec2(i32(slot % 128u), i32(slot / 128u)) - window) & vec2(127));
+    let above = page >> vec2(shift);
+    let place = places[(first + VSM_MOVING) * VSM_LEVEL_WORDS + vsm_slot(above)];
+    if place == 0u {
+        return 0.0;
+    }
+    let texel = (vec2<u32>(page - (above << vec2(shift))) * u32(VSM_PAGE) + inside) >> vec2(shift);
+    let corner = vec2((place - 1u) % vsm_frame.scratch_pages, (place - 1u) / vsm_frame.scratch_pages) * u32(VSM_PAGE);
+    let wide = bitcast<f32>(textureLoad(scratch, corner + texel).r);
+    if wide <= 0.0 {
+        return 0.0;
+    }
+    // The depths of a level are those of the one above, twice as far apart.
+    let scale = f32(1u << shift);
+    let depth = vsm_frame.levels[level].depth + (wide - vsm_frame.levels[first].depth) * scale;
+    return clamp(depth - MOVING_BEHIND * scale * 0.5 / VSM_DEPTH_TEXELS, 0.0, 1.0);
+}
+
+/// What moved in this frame, or what stands still where that is nearer to the light.
+@if(MOVING)
+@fragment
+fn moving_fragment(in: MovingVertex) -> @builtin(frag_depth) f32 {
+    let inside = vec2<u32>(in.position.xy) - in.origin;
+    var depth = moved(in, inside);
+    if in.under.z >= 0 {
+        // The first layer of the pool is the last of the texture.
+        depth = max(depth, textureLoad(still, in.under.xy + vec2<i32>(inside), i32(textureNumLayers(still)) - 1 - in.under.z, 0));
+    }
+    return depth;
+}
+
+/// The places of what moves are read by more than one page: they are emptied after all of
+/// them, a thread per texel of each.
+@compute @workgroup_size(8, 8, 1)
+fn clear_moving(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.z >= min(lists[MOVING_PLACED], vsm_frame.moving_pages) {
+        return;
+    }
+    let place = vsm_frame.places + id.z;
+    let corner = vec2(place % vsm_frame.scratch_pages, place / vsm_frame.scratch_pages) * u32(VSM_PAGE);
+    textureStore(scratch, corner + id.xy, vec4(0u));
 }

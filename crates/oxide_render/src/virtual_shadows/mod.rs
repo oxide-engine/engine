@@ -118,6 +118,12 @@ pub(crate) struct VirtualShadowSettings {
     /// Texels a surface is read off along its normal, and towards the light.
     pub offsets: [f32; 2],
     pub debug: u32,
+    /// The levels with texels up to this many metres draw what moves at every frame.
+    pub moving_texel: f32,
+    /// How many pages for what moves there may be in a frame.
+    pub moving_pages: u32,
+    /// What moves is not drawn with texels finer than this many metres.
+    pub moving_finest: f32,
 }
 
 impl Default for VirtualShadowSettings {
@@ -131,6 +137,9 @@ impl Default for VirtualShadowSettings {
             stats: shadows.virtual_stats,
             offsets: [shadows.virtual_normal_offset, shadows.virtual_depth_offset],
             debug: shadows.virtual_debug,
+            moving_texel: shadows.virtual_moving_texel,
+            moving_pages: shadows.virtual_moving_pages,
+            moving_finest: shadows.virtual_moving_finest_texel,
         }
     }
 }
@@ -147,6 +156,9 @@ fn extract_settings(scalability: Extract<Option<Res<RenderScalability>>>, suppor
         stats: shadows.virtual_stats,
         offsets: [shadows.virtual_normal_offset.clamp(0.0, 64.0), shadows.virtual_depth_offset.clamp(0.0, 64.0)],
         debug: shadows.virtual_debug,
+        moving_texel: shadows.virtual_moving_texel.clamp(0.0, 1.0),
+        moving_pages: shadows.virtual_moving_pages.clamp(0, 2048),
+        moving_finest: shadows.virtual_moving_finest_texel.clamp(0.0, 0.1),
     };
     if *settings != now {
         *settings = now;
@@ -183,7 +195,10 @@ struct GpuFrame {
     reset: u32,
     squares: u32,
     square_pages: u32,
-    pad: [u32; 2],
+    moving_levels: u32,
+    moving_pages: u32,
+    moving_first: u32,
+    pad: [u32; 3],
     levels: [GpuLevel; LEVELS],
     /// What the lighting reads (`sample.wesl`): 0 to 8 the axes, 9 to 11 the anchor, 12 the
     /// bias, 13 and 14 how far off a surface it is read, then eight for each level from 16 on.
@@ -237,7 +252,10 @@ impl GpuFrame {
             reset: 0,
             squares: 0,
             square_pages: 1,
-            pad: [0; 2],
+            moving_levels: 0,
+            moving_pages: 0,
+            moving_first: 0,
+            pad: [0; 3],
             levels: gpu_levels,
             params,
         }
@@ -271,10 +289,14 @@ struct Pipelines {
     buffers_layout: BindGroupLayoutDescriptor,
     view_layout: BindGroupLayoutDescriptor,
     resolve_layout: BindGroupLayoutDescriptor,
+    /// The same, and the layers of the pool that stand still, to read.
+    moving_layout: BindGroupLayoutDescriptor,
     mark: CachedComputePipelineId,
     coarse: CachedComputePipelineId,
     keep: CachedComputePipelineId,
     allocate: CachedComputePipelineId,
+    allocate_moving: CachedComputePipelineId,
+    clear_moving: CachedComputePipelineId,
     coarser: CachedComputePipelineId,
     finish: CachedComputePipelineId,
     whole: CachedComputePipelineId,
@@ -282,6 +304,7 @@ struct Pipelines {
     drawn: CachedRenderPipelineId,
     table: CachedRenderPipelineId,
     square: CachedRenderPipelineId,
+    moving: CachedRenderPipelineId,
 }
 
 fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_server: Res<AssetServer>) {
@@ -291,26 +314,27 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
     let read = || storage_buffer_read_only_sized(false, None);
     let buffers_layout = BindGroupLayoutDescriptor::new(
         "virtual_shadow_pages",
-        &BindGroupLayoutEntries::with_indices(ShaderStages::COMPUTE, ((0, write()), (1, write()), (2, write()), (3, write()), (4, write()), (6, read()), (37, read()))),
+        &BindGroupLayoutEntries::with_indices(ShaderStages::COMPUTE, ((0, write()), (1, write()), (2, write()), (3, write()), (4, write()), (6, read()), (7, write()), (37, read()))),
     );
     let view_layout = BindGroupLayoutDescriptor::new(
         "virtual_shadow_view",
         &BindGroupLayoutEntries::with_indices(ShaderStages::COMPUTE, ((0, uniform_buffer::<ViewUniform>(true)), (1, texture_depth_2d()))),
     );
-    let resolve_layout = BindGroupLayoutDescriptor::new(
-        "virtual_shadow_resolve",
-        &BindGroupLayoutEntries::with_indices(
-            ShaderStages::VERTEX_FRAGMENT,
-            (
-                (2, read()),
-                (4, read()),
-                (5, texture_storage_2d(SCRATCH_FORMAT, StorageTextureAccess::ReadWrite)),
-                (6, read()),
-                (7, texture_2d_array(TextureSampleType::Depth)),
-                (37, read()),
-            ),
+    let resolve_entries = BindGroupLayoutEntries::with_indices(
+        ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE,
+        (
+            (2, read()),
+            (4, read()),
+            (5, texture_storage_2d(SCRATCH_FORMAT, StorageTextureAccess::ReadWrite)),
+            (6, read()),
+            (7, texture_2d_array(TextureSampleType::Depth)),
+            (8, read()),
+            (37, read()),
         ),
     );
+    let resolve_layout = BindGroupLayoutDescriptor::new("virtual_shadow_resolve", &resolve_entries);
+    let still = BindGroupLayoutEntries::with_indices(ShaderStages::FRAGMENT, ((0, read()), (9, texture_2d_array(TextureSampleType::Depth))));
+    let moving_layout = BindGroupLayoutDescriptor::new("virtual_shadow_resolve_moving", &[&resolve_entries[..], &still[..]].concat());
     let compute = |entry: &'static str, layout: Vec<BindGroupLayoutDescriptor>| {
         cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("virtual_shadow_{entry}").into()),
@@ -322,12 +346,15 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
         })
     };
     let render = |vertex: &'static str, fragment: &'static str, compare: CompareFunction| {
+        // The pages of what moves read the layers of what stands still: another layout.
+        let moving = fragment == "moving_fragment";
+        let shader_defs: Vec<bevy::shader::ShaderDefVal> = if moving { vec!["MOVING".into()] } else { Vec::new() };
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(format!("virtual_shadow_{fragment}").into()),
-            layout: vec![resolve_layout.clone()],
+            layout: vec![if moving { moving_layout.clone() } else { resolve_layout.clone() }],
             immediate_size: 8,
-            vertex: VertexState { shader: resolve.clone(), entry_point: Some(vertex.into()), ..default() },
-            fragment: Some(FragmentState { shader: resolve.clone(), entry_point: Some(fragment.into()), ..default() }),
+            vertex: VertexState { shader: resolve.clone(), shader_defs: shader_defs.clone(), entry_point: Some(vertex.into()), ..default() },
+            fragment: Some(FragmentState { shader: resolve.clone(), shader_defs, entry_point: Some(fragment.into()), ..default() }),
             depth_stencil: Some(DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(true),
@@ -344,6 +371,15 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
         coarse: compute("coarse", buffers.clone()),
         keep: compute("keep", buffers.clone()),
         allocate: compute("allocate", buffers.clone()),
+        allocate_moving: compute("allocate_moving", buffers.clone()),
+        clear_moving: cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some("virtual_shadow_clear_moving".into()),
+            layout: vec![resolve_layout.clone()],
+            immediate_size: 8,
+            shader: resolve.clone(),
+            entry_point: Some("clear_moving".into()),
+            ..default()
+        }),
         coarser: compute("coarser", buffers.clone()),
         finish: compute("finish", buffers.clone()),
         whole: compute("whole", buffers.clone()),
@@ -353,9 +389,11 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
         drawn: render("drawn_vertex", "drawn_fragment", CompareFunction::Always),
         table: render("table_vertex", "table_fragment", CompareFunction::Always),
         square: render("square_vertex", "square_fragment", CompareFunction::Greater),
+        moving: render("moving_vertex", "moving_fragment", CompareFunction::Always),
         buffers_layout,
         view_layout,
         resolve_layout,
+        moving_layout,
     });
 }
 
@@ -365,8 +403,12 @@ struct Carrier {
     texture: Texture,
     /// All of it, as Bevy's shaders bind it.
     view: TextureView,
-    /// Each layer of the pool, to draw into.
+    /// Each layer of the pool, to draw into: those of the pages that stand still, then
+    /// those of the pages for what moves.
     pool: Vec<TextureView>,
+    /// The layers of the pages that stand still, to read while drawing into the others.
+    still: TextureView,
+    still_layers: u32,
     side: u32,
     /// Layers of Bevy's texture, copied here.
     mirrored: u32,
@@ -380,7 +422,9 @@ struct Buffers {
     table: Buffer,
     lists: Buffer,
     squares: Buffer,
+    moving: Buffer,
     pool_pages: u32,
+    moving_pages: u32,
     places_in_frame: u32,
     scratch_pages: u32,
     scratch: TextureView,
@@ -405,6 +449,9 @@ pub(crate) struct VirtualShadows {
     theirs: Option<(TextureView, u32, u32)>,
     /// Bevy's meshes come into the pages through squares, some frames after Facet.
     meshes_later: bool,
+    /// The levels that draw what moves at every frame, and the finest it is drawn in.
+    moving_levels: u32,
+    moving_first: u32,
     /// Nothing drawn before is of use: the pool or the textures are new.
     reset: bool,
     /// Layers of Bevy's own texture to copy, when it holds more than the cascades of the sun.
@@ -500,14 +547,28 @@ fn prepare(
     let per_layer = layer_pages * layer_pages;
     let pool_layers = settings.pool_pages.div_ceil(per_layer).max(1);
     let pool_pages = (pool_layers * per_layer).min(MOST_PAGES);
+    // The pages for what moves are the physical pages after those of the pool, in layers of
+    // their own: the first of them is the first of a layer.
+    let moving_levels = (0..LEVELS).take_while(|level| clipmap::texel(*level) as f32 <= settings.moving_texel).count() as u32;
+    let moving_pages = if moving_levels == 0 || pool_pages != pool_layers * per_layer { 0 } else { settings.moving_pages.min(MOST_PAGES - pool_pages) };
+    let moving_layers = moving_pages.div_ceil(per_layer);
+    let moving_levels = if moving_pages == 0 { 0 } else { moving_levels };
+    // The level what moves is drawn in for those finer than it: one of those that draw it.
+    let moving_first = ((0..LEVELS).take_while(|level| (clipmap::texel(*level) as f32) < settings.moving_finest * 0.99).count() as u32).min(moving_levels.saturating_sub(1));
+    if shadows.moving_levels != moving_levels {
+        // What the pages that stand still hold is another thing now.
+        shadows.moving_levels = moving_levels;
+        shadows.reset = true;
+    }
+    let layers = pool_layers + moving_layers;
     // Bevy's texture has a layer for each square of this frame: room for as many as it ever
     // had, or every change of their number would make the pool anew.
     let theirs_layers = theirs.depth_or_array_layers();
     let mirrored = shadows.carrier.as_ref().filter(|carrier| carrier.side == side).map_or(theirs_layers, |carrier| carrier.mirrored.max(theirs_layers));
-    if shadows.carrier.as_ref().is_none_or(|carrier| carrier.side != side || carrier.mirrored != mirrored || carrier.pool.len() as u32 != pool_layers) {
+    if shadows.carrier.as_ref().is_none_or(|carrier| carrier.side != side || carrier.mirrored != mirrored || carrier.pool.len() as u32 != layers || carrier.still_layers != pool_layers) {
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("virtual_shadow_pool"),
-            size: Extent3d { width: side, height: side, depth_or_array_layers: mirrored + pool_layers },
+            size: Extent3d { width: side, height: side, depth_or_array_layers: mirrored + layers },
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
@@ -521,23 +582,31 @@ fn prepare(
             aspect: TextureAspect::DepthOnly,
             ..default()
         });
-        let pool = (0..pool_layers)
+        let pool = (0..layers)
             .map(|layer| {
                 texture.create_view(&TextureViewDescriptor {
                     label: Some("virtual_shadow_pool_layer"),
                     dimension: Some(TextureViewDimension::D2),
-                    base_array_layer: mirrored + pool_layers - 1 - layer,
+                    base_array_layer: mirrored + layers - 1 - layer,
                     array_layer_count: Some(1),
                     ..default()
                 })
             })
             .collect();
-        shadows.carrier = Some(Carrier { texture, view, pool, side, mirrored });
+        let still = texture.create_view(&TextureViewDescriptor {
+            label: Some("virtual_shadow_pool_still"),
+            dimension: Some(TextureViewDimension::D2Array),
+            aspect: TextureAspect::DepthOnly,
+            base_array_layer: mirrored + moving_layers,
+            array_layer_count: Some(pool_layers),
+            ..default()
+        });
+        shadows.carrier = Some(Carrier { texture, view, pool, still, still_layers: pool_layers, side, mirrored });
         shadows.reset = true;
     }
     let places_in_frame = settings.pages_per_frame.min(pool_pages);
-    if shadows.buffers.as_ref().is_none_or(|buffers| buffers.pool_pages != pool_pages || buffers.places_in_frame != places_in_frame) {
-        shadows.buffers = Some(Buffers::new(&device, &cache, &pipelines, pool_pages, places_in_frame));
+    if shadows.buffers.as_ref().is_none_or(|buffers| buffers.pool_pages != pool_pages || buffers.places_in_frame != places_in_frame || buffers.moving_pages != moving_pages) {
+        shadows.buffers = Some(Buffers::new(&device, &cache, &pipelines, pool_pages, places_in_frame, moving_pages));
         shadows.reset = true;
     }
     let (Some(carrier), Some(buffers)) = (&shadows.carrier, &shadows.buffers) else { return };
@@ -570,6 +639,10 @@ fn prepare(
     frame.layer_pages = layer_pages;
     frame.places = places_in_frame;
     frame.scratch_pages = buffers.scratch_pages;
+    frame.moving_levels = moving_levels;
+    frame.moving_first = moving_first;
+    shadows.moving_first = moving_first;
+    frame.moving_pages = moving_pages;
     frame.reset = shadows.reset as u32;
     queue.write_buffer(&buffers.frame, 0, bytemuck::bytes_of(&frame));
     shadows.reset = false;
@@ -587,14 +660,16 @@ fn prepare(
 }
 
 impl Buffers {
-    fn new(device: &RenderDevice, cache: &PipelineCache, pipelines: &Pipelines, pool_pages: u32, places_in_frame: u32) -> Self {
+    fn new(device: &RenderDevice, cache: &PipelineCache, pipelines: &Pipelines, pool_pages: u32, places_in_frame: u32, moving_pages: u32) -> Self {
         let buffer = |label, words: u64, usage| device.create_buffer(&BufferDescriptor { label: Some(label), size: words * 4, usage, mapped_at_creation: false });
         let storage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         let frame = buffer("virtual_shadow_frame", size_of::<GpuFrame>() as u64 / 4, storage);
-        let places = buffer("virtual_shadow_places", LEVELS as u64 * LEVEL_WORDS, storage);
+        // The levels of what stands still, then those of what moves.
+        let places = buffer("virtual_shadow_places", 2 * LEVELS as u64 * LEVEL_WORDS, storage);
+        let moving = buffer("virtual_shadow_moving", LEVELS as u64 * 16384, storage);
         let table = buffer("virtual_shadow_table", LEVELS as u64 * 16384, storage);
         let requests = buffer("virtual_shadow_requests", REQUEST_WORDS, storage | BufferUsages::COPY_SRC);
-        let lists = buffer("virtual_shadow_lists", COUNTERS + 3 * pool_pages as u64 + 2 * places_in_frame as u64, storage | BufferUsages::COPY_SRC);
+        let lists = buffer("virtual_shadow_lists", COUNTERS + 3 * pool_pages as u64 + 2 * places_in_frame as u64 + moving_pages.max(1) as u64, storage | BufferUsages::COPY_SRC);
         let squares = buffer("virtual_shadow_squares", MOST_SQUARES as u64 * 4, storage);
         let free = GpuPage { level: u32::MAX, page: [0; 2], asked: 0, epoch: 0, light_epoch: 0, pad: [0; 2] };
         let pool = device.create_buffer_with_data(&BufferInitDescriptor {
@@ -602,7 +677,8 @@ impl Buffers {
             contents: bytemuck::cast_slice(&vec![free; pool_pages as usize]),
             usage: BufferUsages::STORAGE,
         });
-        let scratch_pages = (places_in_frame as f32).sqrt().ceil() as u32;
+        // A square for each place: those of the pages that stand still, then those of what moves.
+        let scratch_pages = ((places_in_frame + moving_pages) as f32).sqrt().ceil() as u32;
         let scratch = device
             .create_texture(&TextureDescriptor {
                 label: Some("virtual_shadow_scratch"),
@@ -625,6 +701,7 @@ impl Buffers {
                 (3, pool.as_entire_binding()),
                 (4, lists.as_entire_binding()),
                 (6, squares.as_entire_binding()),
+                (7, moving.as_entire_binding()),
                 (37, frame.as_entire_binding()),
             )),
         );
@@ -635,7 +712,9 @@ impl Buffers {
             table,
             lists,
             squares,
+            moving,
             pool_pages,
+            moving_pages,
             places_in_frame,
             scratch_pages,
             scratch,
@@ -667,11 +746,13 @@ fn virtual_shadow_pass(
         return;
     };
     let compute = |id| cache.get_compute_pipeline(id);
-    let (Some(mark), Some(coarse), Some(keep), Some(allocate), Some(coarser), Some(finish), Some(whole), Some(waiting)) = (
+    let (Some(mark), Some(coarse), Some(keep), Some(allocate), Some(allocate_moving), Some(clear_moving), Some(coarser), Some(finish), Some(whole), Some(waiting)) = (
         compute(pipelines.mark),
         compute(pipelines.coarse),
         compute(pipelines.keep),
         compute(pipelines.allocate),
+        compute(pipelines.allocate_moving),
+        compute(pipelines.clear_moving),
         compute(pipelines.coarser),
         compute(pipelines.finish),
         compute(pipelines.whole),
@@ -679,10 +760,11 @@ fn virtual_shadow_pass(
     ) else {
         return;
     };
-    let (Some(drawn), Some(table), Some(square), Some((their_view, squares, square_pages))) = (
+    let (Some(drawn), Some(table), Some(square), Some(moving), Some((their_view, squares, square_pages))) = (
         cache.get_render_pipeline(pipelines.drawn),
         cache.get_render_pipeline(pipelines.table),
         cache.get_render_pipeline(pipelines.square),
+        cache.get_render_pipeline(pipelines.moving),
         shadows.theirs.clone(),
     ) else {
         // Nothing was managed in this frame: what the lighting finds is of the frame before,
@@ -704,9 +786,29 @@ fn virtual_shadow_pass(
             (5, &buffers.scratch),
             (6, buffers.squares.as_entire_binding()),
             (7, &their_view),
+            (8, buffers.moving.as_entire_binding()),
             (37, buffers.frame.as_entire_binding()),
         )),
     );
+    let moving_levels = if buffers.moving_pages == 0 { 0 } else { shadows.moving_levels };
+    // The pages of what moves read those that stand still, in other layers of the same texture.
+    let resolve_moving = (moving_levels > 0).then(|| {
+        device.create_bind_group(
+            "virtual_shadow_resolve_moving",
+            &cache.get_bind_group_layout(&pipelines.moving_layout),
+            &BindGroupEntries::with_indices((
+                (2, buffers.table.as_entire_binding()),
+                (4, buffers.lists.as_entire_binding()),
+                (5, &buffers.scratch),
+                (6, buffers.squares.as_entire_binding()),
+                (7, &their_view),
+                (8, buffers.moving.as_entire_binding()),
+                (0, buffers.places.as_entire_binding()),
+                (9, &carrier.still),
+                (37, buffers.frame.as_entire_binding()),
+            )),
+        )
+    });
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let span = diagnostics.time_span(ctx.command_encoder(), "virtual_shadows");
@@ -714,6 +816,7 @@ fn virtual_shadow_pass(
     let encoder = ctx.command_encoder();
     encoder.clear_buffer(&buffers.requests, 0, None);
     encoder.clear_buffer(&buffers.places, 0, None);
+    encoder.clear_buffer(&buffers.moving, 0, None);
     encoder.clear_buffer(&buffers.lists, 0, Some(COUNTERS * 4));
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("virtual_shadow_pages"), timestamp_writes: None });
@@ -733,11 +836,24 @@ fn virtual_shadow_pass(
             pass.set_immediates(0, bytemuck::bytes_of(&[level, 0]));
             pass.dispatch_workgroups(LEVEL_PAGES * LEVEL_PAGES / 64, 1, 1);
         }
+        // What moves, in the levels near the camera.
+        if moving_levels > 0 {
+            pass.set_pipeline(allocate_moving);
+            // The level the finer ones are filled from first: when the pages run out it
+            // is not the one to go without.
+            let first = shadows.moving_first.min(moving_levels - 1);
+            for level in std::iter::once(first).chain((0..moving_levels).filter(|level| *level != first)) {
+                pass.set_immediates(0, bytemuck::bytes_of(&[level, 0]));
+                pass.dispatch_workgroups(LEVEL_PAGES * LEVEL_PAGES / 64, 1, 1);
+            }
+        }
         pass.set_pipeline(coarser);
+        // The tables of what stands still, then those of what moves.
+        let tables = LEVELS as u32 + moving_levels;
         for mip in 1..=7u32 {
             let side = LEVEL_PAGES >> mip;
             pass.set_immediates(0, bytemuck::bytes_of(&[mip, 0]));
-            pass.dispatch_workgroups((LEVELS as u32 * side * side).div_ceil(64), 1, 1);
+            pass.dispatch_workgroups((tables * side * side).div_ceil(64), 1, 1);
         }
     }
 
@@ -770,7 +886,29 @@ fn virtual_shadow_pass(
         let size = Extent3d { width: carrier.side, height: carrier.side, depth_or_array_layers: *layers };
         encoder.copy_texture_to_texture(theirs.as_image_copy(), carrier.texture.as_image_copy(), size);
     }
+    let still_layers = carrier.still_layers as usize;
     for (layer, target) in carrier.pool.iter().enumerate() {
+        // The layers of what moves, after all those they read.
+        if layer >= still_layers {
+            let Some(resolve_moving) = &resolve_moving else { break };
+            let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("virtual_shadow_resolve_moving"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: target,
+                    depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, resolve_moving, &[]);
+            pass.set_render_pipeline(moving);
+            pass.set_immediates(0, bytemuck::bytes_of(&[layer as u32, 0]));
+            pass.draw(0..6, 0..buffers.moving_pages);
+            continue;
+        }
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("virtual_shadow_resolve"),
             color_attachments: &[],
@@ -802,6 +940,13 @@ fn virtual_shadow_pass(
             pass.draw(0..6, 0..RESERVED);
         }
     }
+    if moving_levels > 0 {
+        let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("virtual_shadow_clear_moving"), timestamp_writes: None });
+        pass.set_bind_group(0, &resolve, &[]);
+        pass.set_pipeline(clear_moving);
+        pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
+        pass.dispatch_workgroups(PAGE / 8, PAGE / 8, buffers.moving_pages);
+    }
     let (lists, requests) = (buffers.lists.clone(), buffers.requests.clone());
     buffers.report.copy(&mut ctx, |ctx, destination| {
         ctx.command_encoder().copy_buffer_to_buffer(&lists, 0, destination, 0, Some(COUNTERS * 4));
@@ -830,7 +975,7 @@ fn read_report(mut shadows: ResMut<VirtualShadows>, settings: Res<VirtualShadowS
     }
     shadows.told = shadows.frame;
     info!(
-        "virtual shadows: {} pages asked for, {} kept, {} drawn, {} wait for a place, {} without memory; Bevy's meshes are in {}, came into {} in this frame, {} wait for them; {} of {} pages free or to take",
+        "virtual shadows: {} pages asked for, {} kept, {} drawn, {} wait for a place, {} without memory; Bevy's meshes are in {}, came into {} in this frame, {} wait for them; {} of {} pages free or to take; {} of {} pages for what moves",
         counters[5],
         counters[8],
         counters[4].min(buffers.places_in_frame),
@@ -841,6 +986,8 @@ fn read_report(mut shadows: ResMut<VirtualShadows>, settings: Res<VirtualShadowS
         counters[10],
         counters[0] + counters[1] + counters[2],
         buffers.pool_pages,
+        counters[13],
+        buffers.moving_pages,
     );
     debug_assert_eq!(counters[10], waiting.iter().map(|bits| bits.count_ones()).sum::<u32>());
 }
@@ -863,9 +1010,10 @@ mod tests {
     #[test]
     fn the_frame_is_laid_out_as_the_shaders_read_it() {
         assert_eq!(size_of::<GpuLevel>(), 32);
-        assert_eq!(size_of::<GpuFrame>(), 1216);
-        assert_eq!(std::mem::offset_of!(GpuFrame, levels), 128);
-        assert_eq!(std::mem::offset_of!(GpuFrame, params), 640);
+        // A multiple of 16, as the shader counts it.
+        assert_eq!(size_of::<GpuFrame>(), 1232);
+        assert_eq!(std::mem::offset_of!(GpuFrame, levels), 144);
+        assert_eq!(std::mem::offset_of!(GpuFrame, params), 656);
         assert_eq!(size_of::<GpuSquare>(), 16);
         assert_eq!(size_of::<GpuPage>(), 32);
         // The words of a level: its table and the seven coarser ones.
@@ -898,7 +1046,9 @@ mod tests {
 
     #[test]
     fn the_shaders_are_valid() {
-        for (name, source) in [("pages", include_str!("pages.wesl")), ("resolve", include_str!("resolve.wesl"))] {
+        // `resolve.wesl` as the pipeline of the pages of what moves gets it: with everything.
+        let resolve = include_str!("resolve.wesl").replace("@if(MOVING)", "");
+        for (name, source) in [("pages", include_str!("pages.wesl")), ("resolve", resolve.as_str())] {
             let source = shader(source);
             let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{name}: {}", error.emit_to_string(&source)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())

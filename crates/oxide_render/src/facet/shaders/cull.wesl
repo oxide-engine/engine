@@ -20,7 +20,7 @@
 //! The queues have fixed capacity: whoever goes beyond does not write and counts the overflow.
 
 import bevy_render::view::View;
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_mip_offset, vsm_texel, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_mip_offset, vsm_texel, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
 
 struct Instance {
     world_from_local: mat4x4<f32>,
@@ -86,9 +86,9 @@ struct Occlusion {
     /// The main camera, position and scale like `lod_camera`. Bulk instances
     /// disappear beyond their draw distance from it, in its shadows too.
     camera: vec4<f32>,
-    /// Not used.
-    pad3: u32,
-    pad0: u32,
+    /// The instances that move by themselves, in a virtual shadow map: the first and how many.
+    moving_first: u32,
+    moving_count: u32,
     pad1: u32,
     pad2: u32,
 }
@@ -138,15 +138,18 @@ struct Immediates {
 
 // One culling serves all the levels of a virtual shadow map (`render/virtual_shadows.rs`):
 // an instance enters the queues once for each level that has something of it to draw, and
-// the level travels with it, in four bits above the number of the instance, then in the
-// fourth word of its leaves and of its clusters.
+// the level travels with it, in five bits above the number of the instance, then in the
+// fourth word of its leaves and of its clusters. Five, because near the camera a level has
+// two sets of pages: those of what stands still, drawn once and kept, and those of what
+// moves (plants in the wind, objects that go), drawn at every frame. The second set is
+// the level plus `VSM_MOVING`.
 @if(VIRTUAL_SHADOWS)
 const VIRTUAL: bool = true;
 @if(!VIRTUAL_SHADOWS)
 const VIRTUAL: bool = false;
-const VSM_LEVEL_SHIFT: u32 = 27u;
-const VSM_INSTANCE: u32 = 0x07ffffffu;
-/// The level this thread is working for.
+const VSM_LEVEL_SHIFT: u32 = 26u;
+const VSM_INSTANCE: u32 = 0x03ffffffu;
+/// The level this thread is working for, plus `VSM_MOVING` for its pages of what moves.
 var<private> vsm_level: u32;
 
 var<immediate> immediates: Immediates;
@@ -216,7 +219,7 @@ fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
         return error;
     }
     // Each level has texels twice as large as the one before: half the error, in texels.
-    let in_level = select(error, error * exp2(-f32(vsm_level)), VIRTUAL);
+    let in_level = select(error, error * exp2(-f32(vsm_level & 15u)), VIRTUAL);
     return min(in_level, projected_from(err, sphere, instance, occlusion.camera));
 }
 
@@ -224,7 +227,7 @@ fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
 /// last, counted from the first page of the window. None when the first is after the last.
 @if(VIRTUAL_SHADOWS)
 fn vsm_pages_of(center: vec3<f32>, extent: vec3<f32>) -> vec4<i32> {
-    let level = vsm_level;
+    let level = vsm_level & 15u;
     let middle = vsm_texels(level, center);
     let half = vec2(dot(abs(vsm_frame.axis_x.xyz), extent), dot(abs(vsm_frame.axis_y.xyz), extent)) / vsm_texel(level) + 1.0;
     let anchor = vsm_frame.levels[level].anchor_page - vsm_frame.levels[level].window;
@@ -239,8 +242,7 @@ fn vsm_any_to_draw(pages: vec4<i32>) -> bool {
     if any(pages.xy > pages.zw) {
         return false;
     }
-    let level = vsm_level;
-    let window = vsm_frame.levels[level].window;
+    let window = vsm_frame.levels[vsm_level & 15u].window;
     let first = pages.xy + window;
     let last = pages.zw + window;
     // The coarser table in which they are two cells wide at most.
@@ -249,7 +251,7 @@ fn vsm_any_to_draw(pages: vec4<i32>) -> bool {
         mip++;
     }
     let side = VSM_LEVEL_PAGES >> mip;
-    let table = level * VSM_LEVEL_WORDS + vsm_mip_offset(mip);
+    let table = vsm_level * VSM_LEVEL_WORDS + vsm_mip_offset(mip);
     let low = first >> vec2(mip);
     let high = last >> vec2(mip);
     for (var y = low.y; y <= high.y; y++) {
@@ -435,14 +437,22 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
     let center = (m * vec4((mesh.aabb_min + mesh.aabb_max) * 0.5, 1.0)).xyz;
     let extent = mat3x3<f32>(abs(m[0].xyz), abs(m[1].xyz), abs(m[2].xyz)) * ((mesh.aabb_max - mesh.aabb_min) * 0.5 + wpo_growth(instance));
     let radius = length(extent);
+    // What moves by itself, in every level, and what the wind moves, in the levels whose
+    // texels are fine enough to show it, is drawn at every frame into pages of its own.
+    let goes = i >= occlusion.moving_first && i - occlusion.moving_first < occlusion.moving_count;
+    let sways = (instance.flags & 0xffu) != 0u;
     for (var level = 0u; level < 16u; level++) {
+        var into = level;
+        if level < vsm_frame.moving_levels && (goes || sways) {
+            into += VSM_MOVING;
+        }
         // The coarsest table of a level: whether anything of it is drawn.
-        if vsm_places[level * VSM_LEVEL_WORDS + vsm_mip_offset(7u)] == 0u || radius < vsm_texel(level) * 0.25 {
+        if vsm_places[into * VSM_LEVEL_WORDS + vsm_mip_offset(7u)] == 0u || radius < vsm_texel(level) * 0.25 {
             continue;
         }
-        vsm_level = level;
+        vsm_level = into;
         if vsm_any_to_draw(vsm_pages_of(center, extent)) {
-            push_node(0u, vec2(i | (level << VSM_LEVEL_SHIFT), mesh.node_offset + mesh.root_node));
+            push_node(0u, vec2(i | (into << VSM_LEVEL_SHIFT), mesh.node_offset + mesh.root_node));
         }
     }
     return;
@@ -491,7 +501,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
     var instance_index = tagged_instance & ~PREFETCH_BIT;
     var level_tag = 0u;
 @if(VIRTUAL_SHADOWS) {
-    vsm_level = (tagged_instance >> VSM_LEVEL_SHIFT) & 15u;
+    vsm_level = (tagged_instance >> VSM_LEVEL_SHIFT) & 31u;
     level_tag = tagged_instance & ~VSM_INSTANCE;
     instance_index = tagged_instance & VSM_INSTANCE;
     prefetch = false;
@@ -611,7 +621,7 @@ fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) ->
     let m = instance.world_from_local;
     let scale = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
     let radius = length(aabb_max - aabb_min) * 0.5 * scale;
-    return immediates.count == 1u || radius < SOFTWARE_RADIUS * vsm_texel(vsm_level);
+    return immediates.count == 1u || radius < SOFTWARE_RADIUS * vsm_texel(vsm_level & 15u);
 }
 
 /// Software raster if the cluster is small on screen and entirely in front of the near
@@ -670,7 +680,7 @@ fn emit_blocks(item: vec4<u32>, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instan
         return;
     }
     let level = vsm_level;
-    let window = vsm_frame.levels[level].window;
+    let window = vsm_frame.levels[level & 15u].window;
     let first = (pages.xy + window) >> vec2(2u);
     // A cluster this large in a level this fine is rare: what is left out waits for a wider level.
     let last = min((pages.zw + window) >> vec2(2u), first + 7);

@@ -77,14 +77,15 @@ struct Immediates {
 /// place it is drawn into in this frame, in `overdraw_atomic`.
 @if(VIRTUAL_SHADOWS)
 @group(0) @binding(38) var<storage, read> vsm_places: array<u32>;
-/// The level of the cluster this thread draws: it comes with the cluster (`cull.wesl`).
+/// The level of the cluster this thread draws, plus 16 for its pages of what moves: it comes
+/// with the cluster (`cull.wesl`).
 var<private> vsm_level: u32;
 
 /// A point of the world in a level of a virtual shadow map: the texel, counted from the
 /// first page of its window, and the depth.
 @if(VIRTUAL_SHADOWS)
 fn vsm_pixel(world: vec3<f32>) -> vec3<f32> {
-    let level = vsm_level;
+    let level = vsm_level & 15u;
     let from_window = vsm_frame.levels[level].anchor_page - vsm_frame.levels[level].window;
     return vec3(vsm_texels(level, world) + vec2<f32>(from_window * VSM_PAGE), vsm_depth(level, world));
 }
@@ -93,7 +94,7 @@ fn vsm_pixel(world: vec3<f32>) -> vec3<f32> {
 /// texels from the first page of the window (`emit_blocks` in `cull.wesl`).
 @if(VIRTUAL_SHADOWS)
 fn vsm_block(packed: u32) -> vec2<i32> {
-    let window = vsm_frame.levels[vsm_level].window;
+    let window = vsm_frame.levels[vsm_level & 15u].window;
     let block = vec2(i32(packed & 0xffu), i32((packed >> 8u) & 0xffu)) + (window >> vec2(2u));
     return (block * 4 - window) * VSM_PAGE;
 }
@@ -565,7 +566,9 @@ fn virtual_fragment(in: RasterOutput) {
         discard;
     }
     let pixel = vec2<u32>(at);
-    if (in.fade < 1.0 && in.fade <= bayer4(pixel)) || !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
+    // Most texels of a block are of pages nobody draws, and most of the others are behind
+    // what is drawn already: the mask is read for what is left.
+    if texel_hidden(pixel, in.position.z) || (in.fade < 1.0 && in.fade <= bayer4(pixel)) || !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
         discard;
     }
     write_pixel(pixel, in.position.z, 0u);
@@ -579,21 +582,42 @@ const RASTER_SHADOW_DEPTH: u32 = 2u;
 /// into the place its page has in this frame, if it has one.
 @if(VIRTUAL_SHADOWS)
 fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
+    let at = vsm_place(pixel);
+    if at.x >= 0 {
+        // What is nearer to the light than the level tells apart flattens onto its beginning.
+        textureAtomicMax(overdraw_atomic, at, bitcast<u32>(clamp(z, 0.0, 1.0)));
+    }
+}
+
+/// Where a texel of a level is drawn in this frame, in `overdraw_atomic`; below zero: nowhere.
+@if(VIRTUAL_SHADOWS)
+fn vsm_place(pixel: vec2<u32>) -> vec2<i32> {
     // Beyond the window the table of the level goes around, onto other pages.
     if any(pixel >= vec2(u32(VSM_LEVEL_PAGES * VSM_PAGE))) {
-        return;
+        return vec2(-1);
     }
-    let level = vsm_level;
-    let page = vec2<i32>(pixel >> vec2(7u)) + vsm_frame.levels[level].window;
+    let page = vec2<i32>(pixel >> vec2(7u)) + vsm_frame.levels[vsm_level & 15u].window;
     let slot = u32((page.y & (VSM_LEVEL_PAGES - 1)) * VSM_LEVEL_PAGES + (page.x & (VSM_LEVEL_PAGES - 1)));
-    let place = vsm_places[level * VSM_LEVEL_WORDS + slot];
+    let place = vsm_places[vsm_level * VSM_LEVEL_WORDS + slot];
     if place == 0u {
-        return;
+        return vec2(-1);
     }
     let side = vsm_frame.scratch_pages;
     let corner = vec2((place - 1u) % side, (place - 1u) / side) * u32(VSM_PAGE);
-    // What is nearer to the light than the level tells apart flattens onto its beginning.
-    textureAtomicMax(overdraw_atomic, corner + (pixel & vec2(u32(VSM_PAGE) - 1u)), bitcast<u32>(clamp(z, 0.0, 1.0)));
+    return vec2<i32>(corner + (pixel & vec2(u32(VSM_PAGE) - 1u)));
+}
+
+/// Drawing this texel would change nothing: its page is not drawn, or what is there is
+/// nearer to the light. Asked before the mask of a material is read.
+@if(VIRTUAL_SHADOWS)
+fn texel_hidden(pixel: vec2<u32>, z: f32) -> bool {
+    let at = vsm_place(pixel);
+    return at.x < 0 || textureLoad(overdraw_atomic, at).r >= bitcast<u32>(clamp(z, 0.0, 1.0));
+}
+
+@if(!VIRTUAL_SHADOWS)
+fn texel_hidden(pixel: vec2<u32>, z: f32) -> bool {
+    return false;
 }
 
 @if(!VIRTUAL_SHADOWS)
@@ -757,6 +781,9 @@ fn raster_software(
             let w = vec3<i32>(edge(p1, p2, p), edge(p2, p0, p), edge(p0, p1, p));
             if all(w + bias >= vec3(0)) {
                 if masked {
+                    if texel_hidden(pixel, dot(vec3<f32>(w), z)) {
+                        continue;
+                    }
                     let pw = vec3<f32>(w) * inv_w;
                     let b = pw / (pw.x + pw.y + pw.z);
                     var alpha = alpha_material.base_alpha * dot(vertex_alpha, b);

@@ -255,6 +255,12 @@ pub struct ShadowsScalability {
     pub virtual_normal_offset: f32,
     #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, towards the sun, in shadow texels."))]
     pub virtual_depth_offset: f32,
+    #[reflect(@CvarRange::new(0.0, 1.0), @CvarHelp("Virtual shadow maps: where a shadow texel is up to this many metres wide, what moves (leaves in the wind, objects) is drawn again at every frame and its shadow moves with it. Farther away the shadow of what sways stands still. 0: nothing is drawn again."))]
+    pub virtual_moving_texel: f32,
+    #[reflect(@CvarRange::new(0.0, 2048.0), @CvarHelp("Virtual shadow maps: the most pages drawn again at every frame for what moves."))]
+    pub virtual_moving_pages: u32,
+    #[reflect(@CvarRange::new(0.0, 0.1), @CvarHelp("Virtual shadow maps: what moves is not drawn with shadow texels finer than this many metres, however near the camera is. Finer costs more at every frame; what stands still is as fine as the screen either way."))]
+    pub virtual_moving_finest_texel: f32,
 }
 
 impl Default for ShadowsScalability {
@@ -275,6 +281,9 @@ impl Default for ShadowsScalability {
             virtual_meshes: true,
             virtual_normal_offset: 1.5,
             virtual_depth_offset: 1.5,
+            virtual_moving_texel: 0.05,
+            virtual_moving_pages: 1024,
+            virtual_moving_finest_texel: 0.005,
         }
     }
 }

@@ -6,13 +6,15 @@
 // 3. `keep`: a thread per physical page frees it or lists it as one that may be taken;
 // 4. `allocate`: a thread per page of a level, the wide levels first: a requested page without
 //    memory takes a physical page, one that is not valid takes a place among those drawn;
+//    in the levels near the camera every requested page also takes a page for what moves,
+//    which is drawn at every frame;
 // 5. `coarser`: the tables that tell the culling where there is something to draw;
 // 6. `finish`, after the drawing: what was drawn is valid;
 // 7. `whole`: the pages that the squares of Bevy's meshes of this frame cover have everything;
 // 8. `waiting`: which pages still wait for Bevy's meshes, for the main world to read.
 
 import bevy_render::view::View;
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
 
 /// A physical page: `GpuPage` in `mod.rs`.
 struct Page {
@@ -55,6 +57,9 @@ struct Square {
 /// Counters, the physical pages that may be taken, and what is drawn in this frame.
 @group(0) @binding(4) var<storage, read_write> lists: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read> squares: array<Square>;
+/// For each page of each level: the physical page with what moves in it, plus one. Made anew
+/// at every frame.
+@group(0) @binding(7) var<storage, read_write> moving: array<u32>;
 
 @group(1) @binding(0) var<uniform> view: View;
 @group(1) @binding(1) var depth_texture: texture_depth_2d;
@@ -91,6 +96,8 @@ const REPORT_FRAME: u32 = 9u;
 const STAT_WAITING_FOR_MESHES: u32 = 10u;
 const STAT_MADE_WHOLE: u32 = 11u;
 const STAT_WHOLE: u32 = 12u;
+/// The pages for what moves, of this frame.
+const MOVING_PLACED: u32 = 13u;
 const LISTS: u32 = 16u;
 
 fn asked(level: u32, slot: u32) -> bool {
@@ -100,6 +107,15 @@ fn asked(level: u32, slot: u32) -> bool {
 /// Asks for the page a point is in, if the window of the level holds it.
 fn ask(level: u32, texels: vec2<f32>) {
     let page = vsm_frame.levels[level].anchor_page + vec2<i32>(floor(texels / f32(VSM_PAGE)));
+    ask_for(level, page);
+    // What moves is drawn in a wider level for this one: the page this one is in there
+    // (the pages of a level are four of the level below).
+    if level < vsm_frame.moving_first {
+        ask_for(vsm_frame.moving_first, page >> vec2(vsm_frame.moving_first - level));
+    }
+}
+
+fn ask_for(level: u32, page: vec2<i32>) {
     let inside = page - vsm_frame.levels[level].window;
     if any(inside < vec2(0)) || any(inside >= vec2(VSM_LEVEL_PAGES)) {
         return;
@@ -251,13 +267,36 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
         let place = atomicAdd(&lists[PLACED], 1u);
         if place >= vsm_frame.places {
             atomicAdd(&lists[STAT_WAITING], 1u);
-            return;
+        } else {
+            places[level * VSM_LEVEL_WORDS + slot] = place + 1u;
+            let drawn = LISTS + 3u * vsm_frame.pool_pages + place * 2u;
+            atomicStore(&lists[drawn], (entry & PHYSICAL) - 1u);
+            atomicStore(&lists[drawn + 1u], index);
         }
-        places[level * VSM_LEVEL_WORDS + slot] = place + 1u;
-        let drawn = LISTS + 3u * vsm_frame.pool_pages + place * 2u;
-        atomicStore(&lists[drawn], (entry & PHYSICAL) - 1u);
-        atomicStore(&lists[drawn + 1u], index);
     }
+}
+
+/// A thread per page of a level near the camera: every requested page takes one of the
+/// pages for what moves, and the place of the frame that goes with it (they come after the
+/// places of the pages that stand still). A level finer than what moves is drawn in has
+/// no place: its pages are filled from those of `moving_first`.
+@compute @workgroup_size(64, 1, 1)
+fn allocate_moving(@builtin(global_invocation_id) id: vec3<u32>) {
+    let level = immediates.index;
+    let slot = id.x;
+    if slot >= 16384u || !asked(level, slot) {
+        return;
+    }
+    let page = atomicAdd(&lists[MOVING_PLACED], 1u);
+    if page >= vsm_frame.moving_pages {
+        return;
+    }
+    let index = level * 16384u + slot;
+    moving[index] = vsm_frame.pool_pages + page + 1u;
+    if level >= vsm_frame.moving_first {
+        places[(level + VSM_MOVING) * VSM_LEVEL_WORDS + slot] = vsm_frame.places + page + 1u;
+    }
+    atomicStore(&lists[LISTS + 3u * vsm_frame.pool_pages + 2u * vsm_frame.places + page], index);
 }
 
 /// One of the coarser tables of every level, from the one below it.
@@ -265,8 +304,9 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
 fn coarser(@builtin(global_invocation_id) id: vec3<u32>) {
     let mip = immediates.index;
     let side = u32(VSM_LEVEL_PAGES) >> mip;
+    // The levels of what stands still, then those of what moves.
     let level = id.x / (side * side);
-    if level >= 16u {
+    if level >= 32u {
         return;
     }
     let cell = id.x % (side * side);

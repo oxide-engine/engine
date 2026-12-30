@@ -43,8 +43,16 @@ struct VsmFrame {
     /// the side of one.
     squares: u32,
     square_pages: u32,
+    /// The first so many levels draw what moves again at every frame, into pages of their own.
+    moving_levels: u32,
+    /// How many such pages there may be in a frame: the physical pages after `pool_pages`.
+    moving_pages: u32,
+    /// What moves is not drawn with texels finer than those of this level: the pages of the
+    /// levels below it take what moves from the page of this level they are in.
+    moving_first: u32,
     pad0: u32,
     pad1: u32,
+    pad2: u32,
     levels: array<VsmLevel, 16>,
     /// What the lighting reads, as it is written into the texels of the pool.
     params: array<u32, 144>,
@@ -62,8 +70,11 @@ const VSM_FIRST_TEXEL: f32 = 0.0003125;
 const VSM_DEPTH_TEXELS: f32 = 524288.0;
 /// The words of a level in the places of a frame: for each page of its table the place it is
 /// drawn into, plus one (0: not drawn), then seven coarser tables that say whether any page
-/// under them is drawn.
+/// under them is drawn. Sixteen levels for what stands still, then sixteen for what moves:
+/// a caster is drawn into one or the other ([`VSM_MOVING`]).
 const VSM_LEVEL_WORDS: u32 = 21845u;
+/// Added to a level: its pages for what moves.
+const VSM_MOVING: u32 = 16u;
 
 fn vsm_texel(level: u32) -> f32 {
     return VSM_FIRST_TEXEL * f32(1u << level);

@@ -233,8 +233,9 @@ pub(crate) fn prepare_virtual_shadow_groups(
                     lod_with_camera: 1,
                     lod_camera: lod_light(&level_view(targets.levels, 0, view), TEXEL_ERROR),
                     camera,
-                    virtual_level: 0,
-                    pad: [0; 3],
+                    moving_first: res.dynamic_range.0 + res.dynamic_range.1 - res.moving,
+                    moving_count: res.moving,
+                    pad: [0; 2],
                 }),
                 usage: BufferUsages::STORAGE,
             });
@@ -368,6 +369,7 @@ impl VirtualCasters<'_, '_> {
         let diagnostics = diagnostics.as_deref();
         let span = diagnostics.time_span(ctx.command_encoder(), "facet_virtual_shadows");
         let (g, offset) = (&groups.cull, groups.view);
+        let culling = diagnostics.time_span(ctx.command_encoder(), "culling");
         ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(ARGS_BYTES));
         cull_all_instances(ctx, g, offset, cull_instances, &groups.blocks);
         for node_level in 0..depth {
@@ -386,6 +388,8 @@ impl VirtualCasters<'_, '_> {
             pass.dispatch_workgroups(1, 1, 1);
         });
         sync(ctx);
+        culling.end(ctx.command_encoder());
+        let small = diagnostics.time_span(ctx.command_encoder(), "small triangles");
         {
             let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("facet_virtual_raster_software"), timestamp_writes: None });
             pass.set_pipeline(software);
@@ -394,6 +398,8 @@ impl VirtualCasters<'_, '_> {
             pass.set_bind_group(1, alpha, &[]);
             pass.dispatch_workgroups_indirect(&b.indirect[0], ARGS_SOFTWARE as u64 * 4);
         }
+        small.end(ctx.command_encoder());
+        let large = diagnostics.time_span(ctx.command_encoder(), "large triangles");
         {
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("facet_virtual_raster_hardware"),
@@ -414,6 +420,7 @@ impl VirtualCasters<'_, '_> {
             pass.set_bind_group(1, alpha, &[]);
             pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
         }
+        large.end(ctx.command_encoder());
         span.end(ctx.command_encoder());
         ctx.command_encoder().pop_debug_group();
         true

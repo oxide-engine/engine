@@ -215,11 +215,13 @@ pub(crate) mod tests {
         validate(include_str!("shaders/cull.wesl"));
     }
 
-    /// Checks a module of Facet with what it imports.
+    /// Checks a module of Facet with what it imports, as it draws for the cameras and the
+    /// shadow maps and as it draws into the pages of a virtual shadow map.
     pub(crate) fn validate(source: &str) {
         wgsl_parse::parse_str(source).unwrap_or_else(|error| panic!("{error}"));
-        let source = crate::virtual_texture::plain(source, false);
-        {
+        for virtual_shadows in [false, true] {
+            let frame = if virtual_shadows { include_str!("../virtual_shadows/frame.wesl") } else { "" };
+            let source = format!("{frame}\n{}", crate::virtual_texture::plain_for(source, false, virtual_shadows));
             let (mut enable, mut body, mut importing) = (String::new(), String::new(), false);
             for line in source.lines() {
                 importing |= line.starts_with("import ");
