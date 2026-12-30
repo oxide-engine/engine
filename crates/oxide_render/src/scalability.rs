@@ -250,7 +250,7 @@ pub struct ShadowsScalability {
     pub virtual_pages_per_frame: u32,
     #[reflect(@CvarHelp("Virtual shadow maps: writes how many pages are asked for, kept and drawn in the log, every two seconds."))]
     pub virtual_stats: bool,
-    #[reflect(@CvarRange::new(0.0, 31.0), @CvarHelp("Virtual shadow maps, to look inside: 1 shows the level each pixel reads as bands, 2 darkens where a wider level stands in for the one of the pixel, 3 takes the shadow of the sun away; add 16 to leave the virtual geometry out of the pages."))]
+    #[reflect(@CvarRange::new(0.0, 31.0), @CvarHelp("Virtual shadow maps, to look inside: 1 shows the level each pixel reads as bands, 2 darkens where a wider level stands in for the one of the pixel, 3 takes the shadow of the sun away, 4 draws the borders of the pages over the shadow; add 16 to leave the virtual geometry out of the pages."))]
     pub virtual_debug: u32,
     #[reflect(@CvarHelp("Virtual shadow maps: the terrain and the meshes that are not virtual geometry cast shadows too. Off, to see what they cost and what they add."))]
     pub virtual_meshes: bool,

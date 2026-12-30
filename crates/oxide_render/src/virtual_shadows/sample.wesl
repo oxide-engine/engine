@@ -128,7 +128,10 @@ fn vsm_stored(pool: VsmPool, level: u32, here: VsmLevel, texel_at: vec2<i32>, ke
         let found = vsm_page(pool, level, here.anchor_page + page, here.window);
         (*kept).page = page;
         (*kept).at = found.at;
-        (*kept).whole = (*kept).whole && (found.whole || found.at.z < 0);
+        // A page that is not there says nothing of what is above it: the wider level does.
+        // (The filter reads farther around a point than the pages are asked for, and
+        // where the pixels change level the page next to theirs is nobody's.)
+        (*kept).whole = (*kept).whole && found.whole && found.at.z >= 0;
     }
     if (*kept).at.z < 0 {
         return -1.0;
@@ -192,29 +195,39 @@ fn vsm_level_shadow(pool: VsmPool, level: u32, across: vec2<f32>, towards: f32, 
                 random = utils::interleaved_gradient_noise(frag_coord_xy, view_bindings::globals.frame_count);
             }
             var lit = 0.0;
+            var known = 0.0;
             for (var i = 0u; i < SUN_SAMPLES; i++) {
                 let p = sun_disc(i, SUN_SAMPLES, random) * radius;
                 // Away from the middle a surface that leans is not a shadow on itself.
                 let lean = max(p.z - SUN_NARROWEST, 0.0) * 3.0 * texel_depth;
                 let stored = vsm_stored(pool, level, here, vec2<i32>(floor(at + p.xy)), &kept);
-                lit += f32(stored <= depth + lean);
+                // A page that is not there is not light: it is not counted.
+                if stored >= 0.0 {
+                    known += 1.0;
+                    lit += f32(stored <= depth + lean);
+                }
             }
-            return VsmLit(lit / f32(SUN_SAMPLES), kept.whole);
+            return VsmLit(lit / max(known, 1.0), kept.whole);
         }
     }
 
     let corner = vec2<i32>(floor(at - 1.5));
     let share = fract(at - 0.5);
     var lit = 0.0;
+    var known = 0.0;
     for (var y = 0; y < 4; y++) {
         for (var x = 0; x < 4; x++) {
             let weight_x = select(select(1.0, share.x, x == 3), 1.0 - share.x, x == 0);
             let weight_y = select(select(1.0, share.y, y == 3), 1.0 - share.y, y == 0);
-            // A page that is not there hides nothing.
-            lit += f32(vsm_stored(pool, level, here, corner + vec2(x, y), &kept) <= depth) * weight_x * weight_y;
+            // A page that is not there is not counted.
+            let stored = vsm_stored(pool, level, here, corner + vec2(x, y), &kept);
+            if stored >= 0.0 {
+                known += weight_x * weight_y;
+                lit += f32(stored <= depth) * weight_x * weight_y;
+            }
         }
     }
-    return VsmLit(lit / 9.0, kept.whole);
+    return VsmLit(lit / max(known, 1e-4), kept.whole);
 }
 
 /// The shadow of the virtual sun at a point of the world: 1 in the light.
@@ -256,6 +269,13 @@ fn vsm_sun_shadow(world: vec3<f32>, surface_normal: vec3<f32>, frag_coord_xy: ve
         if debug == 2u {
             // Dark where a wider level stands in for the one of the pixel.
             return select(0.0, 1.0, level == first);
+        }
+        if debug == 4u {
+            // The shadow as it is, half as dark, with the borders of the pages of the level
+            // each pixel reads drawn black, two texels wide.
+            let info = vsm_level(pool, level);
+            let in_page = fract((across + info.offset) / (info.texel * f32(VSM_PAGE)));
+            return select(here.lit * 0.5 + 0.5, 0.0, any(in_page < vec2(2.0 / f32(VSM_PAGE))));
         }
         lit = min(lit, here.lit);
         if here.whole {
