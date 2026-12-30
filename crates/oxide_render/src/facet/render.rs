@@ -1417,7 +1417,7 @@ pub(crate) fn prepare_views(
     let dynamic = instances.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
     for (low, high) in bulk.take_stale() {
-        shadow_changes.stale(low, high);
+        shadow_changes.stale_batch(low, high);
     }
     if bulk.take_renumbered() {
         shadow_changes.everything();

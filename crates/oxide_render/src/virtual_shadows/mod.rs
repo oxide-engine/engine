@@ -130,6 +130,12 @@ pub(crate) struct ShadowChanges {
     /// Where something that stands still appeared, went away or began to move: what the
     /// pages there hold of what stands still is drawn again. Taken by the frame that does it.
     stale: Vec<(Vec3, Vec3)>,
+    /// The same of whole batches of instances (the foliage of a piece of ground). While the
+    /// camera moves these come by the hundred at every frame, as the batches are made
+    /// again with more or less detail for the distance: the same plants, and nothing to
+    /// draw again. So they count only while the camera stands still, when a batch that
+    /// changes is one that was painted, erased, shown, hidden, or has just loaded.
+    stale_batches: Vec<(Vec3, Vec3)>,
     /// Too much changed to say where: every page is drawn again.
     everything: bool,
     /// What moves by itself in this frame, or has moved: it is drawn at every frame, at every
@@ -158,6 +164,12 @@ impl ShadowChanges {
             self.everything();
         } else if !self.everything && low.cmple(high).all() {
             self.stale.push((low, high));
+        }
+    }
+
+    pub(crate) fn stale_batch(&mut self, low: Vec3, high: Vec3) {
+        if self.stale_batches.len() <= Self::MOST && low.cmple(high).all() {
+            self.stale_batches.push((low, high));
         }
     }
 
@@ -541,6 +553,9 @@ pub(crate) struct VirtualShadows {
     marked: bool,
     /// The epoch of the light in the last frame, to say when it jumps.
     light_epoch: u32,
+    /// Where the camera was in the last frame, and for how many frames it has stood there.
+    eye: Vec3,
+    stood: u32,
     /// The levels that draw what moves at every frame, and the finest it is drawn in.
     moving_levels: u32,
     moving_first: u32,
@@ -710,6 +725,14 @@ fn prepare(
     // What changed, as pages: those what moves by itself falls on, beyond the levels that
     // draw what moves for every page, and those to draw again.
     let changes = &mut *changes;
+    // The batches that changed, if the camera has not moved for a few frames.
+    shadows.stood = if eye.distance(shadows.eye) < 0.01 { shadows.stood.saturating_add(1) } else { 0 };
+    shadows.eye = eye;
+    for (low, high) in std::mem::take(&mut changes.stale_batches) {
+        if shadows.stood >= 3 {
+            changes.stale(low, high);
+        }
+    }
     if std::mem::take(&mut changes.everything) {
         shadows.reset = true;
         changes.stale.clear();

@@ -111,32 +111,42 @@ fn vsm_level(pool: VsmPool, level: u32) -> VsmLevel {
     );
 }
 
-/// The page the last texel was read from: the next one is mostly in the same.
+/// The pages the last texels were read from. The filter of a point reads a disc of texels
+/// at most a quarter of a page wide, in no order: it falls on up to four pages, two by two,
+/// and each has a place of its own here by whether its numbers are odd or even. (With one
+/// place, a point near the border of a page looked its pages up again at every texel.)
 struct VsmKept {
-    page: vec2<i32>,
-    /// The corner of its physical page and the layer; `z` below zero: no valid page.
-    at: vec3<i32>,
+    page: array<vec2<i32>, 4>,
+    /// The corner of the physical page and the layer; `z` below zero: no valid page.
+    at: array<vec3<i32>, 4>,
     /// Every page read so far has Bevy's meshes in it.
     whole: bool,
+}
+
+fn vsm_nothing_kept() -> VsmKept {
+    let none = vec2(i32(-2147483647));
+    return VsmKept(array(none, none, none, none), array(vec3(-1), vec3(-1), vec3(-1), vec3(-1)), true);
 }
 
 /// The depth a level holds at one of its texels (counted from the corner of the page of
 /// the anchor), or below zero where it has no valid page.
 fn vsm_stored(pool: VsmPool, level: u32, here: VsmLevel, texel_at: vec2<i32>, kept: ptr<function, VsmKept>) -> f32 {
     let page = texel_at >> vec2(7u);
-    if any(page != (*kept).page) {
+    let place = (page.x & 1) + (page.y & 1) * 2;
+    if any(page != (*kept).page[place]) {
         let found = vsm_page(pool, level, here.anchor_page + page, here.window);
-        (*kept).page = page;
-        (*kept).at = found.at;
+        (*kept).page[place] = page;
+        (*kept).at[place] = found.at;
         // A page that is not there says nothing of what is above it: the wider level does.
         // (The filter reads farther around a point than the pages are asked for, and
         // where the pixels change level the page next to theirs is nobody's.)
         (*kept).whole = (*kept).whole && found.whole && found.at.z >= 0;
     }
-    if (*kept).at.z < 0 {
+    let at = (*kept).at[place];
+    if at.z < 0 {
         return -1.0;
     }
-    return textureLoad(view_bindings::directional_shadow_textures, (*kept).at.xy + (texel_at & vec2(VSM_PAGE - 1)), (*kept).at.z, 0);
+    return textureLoad(view_bindings::directional_shadow_textures, at.xy + (texel_at & vec2(VSM_PAGE - 1)), at.z, 0);
 }
 
 /// What the level says: how lit the point is, or below zero when it has no page there, and
@@ -161,7 +171,7 @@ fn vsm_level_shadow(pool: VsmPool, level: u32, across: vec2<f32>, towards: f32, 
     let at = (across + normal.xy * (offsets.x * here.texel) + here.offset) / here.texel;
     let depth = here.anchor_depth + (towards + (normal.z * offsets.x + offsets.y) * here.texel) * here.depth_per_metre;
 
-    var kept = VsmKept(vec2(i32(-2147483647)), vec3(-1), true);
+    var kept = vsm_nothing_kept();
     if vsm_stored(pool, level, here, vec2<i32>(floor(at)), &kept) < 0.0 {
         return VsmLit(-1.0, false);
     }
@@ -186,6 +196,10 @@ fn vsm_level_shadow(pool: VsmPool, level: u32, across: vec2<f32>, towards: f32, 
         }
         if found == 0.0 {
             return VsmLit(1.0, kept.whole);
+        }
+        // Something high enough all around: no part of the disc of the sun is seen.
+        if found == f32(SUN_SEARCH) && above / found * slope >= reach {
+            return VsmLit(0.0, kept.whole);
         }
         let radius = min(above / found * slope, reach);
         let all_close = found == f32(SUN_SEARCH) && above / found * slope < reach * 0.5;

@@ -144,6 +144,12 @@ writes its instances (`ShadowChanges`); the pages are found on the CPU (`Levels:
 drawn again as any new page. More than 64 boxes in a frame, or meshes that load, and everything is drawn again. For
 those few frames the shadow of the terrain there comes from a wider level.
 
+**The batches of foliage count only while the camera stands still.** While it moves they are made again by the
+hundred at every frame, with more or less detail for the distance: the same plants, and taking each for a change drew
+every page again at every frame of a flight. Standing still, a batch that changes was painted, erased, shown, hidden,
+or has just loaded. What this leaves out: a plant that first appears near a camera that moves, over a page drawn
+before it was there, has no shadow in that page until the page is drawn again.
+
 Not done: the instances a batch hides for its far copies say nothing; the streaming of Facet's own detail does not
 refresh a page drawn while it was coarse.
 
@@ -235,6 +241,8 @@ in steps; the pages nobody asks for while the sun turns are thrown away when the
 
 ## Soft shadows
 
+(What it costs, and the lines of light it drew where the pixels change level, are at the end of this section.)
+
 The sun is a disc: what is far above a point leaves a soft shadow, what touches it a sharp one. The filter is that of
 the cascades (`shaders/sun_shadow.wesl`: sixteen texels to find how high what hides the sun is, then thirty-two over a
 penumbra as wide as that makes it, at most 16 texels and 21 cm), read through the page table. Where the texels of a
@@ -243,6 +251,22 @@ sits among them.
 
 It matters more here than in the cascades: with texels as small as pixels every needle and leaf is in the shadow map,
 and without a penumbra each counted as a wall. A wood came out visibly darker than with the cascades.
+
+**A page that is not there is not light.** The filter reads up to 16 texels around a point; the pages are asked for 6
+texels around the pixels (`AROUND` in `pages.wesl`). Where the pixels change level, the page next to theirs in their
+own level is nobody's, and is not there. Its samples used to count as lit: on a rock the sun grazes, in the shadow of
+trees, that drew thin lines of light metres long, which the cascades do not have (`C:\oxide-vsm\shots\streaks6.jpg`:
+before, after, the cascades). They are left out of the count now, and a page with a neighbour missing says that it
+does not know everything, so the wider level is read too. `r.shadows.virtual_debug 4` draws the borders of the pages.
+
+**What the filter costs.** In the cascades only the first two or three have texels small enough for the penumbra to be
+searched; in the pages every pixel up to some 40 m has, so the search (16 texels) and the penumbra (32) run on most of
+the screen, each texel through the page table. At a viewpoint on the ground that was 2.0 ms of the frame against 0.3
+for the cascades. Two things brought it to 1.4: the pages a point reads from are remembered four at a time, two by
+two (with one, a point near the border of a page looked its pages up again at every texel), and a point with something
+high enough all around is in full shadow without the 32. It is still the largest thing the pages add to a frame after
+the leaves; what is left to try is fewer texels where the level is fine, and the light through leaves
+(`foliage_subsurface`), which asks for the whole filter and needs one texel.
 
 ## Order of the systems
 
@@ -269,48 +293,55 @@ a wrong picture:
 
 ## State
 
-2026-12-30, milestone 2. Landscape template, window of 1920 x 1080 (drawn at 67 %),
-development build, RTX 4080, next to the six cascades the engine gives that sun (`sun_shadows.rs`), in the same run.
-Frame / GPU, in milliseconds; in brackets the shadows alone on the GPU.
+2026-12-30, milestone 3, after the merge of `dev` (the sharper temporal filter). Landscape template, window of
+1920 x 1080 (drawn at 67 %), development build, RTX 4080, next to the six cascades the engine gives that sun
+(`sun_shadows.rs`), in the same run, after a first round of the same path. Frame / GPU, in milliseconds; in brackets
+the shadows alone on the GPU.
 
-| | Six cascades | Virtual, nothing redrawn (milestone 1) | Virtual, what moves redrawn |
+| | Six cascades | Virtual, what moves redrawn | Virtual, nothing redrawn |
 |---|---|---|---|
-| Standing, cam1 | 9.9 / 8.9 (3.6) | 8.7 / 5.5 (0.4) | 8.1 / 6.9 (1.5) |
-| Standing, cam4 | 10.3 / 9.4 (4.2) | 9.5 / 6.0 (0.4) | 9.2 / 8.7 (2.9) |
-| Standing, cam6 | 10.8 / 10.2 (4.7) | 9.2 / 6.8 (0.4) | 10.9 / 10.6 (4.1) |
-| Walking, 5 m/s | 10.7 / 9.6 (3.8) | 10.4 / 7.0 (0.9) | 10.3 / 8.9 (2.4) |
-| Flying low, 40 m/s | 10.7 / 9.1 (4.1) | 11.0 / 5.7 (0.7) | 10.0 / 6.8 (1.6) |
-| Flying high, 120 m/s | 10.5 / 7.6 (3.1) | 10.2 / 4.8 (0.5) | 9.3 / 5.2 (0.6) |
+| Standing, cam1 | 9.9 / 8.6 (3.5) | 9.0 / 7.0 (1.5) | 10.1 / 6.0 (0.6) |
+| Standing, cam4 | 9.9 / 9.3 (4.1) | 9.8 / 9.2 (3.5) | 9.3 / 6.0 (0.6) |
+| Standing, cam6 | 10.5 / 9.9 (4.6) | 10.8 / 10.4 (4.2) | 8.7 / 6.1 (0.6) |
+| Walking, 5 m/s | 10.3 / 9.1 (3.6) | 10.0 / 8.7 (2.4) | 9.8 / 8.0 (1.1) |
+| Flying low, 40 m/s | 10.9 / 9.0 (4.0) | 9.9 / 6.7 (1.6) | 10.0 / 6.2 (0.8) |
+| Flying high, 120 m/s | 10.2 / 7.3 (3.0) | 9.4 / 5.0 (0.6) | 9.6 / 5.1 (0.6) |
 
 The frame times are those of the processor, which the script that moves the camera and reads the profiler keeps busy.
 
-With the shadows following the wind the pages are faster than the cascades everywhere but at cam6, with trees a few
-metres from the camera, where they are 0.4 ms slower. Where the time goes there (4.1 ms): 2.8 the large triangles of
-the leaves through the hardware raster, 0.5 the small ones, 0.5 the culling, 0.3 the resolve. With a finest texel of
-1 cm for what moves it is 3.8, and with what moves up to 2 cm texels (some 10 m) 3.1.
+**Standing among trees the pages are not faster than the cascades**: even at cam4, 0.5 ms slower at cam6, the kind of
+view a player stands in most. Two things take what the pages save there:
 
-What was tried for it: the finest texel (3.7 to 2.8 ms at cam4); asking whether a texel can change anything before
-reading the mask of a material (4.1 to 3.7). What is left to try: a real depth buffer for the hardware raster, so that
-the hardware throws away what is behind (the leaves of a crown are twenty deep, and each texel is written through an
-atomic); clip distances, so that a cluster is cut to the pages that are drawn and not to its block of sixteen.
+- drawing the leaves near the camera again at every frame (cam6: 4.2 ms, of which 2.8 the large triangles through the
+  hardware raster, 0.5 the small ones, 0.5 the culling, 0.3 the resolve). It grows in a session, by a third at cam4
+  (2.9 to 3.8 ms), as Facet loads finer detail of the trees around the places one has been to: the cascades draw
+  coarser trees and do not grow;
+- the soft filter of the sun, which runs on more of the screen than with the cascades (see
+  [Soft shadows](#soft-shadows)): 1.4 ms of the frame at cam4 against 0.3.
+
+What was tried: a finest texel for what moves (3.7 to 2.8 ms at cam4); asking whether a texel can change anything
+before reading the mask of a material (4.1 to 3.7); the memory of four pages and the full shadow without the penumbra
+in the filter (2.0 to 1.4). What is left to try: a real depth buffer for the hardware raster, so that the hardware
+throws away what is behind (the leaves of a crown are twenty deep, and each texel is written through an atomic); clip
+distances, so that a cluster is cut to the pages that are drawn and not to its block of sixteen; a coarser tree for
+what moves than for what stands still; fewer texels in the filter where the level is fine.
 
 From 400 m on the six cascades have the shade of the trees as soft blots; the pages have the shadow of each tree.
 
-Pictures: a pole moved by hand keeps its shadow, leaves none behind, and one taken away takes its own
-(`C:\oxide-vsm\shots\sheet_mv2.jpg`); the shadows on the ground follow the wind (`sheet_w1_wind.jpg`).
+Pictures: a pole of Facet and a block of Bevy moved by hand keep their shadows and leave none behind
+(`C:\oxide-vsm\shots\sheet_mv2.jpg`, `sheet_bw1.jpg`); the shadows on the ground follow the wind
+(`sheet_w1_wind.jpg`); two viewpoints next to the cascades after the merge (`sheet_m3_views.jpg`).
 
 What is wrong or missing:
 
-- On a rock the sun grazes, under trees, thin lines of light a few pixels wide and metres long, which the cascades do
-  not have: gaps between branches, stretched. They are there without the pages of what moves too. Not decided whether
-  the penumbra should widen there.
-- From 600 m, in one picture, a rectangle of the wood a few hundred metres wide has lighter shadows than what is
-  around it: a level or its pages there, not looked into yet.
+- From 600 m, in one picture, a rectangle of the wood a few hundred metres wide had lighter shadows than what is
+  around it. It is not in the same picture taken again after the pages that are not there stopped counting as light
+  (`sheet_m3d_600.jpg`); that it was the same thing is likely, not shown.
 - A tree seen against the sun is darker than with the cascades, also with cascades of 8192 texels: the pages hold more
   of its own crown between it and the sun. Which of the two is right is not settled.
 - The height fog, the particles and Bevy's volumetric fog read the cascades directly and find none.
 - Masked graph materials of Facet cast no shadow into the pages.
-- Bevy's meshes that move (characters) leave their shadow where the page was drawn.
+- A mesh with a skin was not tried: the template has none.
 - When the pages for what moves run out, the pages left without have no shadow of what moves: nothing follows the load.
 - One camera; a second sun with shadows has none; forward cameras without a depth prepass are not marked.
 - Far from the origin (kilometres) the finest levels of Bevy's meshes lose precision: their vertex shaders work from
