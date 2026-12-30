@@ -5,6 +5,7 @@
 // - "A Survey of Temporal Antialiasing Techniques", Yang et al., 2020
 // - "High Quality Temporal Supersampling", Karis, 2014
 // - "Dynamic Temporal Antialiasing and Upsampling in Call of Duty", Jimenez, 2020
+// - "FidelityFX Super Resolution 2", AMD, 2022 (the locks of thin features)
 
 struct Params {
     /// Where in its pixel the scene was sampled, from the centre, in pixels drawn.
@@ -22,6 +23,9 @@ struct Params {
 @group(0) @binding(3) var depth: texture_depth_2d;
 @group(0) @binding(4) var linear_sampler: sampler;
 @group(0) @binding(5) var<uniform> params: Params;
+/// Where something thinner than a pixel drawn was seen, and how long ago: 1 in the frame
+/// it was seen, less in every frame after.
+@group(0) @binding(6) var held: texture_2d<f32>;
 
 /// How much the frames before weigh at most, against the 1 of a sample that falls right
 /// on the pixel: where the picture moves, and where it stands still.
@@ -40,6 +44,18 @@ const SPREAD_STILL: f32 = 1.5;
 const STRANGE: f32 = 1.5;
 /// The weight of a history that can do without smoothing.
 const GROWN: f32 = 2.0;
+/// Something thinner than a pixel drawn (the bar of a window, the corner of a wall, a wire)
+/// is in the frames where a sample falls on it and not in the others. In those the colours
+/// around say nothing of it, its history looked like the history of something else, and it
+/// started again at every frame: it flickered with the camera still. Where it was seen, the
+/// history is believed for this many frames, long enough for the samples to come back (the
+/// samples of a picture drawn in half the pixels a side start again after 32 frames), and
+/// in full for all but the last quarter of them.
+const HELD_FRAMES: f32 = 40.0;
+/// Two samples are of the same surface when the brighter is at most this many times the
+/// other, and something thin stands out from what is around it by at least this much.
+const ALIKE: f32 = 1.08;
+const STANDS_OUT: f32 = 0.03;
 
 struct FullscreenInput {
     @builtin(position) position: vec4<f32>,
@@ -49,7 +65,34 @@ struct FullscreenInput {
 struct Output {
     @location(0) picture: vec4<f32>,
     @location(1) history: vec4<f32>,
+    @location(2) held: f32,
 };
+
+/// Whether the sample in the middle of `light`, three rows of three, is of something a
+/// pixel wide: brighter or darker than everything that is not like it, with no square of
+/// four alike around it (that would be the edge of something wide, which every frame shows).
+fn is_thin(light: array<f32, 9>) -> bool {
+    let middle = light[4];
+    var alike = 0u;
+    var above = -1e9;
+    var below = 1e9;
+    for (var i = 0u; i < 9u; i++) {
+        if i == 4u {
+            continue;
+        }
+        if max(light[i], middle) <= ALIKE * min(light[i], middle) + 1e-4 {
+            alike |= 1u << i;
+        } else {
+            above = max(above, light[i]);
+            below = min(below, light[i]);
+        }
+    }
+    if !(middle > above + STANDS_OUT || middle < below - STANDS_OUT) {
+        return false;
+    }
+    // The four squares the middle is a corner of: bits 0 1 3, 1 2 5, 3 6 7, 5 7 8.
+    return (alike & 11u) != 11u && (alike & 38u) != 38u && (alike & 200u) != 200u && (alike & 416u) != 416u;
+}
 
 fn largest(x: vec3<f32>) -> f32 { return max(x.r, max(x.g, x.b)); }
 
@@ -109,10 +152,12 @@ fn fragment(in: FullscreenInput) -> Output {
     var around = 0.0;
     var front = -1.0;
     var front_texel = clamp(nearest, vec2(0), last);
+    var light: array<f32, 9>;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let texel = clamp(nearest + vec2(x, y), vec2(0), last);
             let sample = to_ycocg(compress(textureLoad(current, texel, 0).rgb));
+            light[(y + 1) * 3 + x + 1] = sample.x;
             let away = vec2<f32>(nearest + vec2(x, y)) + 0.5 + params.jitter - place;
             // In pixels of the window: a sample far from the pixel says little about it.
             let away_out = away * wanted / drawn;
@@ -143,12 +188,16 @@ fn fragment(in: FullscreenInput) -> Output {
     let moving = saturate(pace * 4.0);
     let running = smoothstep(RUNNING_FROM, RUNNING_TO, pace * 1440.0 / wanted.y);
     var kept = 0.0;
+    var hold = 0.0;
     if params.reset == 0u && all(saturate(before) == before) {
+        // Only where the picture stands still: what moves shows all of itself over the frames.
+        hold = textureSampleLevel(held, linear_sampler, before, 0.0).r * (1.0 - moving);
+        let believed = saturate(hold * 4.0);
         kept = min(textureSampleLevel(history, linear_sampler, before, 0.0).a, mix(mix(MOST_STILL, MOST_MOVING, moving), MOST_RUNNING, running));
         // The history cannot have a colour that nothing around has any more.
         var old = to_ycocg(sample_history(before, wanted));
         let reach = deviation * mix(SPREAD_STILL, SPREAD_MOVING, moving) + 1e-5;
-        let off = largest(abs((old - mean) / reach));
+        let off = mix(largest(abs((old - mean) / reach)), 0.0, believed);
         old = mean + (old - mean) / max(1.0, off);
         kept /= pow(max(1.0, off / STRANGE), 2.0);
         // A pixel with little behind it is as smooth as those around, or the pattern of the
@@ -161,5 +210,6 @@ fn fragment(in: FullscreenInput) -> Output {
     let picture = from_ycocg(color);
     out.picture = vec4(expand(picture), 1.0);
     out.history = vec4(picture, kept + best);
+    out.held = select(max(hold - 1.0 / HELD_FRAMES, 0.0), 1.0, moving < 1.0 && is_thin(light));
     return out;
 }

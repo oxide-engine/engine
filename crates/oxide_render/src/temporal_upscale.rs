@@ -75,6 +75,9 @@ pub(crate) struct OutputTarget(ViewTarget);
 struct UpscaleHistory {
     write: CachedTexture,
     read: CachedTexture,
+    /// Where something thinner than a pixel was seen (`held` in the shader).
+    held_write: CachedTexture,
+    held_read: CachedTexture,
 }
 
 /// Where in its pixel the scene is sampled in a frame, from -0.5 to 0.5: the sequence of
@@ -135,7 +138,7 @@ fn prepare_history(
     cameras: Query<(Entity, &TemporalUpscale)>,
 ) {
     for (entity, upscale) in &cameras {
-        let mut texture = |label| {
+        let mut texture = |label, format| {
             cache.get(
                 &device,
                 TextureDescriptor {
@@ -144,19 +147,23 @@ fn prepare_history(
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: TextureDimension::D2,
-                    format: HISTORY_FORMAT,
+                    format,
                     usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
                     view_formats: &[],
                 },
             )
         };
-        let (a, b) = (texture("temporal_upscale_history_1"), texture("temporal_upscale_history_2"));
-        let (write, read) = if frame.0.is_multiple_of(2) { (a, b) } else { (b, a) };
-        commands.entity(entity).insert(UpscaleHistory { write, read });
+        let (a, b) = (texture("temporal_upscale_history_1", HISTORY_FORMAT), texture("temporal_upscale_history_2", HISTORY_FORMAT));
+        let (c, d) = (texture("temporal_upscale_held_1", HELD_FORMAT), texture("temporal_upscale_held_2", HELD_FORMAT));
+        let even = frame.0.is_multiple_of(2);
+        let (write, read) = if even { (a, b) } else { (b, a) };
+        let (held_write, held_read) = if even { (c, d) } else { (d, c) };
+        commands.entity(entity).insert(UpscaleHistory { write, read, held_write, held_read });
     }
 }
 
 const HISTORY_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+const HELD_FORMAT: TextureFormat = TextureFormat::R8Unorm;
 
 /// `Params` in `temporal_upscale.wesl`.
 #[repr(C)]
@@ -191,6 +198,7 @@ fn init_shader(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Re
                     texture_depth_2d(),
                     sampler(SamplerBindingType::Filtering),
                     uniform_buffer_sized(false, None),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
             ),
         ),
@@ -232,7 +240,7 @@ fn temporal_upscale(
             vertex: shader.fullscreen.to_vertex_state(),
             fragment: Some(FragmentState {
                 shader: shader.shader.clone(),
-                targets: vec![target(format), target(HISTORY_FORMAT)],
+                targets: vec![target(format), target(HISTORY_FORMAT), target(HELD_FORMAT)],
                 ..default()
             }),
             ..default()
@@ -272,6 +280,7 @@ fn temporal_upscale(
             &depth.texture.default_view,
             &shader.sampler,
             params.as_entire_binding(),
+            &history.held_read.default_view,
         )),
     );
     let diagnostics = ctx.diagnostic_recorder();
@@ -279,7 +288,7 @@ fn temporal_upscale(
     let attachment = |view| Some(RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: Operations::default() });
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("temporal_upscale"),
-        color_attachments: &[attachment(post.destination), attachment(&history.write.default_view)],
+        color_attachments: &[attachment(post.destination), attachment(&history.write.default_view), attachment(&history.held_write.default_view)],
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,
