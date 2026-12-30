@@ -304,10 +304,12 @@ const PATCHES: &[Patch] = &[
 ];
 
 /// Applies the edits of a patch, or says which text is missing.
+///
+/// The texts to look for end their lines with a line feed. The shaders of the crates we
+/// keep a copy of (`third_party/bevy_pbr`) come from a checkout, and Git for Windows gives
+/// them carriage returns too: four corrections stopped applying, and with them the soft
+/// shadows of the sun and the axes of the sky. The source is read without them.
 fn apply(patch: &Patch, source: &str) -> Result<String, &'static str> {
-    // The shaders of `third_party/bevy_pbr` are text in our repository: where git checks
-    // text out with the line endings of Windows (`core.autocrlf`), none of the texts
-    // below, which end their lines as Bevy published them, was found in them.
     let mut text = source.replace("\r\n", "\n");
     for &(find, replace) in patch.edits {
         if text.matches(find).count() != 1 {
@@ -527,21 +529,18 @@ mod tests {
         }
     }
 
-    /// A checkout on Windows may give the shaders of `third_party/bevy_pbr` its line endings.
-    #[test]
-    fn the_corrections_apply_whatever_the_line_endings() {
-        let registry = bevy_sources();
-        for patch in PATCHES {
-            let text = shader_of(&registry, patch).replace("\r\n", "\n").replace('\n', "\r\n");
-            if let Err(missing) = apply(patch, &text) {
-                panic!("{}: {missing:?}", patch.file);
-            }
-        }
-    }
-
     /// An `@if` covers the statement after it and no more: a correction of that
     /// statement stays one statement, or what follows is left without its first
     /// half where the feature is off (the glass without a depth prepass, #107).
+    #[test]
+    fn the_corrections_apply_to_shaders_checked_out_on_windows() {
+        let registry = bevy_sources();
+        for patch in PATCHES {
+            let windows = shader_of(&registry, patch).replace("\r\n", "\n").replace('\n', "\r\n");
+            assert!(apply(patch, &windows).is_ok(), "{}", patch.file);
+        }
+    }
+
     #[test]
     fn a_correction_under_a_condition_is_one_statement() {
         let registry = bevy_sources();

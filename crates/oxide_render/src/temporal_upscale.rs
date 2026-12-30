@@ -41,6 +41,7 @@ impl Plugin for TemporalUpscalePlugin {
         render_app
             .init_resource::<UpscalePipelines>()
             .add_systems(RenderStartup, init_shader)
+            .add_systems(bevy::render::ExtractSchedule, extract_falloff)
             .add_systems(
                 Render,
                 (
@@ -172,6 +173,24 @@ struct GpuParams {
     jitter: Vec2,
     reset: u32,
     hdr: u32,
+    falloff: f32,
+    _pad: [f32; 3],
+}
+
+/// How fast the weight of a sample falls with its distance from the pixel, in pixels of the
+/// window: `exp(-falloff * distance²)`. With the 2.29 of the papers (a Gaussian in the place
+/// of Blackman-Harris) a sample counts for the pixels around its own almost as much, and
+/// what is a pixel wide keeps a third of its contrast: the leaves of a wood measured a fifth
+/// to a tenth of the fine contrast they have without anti-aliasing. With 6 they have twice
+/// as much as with 2.29, and the picture is as steady from one frame to the next.
+const FALLOFF: f32 = 6.0;
+
+/// `r.temporal_sharpness`, for the renderer.
+#[derive(Resource)]
+struct Falloff(f32);
+
+fn extract_falloff(scalability: bevy::render::Extract<Option<Res<crate::scalability::RenderScalability>>>, mut commands: Commands) {
+    commands.insert_resource(Falloff(scalability.as_ref().map_or(FALLOFF, |s| s.temporal_sharpness)));
 }
 
 #[derive(Resource)]
@@ -225,6 +244,7 @@ fn temporal_upscale(
         Option<&TemporalJitter>,
     )>,
     shader: Option<Res<UpscaleShader>>,
+    falloff: Option<Res<Falloff>>,
     mut pipelines: ResMut<UpscalePipelines>,
     cache: Res<PipelineCache>,
     mut ctx: RenderContext,
@@ -264,6 +284,8 @@ fn temporal_upscale(
         jitter: jitter.map_or(Vec2::ZERO, |jitter| jitter.offset),
         reset: upscale.reset as u32,
         hdr: camera.hdr as u32,
+        falloff: falloff.map_or(FALLOFF, |falloff| falloff.0),
+        _pad: [0.0; 3],
     };
     let params = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("temporal_upscale_params"),
