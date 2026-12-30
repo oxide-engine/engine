@@ -86,7 +86,8 @@ struct Occlusion {
     /// The main camera, position and scale like `lod_camera`. Bulk instances
     /// disappear beyond their draw distance from it, in its shadows too.
     camera: vec4<f32>,
-    /// The instances that move by themselves, in a virtual shadow map: the first and how many.
+    /// The instances that have moved by themselves, in a virtual shadow map: the first and
+    /// how many.
     moving_first: u32,
     moving_count: u32,
     pad1: u32,
@@ -443,7 +444,7 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
     let sways = (instance.flags & 0xffu) != 0u;
     for (var level = 0u; level < 16u; level++) {
         var into = level;
-        if level < vsm_frame.moving_levels && (goes || sways) {
+        if vsm_frame.moving_pages > 0u && (goes || (sways && level < vsm_frame.moving_levels)) {
             into += VSM_MOVING;
         }
         // The coarsest table of a level: whether anything of it is drawn.

@@ -60,6 +60,10 @@ struct Square {
 /// For each page of each level: the physical page with what moves in it, plus one. Made anew
 /// at every frame.
 @group(0) @binding(7) var<storage, read_write> moving: array<u32>;
+/// Two bits per page of each level, as the requests: what moves by itself falls on it in
+/// this frame, then: what it holds of what stands still is of no use any more (`ShadowChanges`
+/// in `mod.rs`).
+@group(0) @binding(8) var<storage, read> changes: array<u32>;
 
 @group(1) @binding(0) var<uniform> view: View;
 @group(1) @binding(1) var depth_texture: texture_depth_2d;
@@ -99,6 +103,13 @@ const STAT_WHOLE: u32 = 12u;
 /// The pages for what moves, of this frame.
 const MOVING_PLACED: u32 = 13u;
 const LISTS: u32 = 16u;
+
+const GOES: u32 = 0u;
+const STALE: u32 = 1u;
+
+fn changed(which: u32, level: u32, slot: u32) -> bool {
+    return ((changes[which * 8192u + level * 512u + (slot >> 5u)] >> (slot & 31u)) & 1u) != 0u;
+}
 
 fn asked(level: u32, slot: u32) -> bool {
     return ((atomicLoad(&requests[level * 512u + (slot >> 5u)]) >> (slot & 31u)) & 1u) != 0u;
@@ -201,6 +212,7 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
             && page.epoch == level.epoch
             && all(inside >= vec2(0))
             && all(inside < vec2(VSM_LEVEL_PAGES))
+            && !changed(STALE, page.level, slot)
             && (wanted || age <= KEPT);
         if usable {
             if wanted {
@@ -276,15 +288,16 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-/// A thread per page of a level near the camera: every requested page takes one of the
-/// pages for what moves, and the place of the frame that goes with it (they come after the
-/// places of the pages that stand still). A level finer than what moves is drawn in has
-/// no place: its pages are filled from those of `moving_first`.
+/// A thread per page of a level: near the camera every requested page, and farther those
+/// that what moves by itself falls on, take one of the pages for what moves, and the place
+/// of the frame that goes with it (they come after the places of the pages that stand
+/// still). A level finer than what moves is drawn in has no place: its pages are filled
+/// from those of `moving_first`.
 @compute @workgroup_size(64, 1, 1)
 fn allocate_moving(@builtin(global_invocation_id) id: vec3<u32>) {
     let level = immediates.index;
     let slot = id.x;
-    if slot >= 16384u || !asked(level, slot) {
+    if slot >= 16384u || !asked(level, slot) || (level >= vsm_frame.moving_levels && !changed(GOES, level, slot)) {
         return;
     }
     let page = atomicAdd(&lists[MOVING_PLACED], 1u);

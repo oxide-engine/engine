@@ -79,6 +79,7 @@ impl Plugin for VirtualShadowsPlugin {
             .insert_resource(reports)
             .init_resource::<VirtualShadowSettings>()
             .init_resource::<VirtualShadows>()
+            .init_resource::<ShadowChanges>()
             .add_systems(RenderStartup, init_pipelines)
             .add_systems(ExtractSchedule, extract_settings)
             .add_systems(
@@ -89,7 +90,8 @@ impl Plugin for VirtualShadowsPlugin {
                     // touching the same data, and `prepare_lights` gives the views their shadow
                     // textures and light views through commands: without saying so this ran
                     // on those of the frame before.
-                    prepare.after(prepare_lights).in_set(RenderSystems::PrepareResources),
+                    // Facet says what changed among its instances as it writes them.
+                    prepare.after(prepare_lights).after(crate::facet::render::prepare_views).in_set(RenderSystems::PrepareResources),
                     read_report.in_set(RenderSystems::Cleanup),
                 ),
             )
@@ -104,6 +106,59 @@ impl Plugin for VirtualShadowsPlugin {
                     .after(bevy::pbr::per_view_shadow_pass::<{ bevy::pbr::LATE_SHADOW_PASS }>)
                     .before(Core3dSystems::MainPass),
             );
+    }
+}
+
+/// What changed among the things that cast a shadow, as whoever draws them into the pages
+/// tells it (Facet, in `facet/render.rs`). Boxes of the world, low and high corner.
+#[derive(Resource, Default)]
+pub(crate) struct ShadowChanges {
+    /// Where something that stands still appeared, went away or began to move: what the
+    /// pages there hold of what stands still is drawn again. Taken by the frame that does it.
+    stale: Vec<(Vec3, Vec3)>,
+    /// Too much changed to say where: every page is drawn again.
+    everything: bool,
+    /// What moves by itself in this frame, or has moved: it is drawn at every frame, at every
+    /// level, into the pages of what moves. Said again at every frame.
+    pub moving: Vec<(Vec3, Vec3)>,
+}
+
+impl ShadowChanges {
+    /// More places than this at a time are everywhere (a level that loads).
+    const MOST: usize = 64;
+
+    pub(crate) fn stale(&mut self, low: Vec3, high: Vec3) {
+        if self.stale.len() >= Self::MOST {
+            self.everything();
+        } else if !self.everything && low.cmple(high).all() {
+            self.stale.push((low, high));
+        }
+    }
+
+    pub(crate) fn everything(&mut self) {
+        self.everything = true;
+        self.stale.clear();
+    }
+}
+
+/// The words of a bit for each page of each level.
+const MASK_WORDS: usize = LEVELS * 512;
+
+/// Sets the bits of the pages a box falls on, in some levels.
+fn mark_pages(mask: &mut [u32], levels: &Levels, among: std::ops::Range<usize>, low: Vec3, high: Vec3) {
+    for level in among {
+        let Some((first, last)) = levels.pages_of(level, low, high) else { continue };
+        let words = &mut mask[level * 512..(level + 1) * 512];
+        if last - first == IVec2::splat(LEVEL_PAGES as i32 - 1) {
+            words.fill(u32::MAX);
+            continue;
+        }
+        for y in first.y..=last.y {
+            for x in first.x..=last.x {
+                let slot = clipmap::slot(IVec2::new(x, y)) as usize;
+                words[slot >> 5] |= 1 << (slot & 31);
+            }
+        }
     }
 }
 
@@ -314,7 +369,7 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
     let read = || storage_buffer_read_only_sized(false, None);
     let buffers_layout = BindGroupLayoutDescriptor::new(
         "virtual_shadow_pages",
-        &BindGroupLayoutEntries::with_indices(ShaderStages::COMPUTE, ((0, write()), (1, write()), (2, write()), (3, write()), (4, write()), (6, read()), (7, write()), (37, read()))),
+        &BindGroupLayoutEntries::with_indices(ShaderStages::COMPUTE, ((0, write()), (1, write()), (2, write()), (3, write()), (4, write()), (6, read()), (7, write()), (8, read()), (37, read()))),
     );
     let view_layout = BindGroupLayoutDescriptor::new(
         "virtual_shadow_view",
@@ -423,6 +478,8 @@ struct Buffers {
     lists: Buffer,
     squares: Buffer,
     moving: Buffer,
+    /// The pages what moves falls on, then those that are of no use any more: a bit each.
+    changes: Buffer,
     pool_pages: u32,
     moving_pages: u32,
     places_in_frame: u32,
@@ -449,6 +506,8 @@ pub(crate) struct VirtualShadows {
     theirs: Option<(TextureView, u32, u32)>,
     /// Bevy's meshes come into the pages through squares, some frames after Facet.
     meshes_later: bool,
+    /// The pages of [`ShadowChanges`] were marked in the frame before: they are to be wiped.
+    marked: bool,
     /// The levels that draw what moves at every frame, and the finest it is drawn in.
     moving_levels: u32,
     moving_first: u32,
@@ -510,6 +569,7 @@ fn mark_the_sun(
 fn prepare(
     settings: Res<VirtualShadowSettings>,
     mut shadows: ResMut<VirtualShadows>,
+    mut changes: ResMut<ShadowChanges>,
     pipelines: Option<Res<Pipelines>>,
     cache: Res<PipelineCache>,
     cameras: Query<(Entity, &ExtractedView, &ViewPrepassTextures, &VirtualShadowView, Option<&ViewLightEntities>)>,
@@ -526,6 +586,7 @@ fn prepare(
         // The memory goes with the mode.
         shadows.carrier = None;
         shadows.buffers = None;
+        *changes = default();
         return;
     }
     // A sun that waits a frame for its cascades (`sun_shadows`) has no shadow in that frame:
@@ -550,7 +611,7 @@ fn prepare(
     // The pages for what moves are the physical pages after those of the pool, in layers of
     // their own: the first of them is the first of a layer.
     let moving_levels = (0..LEVELS).take_while(|level| clipmap::texel(*level) as f32 <= settings.moving_texel).count() as u32;
-    let moving_pages = if moving_levels == 0 || pool_pages != pool_layers * per_layer { 0 } else { settings.moving_pages.min(MOST_PAGES - pool_pages) };
+    let moving_pages = if pool_pages != pool_layers * per_layer { 0 } else { settings.moving_pages.min(MOST_PAGES - pool_pages) };
     let moving_layers = moving_pages.div_ceil(per_layer);
     let moving_levels = if moving_pages == 0 { 0 } else { moving_levels };
     // The level what moves is drawn in for those finer than it: one of those that draw it.
@@ -613,6 +674,28 @@ fn prepare(
 
     let eye = view.world_from_view.translation();
     let levels = placed.levels.clone();
+    // What changed, as pages: those what moves by itself falls on, beyond the levels that
+    // draw what moves for every page, and those to draw again.
+    let changes = &mut *changes;
+    if std::mem::take(&mut changes.everything) {
+        shadows.reset = true;
+        changes.stale.clear();
+    }
+    let marked = !changes.stale.is_empty() || (moving_pages > 0 && !changes.moving.is_empty());
+    if marked || shadows.marked {
+        let mut masks = vec![0u32; 2 * MASK_WORDS];
+        let (goes, stale) = masks.split_at_mut(MASK_WORDS);
+        if moving_pages > 0 {
+            for (low, high) in &changes.moving {
+                mark_pages(goes, &levels, moving_levels as usize..LEVELS, *low, *high);
+            }
+        }
+        for (low, high) in changes.stale.drain(..) {
+            mark_pages(stale, &levels, 0..LEVELS, low, high);
+        }
+        queue.write_buffer(&buffers.changes, 0, bytemuck::cast_slice(&masks));
+    }
+    shadows.marked = marked;
     // The squares of Bevy's meshes: each is a cascade of the sun for this camera, and its
     // layer of Bevy's texture is the place of its view among those of the camera.
     let mut squares = [GpuSquare::default(); MOST_SQUARES];
@@ -667,6 +750,7 @@ impl Buffers {
         // The levels of what stands still, then those of what moves.
         let places = buffer("virtual_shadow_places", 2 * LEVELS as u64 * LEVEL_WORDS, storage);
         let moving = buffer("virtual_shadow_moving", LEVELS as u64 * 16384, storage);
+        let changes = buffer("virtual_shadow_changes", 2 * MASK_WORDS as u64, storage);
         let table = buffer("virtual_shadow_table", LEVELS as u64 * 16384, storage);
         let requests = buffer("virtual_shadow_requests", REQUEST_WORDS, storage | BufferUsages::COPY_SRC);
         let lists = buffer("virtual_shadow_lists", COUNTERS + 3 * pool_pages as u64 + 2 * places_in_frame as u64 + moving_pages.max(1) as u64, storage | BufferUsages::COPY_SRC);
@@ -702,6 +786,7 @@ impl Buffers {
                 (4, lists.as_entire_binding()),
                 (6, squares.as_entire_binding()),
                 (7, moving.as_entire_binding()),
+                (8, changes.as_entire_binding()),
                 (37, frame.as_entire_binding()),
             )),
         );
@@ -713,6 +798,7 @@ impl Buffers {
             lists,
             squares,
             moving,
+            changes,
             pool_pages,
             moving_pages,
             places_in_frame,
@@ -790,9 +876,9 @@ fn virtual_shadow_pass(
             (37, buffers.frame.as_entire_binding()),
         )),
     );
-    let moving_levels = if buffers.moving_pages == 0 { 0 } else { shadows.moving_levels };
+    let moves = buffers.moving_pages > 0;
     // The pages of what moves read those that stand still, in other layers of the same texture.
-    let resolve_moving = (moving_levels > 0).then(|| {
+    let resolve_moving = moves.then(|| {
         device.create_bind_group(
             "virtual_shadow_resolve_moving",
             &cache.get_bind_group_layout(&pipelines.moving_layout),
@@ -837,19 +923,20 @@ fn virtual_shadow_pass(
             pass.dispatch_workgroups(LEVEL_PAGES * LEVEL_PAGES / 64, 1, 1);
         }
         // What moves, in the levels near the camera.
-        if moving_levels > 0 {
+        if moves {
             pass.set_pipeline(allocate_moving);
-            // The level the finer ones are filled from first: when the pages run out it
-            // is not the one to go without.
-            let first = shadows.moving_first.min(moving_levels - 1);
-            for level in std::iter::once(first).chain((0..moving_levels).filter(|level| *level != first)) {
+            // The level the finer ones are filled from first, then the wide levels, where
+            // only what moves by itself has pages: when the pages run out they are not
+            // the ones to go without.
+            let first = shadows.moving_first;
+            for level in std::iter::once(first).chain((0..LEVELS as u32).rev().filter(|level| *level != first)) {
                 pass.set_immediates(0, bytemuck::bytes_of(&[level, 0]));
                 pass.dispatch_workgroups(LEVEL_PAGES * LEVEL_PAGES / 64, 1, 1);
             }
         }
         pass.set_pipeline(coarser);
         // The tables of what stands still, then those of what moves.
-        let tables = LEVELS as u32 + moving_levels;
+        let tables = if moves { 2 * LEVELS as u32 } else { LEVELS as u32 };
         for mip in 1..=7u32 {
             let side = LEVEL_PAGES >> mip;
             pass.set_immediates(0, bytemuck::bytes_of(&[mip, 0]));
@@ -940,7 +1027,7 @@ fn virtual_shadow_pass(
             pass.draw(0..6, 0..RESERVED);
         }
     }
-    if moving_levels > 0 {
+    if moves {
         let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("virtual_shadow_clear_moving"), timestamp_writes: None });
         pass.set_bind_group(0, &resolve, &[]);
         pass.set_pipeline(clear_moving);

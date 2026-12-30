@@ -156,6 +156,28 @@ impl Levels {
         (self.levels[level].anchor_page + relative.as_ivec2(), texels - relative * PAGE as f32)
     }
 
+    /// The pages of a level that a box of the world falls on, among those of its window: the
+    /// first and the last. None: it is outside the window, or too small for the level to
+    /// draw (less than a quarter of a texel, as Facet's culling has it).
+    pub fn pages_of(&self, level: usize, low: Vec3, high: Vec3) -> Option<(IVec2, IVec2)> {
+        if (high - low).length() * 0.5 < texel(level) as f32 * 0.25 {
+            return None;
+        }
+        let (mut first, mut last) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for corner in 0..8 {
+            let at = Vec3::new(if corner & 1 == 0 { low.x } else { high.x }, if corner & 2 == 0 { low.y } else { high.y }, if corner & 4 == 0 { low.z } else { high.z });
+            let texels = self.texels(level, at);
+            (first, last) = (first.min(texels), last.max(texels));
+        }
+        let here = &self.levels[level];
+        // Far from the window the sums are larger than a page number can be.
+        let most = LEVEL_PAGES as f32 * 4.0;
+        let relative = |texels: Vec2| (texels / PAGE as f32).floor().clamp(Vec2::splat(-most), Vec2::splat(most)).as_ivec2();
+        let first = (here.anchor_page + relative(first)).max(here.window);
+        let last = (here.anchor_page + relative(last)).min(here.window + IVec2::splat(LEVEL_PAGES as i32 - 1));
+        (first.cmple(last).all()).then_some((first, last))
+    }
+
     /// A point of the world in texels of a level, from the corner of the page of the anchor:
     /// the sums of the shaders, in `f32`.
     pub fn texels(&self, level: usize, world: Vec3) -> Vec2 {
@@ -446,6 +468,37 @@ mod tests {
         let turned = clipmap.update(Vec3::X, sun() * Quat::from_rotation_x(0.001));
         assert_ne!(turned.light_epoch, first.light_epoch);
         assert!(turned.levels.iter().zip(&first.levels).all(|(now, before)| now.epoch != before.epoch));
+    }
+
+    #[test]
+    fn a_box_falls_on_the_pages_of_its_corners() {
+        let mut clipmap = Clipmap::default();
+        let eye = Vec3::new(120.0, -75.0, 9.0);
+        let levels = clipmap.update(eye, sun());
+        let (low, high) = (eye + Vec3::new(2.0, -1.0, 0.0), eye + Vec3::new(3.5, 0.5, 2.0));
+        for level in 0..LEVELS {
+            let Some((first, last)) = levels.pages_of(level, low, high) else {
+                // A level too fine to hold it in its window, or too coarse to draw it.
+                let small = f64::from((high - low).length()) * 0.5 < texel(level) * 0.25;
+                assert!(page(level) * f64::from(LEVEL_PAGES / 2) < 4.0 || small, "level {level}");
+                continue;
+            };
+            let window = levels.levels[level].window;
+            assert!(first.cmpge(window).all() && last.cmplt(window + IVec2::splat(LEVEL_PAGES as i32)).all());
+            // Every point of the box that the window holds is on one of them.
+            for step in 0..27 {
+                let share = Vec3::new((step % 3) as f32, (step / 3 % 3) as f32, (step / 9) as f32) * 0.5;
+                let (at, _) = levels.place(level, low + (high - low) * share);
+                if levels.holds(level, at) {
+                    assert!(at.cmpge(first).all() && at.cmple(last).all(), "level {level}: {at} outside {first}..{last}");
+                }
+            }
+        }
+        // The coarse levels hold all of it in a page or two.
+        let (first, last) = levels.pages_of(12, low, high).unwrap();
+        assert!((last - first).max_element() <= 1);
+        // A grain of sand is nothing to a level whose texels are metres.
+        assert_eq!(levels.pages_of(15, low, low + Vec3::splat(0.01)), None);
     }
 
     #[test]
