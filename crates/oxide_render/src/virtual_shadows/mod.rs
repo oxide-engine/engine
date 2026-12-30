@@ -40,7 +40,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::facet::readback::ReadbackRing;
 use crate::scalability::RenderScalability;
 use clipmap::{CODE_ZERO, LEVEL_PAGES, LEVELS, Levels, PAGE};
-use windows::{Report, Reports, VirtualShadowView, VirtualSun, VirtualSunLight};
+use windows::{Changed, Report, Reports, VirtualShadowView, VirtualSun, VirtualSunLight};
 
 /// Words of a level in the places of a frame: `VSM_LEVEL_WORDS` in `frame.wesl`.
 const LEVEL_WORDS: u64 = 21845;
@@ -48,12 +48,16 @@ const LEVEL_WORDS: u64 = 21845;
 const RESERVED: u32 = 17;
 /// The most physical pages a table entry can name: `PHYSICAL` in `pages.wesl`.
 const MOST_PAGES: u32 = 0x1fff - 1;
-/// Counters at the head of the lists: `LISTS` in `pages.wesl`.
-const COUNTERS: u64 = 16;
+/// Counters at the head of the lists: `LISTS` in `pages.wesl`. From `CULLED` on they are what
+/// Facet's culling counted in the frame.
+const COUNTERS: u64 = 48;
+const CULLED: u64 = 16;
 /// Words of the requests: a bit for each page of each level.
 const REQUEST_WORDS: u64 = LEVELS as u64 * 512;
 /// The most squares of Bevy's meshes in a frame: one for each cascade a light may have.
 const MOST_SQUARES: usize = 16;
+/// More places than this where something changed at a time are everywhere.
+const MOST_CHANGES: usize = 256;
 /// The depth of the pool, and of Bevy's shadow maps.
 const DEPTH_FORMAT: TextureFormat = bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT;
 /// What the rasters write the depth of a frame into, with `atomicMax`.
@@ -75,7 +79,13 @@ impl Plugin for VirtualShadowsPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    movers::follow_meshes.after(TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(windows::place_squares),
+                    // Off, nobody asks which meshes move. The first time it runs it looks at
+                    // all of them: they are new to it.
+                    movers::follow_meshes
+                        .run_if(windows::wanted)
+                        .after(TransformSystems::Propagate)
+                        .after(bevy::camera::visibility::VisibilitySystems::CalculateBounds)
+                        .before(windows::place_squares),
                     movers::sort_casters.after(SimulationLightSystems::CheckLightVisibility),
                 ),
             )
@@ -124,14 +134,25 @@ impl Plugin for VirtualShadowsPlugin {
 }
 
 /// What changed among the things that cast a shadow, as whoever draws them into the pages
-/// tells it (Facet, in `facet/render.rs`). Boxes of the world, low and high corner.
+/// tells it (Facet, in `facet/render.rs`). Boxes of the world, low and high corner, taken by
+/// the frame that hears of them.
+///
+/// Nothing of it throws away a page that is on screen: the ground comes into a new page some
+/// frames after Facet, and its shadow would go out and come back wherever a cell of a large
+/// world loads.
 #[derive(Resource, Default)]
 pub(crate) struct ShadowChanges {
-    /// Where something that stands still appeared, went away or began to move: what the
-    /// pages there hold of what stands still is drawn again. Taken by the frame that does it.
-    stale: Vec<(Vec3, Vec3)>,
-    /// Too much changed to say where: every page is drawn again.
-    everything: bool,
+    /// Where something of Facet's that stands still appeared: it is drawn over what the pages
+    /// hold, in the same frame.
+    appeared: Vec<(Vec3, Vec3)>,
+    /// Where something that stood still is not there any more, or is another thing: the pages
+    /// on screen are drawn again when their turn comes (`windows.rs`).
+    gone: Vec<(Vec3, Vec3)>,
+    /// The same of Bevy's meshes, and where one appeared: the main world knows already.
+    meshes: Vec<(Vec3, Vec3)>,
+    /// Something changed and nobody can say where (meshes or finer detail of them that have
+    /// just loaded): all the pages on screen are drawn again in turn.
+    everywhere: bool,
     /// What moves by itself in this frame, or has moved: it is drawn at every frame, at every
     /// level, into the pages of what moves. Said again at every frame.
     pub moving: Vec<(Vec3, Vec3)>,
@@ -143,27 +164,24 @@ pub(crate) struct ShadowChanges {
 /// from it, and where those that move are.
 fn extract_meshes(mut main_world: ResMut<bevy::render::MainWorld>, mut changes: ResMut<ShadowChanges>) {
     let Some(mut meshes) = main_world.get_resource_mut::<movers::MeshShadows>() else { return };
-    for (low, high) in std::mem::take(&mut meshes.stale) {
-        changes.stale(low, high);
-    }
+    changes.meshes.append(&mut meshes.sent);
     changes.moving_meshes.clone_from(&meshes.moving);
 }
 
 impl ShadowChanges {
-    /// More places than this at a time are everywhere (a level that loads).
-    const MOST: usize = 64;
-
-    pub(crate) fn stale(&mut self, low: Vec3, high: Vec3) {
-        if self.stale.len() >= Self::MOST {
-            self.everything();
-        } else if !self.everything && low.cmple(high).all() {
-            self.stale.push((low, high));
-        }
+    /// Something of Facet's that stands still is there from this frame on.
+    pub(crate) fn appeared(&mut self, low: Vec3, high: Vec3) {
+        self.appeared.push((low, high));
     }
 
-    pub(crate) fn everything(&mut self) {
-        self.everything = true;
-        self.stale.clear();
+    /// Something that stood still is not there any more, or is not as it was.
+    pub(crate) fn gone(&mut self, low: Vec3, high: Vec3) {
+        self.gone.push((low, high));
+    }
+
+    /// What stands still changed, and nobody can say where.
+    pub(crate) fn everywhere(&mut self) {
+        self.everywhere = true;
     }
 }
 
@@ -172,17 +190,16 @@ const MASK_WORDS: usize = LEVELS * 512;
 
 /// Sets the bits of the pages a box falls on, in some levels.
 fn mark_pages(mask: &mut [u32], levels: &Levels, among: std::ops::Range<usize>, low: Vec3, high: Vec3) {
+    const { assert!(LEVEL_PAGES == u128::BITS) };
     for level in among {
         let Some((first, last)) = levels.pages_of(level, low, high) else { continue };
-        let words = &mut mask[level * 512..(level + 1) * 512];
-        if last - first == IVec2::splat(LEVEL_PAGES as i32 - 1) {
-            words.fill(u32::MAX);
-            continue;
-        }
+        // A row of a level is 128 bits, and goes around as the table does (`clipmap::slot`).
+        let wide = (last.x - first.x + 1) as u32;
+        let row = if wide >= u128::BITS { u128::MAX } else { ((1 << wide) - 1u128).rotate_left(first.x.rem_euclid(LEVEL_PAGES as i32) as u32) };
         for y in first.y..=last.y {
-            for x in first.x..=last.x {
-                let slot = clipmap::slot(IVec2::new(x, y)) as usize;
-                words[slot >> 5] |= 1 << (slot & 31);
+            let at = level * 512 + y.rem_euclid(LEVEL_PAGES as i32) as usize * 4;
+            for (word, shift) in mask[at..at + 4].iter_mut().zip([0, 32, 64, 96]) {
+                *word |= (row >> shift) as u32;
             }
         }
     }
@@ -284,8 +301,9 @@ struct GpuFrame {
     moving_pages: u32,
     moving_first: u32,
     turn: f32,
-    churn: u32,
     moving_error: f32,
+    smallest: f32,
+    changed_at: [u32; LEVELS],
     levels: [GpuLevel; LEVELS],
     /// What the lighting reads (`sample.wesl`): 0 to 8 the axes, 9 to 11 the anchor, 12 the
     /// bias, 13 and 14 how far off a surface it is read, then eight for each level from 16 on.
@@ -343,8 +361,11 @@ impl GpuFrame {
             moving_pages: 0,
             moving_first: 0,
             turn: levels.turn,
-            churn: 0,
             moving_error: 1.0,
+            // What is lower than the shadow is read at has none on what it stands on. (Not
+            // less than a quarter of a texel: that much is never in the middle of one.)
+            smallest: (offsets[0] * 0.5).max(0.25),
+            changed_at: [0; LEVELS],
             levels: gpu_levels,
             params,
         }
@@ -360,7 +381,8 @@ struct GpuPage {
     asked: u32,
     epoch: u32,
     light_epoch: u32,
-    pad: [u32; 2],
+    drift: f32,
+    drawn: u32,
 }
 
 /// `Square` in `pages.wesl` and `resolve.wesl`.
@@ -389,8 +411,10 @@ struct Pipelines {
     coarser: CachedComputePipelineId,
     finish: CachedComputePipelineId,
     whole: CachedComputePipelineId,
-    waiting: CachedComputePipelineId,
+    tell: CachedComputePipelineId,
     drawn: CachedRenderPipelineId,
+    /// The same pages, over what they hold.
+    added: CachedRenderPipelineId,
     table: CachedRenderPipelineId,
     square: CachedRenderPipelineId,
     moving: CachedRenderPipelineId,
@@ -403,7 +427,7 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
     let read = || storage_buffer_read_only_sized(false, None);
     let buffers_layout = BindGroupLayoutDescriptor::new(
         "virtual_shadow_pages",
-        &BindGroupLayoutEntries::with_indices(ShaderStages::COMPUTE, ((0, write()), (1, write()), (2, write()), (3, write()), (4, write()), (6, read()), (7, write()), (8, read()), (37, read()))),
+        &BindGroupLayoutEntries::with_indices(ShaderStages::COMPUTE, ((0, write()), (1, write()), (2, write()), (3, write()), (4, write()), (5, write()), (6, read()), (7, write()), (8, read()), (37, read()))),
     );
     let view_layout = BindGroupLayoutDescriptor::new(
         "virtual_shadow_view",
@@ -455,9 +479,10 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
         })
     };
     let buffers = vec![buffers_layout.clone()];
+    let with_view = vec![buffers_layout.clone(), view_layout.clone()];
     commands.insert_resource(Pipelines {
-        mark: compute("mark", vec![buffers_layout.clone(), view_layout.clone()]),
-        coarse: compute("coarse", buffers.clone()),
+        mark: compute("mark", with_view.clone()),
+        coarse: compute("coarse", with_view),
         keep: compute("keep", buffers.clone()),
         allocate: compute("allocate", buffers.clone()),
         allocate_moving: compute("allocate_moving", buffers.clone()),
@@ -472,10 +497,12 @@ fn init_pipelines(mut commands: Commands, cache: Res<PipelineCache>, asset_serve
         coarser: compute("coarser", buffers.clone()),
         finish: compute("finish", buffers.clone()),
         whole: compute("whole", buffers.clone()),
-        waiting: compute("waiting", buffers),
-        // A page drawn in this frame takes the place of what was there; Bevy's meshes go on
-        // top of it where they are nearer to the light.
+        tell: compute("tell", buffers),
+        // A page drawn in this frame takes the place of what was there, or goes on top of it
+        // where something appeared; Bevy's meshes go on top of it where they are nearer to
+        // the light.
         drawn: render("drawn_vertex", "drawn_fragment", CompareFunction::Always),
+        added: render("drawn_vertex", "drawn_fragment", CompareFunction::Greater),
         table: render("table_vertex", "table_fragment", CompareFunction::Always),
         square: render("square_vertex", "square_fragment", CompareFunction::Greater),
         moving: render("moving_vertex", "moving_fragment", CompareFunction::Always),
@@ -512,10 +539,14 @@ struct Buffers {
     lists: Buffer,
     squares: Buffer,
     moving: Buffer,
-    /// The requests of the frame as the pixels made them, for the report: they are written
-    /// over before it is read.
-    asked: Buffer,
-    /// The pages what moves falls on, then those that are of no use any more: a bit each.
+    /// Three bits for each page of each level, for the main world: `Report`.
+    told: Buffer,
+    /// What the other views of the frame ask for (split screen, a second camera of the
+    /// editor), laid as the requests: they go before or after the camera the levels are
+    /// around, and its pass takes what they left since the last one.
+    others: Buffer,
+    /// The pages what moves falls on, then those where something changed, then those where
+    /// something appeared: a bit each.
     changes: Buffer,
     pool_pages: u32,
     moving_pages: u32,
@@ -523,6 +554,8 @@ struct Buffers {
     scratch_pages: u32,
     scratch: TextureView,
     group: BindGroup,
+    /// The same, with `others` in the place of the requests.
+    group_of_others: BindGroup,
     /// The counters and the pages that wait for Bevy's meshes, on their way to the CPU.
     report: ReadbackRing,
 }
@@ -545,8 +578,13 @@ pub(crate) struct VirtualShadows {
     meshes_later: bool,
     /// The pages of [`ShadowChanges`] were marked in the frame before: they are to be wiped.
     marked: bool,
+    /// Something appeared in this frame, and goes over what the pages hold.
+    adds: bool,
     /// The epoch of the light in the last frame, to say when it jumps.
     light_epoch: u32,
+    /// By how many levels the texels are coarser than asked for, so that there are pages for
+    /// all of them ([`Pressure`]).
+    pressure: Pressure,
     /// The levels that draw what moves at every frame, and the finest it is drawn in.
     moving_levels: u32,
     moving_first: u32,
@@ -556,6 +594,39 @@ pub(crate) struct VirtualShadows {
     copy: Option<(Texture, u32)>,
     /// The frame the counters were last written in the log.
     told: u32,
+}
+
+/// The pages a picture needs follow how many pixels it has: twice as many a side, four times
+/// the pages. When the pool, or the pages for what moves, are fewer than that, the texels get
+/// coarser, all of them a little, instead of a part of the picture without its page.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Pressure {
+    /// Added to `r.shadows.virtual_resolution_bias`.
+    bias: f32,
+}
+
+impl Pressure {
+    /// The share of the pool the pages on screen may take: the rest keeps what was just left.
+    const SHARE: f32 = 0.8;
+    /// At most so many levels.
+    const MOST: f32 = 4.0;
+
+    /// `asked`, `moving`: how many pages a frame asked for, each with how many there are. The
+    /// frame is of two or three frames ago, so it goes there a step at a time.
+    fn follow(&mut self, asked: (u32, u32), moving: (u32, u32)) {
+        let load = |(asked, there): (u32, u32), share: f32| if there == 0 { 0.0 } else { asked as f32 / (there as f32 * share) };
+        let load = load(asked, Self::SHARE).max(load(moving, 0.95)).max(1e-3);
+        // A level more is a quarter of the pages.
+        let wanted = (self.bias + 0.5 * load.log2()).clamp(0.0, Self::MOST);
+        // Coarser quickly, finer slowly, and not for a page more or less.
+        let step = if wanted > self.bias { 0.2 } else { 0.02 };
+        if (wanted - self.bias).abs() > 0.02 || wanted == 0.0 {
+            self.bias += (wanted - self.bias) * step;
+        }
+        if self.bias < 1e-3 {
+            self.bias = 0.0;
+        }
+    }
 }
 
 /// What Facet needs to draw into the pages of a frame.
@@ -568,6 +639,9 @@ pub(crate) struct VirtualTargets<'a> {
     pub places: &'a Buffer,
     /// Where the rasters write the depth.
     pub scratch: &'a TextureView,
+    /// Where Facet writes what its culling counted, and from which byte on: whether there was
+    /// room for everything (`CULLED` in `pages.wesl`).
+    pub culled: (&'a Buffer, u64),
 }
 
 impl VirtualShadows {
@@ -580,7 +654,7 @@ impl VirtualShadows {
     pub(crate) fn targets(&self) -> Option<VirtualTargets<'_>> {
         let (camera, levels) = self.active.as_ref()?;
         let buffers = self.buffers.as_ref()?;
-        Some(VirtualTargets { camera: *camera, levels, frame: &buffers.frame, places: &buffers.places, scratch: &buffers.scratch })
+        Some(buffers.targets(*camera, levels))
     }
 }
 
@@ -614,7 +688,7 @@ fn prepare(
     cameras: Query<(Entity, &ExtractedView, &ViewPrepassTextures, &VirtualShadowView, Option<&ViewLightEntities>)>,
     light_views: Query<&LightEntity>,
     mut bindings: Query<&mut ViewShadowBindings>,
-    (device, queue): (Res<RenderDevice>, Res<RenderQueue>),
+    (device, queue, reports): (Res<RenderDevice>, Res<RenderQueue>, Res<Reports>),
 ) {
     let shadows = &mut *shadows;
     shadows.active = None;
@@ -632,7 +706,7 @@ fn prepare(
     // the pages stay.
     let (Some((sun, cascades)), Some(pipelines)) = (shadows.sun, pipelines) else { return };
     // The camera the levels follow: the main world chose it.
-    let Some((camera, view, _, placed, lights_of)) = cameras.iter().find(|(_, _, prepass, ..)| prepass.depth.is_some()) else { return };
+    let Some((camera, view, _, placed, lights_of)) = cameras.iter().find(|(_, _, prepass, ..)| depth_to_mark(prepass).is_some()) else { return };
     // Bevy's own texture, as it gave it to that camera in this frame. (A view that is not
     // drawn any more keeps what it had in its last frame: ours.)
     let Ok((theirs, their_view)) = bindings.get(camera).map(|bindings| (bindings.directional_light_depth_texture.clone(), bindings.directional_light_depth_texture_view.clone())) else {
@@ -713,37 +787,60 @@ fn prepare(
 
     let eye = view.world_from_view.translation();
     let levels = placed.levels.clone();
-    // What changed, as pages: those what moves by itself falls on, beyond the levels that
-    // draw what moves for every page, and those to draw again.
-    let changes = &mut *changes;
-    if std::mem::take(&mut changes.everything) {
-        shadows.reset = true;
-        changes.stale.clear();
-        if settings.stats {
-            info!("virtual shadows: every page is drawn again, too much changed among what casts (meshes that loaded, or many places at once)");
-        }
-    }
-    if settings.stats && !changes.stale.is_empty() {
-        info!("virtual shadows: {} places where what stands still changed", changes.stale.len());
-    }
     if settings.stats && shadows.light_epoch != levels.light_epoch {
         info!("virtual shadows: the sun jumped, every page is drawn again");
     }
     shadows.light_epoch = levels.light_epoch;
-    let marked = !changes.stale.is_empty() || (moving_pages > 0 && !(changes.moving.is_empty() && changes.moving_meshes.is_empty()));
+    // What changed, as pages. Something appeared: over what the pages on screen hold, in this
+    // frame. Something went away: the main world has them drawn again in their turn. The
+    // pages nobody looks at go, either way.
+    let changes = &mut *changes;
+    let crowd = changes.appeared.len().max(changes.gone.len()).max(changes.meshes.len()) > MOST_CHANGES;
+    let everywhere = std::mem::take(&mut changes.everywhere) || crowd;
+    if settings.stats && (crowd || !(changes.appeared.is_empty() && changes.gone.is_empty())) {
+        info!(
+            "virtual shadows: among what stands still {} appeared, {} went away or changed{}",
+            changes.appeared.len(),
+            changes.gone.len(),
+            if crowd { ": the pages on screen are drawn again in turn" } else { "" }
+        );
+    }
+    if everywhere || !changes.gone.is_empty() {
+        let mut to_main = reports.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        to_main.everywhere |= everywhere;
+        if !crowd {
+            to_main.changed.extend(changes.gone.iter().map(|&(low, high)| Changed { serial: placed.serial, low, high }));
+        }
+    }
+    let moving = moving_pages > 0 && !(changes.moving.is_empty() && changes.moving_meshes.is_empty());
+    let marked = moving || !(changes.appeared.is_empty() && changes.gone.is_empty() && changes.meshes.is_empty());
+    shadows.adds = !crowd && !changes.appeared.is_empty();
     if marked || shadows.marked {
-        let mut masks = vec![0u32; 2 * MASK_WORDS];
-        let (goes, stale) = masks.split_at_mut(MASK_WORDS);
-        if moving_pages > 0 {
+        let mut masks = vec![0u32; 3 * MASK_WORDS];
+        let (goes, rest) = masks.split_at_mut(MASK_WORDS);
+        let (stale, added) = rest.split_at_mut(MASK_WORDS);
+        if moving {
             for (low, high) in changes.moving.iter().chain(&changes.moving_meshes) {
                 mark_pages(goes, &levels, moving_levels as usize..LEVELS, *low, *high);
             }
         }
-        for (low, high) in changes.stale.drain(..) {
-            mark_pages(stale, &levels, 0..LEVELS, low, high);
+        // (Of too many the pages nobody looks at are only old: `keep` in `pages.wesl`.)
+        if !crowd {
+            for (low, high) in changes.gone.iter().chain(&changes.meshes) {
+                mark_pages(stale, &levels, 0..LEVELS, *low, *high);
+            }
+        }
+        if shadows.adds {
+            for (low, high) in &changes.appeared {
+                mark_pages(added, &levels, 0..LEVELS, *low, *high);
+            }
+            stale.iter_mut().zip(&*added).for_each(|(stale, added)| *stale |= added);
         }
         queue.write_buffer(&buffers.changes, 0, bytemuck::cast_slice(&masks));
     }
+    changes.appeared.clear();
+    changes.gone.clear();
+    changes.meshes.clear();
     shadows.marked = marked;
     // The squares of Bevy's meshes: each is a cascade of the sun for this camera, and its
     // layer of Bevy's texture is the place of its view among those of the camera.
@@ -755,8 +852,8 @@ fn prepare(
             && let Some(square) = placed.squares.get(*cascade_index)
             && count < MOST_SQUARES
         {
-            // The high bits: its pages are drawn again, the sun has turned, or it holds the
-            // meshes that move (`AGAIN` and `MOVES` in `pages.wesl`).
+            // The high bits: its pages are drawn again, or it holds the meshes that move
+            // (`AGAIN` and `MOVES` in `pages.wesl`).
             let again = if *cascade_index >= placed.moving_from {
                 1 << 30
             } else if *cascade_index >= placed.refresh_from {
@@ -771,7 +868,7 @@ fn prepare(
     queue.write_buffer(&buffers.squares, 0, bytemuck::cast_slice(&squares));
     // The size of a pixel a metre away.
     let pixel = 2.0 / (view.clip_from_view.y_axis.y.abs() * view.viewport.w as f32).max(1e-6);
-    let mut frame = GpuFrame::new(&levels, eye, pixel, settings.bias, settings.offsets);
+    let mut frame = GpuFrame::new(&levels, eye, pixel, settings.bias + shadows.pressure.bias, settings.offsets);
     frame.params[15] = settings.debug;
     frame.frame = placed.serial;
     frame.squares = count as u32;
@@ -782,7 +879,7 @@ fn prepare(
     frame.scratch_pages = buffers.scratch_pages;
     frame.moving_levels = moving_levels;
     frame.moving_first = moving_first;
-    frame.churn = placed.churn as u32;
+    frame.changed_at = placed.changed_at;
     frame.moving_error = settings.moving_error;
     shadows.moving_first = moving_first;
     frame.moving_pages = moving_pages;
@@ -803,6 +900,10 @@ fn prepare(
 }
 
 impl Buffers {
+    fn targets<'a>(&'a self, camera: Entity, levels: &'a Levels) -> VirtualTargets<'a> {
+        VirtualTargets { camera, levels, frame: &self.frame, places: &self.places, scratch: &self.scratch, culled: (&self.lists, CULLED * 4) }
+    }
+
     fn new(device: &RenderDevice, cache: &PipelineCache, pipelines: &Pipelines, pool_pages: u32, places_in_frame: u32, moving_pages: u32) -> Self {
         let buffer = |label, words: u64, usage| device.create_buffer(&BufferDescriptor { label: Some(label), size: words * 4, usage, mapped_at_creation: false });
         let storage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
@@ -810,13 +911,14 @@ impl Buffers {
         // The levels of what stands still, then those of what moves.
         let places = buffer("virtual_shadow_places", 2 * LEVELS as u64 * LEVEL_WORDS, storage);
         let moving = buffer("virtual_shadow_moving", LEVELS as u64 * 16384, storage);
-        let asked = buffer("virtual_shadow_asked", REQUEST_WORDS, BufferUsages::COPY_DST | BufferUsages::COPY_SRC);
-        let changes = buffer("virtual_shadow_changes", 2 * MASK_WORDS as u64, storage);
+        let told = buffer("virtual_shadow_told", 3 * REQUEST_WORDS, storage | BufferUsages::COPY_SRC);
+        let others = buffer("virtual_shadow_others", REQUEST_WORDS, storage | BufferUsages::COPY_SRC);
+        let changes = buffer("virtual_shadow_changes", 3 * MASK_WORDS as u64, storage);
         let table = buffer("virtual_shadow_table", LEVELS as u64 * 16384, storage);
         let requests = buffer("virtual_shadow_requests", REQUEST_WORDS, storage | BufferUsages::COPY_SRC);
         let lists = buffer("virtual_shadow_lists", COUNTERS + 3 * pool_pages as u64 + 2 * places_in_frame as u64 + moving_pages.max(1) as u64, storage | BufferUsages::COPY_SRC);
         let squares = buffer("virtual_shadow_squares", MOST_SQUARES as u64 * 4, storage);
-        let free = GpuPage { level: u32::MAX, page: [0; 2], asked: 0, epoch: 0, light_epoch: 0, pad: [0; 2] };
+        let free = GpuPage { level: u32::MAX, page: [0; 2], asked: 0, epoch: 0, light_epoch: 0, drift: 0.0, drawn: 0 };
         let pool = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("virtual_shadow_pool_pages"),
             contents: bytemuck::cast_slice(&vec![free; pool_pages as usize]),
@@ -836,21 +938,24 @@ impl Buffers {
                 view_formats: &[],
             })
             .create_view(&TextureViewDescriptor::default());
-        let group = device.create_bind_group(
-            "virtual_shadow_pages",
-            &cache.get_bind_group_layout(&pipelines.buffers_layout),
-            &BindGroupEntries::with_indices((
-                (0, places.as_entire_binding()),
-                (1, requests.as_entire_binding()),
-                (2, table.as_entire_binding()),
-                (3, pool.as_entire_binding()),
-                (4, lists.as_entire_binding()),
-                (6, squares.as_entire_binding()),
-                (7, moving.as_entire_binding()),
-                (8, changes.as_entire_binding()),
-                (37, frame.as_entire_binding()),
-            )),
-        );
+        let [group, group_of_others] = [&requests, &others].map(|requests| {
+            device.create_bind_group(
+                "virtual_shadow_pages",
+                &cache.get_bind_group_layout(&pipelines.buffers_layout),
+                &BindGroupEntries::with_indices((
+                    (0, places.as_entire_binding()),
+                    (1, requests.as_entire_binding()),
+                    (2, table.as_entire_binding()),
+                    (3, pool.as_entire_binding()),
+                    (4, lists.as_entire_binding()),
+                    (5, told.as_entire_binding()),
+                    (6, squares.as_entire_binding()),
+                    (7, moving.as_entire_binding()),
+                    (8, changes.as_entire_binding()),
+                    (37, frame.as_entire_binding()),
+                )),
+            )
+        });
         Self {
             frame,
             places,
@@ -859,7 +964,8 @@ impl Buffers {
             lists,
             squares,
             moving,
-            asked,
+            told,
+            others,
             changes,
             pool_pages,
             moving_pages,
@@ -867,12 +973,20 @@ impl Buffers {
             scratch_pages,
             scratch,
             group,
-            report: ReadbackRing::new(device, "virtual_shadow_report", (COUNTERS + 2 * REQUEST_WORDS) * 4, 4),
+            group_of_others,
+            report: ReadbackRing::new(device, "virtual_shadow_report", (COUNTERS + 3 * REQUEST_WORDS) * 4, 4),
         }
     }
 }
 
+/// The depth of a prepass that the pages can be marked with: of one sample for each pixel.
+fn depth_to_mark(prepass: &ViewPrepassTextures) -> Option<&TextureView> {
+    prepass.depth.as_ref().filter(|depth| depth.texture.texture.sample_count() == 1).map(|depth| &depth.texture.default_view)
+}
+
 /// The pages of the frame: marked, given memory, drawn and put where the lighting reads them.
+/// All of it goes with the camera the levels are around; the other views only mark the pages
+/// they need.
 #[allow(clippy::too_many_arguments)]
 fn virtual_shadow_pass(
     view: ViewQuery<(Entity, &ViewUniformOffset, &ViewPrepassTextures, &ExtractedView)>,
@@ -886,15 +1000,39 @@ fn virtual_shadow_pass(
 ) {
     let (entity, view_offset, prepass, extracted) = view.into_inner();
     let shadows = &mut *shadows;
-    let Some(pipelines) = pipelines else { return };
-    if shadows.active.as_ref().is_none_or(|(camera, _)| *camera != entity) {
-        return;
-    }
-    let (Some(carrier), Some(buffers), Some(depth), Some(view_binding)) = (&shadows.carrier, &mut shadows.buffers, &prepass.depth, view_uniforms.uniforms.binding()) else {
+    let (Some(pipelines), Some((camera, _))) = (pipelines, &shadows.active) else { return };
+    let (Some(carrier), Some(buffers), Some(depth), Some(view_binding)) = (&shadows.carrier, &mut shadows.buffers, depth_to_mark(prepass), view_uniforms.uniforms.binding()) else {
         return;
     };
     let compute = |id| cache.get_compute_pipeline(id);
-    let (Some(mark), Some(coarse), Some(keep), Some(allocate), Some(allocate_moving), Some(clear_moving), Some(coarser), Some(finish), Some(whole), Some(waiting)) = (
+    let device = ctx.render_device().clone();
+    let view_group = device.create_bind_group(
+        "virtual_shadow_view",
+        &cache.get_bind_group_layout(&pipelines.view_layout),
+        &BindGroupEntries::with_indices(((0, view_binding), (1, depth))),
+    );
+    let mark_pages = |encoder: &mut CommandEncoder, group: &BindGroup, mark: &ComputePipeline, coarse: &ComputePipeline| {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("virtual_shadow_mark"), timestamp_writes: None });
+        pass.set_bind_group(0, group, &[]);
+        pass.set_bind_group(1, &view_group, &[view_offset.offset]);
+        pass.set_pipeline(mark);
+        pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
+        pass.dispatch_workgroups(extracted.viewport.z.div_ceil(8), extracted.viewport.w.div_ceil(8), 1);
+        pass.set_pipeline(coarse);
+        pass.dispatch_workgroups(1, 1, 1);
+    };
+    if *camera != entity {
+        // Another view. The renderer draws the views one after the other, each with its own
+        // prepass: this one's comes before the pass of the camera the levels are around, or
+        // is for the next frame. The orthographic ones are pictures the renderer takes for
+        // itself (the cards of the indirect light, the map of the rain).
+        let perspective = extracted.clip_from_view.w_axis.w == 0.0;
+        if perspective && let (Some(mark), Some(coarse)) = (compute(pipelines.mark), compute(pipelines.coarse)) {
+            mark_pages(ctx.command_encoder(), &buffers.group_of_others, mark, coarse);
+        }
+        return;
+    }
+    let (Some(mark), Some(coarse), Some(keep), Some(allocate), Some(allocate_moving), Some(clear_moving), Some(coarser), Some(finish), Some(whole), Some(tell)) = (
         compute(pipelines.mark),
         compute(pipelines.coarse),
         compute(pipelines.keep),
@@ -904,12 +1042,13 @@ fn virtual_shadow_pass(
         compute(pipelines.coarser),
         compute(pipelines.finish),
         compute(pipelines.whole),
-        compute(pipelines.waiting),
+        compute(pipelines.tell),
     ) else {
         return;
     };
-    let (Some(drawn), Some(table), Some(square), Some(moving), Some((their_view, squares, square_pages))) = (
+    let (Some(drawn), Some(added), Some(table), Some(square), Some(moving), Some((their_view, squares, square_pages))) = (
         cache.get_render_pipeline(pipelines.drawn),
+        cache.get_render_pipeline(pipelines.added),
         cache.get_render_pipeline(pipelines.table),
         cache.get_render_pipeline(pipelines.square),
         cache.get_render_pipeline(pipelines.moving),
@@ -919,12 +1058,6 @@ fn virtual_shadow_pass(
         // or nothing at all.
         return;
     };
-    let device = ctx.render_device().clone();
-    let view_group = device.create_bind_group(
-        "virtual_shadow_view",
-        &cache.get_bind_group_layout(&pipelines.view_layout),
-        &BindGroupEntries::with_indices(((0, view_binding), (1, &depth.texture.default_view))),
-    );
     let resolve = device.create_bind_group(
         "virtual_shadow_resolve",
         &cache.get_bind_group_layout(&pipelines.resolve_layout),
@@ -962,20 +1095,18 @@ fn virtual_shadow_pass(
     let span = diagnostics.time_span(ctx.command_encoder(), "virtual_shadows");
 
     let encoder = ctx.command_encoder();
-    encoder.clear_buffer(&buffers.requests, 0, None);
+    // What the other views asked for since the last time, and on top of it what this one does.
+    encoder.copy_buffer_to_buffer(&buffers.others, 0, &buffers.requests, 0, Some(REQUEST_WORDS * 4));
+    encoder.clear_buffer(&buffers.others, 0, None);
     encoder.clear_buffer(&buffers.places, 0, None);
     encoder.clear_buffer(&buffers.moving, 0, None);
     encoder.clear_buffer(&buffers.lists, 0, Some(COUNTERS * 4));
+    mark_pages(encoder, &buffers.group, mark, coarse);
     {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor { label: Some("virtual_shadow_pages"), timestamp_writes: None });
         pass.set_bind_group(0, &buffers.group, &[]);
-        pass.set_bind_group(1, &view_group, &[view_offset.offset]);
-        pass.set_pipeline(mark);
-        pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
-        pass.dispatch_workgroups(extracted.viewport.z.div_ceil(8), extracted.viewport.w.div_ceil(8), 1);
-        pass.set_pipeline(coarse);
-        pass.dispatch_workgroups(1, 1, 1);
         pass.set_pipeline(keep);
+        pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
         pass.dispatch_workgroups(buffers.pool_pages.div_ceil(64), 1, 1);
         // The wide levels first: when a frame cannot draw everything, what is left out has a
         // wider page to fall back on.
@@ -1006,15 +1137,11 @@ fn virtual_shadow_pass(
         }
     }
 
-    // The requests as the pixels made them, for the main world.
-    ctx.command_encoder().copy_buffer_to_buffer(&buffers.requests, 0, &buffers.asked, 0, Some(REQUEST_WORDS * 4));
-
     // Facet's clusters, into the places of the frame. (`r.shadows.virtual_debug` 16: without
     // them, to see what Bevy's meshes cast by themselves.)
     let drew = (settings.debug & 16) != 0
         || shadows.active.as_ref().is_some_and(|(_, levels)| {
-            let targets = VirtualTargets { camera: entity, levels, frame: &buffers.frame, places: &buffers.places, scratch: &buffers.scratch };
-            casters.draw(&mut ctx, &targets)
+            casters.draw(&mut ctx, &buffers.targets(entity, levels))
         });
 
     let encoder = ctx.command_encoder();
@@ -1031,7 +1158,7 @@ fn virtual_shadow_pass(
             pass.set_pipeline(whole);
             pass.dispatch_workgroups(square_instances.div_ceil(64), 1, 1);
         }
-        pass.set_pipeline(waiting);
+        pass.set_pipeline(tell);
         pass.dispatch_workgroups((REQUEST_WORDS as u32).div_ceil(64), 1, 1);
     }
     if let Some((theirs, layers)) = &shadows.copy {
@@ -1080,6 +1207,11 @@ fn virtual_shadow_pass(
             pass.set_render_pipeline(drawn);
             pass.set_immediates(0, bytemuck::bytes_of(&layer));
             pass.draw(0..6, 0..buffers.places_in_frame);
+            if shadows.adds {
+                pass.set_render_pipeline(added);
+                pass.set_immediates(0, bytemuck::bytes_of(&[layer[0], 1]));
+                pass.draw(0..6, 0..buffers.places_in_frame);
+            }
         }
         if square_instances > 0 {
             pass.set_render_pipeline(square);
@@ -1099,11 +1231,10 @@ fn virtual_shadow_pass(
         pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
         pass.dispatch_workgroups(PAGE / 8, PAGE / 8, buffers.moving_pages);
     }
-    let (lists, requests, asked) = (buffers.lists.clone(), buffers.requests.clone(), buffers.asked.clone());
+    let (lists, told) = (buffers.lists.clone(), buffers.told.clone());
     buffers.report.copy(&mut ctx, |ctx, destination| {
         ctx.command_encoder().copy_buffer_to_buffer(&lists, 0, destination, 0, Some(COUNTERS * 4));
-        ctx.command_encoder().copy_buffer_to_buffer(&requests, 0, destination, COUNTERS * 4, Some(REQUEST_WORDS * 4));
-        ctx.command_encoder().copy_buffer_to_buffer(&asked, 0, destination, (COUNTERS + REQUEST_WORDS) * 4, Some(REQUEST_WORDS * 4));
+        ctx.command_encoder().copy_buffer_to_buffer(&told, 0, destination, COUNTERS * 4, Some(3 * REQUEST_WORDS * 4));
     });
     span.end(ctx.command_encoder());
 }
@@ -1115,35 +1246,50 @@ fn read_report(mut shadows: ResMut<VirtualShadows>, settings: Res<VirtualShadowS
     let shadows = &mut *shadows;
     let Some(buffers) = &mut shadows.buffers else { return };
     let Some(bytes) = buffers.report.poll(&device).pop() else { return };
-    if bytes.len() < ((COUNTERS + 2 * REQUEST_WORDS) * 4) as usize {
+    if bytes.len() < ((COUNTERS + 3 * REQUEST_WORDS) * 4) as usize {
         return;
     }
     let words: &[u32] = bytemuck::cast_slice(&bytes);
     let (counters, pages) = words.split_at(COUNTERS as usize);
-    let (waiting, asked) = pages.split_at(REQUEST_WORDS as usize);
-    if let Ok(mut report) = reports.0.lock() {
-        *report = Some(Report { serial: counters[9], waiting: waiting.to_vec(), asked: asked[..REQUEST_WORDS as usize].to_vec() });
+    let bits = |which: usize| pages[which * REQUEST_WORDS as usize..][..REQUEST_WORDS as usize].to_vec();
+    let (waiting, asked, old) = (bits(0), bits(1), bits(2));
+    let how_many = |bits: &[u32]| bits.iter().map(|bits| bits.count_ones()).sum::<u32>();
+    let (waits, is_old) = (how_many(&waiting), how_many(&old));
+    if let Ok(mut to_main) = reports.0.lock() {
+        to_main.report = Some(Report { serial: counters[9], waiting, asked, old });
+    }
+    shadows.pressure.follow((counters[5], buffers.pool_pages), (counters[13], buffers.moving_pages));
+    // Words 128 to 159 of `args` in `cull.wesl`.
+    let culled = |word: usize| counters[CULLED as usize + word];
+    if settings.stats && counters[14] != 0 {
+        let lost = [culled(8), culled(9), culled(10)];
+        info!("virtual shadows: {} pages at once were too many for the culling ({lost:?} nodes, groups and clusters left out), fewer in the next frames", counters[15]);
     }
     if !settings.stats || shadows.frame.wrapping_sub(shadows.told) < 120 {
         return;
     }
     shadows.told = shadows.frame;
     info!(
-        "virtual shadows: {} pages asked for, {} kept, {} drawn, {} wait for a place, {} without memory; Bevy's meshes are in {}, came into {} in this frame, {} wait for them; {} of {} pages free or to take; {} of {} pages for what moves",
+        "virtual shadows: {} pages asked for, {} kept, {} drawn, {} wait for a place, {} without memory; Bevy's meshes are in {}, came into {} in this frame, {} wait for them; {} are old; {} of {} pages free or to take; {} of {} pages for what moves; texels {:.2} levels coarser for want of pages; {} small and {} large clusters, {} triangles{}",
         counters[5],
         counters[8],
-        counters[4].min(buffers.places_in_frame),
+        counters[15],
         counters[7],
         counters[6],
         counters[12],
         counters[11],
-        counters[10],
+        waits,
+        is_old,
         counters[0] + counters[1] + counters[2],
         buffers.pool_pages,
         counters[13],
         buffers.moving_pages,
+        shadows.pressure.bias,
+        culled(15),
+        culled(5),
+        culled(28),
+        if culled(8) + culled(9) + culled(10) > 0 { ": more than there was room for" } else { "" },
     );
-    debug_assert_eq!(counters[10], waiting.iter().map(|bits| bits.count_ones()).sum::<u32>());
 }
 
 #[cfg(test)]
@@ -1165,13 +1311,59 @@ mod tests {
     fn the_frame_is_laid_out_as_the_shaders_read_it() {
         assert_eq!(size_of::<GpuLevel>(), 32);
         // A multiple of 16, as the shader counts it.
-        assert_eq!(size_of::<GpuFrame>(), 1232);
-        assert_eq!(std::mem::offset_of!(GpuFrame, levels), 144);
-        assert_eq!(std::mem::offset_of!(GpuFrame, params), 656);
+        assert_eq!(size_of::<GpuFrame>(), 1296);
+        assert_eq!(std::mem::offset_of!(GpuFrame, changed_at), 144);
+        assert_eq!(std::mem::offset_of!(GpuFrame, levels), 208);
+        assert_eq!(std::mem::offset_of!(GpuFrame, params), 720);
         assert_eq!(size_of::<GpuSquare>(), 16);
         assert_eq!(size_of::<GpuPage>(), 32);
         // The words of a level: its table and the seven coarser ones.
         assert_eq!((0..8).map(|mip| u64::from((LEVEL_PAGES >> mip) * (LEVEL_PAGES >> mip))).sum::<u64>(), LEVEL_WORDS);
+    }
+
+    #[test]
+    fn the_texels_get_coarser_until_there_are_pages_for_all() {
+        // A picture that asks for so many pages with texels as they should be.
+        let run = |pressure: &mut Pressure, wanted: f32, frames: u32| {
+            for _ in 0..frames {
+                let asked = (wanted * 4.0f32.powf(-pressure.bias)) as u32;
+                pressure.follow((asked, 2048), (asked, 1024));
+            }
+            wanted * 4.0f32.powf(-pressure.bias)
+        };
+        let mut pressure = Pressure::default();
+        assert_eq!(run(&mut pressure, 480.0, 100), 480.0, "there are enough: nothing changes");
+        // Four times the pixels.
+        let asked = run(&mut pressure, 1900.0, 60);
+        assert!((900.0..=1000.0).contains(&asked), "{asked}");
+        // Back to the smaller picture: as fine as before.
+        run(&mut pressure, 480.0, 600);
+        assert_eq!(pressure, Pressure::default());
+        // More than any texel can help with: it stops somewhere.
+        run(&mut pressure, 1e7, 1000);
+        assert!(pressure.bias <= Pressure::MOST);
+    }
+
+    #[test]
+    fn a_box_marks_the_pages_it_falls_on_and_no_other() {
+        let mut clipmap = clipmap::Clipmap::default();
+        let eye = Vec3::new(-420.0, 95.0, 12.0);
+        let levels = clipmap.update(eye, Quat::from_rotation_x(-0.8), 0.001);
+        // Small, wide, over the edge of the windows of the fine levels, and somewhere else.
+        for (low, high) in [(eye, eye + 1.0), (eye - 30.0, eye + 45.0), (eye + Vec3::X * 39.0, eye + 44.0), (eye + 5000.0, eye + 5001.0)] {
+            let mut mask = vec![0; MASK_WORDS];
+            mark_pages(&mut mask, &levels, 0..LEVELS, low, high);
+            for level in 0..LEVELS {
+                let mut one_by_one = vec![0u32; 512];
+                if let Some((first, last)) = levels.pages_of(level, low, high) {
+                    for (x, y) in (first.y..=last.y).flat_map(|y| (first.x..=last.x).map(move |x| (x, y))) {
+                        let slot = clipmap::slot(IVec2::new(x, y)) as usize;
+                        one_by_one[slot / 32] |= 1 << (slot % 32);
+                    }
+                }
+                assert!(mask[level * 512..][..512] == one_by_one[..], "level {level}, {low} to {high}");
+            }
+        }
     }
 
     #[test]
@@ -1210,7 +1402,7 @@ mod tests {
     /// A shader with what it imports put in front of it by hand, as the tests of the others do.
     fn shader(source: &str) -> String {
         let source: String = source.lines().filter(|line| !line.starts_with("import ")).map(|line| format!("{line}\n")).collect();
-        format!("struct View {{ viewport: vec4<f32>, world_from_clip: mat4x4<f32> }}\n{}\n{source}", include_str!("frame.wesl"))
+        format!("struct View {{ viewport: vec4<f32>, world_from_clip: mat4x4<f32>, clip_from_view: mat4x4<f32>, world_position: vec3<f32> }}\n{}\n{source}", include_str!("frame.wesl"))
     }
 
     #[test]
@@ -1252,5 +1444,7 @@ mod tests {
             source[start..start + source[start..].find("\n}\n").expect("its end")].to_owned()
         };
         assert_eq!(body(include_str!("frame.wesl")), body(include_str!("sample.wesl")));
+        let soft = "const VSM_SOFT_LEVEL: u32 = 6u;";
+        assert!(include_str!("frame.wesl").contains(soft) && include_str!("sample.wesl").contains(soft));
     }
 }

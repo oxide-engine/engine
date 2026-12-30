@@ -12,7 +12,9 @@ import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_slot, VSM_DEPTH_TEX
 struct Immediates {
     /// The layer of the pool this pass draws into.
     layer: u32,
-    pad: u32,
+    /// `drawn_vertex`: 0 the pages drawn whole, 1 those in which something appeared, which
+    /// goes over what they hold (`OVER` in `pages.wesl`).
+    over: u32,
 }
 
 /// `table` in `pages.wesl`.
@@ -42,9 +44,12 @@ struct Square {
 
 var<immediate> immediates: Immediates;
 
-const PLACED: u32 = 4u;
 const MOVING_PLACED: u32 = 13u;
-const LISTS: u32 = 16u;
+const THROWN_AWAY: u32 = 14u;
+const DRAWN: u32 = 15u;
+/// In `moving` (`pages.wesl`).
+const WITHOUT: u32 = 0xffffffffu;
+const LISTS: u32 = 48u;
 const WHOLE: u32 = 0x4000u;
 const RESERVED: u32 = 17u;
 const PHYSICAL: u32 = 0x1fffu;
@@ -72,13 +77,20 @@ fn page_square(physical: u32, corner: u32, number: u32) -> PageVertex {
 
 @vertex
 fn drawn_vertex(@builtin(instance_index) place: u32, @builtin(vertex_index) corner: u32) -> PageVertex {
-    if place >= min(lists[PLACED], vsm_frame.places) {
+    if place >= lists[DRAWN] {
         return PageVertex(vec4(0.0, 0.0, 0.0, 1.0), vec2(0u), 0u);
     }
-    return page_square(lists[LISTS + 3u * vsm_frame.pool_pages + place * 2u], corner, place);
+    let drawn = lists[LISTS + 3u * vsm_frame.pool_pages + place * 2u];
+    if (drawn >> 31u) != immediates.over {
+        return PageVertex(vec4(0.0, 0.0, 0.0, 1.0), vec2(0u), 0u);
+    }
+    return page_square(drawn & 0x7fffffffu, corner, place);
 }
 
-/// The whole page as it was drawn: what was there before is of an earlier time.
+/// The whole page as it was drawn in this frame. The depth test of the pipeline is the
+/// difference between a page drawn anew (always) and one in which something appeared, which
+/// keeps what it held where that is nearer to the light. Of a frame that is thrown away the
+/// places are emptied, and the pages keep what they held (`finish` in `pages.wesl`).
 @fragment
 fn drawn_fragment(in: PageVertex) -> @builtin(frag_depth) f32 {
     let inside = vec2<u32>(in.position.xy) - in.origin;
@@ -86,6 +98,9 @@ fn drawn_fragment(in: PageVertex) -> @builtin(frag_depth) f32 {
     let at = place * u32(VSM_PAGE) + inside;
     let bits = textureLoad(scratch, at).r;
     textureStore(scratch, at, vec4(0u));
+    if lists[THROWN_AWAY] != 0u {
+        discard;
+    }
     return bitcast<f32>(bits);
 }
 
@@ -105,9 +120,17 @@ fn table_fragment(in: PageVertex) -> @builtin(frag_depth) f32 {
         code = table[index] & 0xffffffu;
         // Where a page has what moves the lighting reads that one: it holds the rest too,
         // once the page that stands still is drawn, and whether everything that stands
-        // still is in it is what that one says.
-        if moving[index] != 0u && (code & VALID) != 0u {
-            code = moving[index] | VALID | (code & WHOLE);
+        // still is in it is what that one says. One that should have it and has not (there
+        // was no room, or no pixel asked for it and only a wide filter reaches into it)
+        // says that something is missing, and the lighting looks in the wider level too:
+        // near the camera the trees are in what moves, and without this the ground under
+        // them was in the light.
+        if (code & VALID) != 0u {
+            if moving[index] != 0u && moving[index] != WITHOUT {
+                code = moving[index] | VALID | (code & WHOLE);
+            } else if moving[index] == WITHOUT || in.number < vsm_frame.moving_levels {
+                code &= ~WHOLE;
+            }
         }
     } else {
         // Parameter `i` is at `(i % 128, i / 128)` of its page.

@@ -199,6 +199,8 @@ pub(crate) struct ExtractedGraphMaterial {
     displaced: bool,
     /// By how much the culling widens the cluster bounds, in meters.
     margin: f32,
+    /// The outline of what it covers changes by itself, with the time or the weather.
+    moves_itself: bool,
     /// The estimated cost (fraction of the Shader Complexity scale).
     complexity: f32,
 }
@@ -224,6 +226,7 @@ impl ExtractedGraphMaterial {
             own_raster: matches!(m.base.alpha_mode, AlphaMode::Mask(_)) || g.uses_wpo,
             displaced: g.uses_wpo,
             margin: if g.uses_wpo { g.facet_wpo_margin } else { 0.0 },
+            moves_itself: g.moving_outline,
             complexity: crate::shader_complexity::graph_material_cost(m).0.normalized(),
         })
     }
@@ -236,13 +239,20 @@ pub(crate) struct ExtractedMaterials {
 }
 
 impl ExtractedMaterials {
-    /// Bits 16–30 of the `flags` of an instance with material `material`: by
-    /// how much the culling widens its clusters (World Position Offset), in
-    /// centimeters (at most 327 m).
-    pub(crate) fn margin(&self, material: &InstanceMaterial) -> f32 {
-        let InstanceMaterial::Graph(id) = material else { return 0.0 };
-        self.graph.get(id).map_or(0.0, |graph| graph.margin)
+    pub(crate) fn motion(&self, material: &InstanceMaterial) -> Motion {
+        let InstanceMaterial::Graph(id) = material else { return Motion::default() };
+        self.graph.get(id).map_or_else(Motion::default, |graph| Motion { margin: graph.margin, by_itself: graph.moves_itself })
     }
+}
+
+/// How a material moves what it covers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Motion {
+    /// By how much the culling widens the clusters of an instance (World Position Offset), in
+    /// metres.
+    pub margin: f32,
+    /// The outline changes by itself: vertices moved or holes cut with the time or the weather.
+    pub by_itself: bool,
 }
 
 /// The materials of the instances, as they are now. After `extract_instances` and
@@ -310,6 +320,7 @@ pub(crate) struct GraphDraw {
     /// Masked or with offset: raster of the view and of the shadows
     /// (perspective, orthographic).
     raster: Option<[CachedRenderPipelineId; 3]>,
+    pages: Option<CachedRenderPipelineId>,
     /// World Position Offset: without a raster group it goes back to the fallback.
     displaced: bool,
 }
@@ -319,6 +330,11 @@ pub(crate) struct GraphDraw {
 struct GraphPipelines {
     material: [CachedRenderPipelineId; 4],
     raster: Option<[CachedRenderPipelineId; 3]>,
+    /// Of those with a raster of their own, into the pages of a virtual shadow map: from the
+    /// first frame that has one.
+    pages: Option<CachedRenderPipelineId>,
+    /// That pipeline is there: what the pages drew before has nothing of this graph.
+    in_pages: bool,
 }
 
 /// A raster group: the slots of a Masked graph or one with offset, drawn by its
@@ -327,6 +343,8 @@ pub(crate) struct RasterBin {
     pub(crate) slot: usize,
     /// View, perspective shadows, orthographic shadows.
     pub(crate) pipelines: [CachedRenderPipelineId; 3],
+    /// The pages of a virtual shadow map.
+    pub(crate) pages: Option<CachedRenderPipelineId>,
 }
 
 /// What the bind group of a standard material is made with.
@@ -492,6 +510,7 @@ pub(crate) fn prepare_material_bind_groups(
     weather: Option<Res<crate::weather::gpu::WeatherDataGpu>>,
     weather_map: Option<Res<crate::weather::depth_map::PrecipitationMapGpu>>,
     streamer: Option<Res<crate::virtual_texture::stream::TileStreamer>>,
+    (virtual_shadows, mut shadow_changes): (Res<crate::virtual_shadows::VirtualShadowSettings>, ResMut<crate::virtual_shadows::ShadowChanges>),
 ) {
     let Some(pipelines) = pipelines else { return };
     let number = |id: AssetId<Image>| streamer.as_ref().map_or(0, |streamer| streamer.index(id));
@@ -539,13 +558,20 @@ pub(crate) fn prepare_material_bind_groups(
     for slot in &materials.slots {
         let InstanceMaterial::Graph(id) = slot else { continue };
         let Some(graph) = extracted.graph.get(id) else { continue };
-        materials
-            .graph_pipelines
-            .entry(graph.shader.id())
-            .or_insert_with(|| GraphPipelines {
-                material: pipelines.queue_graph(&pipeline_cache, graph.shader.clone()),
-                raster: graph.own_raster.then(|| pipelines.queue_graph_raster(&pipeline_cache, graph.shader.clone())),
-            });
+        let made = materials.graph_pipelines.entry(graph.shader.id()).or_insert_with(|| GraphPipelines {
+            material: pipelines.queue_graph(&pipeline_cache, graph.shader.clone()),
+            raster: graph.own_raster.then(|| pipelines.queue_graph_raster(&pipeline_cache, graph.shader.clone())),
+            pages: None,
+            in_pages: false,
+        });
+        if virtual_shadows.enabled && graph.own_raster {
+            let pages = *made.pages.get_or_insert_with(|| pipelines.queue_graph_pages(&pipeline_cache, graph.shader.clone()));
+            let there = pipeline_cache.get_render_pipeline(pages).is_some();
+            if there && !made.in_pages {
+                shadow_changes.everywhere();
+            }
+            made.in_pages = there;
+        }
     }
     let graph_layout = pipeline_cache.get_bind_group_layout(pipelines.graph_layout());
     let mut made_graphs = std::mem::take(&mut materials.made_graphs);
@@ -603,7 +629,7 @@ pub(crate) fn prepare_material_bind_groups(
                 )),
             )
         });
-        Some(GraphDraw { pipelines: ids.material, bind_group, flags: graph.flags, raster: ids.raster, displaced: graph.displaced })
+        Some(GraphDraw { pipelines: ids.material, bind_group, flags: graph.flags, raster: ids.raster, pages: ids.pages, displaced: graph.displaced })
     };
     let mut failures = std::mem::take(&mut materials.graph_failures);
     let mut graphs: Vec<Option<GraphDraw>> = materials
@@ -622,7 +648,7 @@ pub(crate) fn prepare_material_bind_groups(
     materials.bins.clear();
     let mut raster_bins = vec![0u32; materials.slots.len()];
     for (slot, graph) in graphs.iter().enumerate() {
-        let Some(pipelines) = graph.as_ref().and_then(|g| g.raster) else { continue };
+        let Some((pipelines, pages)) = graph.as_ref().and_then(|g| Some((g.raster?, g.pages))) else { continue };
         if !pipelines.iter().all(|&id| pipeline_cache.get_render_pipeline(id).is_some()) {
             continue;
         }
@@ -633,7 +659,7 @@ pub(crate) fn prepare_material_bind_groups(
             );
             break;
         }
-        materials.bins.push(RasterBin { slot, pipelines });
+        materials.bins.push(RasterBin { slot, pipelines, pages });
         raster_bins[slot] = materials.bins.len() as u32;
     }
     // The offset without its raster does not match: fallback material.

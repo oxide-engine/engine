@@ -729,10 +729,23 @@ pub(crate) struct ExtractedInstances {
     frame: u32,
     /// The virtual shadow maps are on: what moves once is told apart for good.
     keeps_moved: bool,
-    /// Instances that stood still and appeared, went away or began to move, as they were:
-    /// what the virtual shadow maps hold of them is of no use.
-    stale: Vec<(AssetId<FacetAsset>, u32, Affine3A)>,
+    /// Instances that stand still and appeared, and those that stood still and went away,
+    /// changed or began to move, as they were: what the virtual shadow maps hold is not that.
+    changes: Vec<StillChange>,
 }
+
+/// An instance that stands still and is not as the virtual shadow maps have it.
+struct StillChange {
+    asset: AssetId<FacetAsset>,
+    mesh: u32,
+    world_from_local: Affine3A,
+    material: super::material::InstanceMaterial,
+    /// It is there from now on; if not, it was there until now.
+    appeared: bool,
+}
+
+/// More instances than this that change at a time are not followed one by one.
+const MOST_STILL_CHANGES: usize = 4096;
 
 impl ExtractedInstances {
     pub(crate) fn materials(&self) -> impl Iterator<Item = super::material::InstanceMaterial> + '_ {
@@ -747,11 +760,11 @@ impl ExtractedInstances {
         all
     }
 
-    /// An instance that stood still is not as the shadow maps that stay have it.
-    fn stale(&mut self, asset: AssetId<FacetAsset>, mesh: u32, world_from_local: Affine3A) {
+    /// An instance that stands still is not as the shadow maps that stay have it.
+    fn changes(&mut self, asset: AssetId<FacetAsset>, mesh: u32, world_from_local: Affine3A, material: super::material::InstanceMaterial, appeared: bool) {
         // A level that loads: more than anybody would follow one by one.
-        if self.stale.len() < 4096 {
-            self.stale.push((asset, mesh, world_from_local));
+        if self.changes.len() < MOST_STILL_CHANGES {
+            self.changes.push(StillChange { asset, mesh, world_from_local, material, appeared });
         }
     }
 
@@ -760,9 +773,9 @@ impl ExtractedInstances {
         let live = self.live.remove(&entity).map(|live| live.instance);
         let still = bulk.lift(entity);
         if let Some(instance) = live.filter(|instance| !instance.moved) {
-            self.stale(instance.asset, instance.mesh, instance.world_from_local);
+            self.changes(instance.asset, instance.mesh, instance.world_from_local, instance.material, false);
         } else if let Some(still) = still {
-            self.stale(still.asset, still.mesh, still.world_from_local);
+            self.changes(still.asset, still.mesh, still.world_from_local, still.material, false);
         }
     }
 }
@@ -874,11 +887,11 @@ impl ExtractedInstances {
             moved == instance.moved && world_from_local == instance.world_from_local && what == (instance.asset, instance.mesh, instance.material)
         });
         if !as_before {
-            if let Some((world_from_local, _, false, (asset, mesh, _))) = before {
-                self.stale(asset, mesh, world_from_local);
+            if let Some((world_from_local, _, false, (asset, mesh, material))) = before {
+                self.changes(asset, mesh, world_from_local, material, false);
             }
             if !instance.moved {
-                self.stale(instance.asset, instance.mesh, instance.world_from_local);
+                self.changes(instance.asset, instance.mesh, instance.world_from_local, instance.material, true);
             }
         }
         if settle && instance.can_settle() && bulk.settle(instance.settled()) {
@@ -1058,6 +1071,7 @@ pub(crate) struct SyncStreaming(pub bool);
 pub(crate) fn update_streaming(
     mut gpu: ResMut<FacetGpuMeshes>,
     mut feedback: ResMut<StreamingFeedback>,
+    mut shadow_changes: ResMut<crate::virtual_shadows::ShadowChanges>,
     queue: Res<RenderQueue>,
 ) {
     let start = Instant::now();
@@ -1083,6 +1097,8 @@ pub(crate) fn update_streaming(
     }
     for (word, data) in streaming.take_uploads() {
         queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(&data));
+        // What the virtual shadow maps drew without this detail has the shape of a coarser one.
+        shadow_changes.everywhere();
     }
     if streaming.take_changed() {
         queue.write_buffer(&buffers.page_table, 0, bytemuck::cast_slice(&streaming.page_table));
@@ -1387,40 +1403,43 @@ pub(crate) fn prepare_views(
             size.x as u64 * size.y as u64
         })
         .map(|(_, view, ..)| view.world_from_view.translation());
-    // What the virtual shadow maps are told: where what stood still changed, as soon as
-    // its mesh is there to say how large it is, and where what has moved is now.
-    let box_of = |asset, mesh, world_from_local: &Affine3A| {
+    // What the virtual shadow maps are told: where what stands still changed, and where what
+    // has moved is now.
+    let box_of = |asset, mesh, world_from_local: &Affine3A, material: &super::material::InstanceMaterial| {
         let (low, high) = gpu.mesh_aabb(gpu.mesh_index(asset, mesh)?)?;
-        Some(super::bulk::world_aabb(world_from_local, low, high))
+        let (low, high) = super::bulk::world_aabb(world_from_local, low, high);
+        let margin = Vec3::splat(extracted_materials.motion(material).margin);
+        Some((low - margin, high + margin))
     };
-    let waiting = instances.stale.len();
-    instances.stale.retain(|(asset, mesh, world_from_local)| match box_of(*asset, *mesh, world_from_local) {
+    if instances.changes.len() >= MOST_STILL_CHANGES {
+        instances.changes.clear();
+        shadow_changes.everywhere();
+    }
+    instances.changes.retain(|change| match box_of(change.asset, change.mesh, &change.world_from_local, &change.material) {
         Some((low, high)) => {
-            shadow_changes.stale(low, high);
+            if change.appeared {
+                shadow_changes.appeared(low, high);
+            } else {
+                shadow_changes.gone(low, high);
+            }
             false
         }
-        None => true,
+        // It shows up when its mesh does. What went away before that was never seen.
+        None => change.appeared,
     });
-    if waiting >= 4096 {
-        shadow_changes.everything();
-        instances.stale.clear();
-    }
     shadow_changes.moving.clear();
     let instances = &*instances;
     for instance in instances.live.values().map(|live| &live.instance).filter(|instance| instance.moved) {
-        if let Some((low, high)) = box_of(instance.asset, instance.mesh, &instance.world_from_local) {
-            let margin = Vec3::splat(extracted_materials.margin(&instance.material));
-            shadow_changes.moving.push((low - margin, high + margin));
-        }
+        shadow_changes.moving.extend(box_of(instance.asset, instance.mesh, &instance.world_from_local, &instance.material));
     }
     let instances = instances.in_order();
     let dynamic = instances.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
     // (The batches of foliage say nothing here: they are made again all the time while the
     // camera moves, and the virtual shadow maps draw the pages on screen again in turn while
-    // they do. `windows.rs`.)
+    // they do. `windows.rs`.) Meshes that have just loaded may be those of a batch.
     if bulk.take_renumbered() {
-        shadow_changes.everything();
+        shadow_changes.everywhere();
     }
     let mut base = bulk.len();
     // One for each instance written after the bulk ones, view after view.
@@ -1440,7 +1459,7 @@ pub(crate) fn prepare_views(
             mesh,
             // The first filler carries the material index (`_pad0` in the
             // shaders), the last (`flags`) the World Position Offset margin.
-            _pad: [materials.slot(instance.material), 0, super::bulk::margin_flags(extracted_materials.margin(&instance.material))],
+            _pad: [materials.slot(instance.material), 0, super::bulk::motion_flags(extracted_materials.motion(&instance.material), 0.0)],
         });
     }
     let mut seen = Vec::new();

@@ -6,8 +6,10 @@
 //! test more: what touches no page that is drawn in this frame goes away, instance, node
 //! or cluster (`vsm_any_to_draw` in `cull.wesl`). The software raster writes the depth
 //! through the places of the pages (`write_pixel` in `facet.wesl`); the hardware raster
-//! draws the larger clusters once for every block of four by four pages they touch, with the
-//! block as its viewport, and writes in the same way from its fragments.
+//! draws the larger clusters into squares of four by four pages, with the square as its
+//! viewport, and writes in the same way from its fragments. The graph materials
+//! with a mask or an offset of their own have a raster of their own here too, all of it in
+//! the hardware (`graph_virtual_fragment` in `facet/graph.rs`).
 //!
 //! **One culling serves all the levels.** A culling for each of the sixteen cost ten
 //! milliseconds of CPU and three of GPU a frame in the Landscape template with nothing to
@@ -22,7 +24,8 @@ use super::*;
 use crate::virtual_shadows::clipmap::{LEVEL_TEXELS, LEVELS};
 use crate::virtual_shadows::{VirtualShadows, VirtualTargets};
 
-/// The side of a block of four by four pages: the viewport of the hardware raster.
+/// The side of a square of four by four pages, the viewport of the hardware raster: `VSM_BLOCK`
+/// in `virtual_shadows/frame.wesl`.
 const BLOCK: u32 = 512;
 
 /// The software and the hardware raster of a level.
@@ -137,6 +140,31 @@ impl FacetPipelines {
     pub(crate) fn virtual_shadows(&self, cache: &PipelineCache) -> &VirtualPipelines {
         self.virtual_shadows.get_or_init(|| VirtualPipelines::queue(self, cache))
     }
+
+    /// The raster into the pages for the shader of a graph with a mask or an offset, like
+    /// [`Rasters::hardware`] with the graph's group 1 in place of the alpha mask one.
+    pub(crate) fn queue_graph_pages(&self, cache: &PipelineCache, graph_shader: Handle<Shader>) -> CachedRenderPipelineId {
+        cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("facet_graph_pages".into()),
+            layout: vec![self.virtual_shadows(cache).raster_layout.clone(), self.graph_layout.clone()],
+            immediate_size: 8,
+            vertex: VertexState {
+                shader: graph_shader.clone(),
+                shader_defs: shader_defs(false),
+                entry_point: Some("graph_raster_vertex".into()),
+                ..default()
+            },
+            primitive: PrimitiveState { unclipped_depth: true, ..default() },
+            fragment: Some(FragmentState {
+                shader: graph_shader,
+                shader_defs: shader_defs(false),
+                entry_point: Some("graph_virtual_fragment".into()),
+                targets: vec![Some(ColorTargetState { format: TextureFormat::R8Uint, blend: None, write_mask: ColorWrites::empty() })],
+                ..default()
+            }),
+            ..default()
+        })
+    }
 }
 
 /// The error allowed in the shape of what casts, in texels of its level. The texels of a
@@ -153,6 +181,7 @@ pub(crate) struct FacetVirtualGroups {
     /// Offset of the view in the uniforms.
     view: u32,
     raster: BindGroup,
+    bins: BindGroup,
     /// What the hardware raster has to have as a target. Nothing is written to it.
     target: TextureView,
 }
@@ -297,6 +326,18 @@ pub(crate) fn prepare_virtual_shadow_groups(
                 ]
                 .concat(),
             );
+            let bins = device.create_bind_group(
+                "facet_virtual_bins",
+                &layout(&pipelines.bins_layout),
+                &BindGroupEntries::with_indices((
+                    (1, b.visible.as_entire_binding()),
+                    (2, res.instances.as_entire_binding()),
+                    (16, b.args[0].as_entire_binding()),
+                    (20, mesh.zero_args.as_entire_binding()),
+                    (33, b.bins.as_entire_binding()),
+                    (34, b.binned.as_entire_binding()),
+                )),
+            );
             let target = target.get_or_insert_with(|| {
                 device
                     .create_texture(&TextureDescriptor {
@@ -311,7 +352,7 @@ pub(crate) fn prepare_virtual_shadow_groups(
                     })
                     .create_view(&TextureViewDescriptor::default())
             });
-            groups = Some((targets.camera, FacetVirtualGroups { cull, blocks, view: offset, raster, target: target.clone() }));
+            groups = Some((targets.camera, FacetVirtualGroups { cull, blocks, view: offset, raster, bins, target: target.clone() }));
         }
     }
     for (entity, _, _, had) in &views {
@@ -337,6 +378,7 @@ pub(crate) struct VirtualCasters<'w, 's> {
     materials: Res<'w, super::super::material::FacetMaterials>,
     options: Res<'w, ShadowOptions>,
     groups: Query<'w, 's, &'static FacetVirtualGroups>,
+    views: Query<'w, 's, Has<FacetViewResources>>,
 }
 
 impl VirtualCasters<'_, '_> {
@@ -344,8 +386,8 @@ impl VirtualCasters<'_, '_> {
     /// (its pipelines are still being compiled, say): the pages are then to be drawn again.
     pub(crate) fn draw(&self, ctx: &mut RenderContext, targets: &VirtualTargets) -> bool {
         let Ok(groups) = self.groups.get(targets.camera) else {
-            // Nothing of Facet in the scene: nothing of it is missing from the pages.
-            return self.gpu.buffers.is_none();
+            // Nothing of Facet for this camera: nothing of it is missing from the pages.
+            return self.gpu.buffers.is_none() || !self.views.get(targets.camera).unwrap_or(false);
         };
         let (Some(pipelines), Some(shadow), Some(alpha)) = (&self.pipelines, &self.shadow, self.materials.alpha.as_ref()) else { return false };
         let virtual_pipelines = pipelines.virtual_shadows(&self.cache);
@@ -359,6 +401,19 @@ impl VirtualCasters<'_, '_> {
         ) else {
             return false;
         };
+        // The graphs with a raster of their own, those whose pipeline is there. (Another that
+        // comes later says so: `FacetMaterials::graph_pipelines`.)
+        let graphs: Vec<_> = self
+            .materials
+            .bins
+            .iter()
+            .enumerate()
+            .filter_map(|(index, bin)| {
+                let group = &self.materials.draws.get(bin.slot)?.graph.as_ref()?.bind_group;
+                Some((index as u32 + 1, self.cache.get_render_pipeline(bin.pages?)?, group))
+            })
+            .collect();
+        let shared = if graphs.is_empty() { None } else { Pipelines::get(pipelines, &self.materials, &self.cache, None) };
         let b = &shadow.buffers;
         let depth = self.gpu.depth.min(MAX_LEVELS);
         let sync = |ctx: &mut RenderContext| {
@@ -388,6 +443,13 @@ impl VirtualCasters<'_, '_> {
             pass.dispatch_workgroups(1, 1, 1);
         });
         sync(ctx);
+        // What the culling counted, for who keeps the pages: with the lists too short for
+        // what the pages of this frame hold, something of it is missing.
+        let (counted, first) = targets.culled;
+        ctx.command_encoder().copy_buffer_to_buffer(&b.args[0], ARGS_LEAVES as u64 * 4, counted, first, Some((ARGS_WORDS as u64 - ARGS_LEAVES as u64) * 4));
+        if let Some(shared) = &shared {
+            bin_clusters(ctx, shared, &b.bins, &b.bin_indirect, &groups.bins, alpha);
+        }
         culling.end(ctx.command_encoder());
         let small = diagnostics.time_span(ctx.command_encoder(), "small triangles");
         {
@@ -419,6 +481,12 @@ impl VirtualCasters<'_, '_> {
             pass.set_bind_group(0, &groups.raster, &[offset]);
             pass.set_bind_group(1, alpha, &[]);
             pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
+            for (bin, pipeline, group) in graphs.iter().filter(|_| shared.is_some()) {
+                pass.set_render_pipeline(pipeline);
+                pass.set_immediates(0, bytemuck::bytes_of(&[*bin, 0]));
+                pass.set_bind_group(1, group, &[]);
+                pass.draw_indirect(&b.bin_indirect, *bin as u64 * 16);
+            }
         }
         large.end(ctx.command_encoder());
         span.end(ctx.command_encoder());

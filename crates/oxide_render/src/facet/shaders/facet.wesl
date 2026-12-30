@@ -12,7 +12,7 @@ import bevy_pbr::deferred::types::{
 import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
 import bevy_render::utils::octahedral_encode;
 import oxide_render::ground::{GroundPlace, ground_place};
-import oxide_render::virtual_shadows::frame::{vsm_depth, vsm_frame, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_depth, vsm_frame, vsm_texels, VSM_BLOCK, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
 import oxide_render::ground_pages::{ground, ground_surface_at, ground_height_at};
 import oxide_render::virtual_texture::virtual_texture::{
     VirtualPlace, vt_alike, vt_ask, vt_asking, vt_asks, vt_clamped, vt_packed, vt_place, vt_place_at, vt_read, vt_sample,
@@ -90,13 +90,19 @@ fn vsm_pixel(world: vec3<f32>) -> vec3<f32> {
     return vec3(vsm_texels(level, world) + vec2<f32>(from_window * VSM_PAGE), vsm_depth(level, world));
 }
 
-/// The corner of the block of four by four pages a cluster is drawn into by the hardware, in
-/// texels from the first page of the window (`emit_blocks` in `cull.wesl`).
+/// The corner of the square of pages a cluster is drawn into by the hardware, in texels from
+/// the first page of the window (`emit_squares` in `cull.wesl`).
 @if(VIRTUAL_SHADOWS)
 fn vsm_block(packed: u32) -> vec2<i32> {
-    let window = vsm_frame.levels[vsm_level & 15u].window;
-    let block = vec2(i32(packed & 0xffu), i32((packed >> 8u) & 0xffu)) + (window >> vec2(2u));
-    return (block * 4 - window) * VSM_PAGE;
+    return vec2(i32(packed & 0xffu), i32((packed >> 8u) & 0xffu)) * VSM_PAGE;
+}
+
+/// Where a point of a level (`vsm_pixel`) is in the clip space of the hardware raster, whose
+/// target is as wide as that square, with `corner` at its first texel.
+@if(VIRTUAL_SHADOWS)
+fn vsm_in_block(at: vec3<f32>, corner: vec2<i32>) -> vec4<f32> {
+    let from_corner = (at.xy - vec2<f32>(corner)) * (2.0 / f32(VSM_BLOCK * VSM_PAGE));
+    return vec4(from_corner.x - 1.0, 1.0 - from_corner.y, at.z, 1.0);
 }
 
 /// The shape of the ground around the camera (`ground.rs`), for what stands on it. Its
@@ -519,12 +525,8 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
         alpha = vertex_color(item.x, page, c, corner).a;
     }
 @if(VIRTUAL_SHADOWS) {
-    // The block is the viewport: 512 texels.
     vsm_level = item.w >> 16u;
-    let texel = vsm_pixel(world.xyz);
-    let block = vec2<f32>(vsm_block(item.w));
-    let in_block = vec4((texel.x - block.x) / 256.0 - 1.0, 1.0 - (texel.y - block.y) / 256.0, texel.z, 1.0);
-    return RasterOutput(in_block, item.w, material, uv, alpha, distance_fade(instance));
+    return RasterOutput(vsm_in_block(vsm_pixel(world.xyz), vsm_block(item.w)), item.w, material, uv, alpha, distance_fade(instance));
 }
 @if(!VIRTUAL_SHADOWS)
     return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle, material, uv, alpha, distance_fade(instance));

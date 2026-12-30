@@ -20,7 +20,7 @@
 //! The queues have fixed capacity: whoever goes beyond does not write and counts the overflow.
 
 import bevy_render::view::View;
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_mip_offset, vsm_texel, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_mip_offset, vsm_texel, vsm_texels, VSM_BLOCK, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
 
 struct Instance {
     world_from_local: mat4x4<f32>,
@@ -298,11 +298,15 @@ fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4
     return true;
 }
 
+/// In the `flags` of an instance: its graph material moves the vertices, or cuts the holes, with
+/// the time or the weather.
+const MOVES_ITSELF: u32 = 0x02000000u;
+
 /// By how many metres World Position Offset, the relief of the ground and the weather wind
-/// can move the vertices of the instance: bits 16–25 of `flags` are the margin of the first
+/// can move the vertices of the instance: bits 16–24 of `flags` are the margin of the first
 /// two in tenths of a metre, bits 0–7 the wind.
 fn moved(instance: Instance) -> f32 {
-    let margin = f32((instance.flags >> 16u) & 0x3ffu) * 0.1;
+    let margin = f32((instance.flags >> 16u) & 0x1ffu) * 0.1;
     let wind = f32(instance.flags & 0x00ffu) / 32.0;
     return margin + select(0.0, clamp(wind * 2.0, 0.5, 4.0), wind > 0.0);
 }
@@ -443,8 +447,8 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
     }
     let mesh = meshes[instance.mesh];
 @if(VIRTUAL_SHADOWS) {
-    // Once for each level in which it touches a page that is drawn, and is not smaller than
-    // a quarter of a texel.
+    // Once for each level in which it touches a page that is drawn, and is not too small to
+    // cast anything there.
     let m = instance.world_from_local;
     let center = (m * vec4((mesh.aabb_min + mesh.aabb_max) * 0.5, 1.0)).xyz;
     let extent = mat3x3<f32>(abs(m[0].xyz), abs(m[1].xyz), abs(m[2].xyz)) * ((mesh.aabb_max - mesh.aabb_min) * 0.5 + wpo_growth(instance));
@@ -452,14 +456,14 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
     // What moves by itself, in every level, and what the wind moves, in the levels whose
     // texels are fine enough to show it, is drawn at every frame into pages of its own.
     let goes = i >= occlusion.moving_first && i - occlusion.moving_first < occlusion.moving_count;
-    let sways = (instance.flags & 0xffu) != 0u;
+    let sways = (instance.flags & (0xffu | MOVES_ITSELF)) != 0u;
     for (var level = 0u; level < 16u; level++) {
         var into = level;
         if vsm_frame.moving_pages > 0u && (goes || (sways && level < vsm_frame.moving_levels)) {
             into += VSM_MOVING;
         }
         // The coarsest table of a level: whether anything of it is drawn.
-        if vsm_places[into * VSM_LEVEL_WORDS + vsm_mip_offset(7u)] == 0u || radius < vsm_texel(level) * 0.25 {
+        if vsm_places[into * VSM_LEVEL_WORDS + vsm_mip_offset(7u)] == 0u || radius < vsm_texel(level) * vsm_frame.smallest {
             continue;
         }
         vsm_level = into;
@@ -678,30 +682,40 @@ fn emit_hardware(item: vec4<u32>) {
     visible[VISIBLE_CAPACITY - 1u - index] = item;
 }
 
-/// In a level of a virtual shadow map the hardware draws a cluster once for every block of
-/// four by four pages it touches in which something is drawn: the block is its viewport, and
-/// goes with the cluster in the fourth word (from the block of the first page of the window).
+/// In a level of a virtual shadow map the hardware draws a cluster into a square of four by
+/// four pages, its viewport, which begins at the first page the cluster touches in which
+/// something is drawn; a larger cluster once for each such square. The square goes with
+/// the cluster in the fourth word (its first page, from the first of the window).
+///
+/// (With squares at fixed places a cluster of leaves near the camera, a page or two wide, was
+/// drawn 2.3 times on average, all of its vertices each time; with squares as large as 32 pages
+/// once, but filling with fragments all the pages around those that are drawn.)
 @if(VIRTUAL_SHADOWS)
-fn emit_blocks(item: vec4<u32>, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) {
+fn emit_squares(item: vec4<u32>, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) {
     let grow = wpo_growth(instance);
     let m = instance.world_from_local;
     let center = (m * vec4((aabb_min + aabb_max) * 0.5, 1.0)).xyz;
     let extent = mat3x3<f32>(abs(m[0].xyz), abs(m[1].xyz), abs(m[2].xyz)) * ((aabb_max - aabb_min) * 0.5 + grow);
     let pages = vsm_pages_of(center, extent);
-    if any(pages.xy > pages.zw) {
-        return;
-    }
-    let level = vsm_level;
-    let window = vsm_frame.levels[level & 15u].window;
-    let first = (pages.xy + window) >> vec2(2u);
-    // A cluster this large in a level this fine is rare: what is left out waits for a wider level.
-    let last = min((pages.zw + window) >> vec2(2u), first + 7);
-    let table = level * VSM_LEVEL_WORDS + vsm_mip_offset(2u);
-    let start = window >> vec2(2u);
-    for (var y = first.y; y <= last.y; y++) {
-        for (var x = first.x; x <= last.x; x++) {
-            if vsm_places[table + u32((y & 31) * 32 + (x & 31))] != 0u {
-                emit_hardware(vec4(item.xyz, u32(x - start.x) | (u32(y - start.y) << 8u) | (level << 16u)));
+    let window = vsm_frame.levels[vsm_level & 15u].window;
+    let table = vsm_level * VSM_LEVEL_WORDS;
+    for (var y = pages.y; y <= pages.w; y += VSM_BLOCK) {
+        for (var x = pages.x; x <= pages.z; x += VSM_BLOCK) {
+            let last = min(vec2(x, y) + VSM_BLOCK - 1, pages.zw);
+            if !vsm_any_to_draw(vec4(x, y, last)) {
+                continue;
+            }
+            var corner = last + 1;
+            for (var j = y; j <= last.y; j++) {
+                for (var i = x; i <= last.x; i++) {
+                    let slot = (vec2(i, j) + window) & vec2(VSM_LEVEL_PAGES - 1);
+                    if vsm_places[table + u32(slot.y * VSM_LEVEL_PAGES + slot.x)] != 0u {
+                        corner = min(corner, vec2(i, j));
+                    }
+                }
+            }
+            if all(corner <= last) {
+                emit_hardware(vec4(item.xyz, u32(corner.x) | (u32(corner.y) << 8u) | (vsm_level << 16u)));
             }
         }
     }
@@ -718,7 +732,7 @@ fn emit_visible(item: vec4<u32>, c: u32, aabb_min: vec3<f32>, aabb_max: vec3<f32
         visible[index] = vec4(item.xyz, select(item.w, vsm_level, VIRTUAL));
     } else {
 @if(VIRTUAL_SHADOWS)
-        emit_blocks(item, aabb_min, aabb_max, instance);
+        emit_squares(item, aabb_min, aabb_max, instance);
 @if(!VIRTUAL_SHADOWS)
         emit_hardware(item);
     }

@@ -9,9 +9,10 @@
 //! - a mesh that **stands still** is drawn into the squares of the pages that stand still,
 //!   once. When it appears, goes away, is hidden or moves for the first time, the pages it
 //!   fell on are drawn again ([`MeshShadows::stale`]);
-//! - a mesh that **moves** ([`MovesShadow`]: it has a skin or morph targets, or it has moved
-//!   since it was first seen) is left out of those squares, for good, and drawn at every
-//!   frame into squares of its own, placed around it ([`squares_of_movers`]). The renderer
+//! - a mesh that **moves** ([`MovesShadow`]: it has a skin or morph targets, a graph material
+//!   that waves it, or it has moved since it was first seen) is left out of those squares, for
+//!   good, and drawn at every frame into squares of its own, placed around it
+//!   ([`squares_of_movers`]). The renderer
 //!   puts those into the pages of what moves (`moved_meshes` in `resolve.wesl`).
 //!
 //! Which meshes a cascade of a light draws is a list Bevy makes in the main world
@@ -28,11 +29,12 @@ use bevy::prelude::*;
 
 use super::clipmap::{LEVELS, Levels, level_of};
 use super::windows::{Square, VirtualSun};
+use crate::material_graph::runtime::GraphMaterialAsset;
 
 /// On a mesh whose shadow moves: it is drawn at every frame into the pages of what moves of
-/// the virtual shadow map of the sun. The engine puts it on the meshes with a skin or morph
-/// targets and on those that move; a game may put it on a mesh whose vertices move by
-/// themselves (a material that waves it).
+/// the virtual shadow map of the sun. The engine puts it on the meshes with a skin, morph
+/// targets or a graph material that changes their outline by itself, and on those that move;
+/// a game may put it on a mesh whose vertices move in a shader of its own.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default)]
 pub struct MovesShadow;
@@ -58,17 +60,18 @@ pub(crate) struct StandsAt {
 #[derive(Resource, Default)]
 pub(crate) struct MeshShadows {
     /// Boxes of the world where a mesh that stands still appeared, went away or began to
-    /// move, since the renderer last took them.
+    /// move, since `place_squares` last took them.
     pub stale: Vec<(Vec3, Vec3)>,
+    /// Those it took, on their way to the renderer.
+    pub sent: Vec<(Vec3, Vec3)>,
     /// The boxes of the meshes that move, in this frame.
     pub moving: Vec<(Vec3, Vec3)>,
 }
 
 impl MeshShadows {
     fn stale(&mut self, low: Vec3, high: Vec3) {
-        // More than the renderer takes one by one (`ShadowChanges::MOST`): it draws
-        // everything again, and needs no more than to be told so.
-        if self.stale.len() <= 64 {
+        // One more than anybody follows one by one: that says that it is too many.
+        if self.stale.len() <= super::MOST_CHANGES {
             self.stale.push((low, high));
         }
     }
@@ -84,19 +87,31 @@ fn world_box(world_from_local: &Affine3A, aabb: &Aabb, grown: f32) -> (Vec3, Vec
 }
 
 type Caster = (With<Mesh3d>, Without<NotShadowCaster>, Without<ShadowStandsStill>);
-type Looked = Or<(Changed<GlobalTransform>, Changed<Aabb>, Changed<InheritedVisibility>, Changed<Mesh3d>)>;
+type Looked = Or<(Changed<GlobalTransform>, Changed<Aabb>, Changed<InheritedVisibility>, Changed<Mesh3d>, Changed<MeshMaterial3d<GraphMaterialAsset>>)>;
+type OfCaster = (
+    Entity,
+    &'static GlobalTransform,
+    &'static Aabb,
+    &'static InheritedVisibility,
+    Option<&'static StandsAt>,
+    Option<&'static MeshMaterial3d<GraphMaterialAsset>>,
+    Has<SkinnedMesh>,
+    Has<MeshMorphWeights>,
+);
 
 /// Looks at the meshes that changed: which stand still and where, which have begun to move.
 #[allow(clippy::type_complexity)]
 pub(crate) fn follow_meshes(
     mut commands: Commands,
     mut shadows: ResMut<MeshShadows>,
-    changed: Query<(Entity, &GlobalTransform, &Aabb, &InheritedVisibility, Option<&StandsAt>, Has<SkinnedMesh>, Has<MeshMorphWeights>), (Caster, Without<MovesShadow>, Looked)>,
+    graphs: Option<Res<Assets<GraphMaterialAsset>>>,
+    changed: Query<OfCaster, (Caster, Without<MovesShadow>, Looked)>,
     movers: Query<(&GlobalTransform, &Aabb, &InheritedVisibility, Has<SkinnedMesh>), (Caster, With<MovesShadow>)>,
 ) {
-    for (entity, transform, aabb, visible, stood, skinned, morphed) in &changed {
+    for (entity, transform, aabb, visible, stood, graph, skinned, morphed) in &changed {
         let world_from_local = transform.affine();
-        if skinned || morphed {
+        let waves = graph.and_then(|graph| graphs.as_ref()?.get(graph)).is_some_and(|material| material.extension.moving_outline);
+        if skinned || morphed || waves {
             // Taking `StandsAt` away says that the pages under it are stale (`left`).
             commands.entity(entity).remove::<StandsAt>().insert(MovesShadow);
             continue;
@@ -139,18 +154,34 @@ pub(crate) fn left(event: On<Remove<StandsAt>>, stood: Query<&StandsAt>, mut sha
     }
 }
 
+/// A camera that looks at the shadows: where it is, and the size of one of its pixels a
+/// metre away.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Eye {
+    pub at: Vec3,
+    pub pixel: f32,
+}
+
+impl Eye {
+    /// The size of a pixel of this camera on the nearest side of a box.
+    fn footprint(&self, low: Vec3, high: Vec3) -> f32 {
+        self.at.distance(self.at.clamp(low, high)) * self.pixel
+    }
+}
+
 /// The squares Bevy draws its moving meshes into in a frame, `most` at most. The nearest
 /// meshes have squares around their boxes, each at the level of the pixels that see it (not
 /// finer than what moves is drawn in, `finest`, and wide enough to hold it). When there are
 /// more groups than that, the last square is one for all the others, at the level that
 /// holds them all: the far ones of a level full of things that move have coarser shadows,
 /// the one in front of the camera has its own, and none is missing.
-pub(crate) fn squares_of_movers(levels: &Levels, boxes: &[(Vec3, Vec3)], eye: Vec3, pixel: f32, finest: usize, square_pages: u32, most: usize) -> Vec<Square> {
+///
+/// `eyes`: the cameras that look, first the one the levels are around. A mesh is as near as
+/// it is to the one that sees it largest.
+pub(crate) fn squares_of_movers(levels: &Levels, boxes: &[(Vec3, Vec3)], eyes: &[Eye], finest: usize, square_pages: u32, most: usize) -> Vec<Square> {
     let side = IVec2::splat(square_pages as i32);
     let mut squares: Vec<Square> = Vec::new();
-    if most == 0 {
-        return squares;
-    }
+    let Some(centre) = eyes.first().filter(|_| most > 0) else { return squares };
     // The pages of a box at the first level from `level` on that holds it in a square, with a
     // page to spare on each side for what is read around a texel.
     let fitted = |mut level: usize, low: Vec3, high: Vec3| loop {
@@ -160,14 +191,12 @@ pub(crate) fn squares_of_movers(levels: &Levels, boxes: &[(Vec3, Vec3)], eye: Ve
         }
     };
     let around = |level: usize, first: IVec2, last: IVec2| Square { level: level as u32, first: first - (side - (last - first + IVec2::ONE)) / 2 };
-    let away = |(low, high): &(Vec3, Vec3)| eye.distance(eye.clamp(*low, *high));
-    let mut nearest: Vec<&(Vec3, Vec3)> = boxes.iter().collect();
-    nearest.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    let seen = |(low, high): &(Vec3, Vec3)| eyes.iter().map(|eye| eye.footprint(*low, *high)).fold(f32::INFINITY, f32::min);
+    let mut nearest: Vec<(f32, &(Vec3, Vec3))> = boxes.iter().map(|mover| (seen(mover), mover)).collect();
+    nearest.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     let mut others: Option<(Vec3, Vec3, usize)> = None;
-    for mover in nearest {
-        let (low, high) = *mover;
-        let distance = away(mover);
-        let wanted = level_of(distance * pixel, distance, 0.0).max(finest);
+    for (footprint, &(low, high)) in nearest {
+        let wanted = level_of(footprint, centre.at.distance(centre.at.clamp(low, high)), 0.0).max(finest);
         // Outside the window of its level, or nothing to it: no shadow anybody reads.
         let Some((level, first, last)) = fitted(wanted, low, high) else { continue };
         if squares.iter().any(|square| square.level == level as u32 && first.cmpge(square.first).all() && last.cmplt(square.first + side).all()) {
@@ -260,21 +289,22 @@ mod tests {
         let levels = clipmap.update(eye, Quat::from_rotation_x(-0.9), pixel);
         let walker = |x: f32, y: f32| (eye + Vec3::new(x - 0.3, y - 0.3, -1.6), eye + Vec3::new(x + 0.3, y + 0.3, 0.2));
         // One, five metres away: a square of the level of those pixels (5 mm texels), all of it inside.
+        let eyes = [Eye { at: eye, pixel }];
         let boxes = [walker(5.0, 0.0)];
-        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 2);
+        let squares = squares_of_movers(&levels, &boxes, &eyes, 4, 16, 2);
         assert_eq!(squares.len(), 1);
         let (first, last) = levels.pages_of(squares[0].level as usize, boxes[0].0, boxes[0].1).unwrap();
         assert_eq!(squares[0].level, 4);
         assert!(first.cmpgt(squares[0].first).all() && last.cmplt(squares[0].first + IVec2::splat(15)).all());
         // Another next to it is in the same square; one far away has its own.
         let boxes = [walker(5.0, 0.0), walker(5.5, 1.0), walker(300.0, 40.0)];
-        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 3);
+        let squares = squares_of_movers(&levels, &boxes, &eyes, 4, 16, 3);
         assert_eq!(squares.len(), 2);
         assert!(squares[1].level > squares[0].level);
         // More groups than squares: the nearest keeps its own, as fine as before, and one
         // wide square holds all the others.
         let boxes = [walker(300.0, 40.0), walker(5.0, 0.0), walker(-60.0, 30.0), walker(20.0, -90.0)];
-        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 2);
+        let squares = squares_of_movers(&levels, &boxes, &eyes, 4, 16, 2);
         assert_eq!(squares.len(), 2);
         assert_eq!(squares[0].level, 4);
         assert!(squares[1].level > 8);
@@ -283,6 +313,11 @@ mod tests {
                 levels.pages_of(square.level as usize, *low, *high).is_some_and(|(first, last)| first.cmpge(square.first).all() && last.cmplt(square.first + IVec2::splat(16)).all())
             }));
         }
-        assert!(squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 0).is_empty());
+        assert!(squares_of_movers(&levels, &boxes, &eyes, 4, 16, 0).is_empty());
+        // Another camera next to the one that is far from the first: it is seen as large as
+        // the first camera sees the near one, in as fine a level as reaches that far.
+        let far = [walker(300.0, 40.0)];
+        let [alone, with_another] = [&eyes[..], &[eyes[0], Eye { at: eye + Vec3::new(295.0, 40.0, 0.0), pixel }][..]].map(|eyes| squares_of_movers(&levels, &far, eyes, 4, 16, 2)[0]);
+        assert!(with_another.level < alone.level, "{with_another:?} {alone:?}");
     }
 }

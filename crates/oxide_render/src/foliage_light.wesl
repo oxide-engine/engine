@@ -31,23 +31,36 @@ fn leaf_tint(base_color: vec3<f32>, metallic: f32) -> vec3<f32> {
 fn sun_through_leaf(i: u32, world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, view_z: f32, receives_shadows: bool, frag: vec2<f32>) -> vec3<f32> {
     let light = &lights.directional_lights[i];
     let l = normalize((*light).direction_to_light);
+    let towards = normalize(l + n * 0.35);
+    let glow = pow(saturate(dot(v, -towards)), 4.0) * 0.8;
+    let back = saturate((-dot(n, l) + 0.35) / 1.35) * 0.35;
+    // The side of a leaf that faces the sun, looked at with the sun behind: nothing comes
+    // through to it, and its shadow is not worth looking up.
+    if glow + back < 0.002 {
+        return vec3<f32>(0.0);
+    }
     var shadow = 1.0;
     if receives_shadows && ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
         // A little towards the light, so a thin leaf does not shade itself.
-        shadow = shadows::fetch_directional_shadow(i, vec4<f32>(world + l * 0.08, 1.0), l, view_z, frag);
+        let off = world + l * 0.08;
+        let virtual_map = shadows::vsm_is_virtual((*light).shadow_depth_bias);
+        if virtual_map {
+            // With an even filter as wide as the texels, not as the sun: inside a leaf nobody
+            // sees how soft the edge of a shadow is.
+            shadow = shadows::vsm_sun_shadow(off, l, frag, 0.0);
+        } else {
+            shadow = shadows::fetch_directional_shadow(i, vec4<f32>(off, 1.0), l, view_z, frag);
+        }
         // Beyond the shadow maps nobody knows whether a hill is in the way: without
         // this the far trees glow in the shade of the mountain.
         // (A sun with a virtual shadow map has shadows everywhere, and its cascades are
         // something else: `virtual_shadows`.)
         let cascades = (*light).num_cascades;
-        if cascades > 0u && !shadows::vsm_is_virtual((*light).shadow_depth_bias) {
+        if cascades > 0u && !virtual_map {
             let far = (*light).cascades[cascades - 1u].far_bound;
             shadow *= 1.0 - smoothstep(far * 0.7, far, -view_z);
         }
     }
-    let towards = normalize(l + n * 0.35);
-    let glow = pow(saturate(dot(v, -towards)), 4.0) * 0.8;
-    let back = saturate((-dot(n, l) + 0.35) / 1.35) * 0.35;
     var color = (*light).color.rgb;
     // The colour the sun has down here, orange at sunset, as in Bevy's `directional_light`.
     @if(ATMOSPHERE) {

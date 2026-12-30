@@ -1,20 +1,24 @@
 // The pages of a virtual shadow map, managed on the GPU in the frame that needs them
 // (`virtual_shadows/mod.rs`, `docs/virtual-shadow-maps.md`):
 //
-// 1. `mark`: a thread per pixel of the screen says which page its shadow is in;
-// 2. `coarse`: a few wide pages around the camera, for what has no depth;
+// 1. `mark`: a thread per pixel of the screen says which page its shadow is in. The other
+//    views of the frame (split screen, a second camera of the editor) do the same in their
+//    own time, for the next frame or for this one;
+// 2. `coarse`: a few wide pages around each camera, for what has no depth;
 // 3. `keep`: a thread per physical page frees it or lists it as one that may be taken;
 // 4. `allocate`: a thread per page of a level, the wide levels first: a requested page without
-//    memory takes a physical page, one that is not valid takes a place among those drawn;
+//    memory takes a physical page, one that is not valid takes a place among those drawn,
+//    and so does one in which something appeared: that is drawn over what the page holds;
 //    in the levels near the camera every requested page also takes a page for what moves,
 //    which is drawn at every frame;
 // 5. `coarser`: the tables that tell the culling where there is something to draw;
-// 6. `finish`, after the drawing: what was drawn is valid;
+// 6. `finish`, after the drawing: what was drawn is valid, if there was room for all of it;
 // 7. `whole`: the pages that the squares of Bevy's meshes of this frame cover have everything;
-// 8. `waiting`: which pages still wait for Bevy's meshes, for the main world to read.
+// 8. `tell`: which pages are on screen, which of them still wait for Bevy's meshes and which
+//    are older than what they show, for the main world to read.
 
 import bevy_render::view::View;
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE, VSM_SOFT_LEVEL};
 
 /// A physical page: `GpuPage` in `mod.rs`.
 struct Page {
@@ -30,7 +34,8 @@ struct Page {
     /// How far what it holds is from where it should be, in texels, since the sun turned
     /// a little at a time after it was drawn.
     drift: f32,
-    pad1: u32,
+    /// The frame it was last drawn whole in.
+    drawn: u32,
 }
 
 struct Immediates {
@@ -58,13 +63,15 @@ struct Square {
 @group(0) @binding(3) var<storage, read_write> pool: array<Page>;
 /// Counters, the physical pages that may be taken, and what is drawn in this frame.
 @group(0) @binding(4) var<storage, read_write> lists: array<atomic<u32>>;
+/// Three bits per page of each level, laid as the requests, for the main world: it waits for
+/// Bevy's meshes, it is on screen, it is old. `Report` in `windows.rs`.
+@group(0) @binding(5) var<storage, read_write> report: array<u32>;
 @group(0) @binding(6) var<storage, read> squares: array<Square>;
-/// For each page of each level: the physical page with what moves in it, plus one. Made anew
-/// at every frame.
+/// For each page of each level: the physical page with what moves in it, plus one, or
+/// [`WITHOUT`]. Made anew at every frame.
 @group(0) @binding(7) var<storage, read_write> moving: array<u32>;
-/// Two bits per page of each level, as the requests: what moves by itself falls on it in
-/// this frame, then: what it holds of what stands still is of no use any more (`ShadowChanges`
-/// in `mod.rs`).
+/// Three bits per page of each level, laid as the requests: [`GOES`], [`STALE`], [`ADDED`]
+/// (`ShadowChanges` in `mod.rs`).
 @group(0) @binding(8) var<storage, read> changes: array<u32>;
 
 @group(1) @binding(0) var<uniform> view: View;
@@ -82,10 +89,15 @@ const WHOLE: u32 = 0x4000u;
 const RESERVED: u32 = 17u;
 /// Frames a page nobody asks for is kept.
 const KEPT: u32 = 600u;
+/// Frames after which a page nobody asked for is not one that comes and goes at the edge of
+/// the screen: if it comes back older than what it shows it is drawn as a new one.
+const AWAY: u32 = 8u;
 /// Frames after which such a page is taken before the others.
 const OLD: u32 = 30u;
-/// Texels around a pixel that its shadow may be read from.
+/// Texels around a pixel that its shadow may be read from, and in [`VSM_SOFT_LEVEL`], where
+/// the penumbra of what is high above it is read.
 const AROUND: f32 = 6.0;
+const SOFT_AROUND: f32 = 12.0;
 
 // `lists`: counters, then three lists of physical pages, then the pages drawn.
 const EMPTY: u32 = 0u;
@@ -97,14 +109,36 @@ const STAT_ASKED: u32 = 5u;
 const STAT_NO_MEMORY: u32 = 6u;
 const STAT_WAITING: u32 = 7u;
 const STAT_KEPT: u32 = 8u;
-/// The frame the waiting pages are of.
+/// The frame `report` is of.
 const REPORT_FRAME: u32 = 9u;
-const STAT_WAITING_FOR_MESHES: u32 = 10u;
 const STAT_MADE_WHOLE: u32 = 11u;
 const STAT_WHOLE: u32 = 12u;
 /// The pages for what moves, of this frame.
 const MOVING_PLACED: u32 = 13u;
-const LISTS: u32 = 16u;
+/// Not zero: what was drawn in this frame is not kept ([`finish`]).
+const THROWN_AWAY: u32 = 14u;
+/// How many pages were drawn in this frame: [`PLACED`] counts those without a place too.
+const DRAWN: u32 = 15u;
+/// What Facet's culling says of its lists in this frame, copied here after it: words 128 to
+/// 159 of `args` in `cull.wesl`.
+const CULLED: u32 = 16u;
+/// Of those, how many nodes, groups and clusters there was no room for.
+const OVERFLOWED: u32 = CULLED + 8u;
+const LISTS: u32 = 48u;
+
+/// How many pages are drawn in a frame before any has said how many can be.
+const FIRST_MOST: u32 = 256u;
+
+/// How many pages may be drawn in this frame. The lists of the culling have a size, and a
+/// frame that wants every page at once (the first one, one in which the sun jumps) can ask
+/// for more clusters than they hold when there is a forest in it: shapes went missing from
+/// pages that were then kept. So a frame that asked for too much is thrown away and the next
+/// ones draw fewer pages, more again while there is room ([`tell`]). The number is kept
+/// in the record of the first physical page, which is nobody's.
+fn most_pages() -> u32 {
+    let most = pool[0].asked;
+    return min(select(most, FIRST_MOST, most == 0u), vsm_frame.places);
+}
 
 /// In the layer of a square: its pages are drawn again, the sun has turned since.
 const AGAIN: u32 = 0x80000000u;
@@ -115,6 +149,18 @@ const MOVES: u32 = 0x40000000u;
 /// are drawn again before (`pace` in `windows.rs`), unless the sun goes faster than the
 /// squares of a frame can follow; this is for those, and for the pages nobody looks at.
 const DRIFT_MOST: f32 = 6.0;
+
+/// Something changed since the page was drawn: the sun turned, or what stands still did and
+/// nobody said where.
+fn is_old(page: Page) -> bool {
+    return page.drift > 0.0 || i32(vsm_frame.changed_at[page.level] - page.drawn) > 0;
+}
+
+/// A page misses what appeared in it in this frame, which could not be drawn: it is old, and
+/// is drawn again in its turn.
+fn misses_something(physical: u32) {
+    pool[physical].drift = max(pool[physical].drift, 1e-3);
+}
 
 /// Whether a page is in one of the squares that are drawn again in this frame.
 fn drawn_again(level: u32, page: vec2<i32>) -> bool {
@@ -128,8 +174,16 @@ fn drawn_again(level: u32, page: vec2<i32>) -> bool {
     return false;
 }
 
+/// What moves by itself falls on the page in this frame.
 const GOES: u32 = 0u;
+/// What stands still changed there. A page on screen stays as it is until it is drawn again
+/// in its turn (`windows.rs`): old for some frames, never empty. One nobody looks at goes.
 const STALE: u32 = 1u;
+/// Something of Facet's that stands still appeared there: it goes over what the page holds,
+/// in this frame.
+const ADDED: u32 = 2u;
+/// In the list of what is drawn: over what the page holds, not in its place.
+const OVER: u32 = 0x80000000u;
 
 fn changed(which: u32, level: u32, slot: u32) -> bool {
     return ((changes[which * 8192u + level * 512u + (slot >> 5u)] >> (slot & 31u)) & 1u) != 0u;
@@ -163,6 +217,29 @@ fn ask_for(level: u32, page: vec2<i32>) {
     }
 }
 
+/// Asks for the page a point is in, and near its border for the next one too: the lighting
+/// moves the point a little and reads the texels around it.
+fn ask_around(level: u32, texels: vec2<f32>, around: f32) {
+    let inside = texels - floor(texels / f32(VSM_PAGE)) * f32(VSM_PAGE);
+    let step = select(vec2(0.0), vec2(around), inside > vec2(f32(VSM_PAGE) - around)) - select(vec2(0.0), vec2(around), inside < vec2(around));
+    ask(level, texels);
+    if step.x != 0.0 {
+        ask(level, texels + vec2(step.x, 0.0));
+    }
+    if step.y != 0.0 {
+        ask(level, texels + vec2(0.0, step.y));
+    }
+    if step.x != 0.0 && step.y != 0.0 {
+        ask(level, texels + step);
+    }
+}
+
+/// Whether the window of a level holds a point, with a page to spare for what is read around.
+fn holds(level: u32, texels: vec2<f32>) -> bool {
+    let inside = vsm_frame.levels[level].anchor_page + vec2<i32>(floor(texels / f32(VSM_PAGE))) - vsm_frame.levels[level].window;
+    return all(inside >= vec2(1)) && all(inside < vec2(VSM_LEVEL_PAGES - 1));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn mark(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<u32>(view.viewport.zw);
@@ -177,30 +254,30 @@ fn mark(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
     let clip = view.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
     let world = clip.xyz / clip.w;
-    let level = vsm_level_of(vsm_frame.eye.w, distance(world, vsm_frame.eye.xyz), vsm_frame.bias);
-    let texels = vsm_texels(level, world);
-    // The lighting moves the point a little and reads a few texels around it: near the
-    // border of a page it needs the next one too.
-    let inside = texels - floor(texels / f32(VSM_PAGE)) * f32(VSM_PAGE);
-    let step = select(vec2(0.0), vec2(AROUND), inside > vec2(f32(VSM_PAGE) - AROUND)) - select(vec2(0.0), vec2(AROUND), inside < vec2(AROUND));
-    ask(level, texels);
-    if step.x != 0.0 {
-        ask(level, texels + vec2(step.x, 0.0));
+    // By the pixels of this view: the size of one a metre away, or anywhere if the view is
+    // orthographic.
+    let away = distance(world, view.world_position);
+    let pixel = 2.0 / (abs(view.clip_from_view[1][1]) * view.viewport.w);
+    var level = vsm_level_of(select(pixel * away, pixel, view.clip_from_view[3][3] == 1.0), away, vsm_frame.bias);
+    var texels = vsm_texels(level, world);
+    // The windows are around one camera. What another sees may be outside the one of its
+    // level: the first wider level that holds it.
+    while level < 15u && !holds(level, texels) {
+        level++;
+        texels = vsm_texels(level, world);
     }
-    if step.y != 0.0 {
-        ask(level, texels + vec2(0.0, step.y));
-    }
-    if step.x != 0.0 && step.y != 0.0 {
-        ask(level, texels + step);
+    ask_around(level, texels, AROUND);
+    if level < VSM_SOFT_LEVEL {
+        ask_around(VSM_SOFT_LEVEL, vsm_texels(VSM_SOFT_LEVEL, world), SOFT_AROUND);
     }
 }
 
-/// The four pages around the camera in the wide levels: fog, particles, glass and water have
+/// The four pages around the camera of the view in the wide levels: fog, particles, glass and water have
 /// no depth to mark their own with, and find these (`vsm_point_shadow` in `sample.wesl`).
 @compute @workgroup_size(1, 1, 1)
 fn coarse() {
     for (var level = 9u; level < 16u; level++) {
-        let texels = vsm_texels(level, vsm_frame.eye.xyz);
+        let texels = vsm_texels(level, view.world_position);
         for (var corner = 0u; corner < 4u; corner++) {
             ask(level, texels + (vec2(f32(corner & 1u), f32(corner >> 1u)) - 0.5) * f32(VSM_PAGE));
         }
@@ -236,14 +313,18 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
             drift += vsm_frame.turn * (distance(centre, vsm_texels(page.level, vsm_frame.eye.xyz)) + f32(VSM_PAGE));
             pool[index].drift = drift;
         }
-        let usable = vsm_frame.reset == 0u
+        var usable = vsm_frame.reset == 0u
             && drift <= DRIFT_MOST
             && page.light_epoch == vsm_frame.light_epoch
             && page.epoch == level.epoch
             && all(inside >= vec2(0))
-            && all(inside < vec2(VSM_LEVEL_PAGES))
-            && !changed(STALE, page.level, slot)
-            && (wanted || (age <= KEPT && vsm_frame.churn == 0u));
+            && all(inside < vec2(VSM_LEVEL_PAGES));
+        if wanted {
+            // One on screen is kept however old it is, until its turn to be drawn again.
+            usable = usable && !(age > AWAY && is_old(page));
+        } else {
+            usable = usable && age <= KEPT && !changed(STALE, page.level, slot);
+        }
         if usable {
             if wanted {
                 pool[index].asked = vsm_frame.frame;
@@ -301,7 +382,7 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
         // The page of the window that has this place in the table.
         let window = vsm_frame.levels[level].window;
         let at = window + ((vec2(i32(slot & 127u), i32(slot >> 7u)) - window) & vec2(VSM_LEVEL_PAGES - 1));
-        pool[taken] = Page(level, at.x, at.y, vsm_frame.frame, vsm_frame.levels[level].epoch, vsm_frame.light_epoch, 0.0, 0u);
+        pool[taken] = Page(level, at.x, at.y, vsm_frame.frame, vsm_frame.levels[level].epoch, vsm_frame.light_epoch, 0.0, vsm_frame.frame);
         entry = taken + 1u;
         table[index] = entry;
     }
@@ -309,19 +390,25 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
     // the square, in this same frame.
     let window = vsm_frame.levels[level].window;
     let page = window + ((vec2(i32(slot & 127u), i32(slot >> 7u)) - window) & vec2(VSM_LEVEL_PAGES - 1));
-    if (entry & VALID) == 0u || drawn_again(level, page) {
+    let whole = (entry & VALID) == 0u || drawn_again(level, page);
+    if whole || changed(ADDED, level, slot) {
         let place = atomicAdd(&lists[PLACED], 1u);
-        if place >= vsm_frame.places {
+        if place >= most_pages() {
             atomicAdd(&lists[STAT_WAITING], 1u);
+            if !whole {
+                misses_something((entry & PHYSICAL) - 1u);
+            }
         } else {
-            pool[(entry & PHYSICAL) - 1u].drift = 0.0;
             places[level * VSM_LEVEL_WORDS + slot] = place + 1u;
             let drawn = LISTS + 3u * vsm_frame.pool_pages + place * 2u;
-            atomicStore(&lists[drawn], (entry & PHYSICAL) - 1u);
+            atomicStore(&lists[drawn], ((entry & PHYSICAL) - 1u) | select(OVER, 0u, whole));
             atomicStore(&lists[drawn + 1u], index);
         }
     }
 }
+
+/// In `moving`: there should be a page for what moves, and there was no room for it.
+const WITHOUT: u32 = 0xffffffffu;
 
 /// A thread per page of a level: near the camera every requested page, and farther those
 /// that what moves by itself falls on, take one of the pages for what moves, and the place
@@ -336,10 +423,11 @@ fn allocate_moving(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let page = atomicAdd(&lists[MOVING_PLACED], 1u);
+    let index = level * 16384u + slot;
     if page >= vsm_frame.moving_pages {
+        moving[index] = WITHOUT;
         return;
     }
-    let index = level * 16384u + slot;
     moving[index] = vsm_frame.pool_pages + page + 1u;
     if level >= vsm_frame.moving_first {
         places[(level + VSM_MOVING) * VSM_LEVEL_WORDS + slot] = vsm_frame.places + page + 1u;
@@ -368,14 +456,34 @@ fn coarser(@builtin(global_invocation_id) id: vec3<u32>) {
     places[level * VSM_LEVEL_WORDS + vsm_mip_offset(mip) + cell] = min(drawn, 1u);
 }
 
+/// The pages drawn in this frame are valid, unless the lists of the culling were too short
+/// for them: what they hold is then missing something. Those that were there before stay as
+/// they were, the new ones wait. (A page that is too much by itself is taken as it is.)
 @compute @workgroup_size(64, 1, 1)
 fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= min(atomicLoad(&lists[PLACED]), vsm_frame.places) {
+    let drawn = min(atomicLoad(&lists[PLACED]), most_pages());
+    if id.x == 0u {
+        atomicStore(&lists[DRAWN], drawn);
+    }
+    if id.x >= drawn {
         return;
     }
-    let index = atomicLoad(&lists[LISTS + 3u * vsm_frame.pool_pages + id.x * 2u + 1u]);
+    let at = LISTS + 3u * vsm_frame.pool_pages + id.x * 2u;
+    let physical = atomicLoad(&lists[at]);
+    if drawn > 1u && (atomicLoad(&lists[OVERFLOWED]) | atomicLoad(&lists[OVERFLOWED + 1u]) | atomicLoad(&lists[OVERFLOWED + 2u])) != 0u {
+        atomicStore(&lists[THROWN_AWAY], 1u);
+        if (physical & OVER) != 0u {
+            misses_something(physical & ~OVER);
+        }
+        return;
+    }
+    let index = atomicLoad(&lists[at + 1u]);
     // `immediates.index`: whether Bevy's meshes come later, through their windows.
     table[index] |= VALID | select(WHOLE, 0u, immediates.index != 0u);
+    if (physical & OVER) == 0u {
+        pool[physical].drift = 0.0;
+        pool[physical].drawn = vsm_frame.frame;
+    }
 }
 
 /// A thread per page of each square: a page that is drawn has Bevy's meshes too, from this frame.
@@ -400,10 +508,10 @@ fn whole(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-/// A thread per word of the requests, which becomes: asked for, drawn, and without Bevy's
-/// meshes. The main world reads it and places the squares of the next frames.
+/// A thread per word of the requests: what the main world reads to place the squares of the
+/// next frames. And how many pages those may draw.
 @compute @workgroup_size(64, 1, 1)
-fn waiting(@builtin(global_invocation_id) id: vec3<u32>) {
+fn tell(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= 8192u {
         return;
     }
@@ -411,25 +519,38 @@ fn waiting(@builtin(global_invocation_id) id: vec3<u32>) {
     let first = (id.x % 512u) * 32u;
     let asked = atomicLoad(&requests[id.x]);
     var wait = 0u;
+    var old = 0u;
     var whole_pages = 0u;
     for (var bit = 0u; bit < 32u; bit++) {
         if ((asked >> bit) & 1u) == 0u {
             continue;
         }
         let entry = table[level * 16384u + first + bit];
-        if (entry & (VALID | WHOLE)) == VALID {
-            wait |= 1u << bit;
+        if (entry & VALID) == 0u {
+            continue;
         }
-        whole_pages += u32((entry & WHOLE) != 0u);
+        if (entry & WHOLE) == 0u {
+            wait |= 1u << bit;
+        } else {
+            whole_pages++;
+        }
+        if is_old(pool[(entry & PHYSICAL) - 1u]) {
+            old |= 1u << bit;
+        }
     }
-    atomicStore(&requests[id.x], wait);
-    if wait != 0u {
-        atomicAdd(&lists[STAT_WAITING_FOR_MESHES], countOneBits(wait));
-    }
+    report[id.x] = wait;
+    report[8192u + id.x] = asked;
+    report[16384u + id.x] = old;
     if whole_pages != 0u {
         atomicAdd(&lists[STAT_WHOLE], whole_pages);
     }
     if id.x == 0u {
         atomicStore(&lists[REPORT_FRAME], vsm_frame.frame);
+        let most = most_pages();
+        if atomicLoad(&lists[THROWN_AWAY]) != 0u {
+            pool[0].asked = max(atomicLoad(&lists[DRAWN]) / 2u, 1u);
+        } else if atomicLoad(&lists[STAT_WAITING]) != 0u {
+            pool[0].asked = min(most + max(most / 8u, 1u), vsm_frame.places);
+        }
     }
 }

@@ -52,11 +52,14 @@ struct VsmFrame {
     moving_first: u32,
     /// By how much the light turned since the frame before, around the camera, in radians.
     turn: f32,
-    /// 1: what stands still is changing (batches of foliage made again as the camera
-    /// moves): a page nobody asks for is not kept, it may not be as it was drawn.
-    churn: u32,
     /// Texels the shape of what moves may be off by (`r.shadows.virtual_moving_error`).
     moving_error: f32,
+    /// What has a smaller radius than this, in texels, is not drawn: where it stands the
+    /// lighting reads the shadow from above it (`r.shadows.virtual_normal_offset`).
+    smallest: f32,
+    /// For each level the last frame in which what stands still changed and nobody said
+    /// where: a page drawn before it may not be as it would be drawn now.
+    changed_at: array<u32, 16>,
     levels: array<VsmLevel, 16>,
     /// What the lighting reads, as it is written into the texels of the pool.
     params: array<u32, 144>,
@@ -79,6 +82,12 @@ const VSM_DEPTH_TEXELS: f32 = 524288.0;
 const VSM_LEVEL_WORDS: u32 = 21845u;
 /// Added to a level: its pages for what moves.
 const VSM_MOVING: u32 = 16u;
+/// The level (texels of 2 cm) in which the pixels of finer ones look for what is so high above
+/// them that its penumbra is wider than the filter of their own (`vsm_sun_shadow`).
+const VSM_SOFT_LEVEL: u32 = 6u;
+/// The hardware raster draws a cluster into a square of so many pages a side, its viewport
+/// (`BLOCK` in `facet/render/virtual_shadows.rs`).
+const VSM_BLOCK: i32 = 4;
 
 fn vsm_texel(level: u32) -> f32 {
     return VSM_FIRST_TEXEL * f32(1u << level);
@@ -103,10 +112,10 @@ fn vsm_depth(level: u32, world: vec3<f32>) -> f32 {
     return vsm_frame.levels[level].depth + dot(vsm_frame.axis_z.xyz, from_anchor) * (0.5 / (vsm_texel(level) * VSM_DEPTH_TEXELS));
 }
 
-/// The level whose texels are about as large as a pixel `distance` metres from the camera,
-/// which a metre away is `pixel` metres wide. `level_of` in `clipmap.rs`.
-fn vsm_level_of(pixel: f32, distance: f32, bias: f32) -> u32 {
-    let wanted = floor(log2(max(distance * pixel / VSM_FIRST_TEXEL, 1e-6)) + bias);
+/// The level whose texels are about as large as a pixel that is `footprint` metres wide,
+/// `distance` metres from the camera. `level_of` in `clipmap.rs`.
+fn vsm_level_of(footprint: f32, distance: f32, bias: f32) -> u32 {
+    let wanted = floor(log2(max(footprint / VSM_FIRST_TEXEL, 1e-6)) + bias);
     let reach = ceil(log2(max(distance / (VSM_FIRST_TEXEL * 7168.0), 1e-6)));
     return u32(clamp(max(wanted, reach), 0.0, 15.0));
 }
