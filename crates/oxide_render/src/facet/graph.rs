@@ -504,6 +504,8 @@ mod tests {
         assert!(super::module(&compile(graph), false).contains("surface.subsurface"));
     }
 
+    // The validation is the renderer's (`texture_feedback`).
+    #[cfg(feature = "bevy")]
     #[test]
     fn the_modules_are_valid_with_and_without_virtual_textures() {
         for graph in [examples::stone(), examples::foliage()] {
@@ -514,6 +516,8 @@ mod tests {
         }
     }
 
+    // The validation is the renderer's (`texture_feedback`).
+    #[cfg(feature = "bevy")]
     #[test]
     fn a_graph_with_virtual_textures_asks_for_its_tiles() {
         let mut graph = core::graph::MaterialGraph::new_material();
