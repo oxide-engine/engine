@@ -39,6 +39,9 @@ through a **page table**; where a page is missing it uses the next wider level.
 | Bevy's meshes | squares of the sun's shadow map size (16 x 16 pages), as many a frame as the sun has cascades | See [Bevy's meshes and the terrain](#bevys-meshes-and-the-terrain) |
 | Facet's detail | an error of 1 texel in the shape of what casts | The cascades allow 4 of their texels, which near the camera are far smaller than a pixel; here a texel is a pixel, and a coarser tree would shade the one on screen |
 | Read off the surface | 1.5 texels along the normal and 1.5 towards the sun (`r.shadows.virtual_normal_offset`, `r.shadows.virtual_depth_offset`) | |
+| What the wind moves | drawn at every frame where a texel is up to 5 cm (`r.shadows.virtual_moving_texel`), some 25 m from the camera | Farther away a leaf that sways moves less than a texel |
+| Finest texel of what moves | 5 mm (`r.shadows.virtual_moving_finest_texel`) | What the first cascade had. Finer than that the fill of the pages costs more than the cascades did, at every frame |
+| Pages for what moves | at most 1024 a frame (`r.shadows.virtual_moving_pages`), in layers of their own after the pool: 64 MB | 450 to 480 in use on the ground of the Landscape at 1286 x 724 |
 
 A level does not move with the camera. Pages have absolute addresses (page `(x, y)` of level `n` is always the same
 square of the world, as long as the sun does not turn) and the page table of a level is addressed around
@@ -107,8 +110,61 @@ read back (two or three frames), squares are placed over them, coarse levels fir
 still waits for its window is marked, and the lighting also looks at the wider level there, so the shadow of the ground
 is blurred for those frames and never missing.
 
-What moves among Bevy's meshes is the business of a later milestone (see below): it needs the static and the moving
-content of a page kept apart.
+What moves among Bevy's meshes is the business of a later milestone (see below).
+
+## What moves
+
+A page is drawn once and kept, and that is where the time is saved; but leaves sway and objects go. So a page can have
+a second one, **the page of what moves**, drawn again at every frame:
+
+- The pages that stand still hold what stands still (the ground, rocks, buildings, a tree far away). They are as before.
+- A page of what moves is, in each texel, the nearer to the sun of what moved in this frame and what its page that
+  stands still holds. It is made in the resolve, into layers of the pool of its own. The page table points the lighting
+  to it, so **the lighting still reads one page** and costs the same.
+- Which pages have one: near the camera (levels with texels up to `r.shadows.virtual_moving_texel`) every requested
+  page, for the plants in the wind; at every level the pages that an object which has moved falls on.
+- Facet's culling sends each instance, level by level, to one set of pages or the other: an instance with wind goes to
+  the pages of what moves in the near levels and stands still in the far ones; an instance that has moved goes to
+  them at every level.
+
+**What moves has a finest texel** (5 mm). Half of the pages on screen are of levels finer than that (the ground under
+one's feet is at 2.5 mm), and a crown of leaves drawn into them at every frame cost more than all the cascades. So
+those pages are not drawn for what moves: the resolve fills them from the page of the 5 mm level they are in (a page
+is four pages of the level below), with the depth put 1.5 of those texels back so that a leaf does not shade itself.
+What stands still is as fine as the screen either way.
+
+**An object that has moved once is told apart for good** (`ExtractedInstance::moved`, the "movable" of another engine, found
+by itself): it is written at every frame and drawn into the pages of what moves, at rest too. Putting it back into the
+pages that stand still when it rests would mean drawing them again, and with them the terrain, which comes some
+frames later (see above): a shadow that blinks every time a crate comes to rest.
+
+**What stands still and changes** (an instance or a batch of foliage that appears, goes away, changes mesh or
+material, or moves for the first time) makes the pages it fell on stale: Facet says where, as boxes of the world, as it
+writes its instances (`ShadowChanges`); the pages are found on the CPU (`Levels::pages_of`) and freed on the GPU, and
+drawn again as any new page. More than 64 boxes in a frame, or meshes that load, and everything is drawn again. For
+those few frames the shadow of the terrain there comes from a wider level.
+
+Not done: the instances a batch hides for its far copies say nothing; the streaming of Facet's own detail does not
+refresh a page drawn while it was coarse.
+
+### A sun that turns (designed, not written)
+
+Today any change of the direction of the light throws every page away. A sun that goes with the time of day changes
+at every frame, so nothing would ever be kept and the terrain, which comes late, would never be there.
+
+Turning the light by a small angle moves what a page holds by `distance from the pivot x angle`. With the camera as the
+pivot that is the same share of a texel at every level, because the texels of a level are as large as the pixels that
+read it: `angle / size of a pixel`. A day of 24 hours at 100 frames a second is 0.0004 texels a frame; a day of 24
+minutes 0.02; a day of 10 minutes 0.06. So:
+
+- the levels keep their pages and their addresses while the light turns a little, around the camera (the place of the
+  anchor in the light's space is kept and corrected, not computed again from the axes), and the lighting follows the
+  sun at every frame;
+- every page counts how far what it holds has drifted, in texels, and beyond one texel it is of no use;
+- the pages on screen are drawn again in turn before they get there: a square of Bevy's meshes at a time, with Facet
+  drawing the same pages in the same frame, so that a page is never without its terrain. How many squares a frame
+  follows from how fast the sun goes, up to the cascades the light has;
+- a jump (more than half a texel in a frame: the slider of the time of day, a cut) throws everything away as today.
 
 ## What is left out, and why
 
@@ -148,8 +204,8 @@ a wrong picture:
 
 1. **Pages on screen** (done): this document; marking, pool and page table; Facet and the terrain into pages; the
    lighting reads them, with the soft sun; pictures and times next to the cascades.
-2. **What moves**: static and moving content of a page apart; pages invalidated by Facet instances that move
-   (`ExtractedInstance::moving`) and by the wind near the camera; the sun that turns.
+2. **What moves**: pages of what moves for the wind near the camera and for Facet's instances that move (done);
+   pages drawn again where what stands still changes (done); the sun that turns (designed).
 3. **Bevy's meshes that move**, masked graph materials of Facet, squares only for what changed.
 4. **The other readers**: the height fog, the particles and Bevy's volumetric fog read the cascades by themselves, not
    through `fetch_directional_shadow`; forward cameras; a second sun.
@@ -157,37 +213,53 @@ a wrong picture:
 
 ## State
 
-2026-12-30, milestone 1. Landscape template, window of 1920 x 1080 (drawn at 67 %), development build, RTX 4080,
-next to the six cascades the engine gives that sun (`sun_shadows.rs`).
+2026-12-30, milestone 2 without the sun that turns. Landscape template, window of 1920 x 1080 (drawn at 67 %),
+development build, RTX 4080, next to the six cascades the engine gives that sun (`sun_shadows.rs`), in the same run.
+Frame / GPU, in milliseconds; in brackets the shadows alone on the GPU.
 
-| | Six cascades: frame / GPU | Virtual: frame / GPU | Shadows alone on the GPU, cascades / virtual |
+| | Six cascades | Virtual, nothing redrawn (milestone 1) | Virtual, what moves redrawn |
 |---|---|---|---|
-| Standing, three viewpoints on the ground | 9.6 / 8.3, 10.0 / 9.0, 10.6 / 10.0 ms | 10.0 / 5.5, 9.8 / 5.9, 9.5 / 6.4 ms | 3.5 to 4.8 / 0.4 ms |
-| Walking, 5 m/s | 11.4 / 9.0 ms | 11.2 / 6.9 ms | 3.6 / 0.9 ms |
-| Flying low, 40 m/s | 11.6 / 8.7 ms | 11.2 / 5.6 ms | 3.9 / 0.7 ms |
-| Flying high, 120 m/s | 11.5 / 7.2 ms | 10.6 / 4.8 ms | 3.0 / 0.5 ms |
+| Standing, cam1 | 9.9 / 8.9 (3.6) | 8.7 / 5.5 (0.4) | 8.1 / 6.9 (1.5) |
+| Standing, cam4 | 10.3 / 9.4 (4.2) | 9.5 / 6.0 (0.4) | 9.2 / 8.7 (2.9) |
+| Standing, cam6 | 10.8 / 10.2 (4.7) | 9.2 / 6.8 (0.4) | 10.9 / 10.6 (4.1) |
+| Walking, 5 m/s | 10.7 / 9.6 (3.8) | 10.4 / 7.0 (0.9) | 10.3 / 8.9 (2.4) |
+| Flying low, 40 m/s | 10.7 / 9.1 (4.1) | 11.0 / 5.7 (0.7) | 10.0 / 6.8 (1.6) |
+| Flying high, 120 m/s | 10.5 / 7.6 (3.1) | 10.2 / 4.8 (0.5) | 9.3 / 5.2 (0.6) |
 
 The frame times are those of the processor, which the script that moves the camera and reads the profiler keeps busy.
 
+With the shadows following the wind the pages are faster than the cascades everywhere but at cam6, with trees a few
+metres from the camera, where they are 0.4 ms slower. Where the time goes there (4.1 ms): 2.8 the large triangles of
+the leaves through the hardware raster, 0.5 the small ones, 0.5 the culling, 0.3 the resolve. With a finest texel of
+1 cm for what moves it is 3.8, and with what moves up to 2 cm texels (some 10 m) 3.1.
+
+What was tried for it: the finest texel (3.7 to 2.8 ms at cam4); asking whether a texel can change anything before
+reading the mask of a material (4.1 to 3.7). What is left to try: a real depth buffer for the hardware raster, so that
+the hardware throws away what is behind (the leaves of a crown are twenty deep, and each texel is written through an
+atomic); clip distances, so that a cluster is cut to the pages that are drawn and not to its block of sixteen.
+
 From 400 m on the six cascades have the shade of the trees as soft blots; the pages have the shadow of each tree.
 
-Some 130 to 520 pages are in use at a time, of 2048.
-
-**These times flatter it.** A page is drawn once and kept until it leaves the window of its level: the trees sway in
-the wind and their shadows stand still. The cascades draw the near ones again at every frame; milestone 2 will have to
-do the same for the pages near the camera, and will pay for it.
+Pictures: a pole moved by hand keeps its shadow, leaves none behind, and one taken away takes its own
+(`C:\oxide-vsm\shots\sheet_mv2.jpg`); the shadows on the ground follow the wind (`sheet_w1_wind.jpg`).
 
 What is wrong or missing:
 
-- Nothing that moves moves its shadow: wind, objects, a sun that turns only by throwing everything away.
+- A sun that turns throws everything away at every frame: designed above, not written.
+- On a rock the sun grazes, under trees, thin lines of light a few pixels wide and metres long, which the cascades do
+  not have: gaps between branches, stretched. They are there without the pages of what moves too. Not decided whether
+  the penumbra should widen there.
 - From 600 m, in one picture, a rectangle of the wood a few hundred metres wide has lighter shadows than what is
   around it: a level or its pages there, not looked into yet.
 - A tree seen against the sun is darker than with the cascades, also with cascades of 8192 texels: the pages hold more
   of its own crown between it and the sun. Which of the two is right is not settled.
 - The height fog, the particles and Bevy's volumetric fog read the cascades directly and find none.
 - Masked graph materials of Facet cast no shadow into the pages.
+- Bevy's meshes that move (characters) leave their shadow where the page was drawn.
+- When the pages for what moves run out, the pages left without have no shadow of what moves: nothing follows the load.
 - One camera; a second sun with shadows has none; forward cameras without a depth prepass are not marked.
 - Far from the origin (kilometres) the finest levels of Bevy's meshes lose precision: their vertex shaders work from
   the origin, not from the anchor.
 - The copy of Bevy's layers for the spot lights is made at every frame, whether they were drawn or not.
-- Not tried: the Large World template, the editor, a level with spot lights, cards other than the RTX 4080.
+- Not tried: the Large World template (meshes that load while playing throw every page away), the editor, a level
+  with spot lights, cards other than the RTX 4080, 2560 x 1440 (twice the pages).
