@@ -110,7 +110,7 @@ read back (two or three frames), squares are placed over them, coarse levels fir
 still waits for its window is marked, and the lighting also looks at the wider level there, so the shadow of the ground
 is blurred for those frames and never missing.
 
-What moves among Bevy's meshes is the business of a later milestone (see below).
+What moves among Bevy's meshes has squares of its own: see [Bevy's meshes that move](#bevys-meshes-that-move).
 
 ## What moves
 
@@ -146,6 +146,43 @@ those few frames the shadow of the terrain there comes from a wider level.
 
 Not done: the instances a batch hides for its far copies say nothing; the streaming of Facet's own detail does not
 refresh a page drawn while it was coarse.
+
+### Bevy's meshes that move
+
+A page drawn once keeps what Bevy drew into its square then: a character would leave its shadow where it stood. So
+Bevy's meshes are told apart as Facet's instances are (`virtual_shadows/movers.rs`, in the main world):
+
+- A mesh **moves** (`MovesShadow`) when it has a skin or morph targets, or has moved since it was first seen. It is
+  told apart for good. A game may put the component on a mesh whose material moves its vertices.
+- A mesh **stands still** otherwise, and the place it was seen in is kept on it (`StandsAt`). When it appears, is
+  hidden, goes away, changes, or moves for the first time, the pages under its box are drawn again, through the same
+  `ShadowChanges` as Facet's.
+- `ShadowStandsStill` is for a mesh whose entity moves while what it draws does not: the patches of the terrain,
+  handed from place to place as the camera goes. Nothing is told when they move. (Sculpting the terrain does not
+  refresh its shadow yet.)
+
+Which meshes a cascade draws is a list Bevy makes in the main world, for each cascade of each light
+(`CascadesVisibleEntities`). After Bevy has made it, `sort_casters` takes the meshes that move out of the squares of
+the pages that stand still, and everything else out of the **squares of what moves**.
+
+Those are up to two of the squares of a frame, at every frame, placed around the boxes of the meshes that move
+(`squares_of_movers`): each at the level of the pixels that see the mesh, not finer than the finest texel of what
+moves, and wide enough to hold it. When there are more groups of them than squares, all go a level wider, and wider
+again, until they fit: the shadows of a crowd spread over a field are coarser, never missing.
+
+A square of what moves is of one level, and the pages its meshes fall on are of every level. The resolve fills the
+pages of what moves from it whatever their level (`moved_meshes` in `resolve.wesl`): a finer page takes the texel that
+covers its own, a wider one the nearest to the light of the texels it covers (up to four by four of them; a square
+more than eight levels finer than the page is left out, there is less than a texel of it). The pages under the boxes
+have a page of what moves at every level, as for Facet's instances that have moved.
+
+Checked in the Landscape template with two blocks that are Bevy's meshes: the shadow of the one moved by hand follows
+it and leaves nothing behind, the first move of the one that stood still takes its old shadow away, and the picture
+is that of the cascades (`C:\oxide-vsm\shots\sheet_bw1.jpg`).
+
+Not done: a mesh with a skin is given a box half as large again as its pose at rest, and an arm that reaches farther
+casts nothing there; no skin was tried (the template has none). With `r.shadows.virtual_moving_pages` at 0 the meshes
+that move cast no shadow at all.
 
 ### A sun that turns
 
@@ -225,7 +262,7 @@ a wrong picture:
    lighting reads them, with the soft sun; pictures and times next to the cascades.
 2. **What moves** (done): pages of what moves for the wind near the camera and for Facet's instances that move;
    pages drawn again where what stands still changes; the sun that turns.
-3. **Bevy's meshes that move**, masked graph materials of Facet, squares only for what changed.
+3. **Bevy's meshes that move** (done). Left for later: masked graph materials of Facet.
 4. **The other readers**: the height fog, the particles and Bevy's volumetric fog read the cascades by themselves, not
    through `fetch_directional_shadow`; forward cameras; a second sun.
 5. **Budget**: the pool when it is full (the bias follows the load), several cameras, quality levels.

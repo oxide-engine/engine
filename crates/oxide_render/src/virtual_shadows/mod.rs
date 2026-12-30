@@ -15,7 +15,10 @@
 //! Behind `r.shadows.virtual`.
 
 pub mod clipmap;
+mod movers;
 mod windows;
+
+pub use movers::{MovesShadow, ShadowStandsStill};
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -65,6 +68,17 @@ impl Plugin for VirtualShadowsPlugin {
         embedded_asset!(app, "resolve.wesl");
         let reports = Reports::default();
         app.init_resource::<VirtualSun>()
+            .init_resource::<movers::MeshShadows>()
+            .register_type::<MovesShadow>()
+            .register_type::<ShadowStandsStill>()
+            .add_observer(movers::left)
+            .add_systems(
+                PostUpdate,
+                (
+                    movers::follow_meshes.after(TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(windows::place_squares),
+                    movers::sort_casters.after(SimulationLightSystems::CheckLightVisibility),
+                ),
+            )
             .insert_resource(reports.clone())
             .add_plugins((ExtractComponentPlugin::<VirtualShadowView>::default(), ExtractComponentPlugin::<VirtualSunLight>::default()))
             .add_systems(
@@ -81,7 +95,7 @@ impl Plugin for VirtualShadowsPlugin {
             .init_resource::<VirtualShadows>()
             .init_resource::<ShadowChanges>()
             .add_systems(RenderStartup, init_pipelines)
-            .add_systems(ExtractSchedule, extract_settings)
+            .add_systems(ExtractSchedule, (extract_settings, extract_meshes))
             .add_systems(
                 Render,
                 (
@@ -121,6 +135,18 @@ pub(crate) struct ShadowChanges {
     /// What moves by itself in this frame, or has moved: it is drawn at every frame, at every
     /// level, into the pages of what moves. Said again at every frame.
     pub moving: Vec<(Vec3, Vec3)>,
+    /// The same of Bevy's meshes (`movers.rs`).
+    moving_meshes: Vec<(Vec3, Vec3)>,
+}
+
+/// What the main world knows of Bevy's meshes: where those that stand still changed, taken
+/// from it, and where those that move are.
+fn extract_meshes(mut main_world: ResMut<bevy::render::MainWorld>, mut changes: ResMut<ShadowChanges>) {
+    let Some(mut meshes) = main_world.get_resource_mut::<movers::MeshShadows>() else { return };
+    for (low, high) in std::mem::take(&mut meshes.stale) {
+        changes.stale(low, high);
+    }
+    changes.moving_meshes.clone_from(&meshes.moving);
 }
 
 impl ShadowChanges {
@@ -622,7 +648,7 @@ fn prepare(
     let moving_layers = moving_pages.div_ceil(per_layer);
     let moving_levels = if moving_pages == 0 { 0 } else { moving_levels };
     // The level what moves is drawn in for those finer than it: one of those that draw it.
-    let moving_first = ((0..LEVELS).take_while(|level| (clipmap::texel(*level) as f32) < settings.moving_finest * 0.99).count() as u32).min(moving_levels.saturating_sub(1));
+    let moving_first = (clipmap::level_not_finer(settings.moving_finest) as u32).min(moving_levels.saturating_sub(1));
     if shadows.moving_levels != moving_levels {
         // What the pages that stand still hold is another thing now.
         shadows.moving_levels = moving_levels;
@@ -698,12 +724,12 @@ fn prepare(
         info!("virtual shadows: the sun jumped, every page is drawn again");
     }
     shadows.light_epoch = levels.light_epoch;
-    let marked = !changes.stale.is_empty() || (moving_pages > 0 && !changes.moving.is_empty());
+    let marked = !changes.stale.is_empty() || (moving_pages > 0 && !(changes.moving.is_empty() && changes.moving_meshes.is_empty()));
     if marked || shadows.marked {
         let mut masks = vec![0u32; 2 * MASK_WORDS];
         let (goes, stale) = masks.split_at_mut(MASK_WORDS);
         if moving_pages > 0 {
-            for (low, high) in &changes.moving {
+            for (low, high) in changes.moving.iter().chain(&changes.moving_meshes) {
                 mark_pages(goes, &levels, moving_levels as usize..LEVELS, *low, *high);
             }
         }
@@ -723,8 +749,15 @@ fn prepare(
             && let Some(square) = placed.squares.get(*cascade_index)
             && count < MOST_SQUARES
         {
-            // The high bit: its pages are drawn again, the sun has turned (`AGAIN` in `pages.wesl`).
-            let again = if *cascade_index >= placed.refresh_from { 1 << 31 } else { 0 };
+            // The high bits: its pages are drawn again, the sun has turned, or it holds the
+            // meshes that move (`AGAIN` and `MOVES` in `pages.wesl`).
+            let again = if *cascade_index >= placed.moving_from {
+                1 << 30
+            } else if *cascade_index >= placed.refresh_from {
+                1 << 31
+            } else {
+                0
+            };
             squares[count] = GpuSquare { level: square.level, layer: layer as u32 | again, first: square.first.to_array() };
             count += 1;
         }

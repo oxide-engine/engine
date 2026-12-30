@@ -108,6 +108,9 @@ const LISTS: u32 = 16u;
 
 /// In the layer of a square: its pages are drawn again, the sun has turned since.
 const AGAIN: u32 = 0x80000000u;
+/// In the layer of a square: Bevy drew into it its meshes that move, and only those. It goes
+/// into the pages of what moves (`resolve.wesl`), at every frame, and makes no page whole.
+const MOVES: u32 = 0x40000000u;
 /// A page whose content is off by more than this many texels is of no use. Those on screen
 /// are drawn again before (`pace` in `windows.rs`), unless the sun goes faster than the
 /// squares of a frame can follow; this is for those, and for the pages nobody looks at.
@@ -390,7 +393,7 @@ fn whole(@builtin(global_invocation_id) id: vec3<u32>) {
     let square = squares[number];
     let page = square.first + vec2(i32(cell % side), i32(cell / side));
     let inside = page - vsm_frame.levels[square.level].window;
-    if any(inside < vec2(0)) || any(inside >= vec2(VSM_LEVEL_PAGES)) {
+    if (square.layer & MOVES) != 0u || any(inside < vec2(0)) || any(inside >= vec2(VSM_LEVEL_PAGES)) {
         return;
     }
     let index = square.level * 16384u + vsm_slot(page);

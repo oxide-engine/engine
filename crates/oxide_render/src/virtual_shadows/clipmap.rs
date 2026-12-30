@@ -66,6 +66,11 @@ pub fn level_of(footprint: f32, distance: f32, bias: f32) -> usize {
     wanted.max(reach).clamp(0.0, (LEVELS - 1) as f32) as usize
 }
 
+/// The first level whose texels are not finer than `finest` metres.
+pub fn level_not_finer(finest: f32) -> usize {
+    (0..LEVELS).take_while(|level| (texel(*level) as f32) < finest * 0.99).count().min(LEVELS - 1)
+}
+
 /// The axes of the light, rounded to what the parameters hold: `x` and `y` across the light,
 /// `z` towards it.
 #[derive(Clone, Copy, Debug, PartialEq)]

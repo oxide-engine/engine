@@ -48,6 +48,9 @@ pub(crate) struct VirtualShadowView {
     /// From this one on the squares are of pages that are drawn again because the sun turned:
     /// Facet draws them again too.
     pub refresh_from: usize,
+    /// From this one on the squares hold Bevy's meshes that move, and only those
+    /// (`movers.rs`): they go into the pages of what moves.
+    pub moving_from: usize,
     /// Pages along the side of a square.
     pub square_pages: u32,
     /// Whether Bevy's meshes are drawn at all (`r.shadows.virtual_meshes`): without them a
@@ -98,11 +101,24 @@ pub(crate) struct VirtualSun {
     /// The epoch of the light and the direction towards it in the last frame, to say by how
     /// much it jumped.
     towards: Option<(u32, Vec3)>,
+    /// The light and the camera of this frame, and the first of the squares of what moves.
+    drawn: Option<(Entity, Entity, usize)>,
     /// The sun turned since the last round of drawing again began: another is owed.
     turned: bool,
     /// The squares of this round still to draw again, and how many it had.
     round: (VecDeque<Square>, usize),
 }
+
+impl VirtualSun {
+    /// The light whose cascades are squares in this frame, the camera they are for, and the
+    /// first of the squares of Bevy's meshes that move.
+    pub(crate) fn drawn(&self) -> Option<(Entity, Entity, usize)> {
+        self.drawn
+    }
+}
+
+/// The most squares of a frame that go to Bevy's meshes that move.
+const MOVER_SQUARES: usize = 2;
 
 /// What the pages on screen may be off by when their turn comes, in texels.
 const DRIFT: f32 = 0.35;
@@ -190,6 +206,7 @@ pub(crate) fn place_squares(
     support: Option<Res<crate::facet::FacetSupport>>,
     mut sun: ResMut<VirtualSun>,
     reports: Res<Reports>,
+    moving_meshes: Option<Res<super::movers::MeshShadows>>,
     shadow_map: Res<DirectionalLightShadowMap>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Has<VirtualShadowView>), With<Camera3d>>,
     mut lights: Query<(Entity, &GlobalTransform, &DirectionalLight, &CascadeShadowConfig, &mut Cascades, Has<VirtualSunLight>)>,
@@ -268,12 +285,24 @@ pub(crate) fn place_squares(
         sun.round.0 = squares_over(&sun.on_screen, square_pages).into();
         sun.round.1 = sun.round.0.len();
     }
+    // Bevy's meshes that move come first of all: they are drawn at every frame.
+    let movers = match (&moving_meshes, &scalability) {
+        (Some(moving), Some(scalability)) if meshes && scalability.shadows.virtual_moving_pages > 0 => {
+            let finest = super::clipmap::level_not_finer(scalability.shadows.virtual_moving_finest_texel);
+            super::movers::squares_of_movers(&levels, &moving.moving, eye, pixel, finest, square_pages, MOVER_SQUARES.min(most.saturating_sub(1)))
+        }
+        _ => Vec::new(),
+    };
+    let most = most - movers.len();
     let again = pace(sun.round.1, levels.turn, pixel).min(most).min(sun.round.0.len());
     let again: Vec<Square> = sun.round.0.drain(..again).collect();
     let mut squares = if meshes { plan(&sun.waiting.1, &skip, most - again.len(), square_pages) } else { Vec::new() };
     sun.asked.extend(squares.iter().map(|square| (serial, *square)));
     let refresh_from = squares.len();
     squares.extend(again);
+    let moving_from = squares.len();
+    squares.extend(movers);
+    sun.drawn = Some((light, camera, moving_from));
     sun.windows.push_back((serial, levels.levels.map(|level| level.window)));
     while sun.windows.len() > 32 {
         sun.windows.pop_front();
@@ -287,7 +316,7 @@ pub(crate) fn place_squares(
             cascades.extend(squares.iter().map(|square| cascade(&levels, square, square_pages)));
         }
     }
-    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, square_pages, meshes });
+    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, moving_from, square_pages, meshes });
 }
 
 #[cfg(test)]

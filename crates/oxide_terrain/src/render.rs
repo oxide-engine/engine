@@ -1244,7 +1244,9 @@ fn update_chunks(
                     let i = (chunk.y * grid.x + chunk.x) as usize;
                     let mut spawned = commands.spawn((
                         TerrainChunk { terrain: entity, coord: chunk },
-                        (EditorOnly, oxide_remote::FramedWith(entity)),
+                        // The ground stands still whatever mesh draws it: the virtual shadow
+                        // map of the sun draws its shadow once.
+                        (EditorOnly, oxide_remote::FramedWith(entity), oxide_render::virtual_shadows::ShadowStandsStill),
                         Mesh3d(gpus.grids[level(lods[i])].clone()),
                         MeshMaterial3d(gpu.material.clone()),
                         MeshTag::new(tag(chunk)),
@@ -1297,7 +1299,9 @@ fn update_chunks(
             let slot = &near.slots[near.entities.len()];
             let mut spawned = commands.spawn((
                 TerrainPatch,
-                (EditorOnly, oxide_remote::FramedWith(entity)),
+                // These are handed from place to place as the camera goes, and the ground under
+                // them stands still.
+                (EditorOnly, oxide_remote::FramedWith(entity), oxide_render::virtual_shadows::ShadowStandsStill),
                 Mesh3d(gpus.grids[0].clone()),
                 MeshMaterial3d(gpu.near_material.clone()),
                 MeshTag::new(near.entities.len() as u32),

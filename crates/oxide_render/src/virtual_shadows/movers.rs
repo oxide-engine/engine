@@ -1,0 +1,279 @@
+//! Bevy's meshes that move, in the virtual shadow map of the sun: the part of it that is
+//! decided in the main world.
+//!
+//! Bevy draws its meshes into the squares that take the place of the cascades of the sun
+//! (`windows.rs`), and a page drawn once keeps what was in the square then: a character
+//! would leave its shadow where it stood. So the meshes are told apart, as Facet's
+//! instances are (`docs/virtual-shadow-maps.md`):
+//!
+//! - a mesh that **stands still** is drawn into the squares of the pages that stand still,
+//!   once. When it appears, goes away, is hidden or moves for the first time, the pages it
+//!   fell on are drawn again ([`MeshShadows::stale`]);
+//! - a mesh that **moves** ([`MovesShadow`]: it has a skin or morph targets, or it has moved
+//!   since it was first seen) is left out of those squares, for good, and drawn at every
+//!   frame into squares of its own, placed around it ([`squares_of_movers`]). The renderer
+//!   puts those into the pages of what moves (`moved_meshes` in `resolve.wesl`).
+//!
+//! Which meshes a cascade of a light draws is a list Bevy makes in the main world
+//! (`CascadesVisibleEntities`): [`sort_casters`] takes from each square the meshes that are
+//! not for it.
+
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::CascadesVisibleEntities;
+use bevy::light::NotShadowCaster;
+use bevy::math::Affine3A;
+use bevy::mesh::morph::MeshMorphWeights;
+use bevy::mesh::skinning::SkinnedMesh;
+use bevy::prelude::*;
+
+use super::clipmap::{LEVELS, Levels, level_of};
+use super::windows::{Square, VirtualSun};
+
+/// On a mesh whose shadow moves: it is drawn at every frame into the pages of what moves of
+/// the virtual shadow map of the sun. The engine puts it on the meshes with a skin or morph
+/// targets and on those that move; a game may put it on a mesh whose vertices move by
+/// themselves (a material that waves it).
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default)]
+pub struct MovesShadow;
+
+/// On a mesh whose entity moves while what it draws stands still in the world (the patches
+/// of a terrain, handed from place to place as the camera goes): its shadow is drawn once,
+/// and nothing is told when the entity moves.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default)]
+pub struct ShadowStandsStill;
+
+/// On a mesh that stands still and casts a shadow: where it was when it was last looked at,
+/// and the box of the world it filled. Taken away when it moves, hides or goes: the pages
+/// under that box are then drawn again.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct StandsAt {
+    world_from_local: Affine3A,
+    low: Vec3,
+    high: Vec3,
+}
+
+/// What the virtual shadow map is told about Bevy's meshes.
+#[derive(Resource, Default)]
+pub(crate) struct MeshShadows {
+    /// Boxes of the world where a mesh that stands still appeared, went away or began to
+    /// move, since the renderer last took them.
+    pub stale: Vec<(Vec3, Vec3)>,
+    /// The boxes of the meshes that move, in this frame.
+    pub moving: Vec<(Vec3, Vec3)>,
+}
+
+impl MeshShadows {
+    fn stale(&mut self, low: Vec3, high: Vec3) {
+        // More than the renderer takes one by one (`ShadowChanges::MOST`): it draws
+        // everything again, and needs no more than to be told so.
+        if self.stale.len() <= 64 {
+            self.stale.push((low, high));
+        }
+    }
+}
+
+/// The box of the world a mesh fills.
+fn world_box(world_from_local: &Affine3A, aabb: &Aabb, grown: f32) -> (Vec3, Vec3) {
+    let center = world_from_local.transform_point3a(aabb.center);
+    let m = world_from_local.matrix3;
+    let half = aabb.half_extents * grown;
+    let extent = m.x_axis.abs() * half.x + m.y_axis.abs() * half.y + m.z_axis.abs() * half.z;
+    ((center - extent).into(), (center + extent).into())
+}
+
+type Caster = (With<Mesh3d>, Without<NotShadowCaster>, Without<ShadowStandsStill>);
+type Looked = Or<(Changed<GlobalTransform>, Changed<Aabb>, Changed<InheritedVisibility>, Changed<Mesh3d>)>;
+
+/// Looks at the meshes that changed: which stand still and where, which have begun to move.
+#[allow(clippy::type_complexity)]
+pub(crate) fn follow_meshes(
+    mut commands: Commands,
+    mut shadows: ResMut<MeshShadows>,
+    changed: Query<(Entity, &GlobalTransform, &Aabb, &InheritedVisibility, Option<&StandsAt>, Has<SkinnedMesh>, Has<MeshMorphWeights>), (Caster, Without<MovesShadow>, Looked)>,
+    movers: Query<(&GlobalTransform, &Aabb, &InheritedVisibility, Has<SkinnedMesh>), (Caster, With<MovesShadow>)>,
+) {
+    for (entity, transform, aabb, visible, stood, skinned, morphed) in &changed {
+        let world_from_local = transform.affine();
+        if skinned || morphed {
+            // Taking `StandsAt` away says that the pages under it are stale (`left`).
+            commands.entity(entity).remove::<StandsAt>().insert(MovesShadow);
+            continue;
+        }
+        if !visible.get() {
+            commands.entity(entity).remove::<StandsAt>();
+            continue;
+        }
+        let (low, high) = world_box(&world_from_local, aabb, 1.0);
+        match stood {
+            // It has just appeared, or is shown again.
+            None => {
+                shadows.stale(low, high);
+                commands.entity(entity).insert(StandsAt { world_from_local, low, high });
+            }
+            Some(stood) if stood.world_from_local != world_from_local => {
+                commands.entity(entity).remove::<StandsAt>().insert(MovesShadow);
+            }
+            // Another mesh in the same place.
+            Some(stood) if (stood.low, stood.high) != (low, high) => {
+                shadows.stale(stood.low.min(low), stood.high.max(high));
+                commands.entity(entity).insert(StandsAt { world_from_local, low, high });
+            }
+            Some(_) => {}
+        }
+    }
+    shadows.moving.clear();
+    for (transform, aabb, visible, skinned) in &movers {
+        if visible.get() {
+            // The box of a mesh with a skin is that of its pose at rest: an arm reaches out of it.
+            shadows.moving.push(world_box(&transform.affine(), aabb, if skinned { 1.5 } else { 1.0 }));
+        }
+    }
+}
+
+/// A mesh that stood still is gone, hidden, or moves: what the pages hold of it is stale.
+pub(crate) fn left(event: On<Remove<StandsAt>>, stood: Query<&StandsAt>, mut shadows: ResMut<MeshShadows>) {
+    if let Ok(stood) = stood.get(event.entity) {
+        shadows.stale(stood.low, stood.high);
+    }
+}
+
+/// The squares Bevy draws its moving meshes into in a frame: around their boxes, each at the
+/// level of the pixels that see it (not finer than what moves is drawn in, `finest`, and
+/// wide enough to hold it), `most` at most. When they are too many or too far apart for
+/// that, all of them a level wider, and wider again, until they fit: the shadows of a crowd
+/// are coarser, never missing.
+pub(crate) fn squares_of_movers(levels: &Levels, boxes: &[(Vec3, Vec3)], eye: Vec3, pixel: f32, finest: usize, square_pages: u32, most: usize) -> Vec<Square> {
+    let side = IVec2::splat(square_pages as i32);
+    let mut squares = Vec::new();
+    if most == 0 {
+        return squares;
+    }
+    for wider in 0..LEVELS {
+        squares.clear();
+        let mut all = true;
+        for (low, high) in boxes {
+            let distance = eye.distance(eye.clamp(*low, *high));
+            let mut level = (level_of(distance * pixel, distance, 0.0).max(finest) + wider).min(LEVELS - 1);
+            // With a page to spare on each side, for what is read around a texel.
+            let pages = loop {
+                match levels.pages_of(level, *low, *high) {
+                    Some((first, last)) if (last - first).max_element() + 3 > side.x && level + 1 < LEVELS => level += 1,
+                    pages => break pages,
+                }
+            };
+            // Outside the window of its level, or nothing to it: no shadow anybody reads.
+            let Some((first, last)) = pages else { continue };
+            if squares.iter().any(|square: &Square| square.level == level as u32 && first.cmpge(square.first).all() && last.cmplt(square.first + side).all()) {
+                continue;
+            }
+            if squares.len() == most {
+                all = false;
+                break;
+            }
+            squares.push(Square { level: level as u32, first: first - (side - (last - first + IVec2::ONE)) / 2 });
+        }
+        if all {
+            break;
+        }
+    }
+    squares
+}
+
+/// Takes from each square of the sun the meshes that are not for it: those that move from
+/// the squares of the pages that stand still, the others from the squares of what moves.
+/// After Bevy has listed what each cascade of the light sees.
+pub(crate) fn sort_casters(sun: Res<VirtualSun>, mut lights: Query<&mut CascadesVisibleEntities>, movers: Query<(), With<MovesShadow>>) {
+    let Some((light, camera, moving_from)) = sun.drawn() else { return };
+    let Ok(mut visible) = lights.get_mut(light) else { return };
+    let Some(squares) = visible.entities.get_mut(&camera) else { return };
+    for (index, square) in squares.iter_mut().enumerate() {
+        let moves = index >= moving_from;
+        square.entities.retain(|entity| movers.contains(*entity) == moves);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::clipmap::Clipmap;
+    use super::*;
+
+    #[test]
+    fn the_systems_have_no_access_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(follow_meshes).initialize(&mut world);
+        IntoSystem::into_system(sort_casters).initialize(&mut world);
+    }
+
+    #[test]
+    fn a_mesh_that_moves_is_told_apart_and_leaves_its_place_stale() {
+        let mut app = App::new();
+        app.init_resource::<MeshShadows>().add_systems(Update, follow_meshes).add_observer(left);
+        let aabb = Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let crate_ = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::from_xyz(10.0, 0.0, 0.0), aabb, InheritedVisibility::VISIBLE)).id();
+        let ground = app.world_mut().spawn((Mesh3d::default(), ShadowStandsStill, GlobalTransform::default(), aabb, InheritedVisibility::VISIBLE)).id();
+        app.update();
+        // It appeared: the pages there are drawn again, with it.
+        let stale = std::mem::take(&mut app.world_mut().resource_mut::<MeshShadows>().stale);
+        assert_eq!(stale, [(Vec3::new(9.0, -1.0, -1.0), Vec3::new(11.0, 1.0, 1.0))]);
+        assert!(app.world().get::<StandsAt>(crate_).is_some() && app.world().get::<MovesShadow>(crate_).is_none());
+        app.update();
+        assert!(app.world().resource::<MeshShadows>().stale.is_empty());
+        // It moves: where it stood is stale, and from now on it is one of those that move.
+        *app.world_mut().get_mut::<GlobalTransform>(crate_).unwrap() = GlobalTransform::from_xyz(12.0, 0.0, 0.0);
+        *app.world_mut().get_mut::<GlobalTransform>(ground).unwrap() = GlobalTransform::from_xyz(64.0, 0.0, 0.0);
+        app.update();
+        app.update();
+        let shadows = app.world().resource::<MeshShadows>();
+        assert_eq!(shadows.stale, [(Vec3::new(9.0, -1.0, -1.0), Vec3::new(11.0, 1.0, 1.0))]);
+        assert_eq!(shadows.moving, [(Vec3::new(11.0, -1.0, -1.0), Vec3::new(13.0, 1.0, 1.0))]);
+        assert!(app.world().get::<MovesShadow>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_none());
+        // What stands still in the world though its entity moves says nothing.
+        assert!(app.world().get::<MovesShadow>(ground).is_none() && app.world().get::<StandsAt>(ground).is_none());
+    }
+
+    #[test]
+    fn a_mesh_that_stood_still_and_goes_leaves_its_place_stale() {
+        let mut app = App::new();
+        app.init_resource::<MeshShadows>().add_systems(Update, follow_meshes).add_observer(left);
+        let aabb = Aabb::from_min_max(Vec3::ZERO, Vec3::ONE);
+        let rock = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::default(), aabb, InheritedVisibility::VISIBLE)).id();
+        app.update();
+        app.world_mut().resource_mut::<MeshShadows>().stale.clear();
+        app.world_mut().despawn(rock);
+        app.update();
+        assert_eq!(app.world().resource::<MeshShadows>().stale, [(Vec3::ZERO, Vec3::ONE)]);
+    }
+
+    #[test]
+    fn the_squares_of_what_moves_are_around_it() {
+        let mut clipmap = Clipmap::default();
+        let eye = Vec3::new(40.0, -12.0, 2.0);
+        let pixel = 0.001;
+        let levels = clipmap.update(eye, Quat::from_rotation_x(-0.9), pixel);
+        let walker = |x: f32, y: f32| (eye + Vec3::new(x - 0.3, y - 0.3, -1.6), eye + Vec3::new(x + 0.3, y + 0.3, 0.2));
+        // One, five metres away: a square of the level of those pixels (5 mm texels), all of it inside.
+        let boxes = [walker(5.0, 0.0)];
+        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 2);
+        assert_eq!(squares.len(), 1);
+        let (first, last) = levels.pages_of(squares[0].level as usize, boxes[0].0, boxes[0].1).unwrap();
+        assert_eq!(squares[0].level, 4);
+        assert!(first.cmpgt(squares[0].first).all() && last.cmplt(squares[0].first + IVec2::splat(15)).all());
+        // Another next to it is in the same square; one far away has its own.
+        let boxes = [walker(5.0, 0.0), walker(5.5, 1.0), walker(300.0, 40.0)];
+        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 2);
+        assert_eq!(squares.len(), 2);
+        assert!(squares[1].level > squares[0].level);
+        // More groups than squares: wider levels, until one square holds several.
+        let boxes = [walker(5.0, 0.0), walker(-6.0, 3.0), walker(2.0, -9.0), walker(300.0, 40.0)];
+        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 2);
+        assert_eq!(squares.len(), 2);
+        for (low, high) in &boxes {
+            assert!(squares.iter().any(|square| {
+                levels.pages_of(square.level as usize, *low, *high).is_some_and(|(first, last)| first.cmpge(square.first).all() && last.cmplt(square.first + IVec2::splat(16)).all())
+            }));
+        }
+        assert!(squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 0).is_empty());
+    }
+}

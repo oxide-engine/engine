@@ -140,7 +140,8 @@ fn square_vertex(@builtin(instance_index) instance: u32, @builtin(vertex_index) 
     let square = squares[number];
     let page = square.first + vec2<i32>(cell);
     let inside = page - vsm_frame.levels[square.level].window;
-    if any(inside < vec2(0)) || any(inside >= vec2(128)) {
+    // A square of what moves is not for the pages that stand still.
+    if (square.layer & MOVES) != 0u || any(inside < vec2(0)) || any(inside >= vec2(128)) {
         return nothing;
     }
     let slot = page & vec2(127);
@@ -149,8 +150,8 @@ fn square_vertex(@builtin(instance_index) instance: u32, @builtin(vertex_index) 
         return nothing;
     }
     let at = page_square((entry & PHYSICAL) - 1u, corner, 0u);
-    // The high bit of the layer says something else (`AGAIN` in `pages.wesl`).
-    return SquareVertex(at.position, at.origin, vec3(cell * u32(VSM_PAGE), square.layer & 0x7fffffffu));
+    // The high bits of the layer say something else (`AGAIN` and `MOVES` in `pages.wesl`).
+    return SquareVertex(at.position, at.origin, vec3(cell * u32(VSM_PAGE), square.layer & LAYER));
 }
 
 /// The rows of what Bevy draws go down while those of a level go up
@@ -201,21 +202,88 @@ fn moving_vertex(@builtin(instance_index) page: u32, @builtin(vertex_index) corn
 /// How far behind itself what moves is put in a level finer than the one it is drawn in, in
 /// texels of that one: a texel there covers many here, and a leaf would shade itself.
 const MOVING_BEHIND: f32 = 1.5;
+/// `MOVES` in `pages.wesl`, and the layer itself.
+const MOVES: u32 = 0x40000000u;
+const LAYER: u32 = 0x3fffffffu;
+
+/// What Bevy drew of its meshes that move, in a texel of a page: the nearest to the light
+/// of what the squares of this frame hold there. A square is of one level, whichever the
+/// page is of: a finer page takes the texel that covers its own, a wider one the nearest
+/// to the light of those it covers (of up to four by four of them).
+@if(MOVING)
+fn moved_meshes(level: u32, page: vec2<i32>, inside: vec2<u32>) -> f32 {
+    var nearest = 0.0;
+    let rows = i32(textureDimensions(theirs).y);
+    let size = i32(vsm_frame.square_pages) * VSM_PAGE;
+    let texel = page * VSM_PAGE + vec2<i32>(inside);
+    for (var number = 0u; number < vsm_frame.squares; number++) {
+        let square = squares[number];
+        if (square.layer & MOVES) == 0u {
+            continue;
+        }
+        let layer = i32(square.layer & LAYER);
+        let origin = square.first * VSM_PAGE;
+        let there = vsm_frame.levels[square.level].depth;
+        let here = vsm_frame.levels[level].depth;
+        if level <= square.level {
+            let shift = square.level - level;
+            let at = (texel >> vec2(shift)) - origin;
+            if any(at < vec2(0)) || any(at >= vec2(size)) {
+                continue;
+            }
+            let depth = textureLoad(theirs, vec2(at.x, rows - 1 - at.y), layer, 0);
+            if depth > 0.0 {
+                // The depths of a level are those of the one above, twice as far apart.
+                let scale = f32(1u << shift);
+                let behind = select(0.0, MOVING_BEHIND * scale * 0.5 / VSM_DEPTH_TEXELS, shift > 0u);
+                nearest = max(nearest, clamp(here + (depth - there) * scale - behind, 0.0, 1.0));
+            }
+        } else {
+            let shift = level - square.level;
+            // From the corner of the square, counted in texels of the page: far from it
+            // the texels of the square would not fit a number.
+            let from_corner = texel - (origin >> vec2(shift));
+            if any(from_corner < vec2(-1)) || any(from_corner > vec2((size >> shift) + 1)) {
+                continue;
+            }
+            let taps = min(1i << shift, 4);
+            let step = (1i << shift) / taps;
+            let first = (from_corner << vec2(shift)) - (origin & vec2((1i << shift) - 1)) + vec2(step / 2);
+            var depth = 0.0;
+            for (var tap = 0; tap < taps * taps; tap++) {
+                let at = first + vec2(tap % taps, tap / taps) * step;
+                if all(at >= vec2(0)) && all(at < vec2(size)) {
+                    depth = max(depth, textureLoad(theirs, vec2(at.x, rows - 1 - at.y), layer, 0));
+                }
+            }
+            if depth > 0.0 {
+                nearest = max(nearest, clamp(here + (depth - there) / f32(1u << shift), 0.0, 1.0));
+            }
+        }
+    }
+    return nearest;
+}
 
 /// What moves in a texel of a page: as it was drawn in this frame, or, in a level finer
 /// than what moves is drawn in, the texel of the wider level that covers it.
 @if(MOVING)
 fn moved(in: MovingVertex, inside: vec2<u32>) -> f32 {
     let level = in.entry / 16384u;
+    let slot = in.entry % 16384u;
+    let window = vsm_frame.levels[level].window;
+    let page = window + ((vec2(i32(slot % 128u), i32(slot / 128u)) - window) & vec2(127));
+    return max(moved_facet(in, level, page, inside), moved_meshes(level, page, inside));
+}
+
+/// What Facet drew of what moves in a texel of a page.
+@if(MOVING)
+fn moved_facet(in: MovingVertex, level: u32, page: vec2<i32>, inside: vec2<u32>) -> f32 {
     let first = vsm_frame.moving_first;
     if level >= first {
         let place = vec2(in.place % vsm_frame.scratch_pages, in.place / vsm_frame.scratch_pages);
         return bitcast<f32>(textureLoad(scratch, place * u32(VSM_PAGE) + inside).r);
     }
     let shift = first - level;
-    let slot = in.entry % 16384u;
-    let window = vsm_frame.levels[level].window;
-    let page = window + ((vec2(i32(slot % 128u), i32(slot / 128u)) - window) & vec2(127));
     let above = page >> vec2(shift);
     let place = places[(first + VSM_MOVING) * VSM_LEVEL_WORDS + vsm_slot(above)];
     if place == 0u {
