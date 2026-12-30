@@ -99,6 +99,22 @@ oxide editor wait --timeout 1800
 | Make the game to give to others | `project.package`, then `project.package_status` until it is `done` |
 | Run a menu command | `command.run command=<id>` |
 
+### The other areas
+
+These have methods of their own. Read their parameters with `oxide editor help` before the
+first call: they are many and they grow with the engine.
+
+| Area | Start from |
+|---|---|
+| Landscape: relief, layers, plants, roads and rivers along a line | `terrain.list`, `terrain.stroke`, `terrain.layer`, `terrain.sample x=<m> y=<m>` (the height of the ground), `foliage.set`, `foliage.paint`, `spline.edit` |
+| Woods, orchards and fences placed by rules (`.oxproc`) | `procedural.nodes`, `procedural.edit`, `procedural.convert` |
+| Sky, weather, water, zones with their own mood | `weather.state`, `weather.set preset=rain`, `water.query`, `zone.state` |
+| Materials (`.oxmat`) as graphs, and their instances | `material.node_types`, `material.new`, `material.set`, `material.assign` |
+| Effects, interface, texts in more languages, sounds, music | `effect.set`, `ui.set`, `strings.set`, `wave.edit`, `music.state` |
+| Characters that decide by themselves | `ai.debug`, `ai.query.run` |
+| Large levels, loaded in tiles around who looks | `world.state`, `world.go x=<m> y=<m>`, `world.why name=<entity>` (why it is or is not loaded) |
+| The history of the project | `git.status`, `git.commit` (only when the user asks) |
+
 Paths of assets are relative to the project's `Content/` folder, with forward slashes:
 `levels/main.scn.ron`, `scripts/door.ox`.
 
@@ -142,6 +158,38 @@ oxide editor game.brp method=world.mutate_components params='{"entity": 42, "com
 Play works on a copy: `play.stop` puts the level back as it was, and changes made during
 Play with it.
 
+## How the picture looks
+
+Find out what is there before you change it: `render.state` lists the cameras, the settings,
+the lights, the probes and the fog volumes of the level.
+
+```powershell
+oxide editor render.state
+oxide editor cvar.list prefix=r.shadows             # what can be tuned, with help and ranges
+oxide editor cvar.set name=sg.shadows value=Ultra   # a quality level for a whole group
+oxide editor cvar.reset name=sg.shadows
+oxide editor viewport.view_mode mode=unlit          # the colours without the light
+```
+
+- **Where a choice belongs.** The look of a level (exposure, tone curve, fog, how far the sun
+  casts) goes in the level: its `RenderSettings`, its sky, its lights. Console variables are
+  the quality of the machine that plays: a value set from the console lasts for the session
+  (with `save=true` it stays on this computer), and a level must not count on it.
+- **Shadows of the sun.** The level says how far they reach (the last bound of the Cascade
+  Shadow Config of the light) and the engine decides how many cascades that takes. Plants of
+  the landscape cast shadows when `cast_shadows` is on: turn it on for grass and flowers too,
+  `foliage.set name=Grass cast_shadows=true`. How far each one casts goes with its height.
+- **Blurred or flickering detail.** The default of the templates is TSR, which draws fewer
+  pixels and fills in the rest from the frames before. `r.temporal_sharpness` makes it sharper
+  or softer. To know whether it is the cause, look once with `viewport.quality anti_aliasing=off`,
+  then put it back with `anti_aliasing=scene`.
+- **Comparing two pictures.** Hold time with `sim.set_paused paused=true`, or the wind, the
+  clouds and the exposure change between one and the other. Change one thing, wait a few
+  seconds for the light to settle, take `editor.screenshot`, and look at the picture before
+  you say it is better.
+- **Times.** `viewport.stats` and `profiler.snapshot`, with the same view and nothing else
+  using the graphics card. A second editor or game doubles them.
+
 ## A game without the editor
 
 A game that runs on its own, a packaged one too, is driven with `oxide game` (JSON replies,
@@ -155,6 +203,10 @@ oxide game world.query '{"data": {"components": ["bevy_transform::components::tr
 ```
 
 A packaged game (Shipping) listens only when it is started this way.
+
+It reads the imported copies of the files in `Content/`. The editor makes them by itself while
+it is open; with the editor closed, run `oxide import` after you change a file by hand, or the
+game keeps showing the old one.
 
 ## Axes and units
 
