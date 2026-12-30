@@ -1,0 +1,103 @@
+// The levels of a frame, for whoever draws into the pages of a virtual shadow map
+// (`virtual_shadows/clipmap.rs`, `docs/virtual-shadow-maps.md`): the passes that manage the
+// pages, and Facet's culling and raster. Binding 37 of group 0 in all of them.
+
+/// One level: `Level` in `clipmap.rs`, with the codes turned into numbers.
+struct VsmLevel {
+    /// The page the anchor is in.
+    anchor_page: vec2<i32>,
+    /// The first page of the window.
+    window: vec2<i32>,
+    /// Where the anchor is in its page, in metres.
+    offset: vec2<f32>,
+    /// The depth of the anchor.
+    depth: f32,
+    epoch: u32,
+}
+
+/// `GpuFrame` in `virtual_shadows/mod.rs`.
+struct VsmFrame {
+    /// The axes of the light: `x` and `y` across it, `z` towards it.
+    axis_x: vec4<f32>,
+    axis_y: vec4<f32>,
+    axis_z: vec4<f32>,
+    /// A point in whole metres near the camera: positions are taken from here.
+    anchor: vec4<f32>,
+    /// The camera the levels follow, and in `w` the size of one of its pixels a metre away.
+    eye: vec4<f32>,
+    /// `r.shadows.virtual.resolution_bias`.
+    bias: f32,
+    frame: u32,
+    light_epoch: u32,
+    /// Physical pages in the pool, the reserved ones included.
+    pool_pages: u32,
+    /// Pages along the side of a layer of the pool.
+    layer_pages: u32,
+    /// Pages that may be drawn in a frame.
+    places: u32,
+    /// Places along the side of the scratch texture.
+    scratch_pages: u32,
+    /// 1: nothing kept from the frames before.
+    reset: u32,
+    /// The squares of pages Bevy drew its meshes into in this frame, and the pages along
+    /// the side of one.
+    squares: u32,
+    square_pages: u32,
+    pad0: u32,
+    pad1: u32,
+    levels: array<VsmLevel, 16>,
+    /// What the lighting reads, as it is written into the texels of the pool.
+    params: array<u32, 144>,
+}
+
+@group(0) @binding(37) var<storage, read> vsm_frame: VsmFrame;
+
+const VSM_LEVELS: u32 = 16u;
+const VSM_PAGE: i32 = 128;
+const VSM_LEVEL_PAGES: i32 = 128;
+const VSM_LEVEL_TEXELS: f32 = 16384.0;
+/// Metres along a texel of the first level.
+const VSM_FIRST_TEXEL: f32 = 0.0003125;
+/// Texels a level tells depths apart over, each way.
+const VSM_DEPTH_TEXELS: f32 = 524288.0;
+/// The words of a level in the places of a frame: for each page of its table the place it is
+/// drawn into, plus one (0: not drawn), then seven coarser tables that say whether any page
+/// under them is drawn.
+const VSM_LEVEL_WORDS: u32 = 21845u;
+
+fn vsm_texel(level: u32) -> f32 {
+    return VSM_FIRST_TEXEL * f32(1u << level);
+}
+
+/// Where the coarser table `mip` of a level begins, in its words.
+fn vsm_mip_offset(mip: u32) -> u32 {
+    // 16384 * (1 + 1/4 + ... + 1/4^(mip-1)) = (16384 * 4 - 16384 * 4 / 4^mip) / 3.
+    return (65536u - (65536u >> (2u * mip))) / 3u;
+}
+
+/// A point of the world in texels of a level, from the corner of the page of the anchor.
+fn vsm_texels(level: u32, world: vec3<f32>) -> vec2<f32> {
+    let from_anchor = world - vsm_frame.anchor.xyz;
+    let across = vec2(dot(vsm_frame.axis_x.xyz, from_anchor), dot(vsm_frame.axis_y.xyz, from_anchor));
+    return (across + vsm_frame.levels[level].offset) / vsm_texel(level);
+}
+
+/// The depth of a point of the world in a level: 1 towards the light.
+fn vsm_depth(level: u32, world: vec3<f32>) -> f32 {
+    let from_anchor = world - vsm_frame.anchor.xyz;
+    return vsm_frame.levels[level].depth + dot(vsm_frame.axis_z.xyz, from_anchor) * (0.5 / (vsm_texel(level) * VSM_DEPTH_TEXELS));
+}
+
+/// The level whose texels are about as large as a pixel `distance` metres from the camera,
+/// which a metre away is `pixel` metres wide. `level_of` in `clipmap.rs`.
+fn vsm_level_of(pixel: f32, distance: f32, bias: f32) -> u32 {
+    let wanted = floor(log2(max(distance * pixel / VSM_FIRST_TEXEL, 1e-6)) + bias);
+    let reach = ceil(log2(max(distance / (VSM_FIRST_TEXEL * 7168.0), 1e-6)));
+    return u32(clamp(max(wanted, reach), 0.0, 15.0));
+}
+
+/// Where a page is in the table of its level: around.
+fn vsm_slot(page: vec2<i32>) -> u32 {
+    let wrapped = page & vec2(VSM_LEVEL_PAGES - 1);
+    return u32(wrapped.y * VSM_LEVEL_PAGES + wrapped.x);
+}

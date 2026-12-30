@@ -20,6 +20,7 @@
 //! The queues have fixed capacity: whoever goes beyond does not write and counts the overflow.
 
 import bevy_render::view::View;
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_mip_offset, vsm_texel, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
 
 struct Instance {
     world_from_local: mat4x4<f32>,
@@ -85,6 +86,11 @@ struct Occlusion {
     /// The main camera, position and scale like `lod_camera`. Bulk instances
     /// disappear beyond their draw distance from it, in its shadows too.
     camera: vec4<f32>,
+    /// The level of a virtual shadow map this view is (`VIRTUAL_SHADOWS`).
+    virtual_level: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
 }
 
 struct Immediates {
@@ -125,6 +131,10 @@ struct Immediates {
 @group(0) @binding(28) var<storage, read_write> page_usage: array<u32>;
 /// Instances to examine: (first, how many), at most 64, one block per workgroup.
 @group(0) @binding(36) var<storage, read> instance_blocks: array<vec2<u32>>;
+/// A level of a virtual shadow map (`virtual_shadows`): for each of its pages the place it is
+/// drawn into in this frame, and the coarser tables.
+@if(VIRTUAL_SHADOWS)
+@group(0) @binding(38) var<storage, read> vsm_places: array<u32>;
 
 var<immediate> immediates: Immediates;
 
@@ -195,8 +205,51 @@ fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
     return min(error, projected_from(err, sphere, instance, occlusion.camera));
 }
 
+/// The pages of the level of this view that a box of the world touches: the first and the
+/// last, counted from the first page of the window. None when the first is after the last.
+@if(VIRTUAL_SHADOWS)
+fn vsm_pages_of(center: vec3<f32>, extent: vec3<f32>) -> vec4<i32> {
+    let level = occlusion.virtual_level;
+    let middle = vsm_texels(level, center);
+    let half = vec2(dot(abs(vsm_frame.axis_x.xyz), extent), dot(abs(vsm_frame.axis_y.xyz), extent)) / vsm_texel(level) + 1.0;
+    let anchor = vsm_frame.levels[level].anchor_page - vsm_frame.levels[level].window;
+    let first = vec2<i32>(floor((middle - half) / f32(VSM_PAGE))) + anchor;
+    let last = vec2<i32>(floor((middle + half) / f32(VSM_PAGE))) + anchor;
+    return vec4(max(first, vec2(0)), min(last, vec2(VSM_LEVEL_PAGES - 1)));
+}
+
+/// Whether any of those pages is drawn in this frame.
+@if(VIRTUAL_SHADOWS)
+fn vsm_any_to_draw(pages: vec4<i32>) -> bool {
+    if any(pages.xy > pages.zw) {
+        return false;
+    }
+    let level = occlusion.virtual_level;
+    let window = vsm_frame.levels[level].window;
+    let first = pages.xy + window;
+    let last = pages.zw + window;
+    // The coarser table in which they are two cells wide at most.
+    var mip = 0u;
+    while mip < 7u && any((last >> vec2(mip)) - (first >> vec2(mip)) > vec2(1)) {
+        mip++;
+    }
+    let side = VSM_LEVEL_PAGES >> mip;
+    let table = level * VSM_LEVEL_WORDS + vsm_mip_offset(mip);
+    let low = first >> vec2(mip);
+    let high = last >> vec2(mip);
+    for (var y = low.y; y <= high.y; y++) {
+        for (var x = low.x; x <= high.x; x++) {
+            if vsm_places[table + u32((y & (side - 1)) * side + (x & (side - 1)))] != 0u {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// Local box against the frustum planes (in world). The far plane is
-/// ignored: with the infinite projection it does not exist.
+/// ignored: with the infinite projection it does not exist. In a level of a virtual shadow
+/// map, also against the pages that are drawn in this frame.
 fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f32>) -> bool {
     let center = (world_from_local * vec4((aabb_min + aabb_max) * 0.5, 1.0)).xyz;
     let half = (aabb_max - aabb_min) * 0.5;
@@ -208,6 +261,11 @@ fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4
             return false;
         }
     }
+@if(VIRTUAL_SHADOWS) {
+    if !vsm_any_to_draw(vsm_pages_of(center, extent)) {
+        return false;
+    }
+}
     return true;
 }
 
@@ -532,6 +590,45 @@ fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) ->
     return pixels < SOFTWARE_RADIUS;
 }
 
+/// A cluster for the hardware raster.
+fn emit_hardware(item: vec4<u32>) {
+    let index = atomicAdd(&args[ARGS_DRAW + 1u], 1u) + first_args[ARGS_DRAW + 1u];
+    if index >= HALF_CAPACITY {
+        atomicAdd(&args[ARGS_OVERFLOW + 2u], 1u);
+        return;
+    }
+    visible[VISIBLE_CAPACITY - 1u - index] = item;
+}
+
+/// In a level of a virtual shadow map the hardware draws a cluster once for every block of
+/// four by four pages it touches in which something is drawn: the block is its viewport, and
+/// goes with the cluster in the fourth word (from the block of the first page of the window).
+@if(VIRTUAL_SHADOWS)
+fn emit_blocks(item: vec4<u32>, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) {
+    let grow = wpo_growth(instance);
+    let m = instance.world_from_local;
+    let center = (m * vec4((aabb_min + aabb_max) * 0.5, 1.0)).xyz;
+    let extent = mat3x3<f32>(abs(m[0].xyz), abs(m[1].xyz), abs(m[2].xyz)) * ((aabb_max - aabb_min) * 0.5 + grow);
+    let pages = vsm_pages_of(center, extent);
+    if any(pages.xy > pages.zw) {
+        return;
+    }
+    let level = occlusion.virtual_level;
+    let window = vsm_frame.levels[level].window;
+    let first = (pages.xy + window) >> vec2(2u);
+    // A cluster this large in a level this fine is rare: what is left out waits for a wider level.
+    let last = min((pages.zw + window) >> vec2(2u), first + 7);
+    let table = level * VSM_LEVEL_WORDS + vsm_mip_offset(2u);
+    let start = window >> vec2(2u);
+    for (var y = first.y; y <= last.y; y++) {
+        for (var x = first.x; x <= last.x; x++) {
+            if vsm_places[table + u32((y & 31) * 32 + (x & 31))] != 0u {
+                emit_hardware(vec4(item.xyz, u32(x - start.x) | (u32(y - start.y) << 8u)));
+            }
+        }
+    }
+}
+
 fn emit_visible(item: vec4<u32>, c: u32, aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) {
     atomicAdd(&args[ARGS_TRIANGLES], (pages[c] >> 8u) & 255u);
     if use_software(aabb_min, aabb_max, instance) {
@@ -542,12 +639,10 @@ fn emit_visible(item: vec4<u32>, c: u32, aabb_min: vec3<f32>, aabb_max: vec3<f32
         }
         visible[index] = item;
     } else {
-        let index = atomicAdd(&args[ARGS_DRAW + 1u], 1u) + first_args[ARGS_DRAW + 1u];
-        if index >= HALF_CAPACITY {
-            atomicAdd(&args[ARGS_OVERFLOW + 2u], 1u);
-            return;
-        }
-        visible[VISIBLE_CAPACITY - 1u - index] = item;
+@if(VIRTUAL_SHADOWS)
+        emit_blocks(item, aabb_min, aabb_max, instance);
+@if(!VIRTUAL_SHADOWS)
+        emit_hardware(item);
     }
 }
 

@@ -24,7 +24,7 @@ use crate::patina::PatinaQuality;
 use crate::settings::{AmbientOcclusionQuality, CloudsSettings, HeightFogSettings, RenderSettings};
 use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
 use bevy::prelude::*;
-use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
+use oxide_cvar::{CvarAppExt, CvarHelp, CvarName, CvarRange};
 
 /// The rendering quality limits, registered as `r.*`.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
@@ -233,6 +233,24 @@ pub struct ShadowsScalability {
     pub soft_sun: bool,
     #[reflect(@CvarHelp("The shadow map of a spot or point light is drawn again only when something in front of it changes. Off: at every frame."))]
     pub still_lights: bool,
+    #[reflect(@CvarName("virtual"), @CvarHelp("Virtual shadow maps for the sun: every pixel gets a shadow texel of about its own size, near and far, and only what the screen looks at is drawn. Off: the cascades. Needs a graphics card that runs Facet."))]
+    pub virtual_maps: bool,
+    #[reflect(@CvarRange::new(-2.0, 4.0), @CvarHelp("Virtual shadow maps: 0 is a shadow texel of about a screen pixel; each step up halves the resolution and takes a quarter of the pages."))]
+    pub virtual_resolution_bias: f32,
+    #[reflect(@CvarRange::new(256.0, 8190.0), @CvarHelp("Virtual shadow maps: pages of 128 texels in the pool, 64 kB each."))]
+    pub virtual_pool_pages: u32,
+    #[reflect(@CvarRange::new(64.0, 4096.0), @CvarHelp("Virtual shadow maps: the most pages drawn in one frame. The others wait, and show a coarser level meanwhile."))]
+    pub virtual_pages_per_frame: u32,
+    #[reflect(@CvarHelp("Virtual shadow maps: writes how many pages are asked for, kept and drawn in the log, every two seconds."))]
+    pub virtual_stats: bool,
+    #[reflect(@CvarRange::new(0.0, 31.0), @CvarHelp("Virtual shadow maps, to look inside: 1 shows the level each pixel reads as bands, 2 darkens what is shadowed from beyond what its level tells apart, 3 leaves the virtual geometry out of the pages."))]
+    pub virtual_debug: u32,
+    #[reflect(@CvarHelp("Virtual shadow maps: the terrain and the meshes that are not virtual geometry cast shadows too. Off, to see what they cost and what they add."))]
+    pub virtual_meshes: bool,
+    #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, along its normal, in shadow texels. Less shows stripes on surfaces the sun grazes, more detaches the shadow from what casts it."))]
+    pub virtual_normal_offset: f32,
+    #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, towards the sun, in shadow texels."))]
+    pub virtual_depth_offset: f32,
 }
 
 impl Default for ShadowsScalability {
@@ -242,6 +260,15 @@ impl Default for ShadowsScalability {
             point_map_size: 512,
             soft_sun: true,
             still_lights: true,
+            virtual_maps: false,
+            virtual_resolution_bias: 0.0,
+            virtual_pool_pages: 2048,
+            virtual_pages_per_frame: 1024,
+            virtual_stats: false,
+            virtual_debug: 0,
+            virtual_meshes: true,
+            virtual_normal_offset: 1.5,
+            virtual_depth_offset: 1.5,
         }
     }
 }
@@ -530,6 +557,8 @@ mod tests {
             "r.shadows.directional_map_size",
             "r.shadows.soft_sun",
             "r.shadows.still_lights",
+            "r.shadows.virtual",
+            "r.shadows.virtual_resolution_bias",
             "r.shadows.point_map_size",
             "r.ssao.max_quality",
             "r.patina.max_quality",

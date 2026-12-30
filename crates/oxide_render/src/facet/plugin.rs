@@ -287,6 +287,7 @@ impl Plugin for FacetPlugin {
                     render::prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     material::prepare_material_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     render::prepare_shadow_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                    render::prepare_virtual_shadow_groups.in_set(RenderSystems::PrepareBindGroups).after(render::prepare_shadow_bind_groups),
                     render::prepare_readbacks.in_set(RenderSystems::PrepareResources),
                     render::read_counters.in_set(RenderSystems::Cleanup),
                     super::texture_feedback::prepare.in_set(RenderSystems::PrepareBindGroups),

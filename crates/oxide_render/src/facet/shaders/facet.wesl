@@ -12,6 +12,7 @@ import bevy_pbr::deferred::types::{
 import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
 import bevy_render::utils::octahedral_encode;
 import oxide_render::ground::{GroundPlace, ground_place};
+import oxide_render::virtual_shadows::frame::{vsm_depth, vsm_frame, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
 import oxide_render::ground_pages::{ground, ground_surface_at, ground_height_at};
 import oxide_render::virtual_texture::virtual_texture::{
     VirtualPlace, vt_alike, vt_ask, vt_asking, vt_asks, vt_clamped, vt_packed, vt_place, vt_place_at, vt_read, vt_sample,
@@ -72,6 +73,28 @@ struct Immediates {
 /// Arguments of pass 1 (in pass 1: zeros): where the
 /// halves of the visible list continue in pass 2.
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
+/// A level of a virtual shadow map (`virtual_shadows`): for each of its pages the place it is
+/// drawn into in this frame, in `overdraw_atomic`. The level is `immediates.b >> 8`.
+@if(VIRTUAL_SHADOWS)
+@group(0) @binding(38) var<storage, read> vsm_places: array<u32>;
+
+/// A point of the world in a level of a virtual shadow map: the texel, counted from the
+/// first page of its window, and the depth.
+@if(VIRTUAL_SHADOWS)
+fn vsm_pixel(world: vec3<f32>) -> vec3<f32> {
+    let level = immediates.b >> 8u;
+    let from_window = vsm_frame.levels[level].anchor_page - vsm_frame.levels[level].window;
+    return vec3(vsm_texels(level, world) + vec2<f32>(from_window * VSM_PAGE), vsm_depth(level, world));
+}
+
+/// The corner of the block of four by four pages a cluster is drawn into by the hardware, in
+/// texels from the first page of the window (`emit_blocks` in `cull.wesl`).
+@if(VIRTUAL_SHADOWS)
+fn vsm_block(packed: u32) -> vec2<i32> {
+    let window = vsm_frame.levels[immediates.b >> 8u].window;
+    let block = vec2(i32(packed & 0xffu), i32((packed >> 8u) & 0xffu)) + (window >> vec2(2u));
+    return (block * 4 - window) * VSM_PAGE;
+}
 
 /// The shape of the ground around the camera (`ground.rs`), for what stands on it. Its
 /// look and its height are in `ground_pages.wesl`, with bindings 50, 53 to 55, 58 and 59.
@@ -492,6 +515,14 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
         uv = decode_uv(page, c, corner);
         alpha = vertex_color(item.x, page, c, corner).a;
     }
+@if(VIRTUAL_SHADOWS) {
+    // The block is the viewport: 512 texels.
+    let texel = vsm_pixel(world.xyz);
+    let block = vec2<f32>(vsm_block(item.w));
+    let in_block = vec4((texel.x - block.x) / 256.0 - 1.0, 1.0 - (texel.y - block.y) / 256.0, texel.z, 1.0);
+    return RasterOutput(in_block, item.w, material, uv, alpha, distance_fade(instance));
+}
+@if(!VIRTUAL_SHADOWS)
     return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle, material, uv, alpha, distance_fade(instance));
 }
 
@@ -518,10 +549,50 @@ fn shadow_fragment(in: RasterOutput) {
     }
 }
 
+/// A level of a virtual shadow map, drawn by the hardware: the alpha test and the distance
+/// fade, and the depth through the pages of the level.
+@if(VIRTUAL_SHADOWS)
+@fragment
+fn virtual_fragment(in: RasterOutput) {
+    let ddx = dpdx(in.uv);
+    let ddy = dpdy(in.uv);
+    let at = vec2<i32>(in.position.xy) + vsm_block(in.packed_ids);
+    if any(at < vec2(0)) || any(at >= vec2(VSM_LEVEL_PAGES * VSM_PAGE)) {
+        discard;
+    }
+    let pixel = vec2<u32>(at);
+    if (in.fade < 1.0 && in.fade <= bayer4(pixel)) || !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
+        discard;
+    }
+    write_pixel(pixel, in.position.z, 0u);
+}
+
 /// `immediates.b` of the software raster in a shadow map: depth only, into
 /// `overdraw_atomic`, then `resolve_shadow` copies it into the shadow map.
 const RASTER_SHADOW_DEPTH: u32 = 2u;
 
+/// A texel of a level of a virtual shadow map, counted from the first page of its window:
+/// into the place its page has in this frame, if it has one.
+@if(VIRTUAL_SHADOWS)
+fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
+    // Beyond the window the table of the level goes around, onto other pages.
+    if any(pixel >= vec2(u32(VSM_LEVEL_PAGES * VSM_PAGE))) {
+        return;
+    }
+    let level = immediates.b >> 8u;
+    let page = vec2<i32>(pixel >> vec2(7u)) + vsm_frame.levels[level].window;
+    let slot = u32((page.y & (VSM_LEVEL_PAGES - 1)) * VSM_LEVEL_PAGES + (page.x & (VSM_LEVEL_PAGES - 1)));
+    let place = vsm_places[level * VSM_LEVEL_WORDS + slot];
+    if place == 0u {
+        return;
+    }
+    let side = vsm_frame.scratch_pages;
+    let corner = vec2((place - 1u) % side, (place - 1u) / side) * u32(VSM_PAGE);
+    // What is nearer to the light than the level tells apart flattens onto its beginning.
+    textureAtomicMax(overdraw_atomic, corner + (pixel & vec2(u32(VSM_PAGE) - 1u)), bitcast<u32>(clamp(z, 0.0, 1.0)));
+}
+
+@if(!VIRTUAL_SHADOWS)
 fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
     if immediates.b == RASTER_SHADOW_DEPTH {
         // Clamped like the hardware raster of the cascades (unclipped depth):
@@ -582,10 +653,16 @@ fn raster_software(
     let triangle_count = (pages[c] >> 8u) & 255u;
     for (var v = lane; v < vertex_count; v += 128u) {
         let world = vec4(place(instance, decode_position(page, c, v, grid), wind_phase()), 1.0);
+@if(VIRTUAL_SHADOWS) {
+        screen[v] = vsm_pixel(world.xyz);
+        screen_inv_w[v] = 1.0;
+}
+@if(!VIRTUAL_SHADOWS) {
         let clip = view.clip_from_world * world;
         let ndc = clip.xyz / clip.w;
         screen[v] = vec3((ndc.x * 0.5 + 0.5) * view.viewport.z, (0.5 - ndc.y * 0.5) * view.viewport.w, ndc.z);
         screen_inv_w[v] = 1.0 / clip.w;
+}
     }
     workgroupBarrier();
     if lane >= triangle_count {

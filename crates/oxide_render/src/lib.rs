@@ -110,6 +110,9 @@ pub mod texture_files;
 pub mod texture_streaming;
 #[cfg(feature = "bevy")]
 pub mod view_resolution;
+/// Virtual shadow maps for the sun.
+#[cfg(feature = "bevy")]
+pub mod virtual_shadows;
 #[cfg(feature = "bevy")]
 pub mod virtual_texture;
 #[cfg(feature = "bevy")]
@@ -157,7 +160,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin, crate::texture_streaming::TextureStreamingPlugin),
-                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::light_shadows::plugin, crate::environment_pace::EnvironmentPacePlugin, crate::frame_commands::FrameCommandsPlugin, crate::shader_preparation::ShaderPreparationPlugin),
+                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::virtual_shadows::VirtualShadowsPlugin, crate::light_shadows::plugin, crate::environment_pace::EnvironmentPacePlugin, crate::frame_commands::FrameCommandsPlugin, crate::shader_preparation::ShaderPreparationPlugin),
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
         }

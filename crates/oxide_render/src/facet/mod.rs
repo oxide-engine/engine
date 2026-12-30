@@ -14,7 +14,7 @@ pub mod core;
 pub mod graph;
 
 #[cfg(feature = "bevy")]
-mod readback;
+pub(crate) mod readback;
 
 #[cfg(feature = "bevy")]
 mod asset;

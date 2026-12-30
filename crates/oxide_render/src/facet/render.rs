@@ -56,6 +56,10 @@ use crate::ground::GroundBindings;
 use crate::virtual_texture::stream::{FIRST_FACET_BINDING, VirtualTextureBindings};
 use crate::view_style::ViewStyle;
 
+mod virtual_shadows;
+
+pub(crate) use virtual_shadows::{VirtualCasters, VirtualPipelines, prepare_virtual_shadow_groups};
+
 /// `MODE_WIREFRAME` of `facet.wesl`: not a debug view, the camera chooses it.
 const MODE_WIREFRAME: u32 = 11;
 
@@ -184,6 +188,9 @@ pub(crate) struct FacetPipelines {
     resolve_material: CachedRenderPipelineId,
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
+    cull_shader: Handle<Shader>,
+    /// The pipelines that draw into the pages of a virtual shadow map, from the first one on.
+    virtual_shadows: OnceLock<VirtualPipelines>,
     fullscreen: VertexState,
 }
 
@@ -542,6 +549,8 @@ pub(crate) fn init_pipelines(
         hzb_next_layout,
         resolve: HashMap::new(),
         shader,
+        cull_shader,
+        virtual_shadows: OnceLock::new(),
         fullscreen: fullscreen.to_vertex_state(),
     });
 }
@@ -1052,7 +1061,7 @@ pub(crate) struct GpuInstance {
     pub _pad: [u32; 3],
 }
 
-/// `Occlusion` in `cull.wesl` (128 bytes).
+/// `Occlusion` in `cull.wesl` (144 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuOcclusion {
@@ -1072,6 +1081,9 @@ struct GpuOcclusion {
     /// The main camera, like `lod_camera`: draw distance of the bulk
     /// instances, and the second LOD of the shadow views.
     camera: [f32; 4],
+    /// The level of a virtual shadow map this view is (`render/virtual_shadows.rs`).
+    virtual_level: u32,
+    pad: [u32; 3],
 }
 
 /// Depth pyramid of a view: two textures that alternate (the one
@@ -1441,6 +1453,8 @@ pub(crate) fn prepare_views(
             lod_with_camera: 0,
             lod_camera,
             camera: lod_camera,
+            virtual_level: 0,
+            pad: [0; 3],
         };
         let enabled = !no_occlusion.0 && !cpu_cut.0;
         let first = match buffers.previous_clip_from_world {
@@ -2313,7 +2327,7 @@ mod tests {
         assert!(super::ARGS_WORDS as u32 >= super::ARGS_POST_CLUSTERS + 4);
         assert_eq!(size_of::<super::GpuMeshInfo>(), 48);
         assert_eq!(size_of::<super::GpuInstance>(), 144);
-        assert_eq!(size_of::<super::GpuOcclusion>(), 128);
+        assert_eq!(size_of::<super::GpuOcclusion>(), 144);
         assert!(super::ARGS_WORDS as u32 > super::ARGS_TRIANGLES);
     }
 
@@ -3056,7 +3070,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     shadow: Option<ResMut<FacetShadowBuffers>>,
     far_cascades: Res<FarCascades>,
     mut far_maps: ResMut<FarShadowMaps>,
-    (options, pixel_error): (Res<ShadowOptions>, Res<PixelError>),
+    (options, pixel_error, virtual_shadows): (Res<ShadowOptions>, Res<PixelError>, Res<crate::virtual_shadows::VirtualShadows>),
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     (view_uniforms, ground, tiles): (Res<ViewUniforms>, Option<Res<GroundBindings>>, Option<Res<VirtualTextureBindings>>),
@@ -3084,7 +3098,16 @@ pub(crate) fn prepare_shadow_bind_groups(
         .filter(|(_, _, light)| !matches!(light, bevy::pbr::LightEntity::Directional { .. }))
         .map(|(entity, view, _)| (entity, view))
         .collect();
-    let mut cameras: Vec<_> = views.iter().collect();
+    // With a virtual shadow map the cascades of the sun are squares of pages that Bevy draws
+    // its meshes into (`virtual_shadows::windows`): Facet draws into the pages themselves.
+    let virtual_camera = virtual_shadows.camera();
+    // What that camera had for its cascades goes at once: when nothing else has a shadow
+    // map this returns before it gets to it, and Facet went on drawing the trees of the
+    // cascades of before into the squares.
+    if let Some(camera) = virtual_camera {
+        commands.entity(camera).try_remove::<FacetShadowBindGroups>();
+    }
+    let mut cameras: Vec<_> = views.iter().map(|(entity, view, res, lights_of)| (entity, view, res, lights_of.filter(|_| virtual_camera != Some(entity)))).collect();
     cameras.sort_by_key(|(entity, ..)| *entity);
     let largest = cameras
         .iter()
@@ -3121,6 +3144,8 @@ pub(crate) fn prepare_shadow_bind_groups(
                 lod_with_camera: !options.camera_lod as u32,
                 lod_camera: if options.camera_lod { camera } else { lod_light(light_view, options.texel_error) },
                 camera,
+                virtual_level: 0,
+                pad: [0; 3],
             }),
             usage: BufferUsages::STORAGE,
         });
