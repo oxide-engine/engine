@@ -41,8 +41,13 @@ fn vsm_physical(pool: VsmPool, page: i32) -> vec3<i32> {
     return vec3((page % pool.side) * VSM_PAGE, ((page / pool.side) % pool.side) * VSM_PAGE, pool.layer - page / (pool.side * pool.side));
 }
 
+/// A number of 24 bits from a texel. The texel holds it over 2^24 with nothing lost, and the
+/// product is that number again, exactly: nothing to round. (Adding a half first did harm:
+/// from 2^23 on a float has no halves, and every odd number came back as the next one. The
+/// pages of one level in two were read a page aside wherever the anchor was on the positive
+/// side of an axis of the light.)
 fn vsm_code(at: vec3<i32>) -> u32 {
-    return u32(textureLoad(view_bindings::directional_shadow_textures, at.xy, at.z, 0) * 16777216.0 + 0.5);
+    return u32(textureLoad(view_bindings::directional_shadow_textures, at.xy, at.z, 0) * 16777216.0);
 }
 
 /// Parameter `index`: `GpuFrame::params` in `virtual_shadows/mod.rs`.

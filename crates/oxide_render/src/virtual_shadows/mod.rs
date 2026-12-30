@@ -1192,6 +1192,21 @@ mod tests {
         }
     }
 
+    /// The numbers of the lighting go through texels of a depth texture: what `table_fragment`
+    /// writes and `vsm_code` reads, with the sums of the shaders in the floats of the shaders.
+    #[test]
+    fn a_code_comes_back_from_its_texel() {
+        let written = |code: u32| code as f32 / 16777216.0;
+        let read = |texel: f32| (texel * 16777216.0) as u32;
+        let near = |code: u32| code.saturating_sub(300)..=(code + 300).min(clipmap::CODE);
+        for code in near(0).chain(near(1 << 13)).chain(near(CODE_ZERO as u32)).chain(near(CODE_ZERO as u32 + 100_000)).chain(near(clipmap::CODE)) {
+            assert_eq!(read(written(code)), code);
+        }
+        // The formulas above are those of the shaders.
+        assert!(include_str!("sample.wesl").contains("return u32(textureLoad(view_bindings::directional_shadow_textures, at.xy, at.z, 0) * 16777216.0);"));
+        assert!(include_str!("resolve.wesl").contains("return f32(code) / 16777216.0;"));
+    }
+
     /// A shader with what it imports put in front of it by hand, as the tests of the others do.
     fn shader(source: &str) -> String {
         let source: String = source.lines().filter(|line| !line.starts_with("import ")).map(|line| format!("{line}\n")).collect();
