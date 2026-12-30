@@ -13,6 +13,12 @@
 //! Which pages wait for Bevy's meshes is known on the GPU, a frame or two before it is known
 //! here ([`Report`]). A page in that state is marked, and the lighting also looks at the
 //! wider level there: the shadow of the ground is coarser for those frames, never missing.
+//!
+//! **A sun that turns** a little at a time keeps its pages ([`Clipmap`]), and what they hold
+//! goes off little by little. So while it turns the pages on screen are drawn again in turn,
+//! a square at a time: Bevy draws its meshes into the square and Facet draws the same pages
+//! in the same frame, so that a page is never without its ground. The faster the sun, the
+//! more squares a frame ([`pace`]).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -39,6 +45,9 @@ pub(crate) struct VirtualShadowView {
     pub levels: Levels,
     /// In the order of the cascades they are drawn as.
     pub squares: Vec<Square>,
+    /// From this one on the squares are of pages that are drawn again because the sun turned:
+    /// Facet draws them again too.
+    pub refresh_from: usize,
     /// Pages along the side of a square.
     pub square_pages: u32,
     /// Whether Bevy's meshes are drawn at all (`r.shadows.virtual_meshes`): without them a
@@ -60,11 +69,13 @@ pub(crate) struct Square {
 }
 
 /// What the renderer says of a frame: for each level, a bit for each place of its table whose
-/// page is drawn and still waits for Bevy's meshes.
+/// page is drawn and still waits for Bevy's meshes, and one for each whose page a pixel asked
+/// for.
 pub(crate) struct Report {
     pub serial: u32,
     /// 512 words a level.
     pub waiting: Vec<u32>,
+    pub asked: Vec<u32>,
 }
 
 /// From the renderer to here.
@@ -82,15 +93,55 @@ pub(crate) struct VirtualSun {
     asked: VecDeque<(u32, Square)>,
     /// The pages that wait, by the last report, and its serial.
     waiting: (u32, Vec<(u32, IVec2)>),
+    /// The pages on screen, by the last report.
+    on_screen: Vec<(u32, IVec2)>,
+    /// The epoch of the light and the direction towards it in the last frame, to say by how
+    /// much it jumped.
+    towards: Option<(u32, Vec3)>,
+    /// The sun turned since the last round of drawing again began: another is owed.
+    turned: bool,
+    /// The squares of this round still to draw again, and how many it had.
+    round: (VecDeque<Square>, usize),
+}
+
+/// What the pages on screen may be off by when their turn comes, in texels.
+const DRIFT: f32 = 0.35;
+
+/// How many squares of a round of `squares` to draw again in a frame in which the sun turned
+/// by `turn` radians, for a camera whose pixels are `pixel` wide a metre away: so many that
+/// the round ends before what the pages hold is off by [`DRIFT`] texels (a texel is half a
+/// pixel wide at its smallest), and one at least, so that the shadows of what is far above
+/// (a ridge, whose shadow goes fast) do not wait long either.
+pub(crate) fn pace(squares: usize, turn: f32, pixel: f32) -> usize {
+    let in_a_frame = 2.0 * turn / pixel.max(1e-6);
+    ((squares as f32 * in_a_frame / DRIFT).ceil() as usize).max(1)
+}
+
+/// The squares that cover some pages, the fine levels first: they are what the eye is on.
+/// Those of a level are laid from the corner of its pages, not on a grid of the world: the
+/// pages on screen of a level are a patch a square or two wide, and a grid would cut it in
+/// four.
+pub(crate) fn squares_over(pages: &[(u32, IVec2)], square_pages: u32) -> Vec<Square> {
+    let side = IVec2::splat(square_pages as i32);
+    let mut squares = Vec::new();
+    for level in 0..LEVELS as u32 {
+        let of_level = || pages.iter().filter(move |(of, _)| *of == level).map(|(_, page)| *page);
+        let Some(corner) = of_level().reduce(IVec2::min) else { continue };
+        let mut tiles: Vec<IVec2> = of_level().map(|page| (page - corner).div_euclid(side)).collect();
+        tiles.sort_by_key(|tile| (tile.x, tile.y));
+        tiles.dedup();
+        squares.extend(tiles.into_iter().map(|tile| Square { level, first: corner + tile * side }));
+    }
+    squares
 }
 
 /// The pages of a report: the place of a page in the table of its level names one page of the
 /// window the level had in that frame.
-fn waiting_pages(report: &Report, windows: &[IVec2; LEVELS]) -> Vec<(u32, IVec2)> {
+fn pages_of(marked: &[u32], windows: &[IVec2; LEVELS]) -> Vec<(u32, IVec2)> {
     let side = LEVEL_PAGES as i32;
     let mut pages = Vec::new();
     for (level, window) in windows.iter().enumerate() {
-        for (word, bits) in report.waiting.iter().skip(level * 512).take(512).enumerate() {
+        for (word, bits) in marked.iter().skip(level * 512).take(512).enumerate() {
             let mut bits = *bits;
             while bits != 0 {
                 let slot = word as i32 * 32 + bits.trailing_zeros() as i32;
@@ -154,9 +205,13 @@ pub(crate) fn place_squares(
         .iter()
         .filter(|(_, camera, ..)| chosen_light.is_some() && camera.is_active)
         .max_by_key(|(entity, camera, ..)| (camera.physical_viewport_size().map_or(0, |size| size.x * size.y), std::cmp::Reverse(*entity)))
-        .map(|(entity, _, transform, _)| (entity, transform.translation()));
+        .map(|(entity, camera, transform, _)| {
+            // The size of one of its pixels a metre away.
+            let rows = camera.physical_viewport_size().map_or(1080.0, |size| size.y as f32);
+            (entity, transform.translation(), 2.0 / (camera.clip_from_view().y_axis.y.abs() * rows).max(1e-6))
+        });
     for (entity, _, _, had) in &cameras {
-        if had && chosen_camera.is_none_or(|(camera, _)| camera != entity) {
+        if had && chosen_camera.is_none_or(|(camera, ..)| camera != entity) {
             commands.entity(entity).remove::<VirtualShadowView>();
         }
     }
@@ -165,7 +220,10 @@ pub(crate) fn place_squares(
             commands.entity(entity).remove::<VirtualSunLight>();
         }
     }
-    let (Some(light), Some((camera, eye))) = (chosen_light, chosen_camera) else {
+    let (Some(light), Some((camera, eye, pixel))) = (chosen_light, chosen_camera) else {
+        if sun.serial != 0 && scalability.as_ref().is_some_and(|scalability| scalability.shadows.virtual_stats) {
+            info!("virtual shadows: no sun or no camera in this frame, the levels start over");
+        }
         *sun = default();
         return;
     };
@@ -176,13 +234,23 @@ pub(crate) fn place_squares(
     let sun = &mut *sun;
     sun.serial = sun.serial.wrapping_add(1);
     let serial = sun.serial;
-    let levels = sun.clipmap.update(eye, light_transform.rotation());
+    let before = sun.towards;
+    let levels = sun.clipmap.update(eye, light_transform.rotation(), pixel);
+    sun.towards = Some((levels.light_epoch, levels.axes.towards()));
+    if let Some((epoch, towards)) = before
+        && epoch != levels.light_epoch
+        && scalability.as_ref().is_some_and(|scalability| scalability.shadows.virtual_stats)
+    {
+        // (The chord: an angle this small is below what `angle_between` tells apart.)
+        info!("virtual shadows: the sun jumped by {:.6} radians in a frame, a pixel is {pixel:.6} wide", (towards - levels.axes.towards()).length());
+    }
 
     // What the renderer knows by now.
     if let Some(report) = reports.0.lock().ok().and_then(|mut report| report.take())
         && let Some((_, windows)) = sun.windows.iter().find(|(of, _)| *of == report.serial)
     {
-        sun.waiting = (report.serial, waiting_pages(&report, windows));
+        sun.waiting = (report.serial, pages_of(&report.waiting, windows));
+        sun.on_screen = pages_of(&report.asked, windows);
     }
     let known = sun.waiting.0;
     sun.asked.retain(|(asked, _)| serial.wrapping_sub(*asked) < PATIENCE && known.wrapping_sub(*asked) > u32::MAX / 2);
@@ -191,8 +259,21 @@ pub(crate) fn place_squares(
     // As many squares as the light has cascades: Bevy makes a view for each.
     let most = config.bounds.len().min(bevy::pbr::MAX_CASCADES_PER_LIGHT);
     let meshes = scalability.as_ref().is_none_or(|scalability| scalability.shadows.virtual_meshes);
-    let squares = if meshes { plan(&sun.waiting.1, &skip, most, square_pages) } else { Vec::new() };
+    // A sun that turns: the pages on screen are drawn again in turn. A round begun is ended,
+    // so that when the sun stops every page is of where it stopped. The round comes before
+    // the pages that wait: it makes its pages whole too, and a page that is not drawn again
+    // in time is thrown away and waits, which would leave the round even less room.
+    sun.turned |= levels.turn > 0.0;
+    if sun.round.0.is_empty() && std::mem::take(&mut sun.turned) {
+        sun.round.0 = squares_over(&sun.on_screen, square_pages).into();
+        sun.round.1 = sun.round.0.len();
+    }
+    let again = pace(sun.round.1, levels.turn, pixel).min(most).min(sun.round.0.len());
+    let again: Vec<Square> = sun.round.0.drain(..again).collect();
+    let mut squares = if meshes { plan(&sun.waiting.1, &skip, most - again.len(), square_pages) } else { Vec::new() };
     sun.asked.extend(squares.iter().map(|square| (serial, *square)));
+    let refresh_from = squares.len();
+    squares.extend(again);
     sun.windows.push_back((serial, levels.levels.map(|level| level.window)));
     while sun.windows.len() > 32 {
         sun.windows.pop_front();
@@ -206,7 +287,7 @@ pub(crate) fn place_squares(
             cascades.extend(squares.iter().map(|square| cascade(&levels, square, square_pages)));
         }
     }
-    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, square_pages, meshes });
+    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, square_pages, meshes });
 }
 
 #[cfg(test)]
@@ -251,7 +332,27 @@ mod tests {
         let page = IVec2::new(-250, 1100);
         let slot = super::super::clipmap::slot(page);
         waiting[2 * 512 + (slot / 32) as usize] |= 1 << (slot % 32);
-        assert_eq!(waiting_pages(&Report { serial: 7, waiting }, &windows), [(2, page)]);
+        assert_eq!(pages_of(&waiting, &windows), [(2, page)]);
+    }
+
+    #[test]
+    fn a_sun_that_turns_faster_draws_more_squares_again() {
+        let pixel = 0.0016;
+        // A day of twenty-four hours at a hundred frames a second: one square a frame is plenty.
+        let day = std::f32::consts::TAU / (86400.0 * 100.0);
+        assert_eq!(pace(32, day, pixel), 1);
+        // A day of ten minutes: the round of thirty-two squares in a few frames.
+        let fast = std::f32::consts::TAU / (600.0 * 100.0);
+        let squares = pace(32, fast, pixel);
+        assert!((6..=16).contains(&squares), "{squares}");
+        // When it stops the round goes on, a square at a time.
+        assert_eq!(pace(32, 0.0, pixel), 1);
+        // The squares of a round: each once, the fine levels first.
+        let pages = [(9, IVec2::new(3, 3)), (2, IVec2::new(-1, 40)), (9, IVec2::new(4, 3)), (2, IVec2::new(-20, 40))];
+        assert_eq!(
+            squares_over(&pages, 16),
+            [Square { level: 2, first: IVec2::new(-20, 40) }, Square { level: 2, first: IVec2::new(-4, 40) }, Square { level: 9, first: IVec2::new(3, 3) }]
+        );
     }
 
     #[test]

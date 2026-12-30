@@ -50,7 +50,8 @@ struct VsmFrame {
     /// What moves is not drawn with texels finer than those of this level: the pages of the
     /// levels below it take what moves from the page of this level they are in.
     moving_first: u32,
-    pad0: u32,
+    /// By how much the light turned since the frame before, around the camera, in radians.
+    turn: f32,
     pad1: u32,
     pad2: u32,
     levels: array<VsmLevel, 16>,

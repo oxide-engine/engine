@@ -77,7 +77,29 @@ impl Axes {
     /// Of a light with this rotation (a light looks along its local -Z).
     pub fn new(light: Quat) -> Self {
         let world_from_light = Mat3::from_quat(light.normalize());
-        let rows = [world_from_light.x_axis, world_from_light.y_axis, world_from_light.z_axis];
+        Self::of([world_from_light.x_axis, world_from_light.y_axis, world_from_light.z_axis])
+    }
+
+    /// The axes of a frame before, turned as little as it takes to look `towards` the light
+    /// now. A light is its direction: how it is turned around it (a sun that goes with the
+    /// time of day spins around its own direction faster than it crosses the sky) is nothing
+    /// to a shadow, and would count as turning. None: the direction is another altogether.
+    pub fn carried(&self, towards: Vec3) -> Option<Self> {
+        let z = towards.normalize();
+        // The same direction, to the last digit the codes hold or the one before: a
+        // rotation written another way is not another light.
+        let code = |value: f32| ((f64::from(value) + 1.0) * f64::from(CODE_ZERO)).round().clamp(0.0, f64::from(CODE)) as u32;
+        if z.to_array().map(code).iter().zip(&self.codes[6..]).all(|(now, before)| now.abs_diff(*before) <= 1) {
+            return Some(*self);
+        }
+        let x = self.row(0) - z * self.row(0).dot(z);
+        (x.length() > 0.5).then(|| {
+            let x = x.normalize();
+            Self::of([x, z.cross(x), z])
+        })
+    }
+
+    fn of(rows: [Vec3; 3]) -> Self {
         let mut codes = [0; 9];
         for (row, axis) in rows.iter().enumerate() {
             for (column, value) in axis.to_array().iter().enumerate() {
@@ -144,8 +166,11 @@ pub struct Levels {
     /// In whole metres.
     pub anchor: IVec3,
     pub levels: [Level; LEVELS],
-    /// Changes when the sun turns: nothing drawn before is of any use.
+    /// Changes when the sun jumps: nothing drawn before is of any use.
     pub light_epoch: u32,
+    /// By how much the light turned since the frame before, in radians, when it turned a
+    /// little: around the camera, and the pages stay ([`Clipmap`]).
+    pub turn: f32,
 }
 
 impl Levels {
@@ -251,33 +276,64 @@ pub fn slot(page: IVec2) -> u32 {
     (wrapped.y * LEVEL_PAGES as i32 + wrapped.x) as u32
 }
 
+/// A light that turns by more than this many pixels in a frame has jumped: what the pages
+/// hold would be off by four texels at once. Less is not a jump even when it comes all at
+/// once: the sky moves its sun in steps of a fiftieth of a degree, about a pixel, however
+/// slow the day is (`sky.rs` compares rotations by their angle, which single precision
+/// does not tell below that).
+const JUMP: f32 = 2.0;
+
 /// What stays from one frame to the next: the anchor, the light, and where each level measures
 /// its depths from.
+///
+/// A sun that goes with the time of day turns at every frame. Throwing the pages away at
+/// every frame would keep nothing, so a light that turns a little turns **around the
+/// camera**: the place of the camera along the axes of the light stays what it was, and
+/// with it the addresses of the pages. What a page holds is then off by the angle times
+/// its distance from the camera, which near the camera is very little; the pages count it
+/// and are drawn again in turn (`keep` in `pages.wesl`, `windows.rs`).
 #[derive(Clone, Debug, Default)]
 pub struct Clipmap {
     axes: Option<Axes>,
     anchor: IVec3,
+    /// Where the anchor is along the axes of the light, in metres: what the turns around
+    /// the camera made of it, not the axes times the anchor.
+    anchor_light: DVec3,
     light_epoch: u32,
     /// Per level: the middle of its depths along the light, in metres, and its epoch.
     middles: [(f64, u32); LEVELS],
 }
 
 impl Clipmap {
-    /// The levels around a camera at `eye`, for a light with this rotation.
-    pub fn update(&mut self, eye: Vec3, light: Quat) -> Levels {
-        let axes = Axes::new(light);
+    /// The levels around a camera at `eye`, for a light with this rotation. `pixel`: the
+    /// size of a pixel of the camera a metre away.
+    pub fn update(&mut self, eye: Vec3, light: Quat, pixel: f32) -> Levels {
+        let towards = Mat3::from_quat(light.normalize()).z_axis;
+        let axes = self.axes.and_then(|before| before.carried(towards)).unwrap_or_else(|| Axes::new(light));
         let eye = eye.as_dvec3();
-        let turned = self.axes != Some(axes);
+        // How far the light turned: the most any of its axes moved.
+        let turn = self.axes.map(|before| (0..3).map(|row| (axes.row(row) - before.row(row)).length()).fold(0.0, f32::max));
+        let turned = turn.is_none_or(|turn| turn > pixel * JUMP);
+        let near = |eye: DVec3| ((eye / ANCHOR_STEP).round() * ANCHOR_STEP).as_ivec3();
         if turned {
-            self.axes = Some(axes);
             self.light_epoch = self.light_epoch.wrapping_add(1);
+            self.anchor = near(eye);
+            self.anchor_light = axes.light(self.anchor.as_dvec3());
+        } else {
+            let from_anchor = eye - self.anchor.as_dvec3();
+            if let Some(before) = self.axes.filter(|before| *before != axes) {
+                // Around the camera: it stays where it was along the axes.
+                self.anchor_light += before.light(from_anchor) - axes.light(from_anchor);
+            }
+            if from_anchor.abs().max_element() > ANCHOR_REACH {
+                let next = near(eye);
+                self.anchor_light += axes.light((next - self.anchor).as_dvec3());
+                self.anchor = next;
+            }
         }
-        let anchor = self.anchor.as_dvec3();
-        if turned || (eye - anchor).abs().max_element() > ANCHOR_REACH {
-            self.anchor = ((eye / ANCHOR_STEP).round() * ANCHOR_STEP).as_ivec3();
-        }
-        let anchor = axes.light(self.anchor.as_dvec3());
-        let eye = axes.light(eye);
+        self.axes = Some(axes);
+        let anchor = self.anchor_light;
+        let eye = anchor + axes.light(eye - self.anchor.as_dvec3());
         let mut levels = [Level { anchor_page: IVec2::ZERO, window: IVec2::ZERO, offset: [0; 2], depth: 0, epoch: 0 }; LEVELS];
         for (index, level) in levels.iter_mut().enumerate() {
             let (page, reach) = (page(index), depth_reach(index));
@@ -298,13 +354,16 @@ impl Clipmap {
                 epoch: *epoch,
             };
         }
-        Levels { axes, anchor: self.anchor, levels, light_epoch: self.light_epoch }
+        Levels { axes, anchor: self.anchor, levels, light_epoch: self.light_epoch, turn: if turned { 0.0 } else { turn.unwrap_or(0.0) } }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pixel a metre away: 1080 rows and a field of view of sixty degrees or so.
+    const PIXEL: f32 = 0.001;
 
     fn sun() -> Quat {
         Quat::from_euler(bevy::math::EulerRot::ZYX, 0.7, -0.4, 0.9)
@@ -343,14 +402,14 @@ mod tests {
     fn a_page_is_the_same_square_wherever_the_camera_is() {
         let mut clipmap = Clipmap::default();
         let point = Vec3::new(812.25, -1403.5, 37.75);
-        let first = clipmap.update(point + Vec3::new(3.0, 1.0, 2.0), sun());
+        let first = clipmap.update(point + Vec3::new(3.0, 1.0, 2.0), sun(), PIXEL);
         let places: Vec<_> = (0..LEVELS).map(|level| first.place(level, point)).collect();
         let depths: Vec<_> = (0..LEVELS).map(|level| first.depth(level, point)).collect();
         // A walk of three hundred metres: the anchor moves, the pages do not.
         let mut anchors = std::collections::HashSet::new();
         for step in 1..=300 {
             let eye = point + Vec3::new(3.0 + step as f32, 1.0 - step as f32 * 0.4, 2.0);
-            let levels = clipmap.update(eye, sun());
+            let levels = clipmap.update(eye, sun(), PIXEL);
             anchors.insert(levels.anchor);
             assert_eq!(levels.light_epoch, first.light_epoch);
             for level in 0..LEVELS {
@@ -371,7 +430,7 @@ mod tests {
     fn the_window_of_a_level_is_around_the_camera() {
         let mut clipmap = Clipmap::default();
         let eye = Vec3::new(-250.0, 90.0, 12.0);
-        let levels = clipmap.update(eye, sun());
+        let levels = clipmap.update(eye, sun(), PIXEL);
         for level in 0..LEVELS {
             let (page, _) = levels.place(level, eye);
             assert_eq!(page - levels.levels[level].window, IVec2::splat(64), "level {level}");
@@ -389,7 +448,7 @@ mod tests {
     fn the_view_of_a_level_holds_its_window() {
         let mut clipmap = Clipmap::default();
         let eye = Vec3::new(1250.0, -90.0, 30.0);
-        let levels = clipmap.update(eye, sun());
+        let levels = clipmap.update(eye, sun(), PIXEL);
         for level in [0, 5, 11, LEVELS - 1] {
             let (world_from_view, clip_from_view) = levels.window_view(level);
             let clip_from_world = clip_from_view * world_from_view.inverse();
@@ -408,7 +467,7 @@ mod tests {
     fn a_square_of_pages_is_drawn_with_the_texels_and_depths_of_its_level() {
         let mut clipmap = Clipmap::default();
         let eye = Vec3::new(-420.0, 310.0, 55.0);
-        let levels = clipmap.update(eye, sun());
+        let levels = clipmap.update(eye, sun(), PIXEL);
         for level in [4, 9, 13] {
             let (page_of_eye, _) = levels.place(level, eye);
             let first = page_of_eye - IVec2::new(5, 9);
@@ -433,7 +492,7 @@ mod tests {
     fn depth_grows_towards_the_light_and_holds_what_a_level_sees() {
         let mut clipmap = Clipmap::default();
         let eye = Vec3::new(40.0, -700.0, 150.0);
-        let levels = clipmap.update(eye, sun());
+        let levels = clipmap.update(eye, sun(), PIXEL);
         let towards = levels.axes.towards();
         for level in 0..LEVELS {
             let here = levels.depth(level, eye);
@@ -450,11 +509,11 @@ mod tests {
     fn a_level_measures_its_depths_from_the_same_place_while_it_can() {
         let mut clipmap = Clipmap::default();
         let towards = Axes::new(sun()).towards();
-        let first = clipmap.update(Vec3::ZERO, sun());
+        let first = clipmap.update(Vec3::ZERO, sun(), PIXEL);
         // Sixty metres towards the sun: the first level tells apart 164 m each way.
-        let near = clipmap.update(towards * 60.0, sun());
+        let near = clipmap.update(towards * 60.0, sun(), PIXEL);
         assert_eq!(near.levels[0].epoch, first.levels[0].epoch);
-        let far = clipmap.update(towards * 120.0, sun());
+        let far = clipmap.update(towards * 120.0, sun(), PIXEL);
         assert_ne!(far.levels[0].epoch, first.levels[0].epoch);
         assert_eq!(far.levels[3].epoch, first.levels[3].epoch);
         assert!((0.3..0.7).contains(&far.depth(0, towards * 120.0)));
@@ -463,9 +522,9 @@ mod tests {
     #[test]
     fn a_sun_that_turns_is_another_shadow_map() {
         let mut clipmap = Clipmap::default();
-        let first = clipmap.update(Vec3::ZERO, sun());
-        assert_eq!(clipmap.update(Vec3::X, sun()).light_epoch, first.light_epoch);
-        let turned = clipmap.update(Vec3::X, sun() * Quat::from_rotation_x(0.001));
+        let first = clipmap.update(Vec3::ZERO, sun(), PIXEL);
+        assert_eq!(clipmap.update(Vec3::X, sun(), PIXEL).light_epoch, first.light_epoch);
+        let turned = clipmap.update(Vec3::X, sun() * Quat::from_rotation_x(0.004), PIXEL);
         assert_ne!(turned.light_epoch, first.light_epoch);
         assert!(turned.levels.iter().zip(&first.levels).all(|(now, before)| now.epoch != before.epoch));
     }
@@ -474,7 +533,7 @@ mod tests {
     fn a_box_falls_on_the_pages_of_its_corners() {
         let mut clipmap = Clipmap::default();
         let eye = Vec3::new(120.0, -75.0, 9.0);
-        let levels = clipmap.update(eye, sun());
+        let levels = clipmap.update(eye, sun(), PIXEL);
         let (low, high) = (eye + Vec3::new(2.0, -1.0, 0.0), eye + Vec3::new(3.5, 0.5, 2.0));
         for level in 0..LEVELS {
             let Some((first, last)) = levels.pages_of(level, low, high) else {
@@ -499,6 +558,65 @@ mod tests {
         assert!((last - first).max_element() <= 1);
         // A grain of sand is nothing to a level whose texels are metres.
         assert_eq!(levels.pages_of(15, low, low + Vec3::splat(0.01)), None);
+    }
+
+    #[test]
+    fn a_sun_that_turns_a_little_keeps_its_pages_around_the_camera() {
+        let mut clipmap = Clipmap::default();
+        let eye = Vec3::new(830.0, -415.0, 40.0);
+        let first = clipmap.update(eye, sun(), PIXEL);
+        // A hundred frames of a day of ten minutes at sixty frames a second.
+        let step = std::f32::consts::TAU / (600.0 * 60.0);
+        let mut levels = first.clone();
+        for frame in 1..=100 {
+            levels = clipmap.update(eye, sun() * Quat::from_rotation_y(step * frame as f32), PIXEL);
+            assert_eq!(levels.light_epoch, first.light_epoch, "frame {frame}");
+            assert!(levels.turn > step * 0.5 && levels.turn < step * 2.0, "frame {frame}: {}", levels.turn);
+        }
+        assert_ne!(levels.axes, first.axes);
+        let turned = step * 100.0;
+        for level in 0..LEVELS {
+            assert_eq!(levels.levels[level].epoch, first.levels[level].epoch);
+            // The camera is where it was, and a point is off by no more than the angle times
+            // its distance from the camera.
+            let at = |levels: &Levels, world: Vec3| {
+                let (page, inside) = levels.place(level, world);
+                page.as_dvec2() * f64::from(PAGE) + inside.as_dvec2()
+            };
+            let moved = (at(&levels, eye) - at(&first, eye)).length();
+            assert!(moved < 0.05, "level {level}: the camera moved by {moved} texels");
+            for away in [Vec3::new(3.0, 0.0, 0.0), Vec3::new(0.0, -40.0, 5.0), Vec3::new(-300.0, 200.0, -20.0)] {
+                let moved = (at(&levels, eye + away) - at(&first, eye + away)).length() * texel(level);
+                let most = f64::from(away.length() * turned) * 1.05 + texel(level) * 0.1;
+                assert!(moved <= most, "level {level}, {away}: moved by {moved} m, at most {most}");
+            }
+        }
+        // The camera walks on while the sun turns, past where the anchor moves: still the same pages.
+        let far = eye + Vec3::new(250.0, 0.0, 0.0);
+        let walked = clipmap.update(far, sun() * Quat::from_rotation_y(step * 101.0), PIXEL);
+        assert_ne!(walked.anchor, levels.anchor);
+        assert_eq!(walked.light_epoch, first.light_epoch);
+        let (page, inside) = walked.place(9, eye);
+        let (before, was) = levels.place(9, eye);
+        let moved = ((page - before).as_vec2() * PAGE as f32 + inside - was).length() * texel(9) as f32;
+        assert!(moved <= 250.0 * step * 1.05 + 0.01, "moved by {moved} m");
+    }
+
+    #[test]
+    fn a_light_is_its_direction() {
+        let mut clipmap = Clipmap::default();
+        let first = clipmap.update(Vec3::ZERO, sun(), PIXEL);
+        // Turned around its own direction, by a lot: the same light.
+        let spun = clipmap.update(Vec3::ZERO, sun() * Quat::from_rotation_z(0.8), PIXEL);
+        assert_eq!((spun.axes, spun.turn, spun.light_epoch), (first.axes, 0.0, first.light_epoch));
+        // Its direction moves a little while it spins a lot: it turned a little.
+        let moved = clipmap.update(Vec3::ZERO, sun() * Quat::from_rotation_x(0.0001) * Quat::from_rotation_z(1.9), PIXEL);
+        assert_eq!(moved.light_epoch, first.light_epoch);
+        assert!((moved.turn - 0.0001).abs() < 0.00002, "{}", moved.turn);
+        // And the axes stay at right angles, of length one.
+        let (x, y, z) = (moved.axes.row(0), moved.axes.row(1), moved.axes.row(2));
+        assert!(x.dot(y).abs() < 1e-6 && x.dot(z).abs() < 1e-6 && (x.cross(y) - z).length() < 1e-6);
+        assert!((z - (sun() * Quat::from_rotation_x(0.0001) * Vec3::Z)).length() < 1e-6);
     }
 
     #[test]

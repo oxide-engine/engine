@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn a_level_is_a_view_of_its_window() {
         let mut clipmap = crate::virtual_shadows::clipmap::Clipmap::default();
-        let levels = clipmap.update(Vec3::new(10.0, -40.0, 3.0), Quat::from_rotation_x(-0.9));
+        let levels = clipmap.update(Vec3::new(10.0, -40.0, 3.0), Quat::from_rotation_x(-0.9), 0.001);
         let camera = ExtractedView {
             retained_view_entity: bevy::render::view::RetainedViewEntity::new(Entity::PLACEHOLDER.into(), None, 0),
             clip_from_view: Mat4::IDENTITY,

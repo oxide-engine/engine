@@ -27,7 +27,9 @@ struct Page {
     /// Of its level and of the light when it was taken: others now, and it is of no use.
     epoch: u32,
     light_epoch: u32,
-    pad0: u32,
+    /// How far what it holds is from where it should be, in texels, since the sun turned
+    /// a little at a time after it was drawn.
+    drift: f32,
     pad1: u32,
 }
 
@@ -40,7 +42,7 @@ struct Immediates {
 /// A square of pages of one level that Bevy drew its meshes into: `GpuSquare` in `mod.rs`.
 struct Square {
     level: u32,
-    /// Of Bevy's shadow texture.
+    /// Of Bevy's shadow texture, and [`AGAIN`].
     layer: u32,
     /// Its first page.
     first: vec2<i32>,
@@ -103,6 +105,25 @@ const STAT_WHOLE: u32 = 12u;
 /// The pages for what moves, of this frame.
 const MOVING_PLACED: u32 = 13u;
 const LISTS: u32 = 16u;
+
+/// In the layer of a square: its pages are drawn again, the sun has turned since.
+const AGAIN: u32 = 0x80000000u;
+/// A page whose content is off by more than this many texels is of no use. Those on screen
+/// are drawn again before (`pace` in `windows.rs`), unless the sun goes faster than the
+/// squares of a frame can follow; this is for those, and for the pages nobody looks at.
+const DRIFT_MOST: f32 = 6.0;
+
+/// Whether a page is in one of the squares that are drawn again in this frame.
+fn drawn_again(level: u32, page: vec2<i32>) -> bool {
+    for (var number = 0u; number < vsm_frame.squares; number++) {
+        let square = squares[number];
+        let inside = page - square.first;
+        if square.level == level && (square.layer & AGAIN) != 0u && all(inside >= vec2(0)) && all(inside < vec2(i32(vsm_frame.square_pages))) {
+            return true;
+        }
+    }
+    return false;
+}
 
 const GOES: u32 = 0u;
 const STALE: u32 = 1u;
@@ -207,7 +228,16 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
         let entry = page.level * 16384u + slot;
         let wanted = asked(page.level, slot);
         let age = vsm_frame.frame - page.asked;
+        // The light turned around the camera: what the page holds moved by the angle times
+        // how far it is, the farthest of its texels.
+        var drift = page.drift;
+        if vsm_frame.turn > 0.0 {
+            let centre = (vec2<f32>(at - level.anchor_page) + 0.5) * f32(VSM_PAGE);
+            drift += vsm_frame.turn * (distance(centre, vsm_texels(page.level, vsm_frame.eye.xyz)) + f32(VSM_PAGE));
+            pool[index].drift = drift;
+        }
         let usable = vsm_frame.reset == 0u
+            && drift <= DRIFT_MOST
             && page.light_epoch == vsm_frame.light_epoch
             && page.epoch == level.epoch
             && all(inside >= vec2(0))
@@ -271,15 +301,20 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
         // The page of the window that has this place in the table.
         let window = vsm_frame.levels[level].window;
         let at = window + ((vec2(i32(slot & 127u), i32(slot >> 7u)) - window) & vec2(VSM_LEVEL_PAGES - 1));
-        pool[taken] = Page(level, at.x, at.y, vsm_frame.frame, vsm_frame.levels[level].epoch, vsm_frame.light_epoch, 0u, 0u);
+        pool[taken] = Page(level, at.x, at.y, vsm_frame.frame, vsm_frame.levels[level].epoch, vsm_frame.light_epoch, 0.0, 0u);
         entry = taken + 1u;
         table[index] = entry;
     }
-    if (entry & VALID) == 0u {
+    // A page in a square that is drawn again is drawn again whole: Bevy's meshes are in
+    // the square, in this same frame.
+    let window = vsm_frame.levels[level].window;
+    let page = window + ((vec2(i32(slot & 127u), i32(slot >> 7u)) - window) & vec2(VSM_LEVEL_PAGES - 1));
+    if (entry & VALID) == 0u || drawn_again(level, page) {
         let place = atomicAdd(&lists[PLACED], 1u);
         if place >= vsm_frame.places {
             atomicAdd(&lists[STAT_WAITING], 1u);
         } else {
+            pool[(entry & PHYSICAL) - 1u].drift = 0.0;
             places[level * VSM_LEVEL_WORDS + slot] = place + 1u;
             let drawn = LISTS + 3u * vsm_frame.pool_pages + place * 2u;
             atomicStore(&lists[drawn], (entry & PHYSICAL) - 1u);

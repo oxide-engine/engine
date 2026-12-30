@@ -253,7 +253,8 @@ struct GpuFrame {
     moving_levels: u32,
     moving_pages: u32,
     moving_first: u32,
-    pad: [u32; 3],
+    turn: f32,
+    pad: [u32; 2],
     levels: [GpuLevel; LEVELS],
     /// What the lighting reads (`sample.wesl`): 0 to 8 the axes, 9 to 11 the anchor, 12 the
     /// bias, 13 and 14 how far off a surface it is read, then eight for each level from 16 on.
@@ -310,7 +311,8 @@ impl GpuFrame {
             moving_levels: 0,
             moving_pages: 0,
             moving_first: 0,
-            pad: [0; 3],
+            turn: levels.turn,
+            pad: [0; 2],
             levels: gpu_levels,
             params,
         }
@@ -478,6 +480,9 @@ struct Buffers {
     lists: Buffer,
     squares: Buffer,
     moving: Buffer,
+    /// The requests of the frame as the pixels made them, for the report: they are written
+    /// over before it is read.
+    asked: Buffer,
     /// The pages what moves falls on, then those that are of no use any more: a bit each.
     changes: Buffer,
     pool_pages: u32,
@@ -508,6 +513,8 @@ pub(crate) struct VirtualShadows {
     meshes_later: bool,
     /// The pages of [`ShadowChanges`] were marked in the frame before: they are to be wiped.
     marked: bool,
+    /// The epoch of the light in the last frame, to say when it jumps.
+    light_epoch: u32,
     /// The levels that draw what moves at every frame, and the finest it is drawn in.
     moving_levels: u32,
     moving_first: u32,
@@ -680,7 +687,17 @@ fn prepare(
     if std::mem::take(&mut changes.everything) {
         shadows.reset = true;
         changes.stale.clear();
+        if settings.stats {
+            info!("virtual shadows: every page is drawn again, too much changed among what casts (meshes that loaded, or many places at once)");
+        }
     }
+    if settings.stats && !changes.stale.is_empty() {
+        info!("virtual shadows: {} places where what stands still changed", changes.stale.len());
+    }
+    if settings.stats && shadows.light_epoch != levels.light_epoch {
+        info!("virtual shadows: the sun jumped, every page is drawn again");
+    }
+    shadows.light_epoch = levels.light_epoch;
     let marked = !changes.stale.is_empty() || (moving_pages > 0 && !changes.moving.is_empty());
     if marked || shadows.marked {
         let mut masks = vec![0u32; 2 * MASK_WORDS];
@@ -706,7 +723,9 @@ fn prepare(
             && let Some(square) = placed.squares.get(*cascade_index)
             && count < MOST_SQUARES
         {
-            squares[count] = GpuSquare { level: square.level, layer: layer as u32, first: square.first.to_array() };
+            // The high bit: its pages are drawn again, the sun has turned (`AGAIN` in `pages.wesl`).
+            let again = if *cascade_index >= placed.refresh_from { 1 << 31 } else { 0 };
+            squares[count] = GpuSquare { level: square.level, layer: layer as u32 | again, first: square.first.to_array() };
             count += 1;
         }
     }
@@ -750,6 +769,7 @@ impl Buffers {
         // The levels of what stands still, then those of what moves.
         let places = buffer("virtual_shadow_places", 2 * LEVELS as u64 * LEVEL_WORDS, storage);
         let moving = buffer("virtual_shadow_moving", LEVELS as u64 * 16384, storage);
+        let asked = buffer("virtual_shadow_asked", REQUEST_WORDS, BufferUsages::COPY_DST | BufferUsages::COPY_SRC);
         let changes = buffer("virtual_shadow_changes", 2 * MASK_WORDS as u64, storage);
         let table = buffer("virtual_shadow_table", LEVELS as u64 * 16384, storage);
         let requests = buffer("virtual_shadow_requests", REQUEST_WORDS, storage | BufferUsages::COPY_SRC);
@@ -798,6 +818,7 @@ impl Buffers {
             lists,
             squares,
             moving,
+            asked,
             changes,
             pool_pages,
             moving_pages,
@@ -805,7 +826,7 @@ impl Buffers {
             scratch_pages,
             scratch,
             group,
-            report: ReadbackRing::new(device, "virtual_shadow_report", (COUNTERS + REQUEST_WORDS) * 4, 4),
+            report: ReadbackRing::new(device, "virtual_shadow_report", (COUNTERS + 2 * REQUEST_WORDS) * 4, 4),
         }
     }
 }
@@ -944,6 +965,9 @@ fn virtual_shadow_pass(
         }
     }
 
+    // The requests as the pixels made them, for the main world.
+    ctx.command_encoder().copy_buffer_to_buffer(&buffers.requests, 0, &buffers.asked, 0, Some(REQUEST_WORDS * 4));
+
     // Facet's clusters, into the places of the frame. (`r.shadows.virtual_debug` 16: without
     // them, to see what Bevy's meshes cast by themselves.)
     let drew = (settings.debug & 16) != 0
@@ -1034,10 +1058,11 @@ fn virtual_shadow_pass(
         pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
         pass.dispatch_workgroups(PAGE / 8, PAGE / 8, buffers.moving_pages);
     }
-    let (lists, requests) = (buffers.lists.clone(), buffers.requests.clone());
+    let (lists, requests, asked) = (buffers.lists.clone(), buffers.requests.clone(), buffers.asked.clone());
     buffers.report.copy(&mut ctx, |ctx, destination| {
         ctx.command_encoder().copy_buffer_to_buffer(&lists, 0, destination, 0, Some(COUNTERS * 4));
         ctx.command_encoder().copy_buffer_to_buffer(&requests, 0, destination, COUNTERS * 4, Some(REQUEST_WORDS * 4));
+        ctx.command_encoder().copy_buffer_to_buffer(&asked, 0, destination, (COUNTERS + REQUEST_WORDS) * 4, Some(REQUEST_WORDS * 4));
     });
     span.end(ctx.command_encoder());
 }
@@ -1049,13 +1074,14 @@ fn read_report(mut shadows: ResMut<VirtualShadows>, settings: Res<VirtualShadowS
     let shadows = &mut *shadows;
     let Some(buffers) = &mut shadows.buffers else { return };
     let Some(bytes) = buffers.report.poll(&device).pop() else { return };
-    if bytes.len() < ((COUNTERS + REQUEST_WORDS) * 4) as usize {
+    if bytes.len() < ((COUNTERS + 2 * REQUEST_WORDS) * 4) as usize {
         return;
     }
     let words: &[u32] = bytemuck::cast_slice(&bytes);
-    let (counters, waiting) = words.split_at(COUNTERS as usize);
+    let (counters, pages) = words.split_at(COUNTERS as usize);
+    let (waiting, asked) = pages.split_at(REQUEST_WORDS as usize);
     if let Ok(mut report) = reports.0.lock() {
-        *report = Some(Report { serial: counters[9], waiting: waiting.to_vec() });
+        *report = Some(Report { serial: counters[9], waiting: waiting.to_vec(), asked: asked[..REQUEST_WORDS as usize].to_vec() });
     }
     if !settings.stats || shadows.frame.wrapping_sub(shadows.told) < 120 {
         return;
@@ -1110,7 +1136,7 @@ mod tests {
     #[test]
     fn the_lighting_gets_the_levels_as_codes() {
         let mut clipmap = clipmap::Clipmap::default();
-        let levels = clipmap.update(Vec3::new(-300.0, 45.0, 12.0), Quat::from_rotation_x(-0.8));
+        let levels = clipmap.update(Vec3::new(-300.0, 45.0, 12.0), Quat::from_rotation_x(-0.8), 0.001);
         let frame = GpuFrame::new(&levels, Vec3::ZERO, 0.001, 0.5, [1.5, 2.0]);
         assert!(frame.params.iter().all(|code| *code <= clipmap::CODE));
         assert_eq!(frame.params[12], (8.5f32 * 65536.0) as u32);

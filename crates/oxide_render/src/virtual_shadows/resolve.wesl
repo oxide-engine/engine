@@ -149,7 +149,8 @@ fn square_vertex(@builtin(instance_index) instance: u32, @builtin(vertex_index) 
         return nothing;
     }
     let at = page_square((entry & PHYSICAL) - 1u, corner, 0u);
-    return SquareVertex(at.position, at.origin, vec3(cell * u32(VSM_PAGE), square.layer));
+    // The high bit of the layer says something else (`AGAIN` in `pages.wesl`).
+    return SquareVertex(at.position, at.origin, vec3(cell * u32(VSM_PAGE), square.layer & 0x7fffffffu));
 }
 
 /// The rows of what Bevy draws go down while those of a level go up

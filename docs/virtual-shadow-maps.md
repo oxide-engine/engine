@@ -147,24 +147,43 @@ those few frames the shadow of the terrain there comes from a wider level.
 Not done: the instances a batch hides for its far copies say nothing; the streaming of Facet's own detail does not
 refresh a page drawn while it was coarse.
 
-### A sun that turns (designed, not written)
+### A sun that turns
 
-Today any change of the direction of the light throws every page away. A sun that goes with the time of day changes
-at every frame, so nothing would ever be kept and the terrain, which comes late, would never be there.
+A sun that goes with the time of day changes direction at every frame. Throwing every page away each time would keep
+nothing, and the terrain, which comes late, would never be there.
 
 Turning the light by a small angle moves what a page holds by `distance from the pivot x angle`. With the camera as the
 pivot that is the same share of a texel at every level, because the texels of a level are as large as the pixels that
-read it: `angle / size of a pixel`. A day of 24 hours at 100 frames a second is 0.0004 texels a frame; a day of 24
-minutes 0.02; a day of 10 minutes 0.06. So:
+read it: about `angle / size of a pixel`. So:
 
-- the levels keep their pages and their addresses while the light turns a little, around the camera (the place of the
-  anchor in the light's space is kept and corrected, not computed again from the axes), and the lighting follows the
-  sun at every frame;
-- every page counts how far what it holds has drifted, in texels, and beyond one texel it is of no use;
-- the pages on screen are drawn again in turn before they get there: a square of Bevy's meshes at a time, with Facet
-  drawing the same pages in the same frame, so that a page is never without its terrain. How many squares a frame
-  follows from how fast the sun goes, up to the cascades the light has;
-- a jump (more than half a texel in a frame: the slider of the time of day, a cut) throws everything away as today.
+- **The light turns around the camera and the pages stay** (`Clipmap`): the place of the anchor along the axes of the
+  light is kept and corrected at every turn, not computed again from the axes, so the camera and the addresses of the
+  pages stay where they were. The lighting follows the sun at every frame.
+- **A light is its direction.** The axes across it are carried from one frame to the next with the least turn that
+  follows the direction (`Axes::carried`). The transform of a sun spins around its own direction faster than it
+  crosses the sky, and that is nothing to a shadow.
+- **Every page counts how far what it holds has drifted**, in texels (`keep` in `pages.wesl`: the angle of the frame
+  times its distance from the camera). Beyond 6 texels it is of no use and is drawn as a new page.
+- **The pages on screen are drawn again in turn** long before that: the main world lays squares over them
+  (`squares_over`, by the pages the renderer says were asked for) and goes through them, round after round, while the
+  sun turns and once more when it stops. A square of a round is drawn by Bevy with its meshes, and Facet draws the
+  same pages in the same frame, so a page is never without its terrain. How many squares a frame follows from how fast
+  the sun goes (`pace`), one at least, as many as the light has cascades at most; the round comes before the pages
+  that wait for their terrain, which it also serves.
+- **A jump** (more than two pixels in a frame: the slider of the time of day, a cut) throws everything away, as before.
+
+What it does in the Landscape template, standing at cam4 (GPU, virtual shadows + Bevy's shadow passes; 2.9 + 0.0 ms
+with the sun still): a day of 24 hours 3.0 + 0.1 ms; 24 minutes 3.3 + 0.3; 10 minutes 3.7 + 0.5; 5 minutes 3.9 + 0.6;
+2 minutes 4.7 + 0.8. In all of them the pages are kept and none waits for its terrain. The same picture with the sun
+going, just stopped, and with the cascades at that hour: `C:\oxide-vsm\shots\sheet_sunab.jpg`.
+
+The sky does not move its sun at every frame but in steps of about a fiftieth of a degree, nearly a pixel: `sky.rs`
+changes the rotation of the light when `angle_between` says it differs, and in single precision that angle is not told
+below 0.0003 radians. The limits above are set so that a step is not a jump. With a sun that moved at every frame the
+shadows would move more smoothly, here and with the cascades.
+
+Not done: what is far above a point (a ridge) moves its shadow fast, and a page drawn again every few frames shows it
+in steps; the pages nobody asks for while the sun turns are thrown away when they have drifted, not drawn again.
 
 ## What is left out, and why
 
@@ -204,8 +223,8 @@ a wrong picture:
 
 1. **Pages on screen** (done): this document; marking, pool and page table; Facet and the terrain into pages; the
    lighting reads them, with the soft sun; pictures and times next to the cascades.
-2. **What moves**: pages of what moves for the wind near the camera and for Facet's instances that move (done);
-   pages drawn again where what stands still changes (done); the sun that turns (designed).
+2. **What moves** (done): pages of what moves for the wind near the camera and for Facet's instances that move;
+   pages drawn again where what stands still changes; the sun that turns.
 3. **Bevy's meshes that move**, masked graph materials of Facet, squares only for what changed.
 4. **The other readers**: the height fog, the particles and Bevy's volumetric fog read the cascades by themselves, not
    through `fetch_directional_shadow`; forward cameras; a second sun.
@@ -213,7 +232,7 @@ a wrong picture:
 
 ## State
 
-2026-12-30, milestone 2 without the sun that turns. Landscape template, window of 1920 x 1080 (drawn at 67 %),
+2026-12-30, milestone 2. Landscape template, window of 1920 x 1080 (drawn at 67 %),
 development build, RTX 4080, next to the six cascades the engine gives that sun (`sun_shadows.rs`), in the same run.
 Frame / GPU, in milliseconds; in brackets the shadows alone on the GPU.
 
@@ -245,7 +264,6 @@ Pictures: a pole moved by hand keeps its shadow, leaves none behind, and one tak
 
 What is wrong or missing:
 
-- A sun that turns throws everything away at every frame: designed above, not written.
 - On a rock the sun grazes, under trees, thin lines of light a few pixels wide and metres long, which the cascades do
   not have: gaps between branches, stretched. They are there without the pages of what moves too. Not decided whether
   the penumbra should widen there.
