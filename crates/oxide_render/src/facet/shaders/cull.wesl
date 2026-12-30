@@ -85,6 +85,11 @@ struct Occlusion {
     /// The main camera, position and scale like `lod_camera`. Bulk instances
     /// disappear beyond their draw distance from it, in its shadows too.
     camera: vec4<f32>,
+    /// How far from the camera a plant casts a shadow, in times its height (0 = no limit).
+    plant_reach: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 }
 
 struct Immediates {
@@ -335,11 +340,17 @@ fn push_post(counter: u32) -> u32 {
 
 /// Bulk instances disappear beyond a distance and may cast no shadow.
 fn wanted(instance: Instance) -> bool {
-    if (instance.flags & 0x80000000u) != 0u && occlusion.frustum_planes == 4u {
+    let shadow = occlusion.frustum_planes == 4u;
+    if (instance.flags & 0x80000000u) != 0u && shadow {
         return false;
     }
-    return instance.draw_distance <= 0.0
-        || distance(instance.world_from_local[3].xyz, occlusion.camera.xyz) <= instance.draw_distance;
+    let away = distance(instance.world_from_local[3].xyz, occlusion.camera.xyz);
+    // The height of the whole plant (`Foot::tall`), 0 for what is not one.
+    let tall = instance.local_from_world[0].w;
+    if shadow && occlusion.plant_reach > 0.0 && tall > 0.0 && away > tall * occlusion.plant_reach {
+        return false;
+    }
+    return instance.draw_distance <= 0.0 || away <= instance.draw_distance;
 }
 
 @compute @workgroup_size(64, 1, 1)

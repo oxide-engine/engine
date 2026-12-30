@@ -270,6 +270,11 @@ A level says how far the shadows of its sun reach and where the first cascade en
 
 Bevy allows four cascades; `third_party/bevy_pbr` raises the limit to ten. The component of the level keeps what the level asked for, for the Details panel and for a save: the engine's bounds are in it only while Bevy builds the cascades (`PostUpdate`) and while it copies the lights for the renderer. Cascades that start beyond 40 m are not drawn at every frame where there is vegetation (`facet/far_shadows.rs`).
 
+A plant of the terrain casts a shadow up to a distance that goes with its height, `r.shadows.plant_reach` times (150; `wanted` in
+`cull.wesl`): there the shadow is some seven pixels tall in a window 1080 high. So the grass of a meadow casts for some tens of metres, in
+the cascades that have texels for it, and a wood as far as it is seen. In the meadow of the Landscape template the grass casts at the price
+its shadows had without it: the far shadows of shrubs and saplings, that nobody saw, cost as much.
+
 Both read `oxide.render.state` at intervals. The "pinned" inspector is the `DetailsPanel` in `pinned` mode: one entity and a component filter, read by itself via BRP.
 
 **Add** menu and `entity.create`: also `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.

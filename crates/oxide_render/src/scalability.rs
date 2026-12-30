@@ -240,6 +240,8 @@ pub struct ShadowsScalability {
     pub sun_cascades: u32,
     #[reflect(@CvarRange::new(0.05, 4.0), @CvarHelp("How far the shadows of a sun reach, as a share of what its level asks for."))]
     pub sun_distance: f32,
+    #[reflect(@CvarRange::new(0.0, 2000.0), @CvarHelp("How far from the camera a plant casts a shadow, in times its height: grass near, trees far. 0: as far as it is seen."))]
+    pub plant_reach: f32,
 }
 
 impl Default for ShadowsScalability {
@@ -251,6 +253,7 @@ impl Default for ShadowsScalability {
             still_lights: true,
             sun_cascades: 6,
             sun_distance: 1.0,
+            plant_reach: 150.0,
         }
     }
 }
