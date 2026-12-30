@@ -157,15 +157,19 @@ a wrong picture:
 
 ## State
 
-2026-12-30, milestone 1. Landscape template, window of 1920 x 1080 (drawn at 67 %), development build, RTX 4080. The
-cascades are the four of this branch: the six of `shadows/far-cascades` were not merged when this was measured.
+2026-12-30, milestone 1. Landscape template, window of 1920 x 1080 (drawn at 67 %), development build, RTX 4080,
+next to the six cascades the engine gives that sun (`sun_shadows.rs`).
 
-| | Cascades: frame / GPU | Virtual: frame / GPU | Shadows alone on the GPU, cascades / virtual |
+| | Six cascades: frame / GPU | Virtual: frame / GPU | Shadows alone on the GPU, cascades / virtual |
 |---|---|---|---|
-| Standing, three viewpoints on the ground | 8.9 / 7.9, 9.5 / 9.0, 10.1 / 9.7 ms | 9.2 / 5.7, 8.8 / 6.2, 8.9 / 6.7 ms | 3.1 to 4.3 / 0.45 ms |
-| Walking, 5 m/s | 10.0 / 8.8 ms | 9.7 / 7.1 ms | 3.2 / 1.0 ms |
-| Flying low, 40 m/s | 10.8 / 8.4 ms | 11.3 / 5.9 ms | 3.4 / 0.8 ms |
-| Flying high, 120 m/s | 10.4 / 7.1 ms | 10.4 / 5.0 ms | 2.8 / 0.5 ms |
+| Standing, three viewpoints on the ground | 9.6 / 8.3, 10.0 / 9.0, 10.6 / 10.0 ms | 10.0 / 5.5, 9.8 / 5.9, 9.5 / 6.4 ms | 3.5 to 4.8 / 0.4 ms |
+| Walking, 5 m/s | 11.4 / 9.0 ms | 11.2 / 6.9 ms | 3.6 / 0.9 ms |
+| Flying low, 40 m/s | 11.6 / 8.7 ms | 11.2 / 5.6 ms | 3.9 / 0.7 ms |
+| Flying high, 120 m/s | 11.5 / 7.2 ms | 10.6 / 4.8 ms | 3.0 / 0.5 ms |
+
+The frame times are those of the processor, which the script that moves the camera and reads the profiler keeps busy.
+
+From 400 m on the six cascades have the shade of the trees as soft blots; the pages have the shadow of each tree.
 
 Some 130 to 520 pages are in use at a time, of 2048.
 
@@ -176,6 +180,8 @@ do the same for the pages near the camera, and will pay for it.
 What is wrong or missing:
 
 - Nothing that moves moves its shadow: wind, objects, a sun that turns only by throwing everything away.
+- From 600 m, in one picture, a rectangle of the wood a few hundred metres wide has lighter shadows than what is
+  around it: a level or its pages there, not looked into yet.
 - A tree seen against the sun is darker than with the cascades, also with cascades of 8192 texels: the pages hold more
   of its own crown between it and the sun. Which of the two is right is not settled.
 - The height fog, the particles and Bevy's volumetric fog read the cascades directly and find none.

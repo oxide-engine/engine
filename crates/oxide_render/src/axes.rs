@@ -305,7 +305,10 @@ const PATCHES: &[Patch] = &[
 
 /// Applies the edits of a patch, or says which text is missing.
 fn apply(patch: &Patch, source: &str) -> Result<String, &'static str> {
-    let mut text = source.to_owned();
+    // The shaders of `third_party/bevy_pbr` are text in our repository: where git checks
+    // text out with the line endings of Windows (`core.autocrlf`), none of the texts
+    // below, which end their lines as Bevy published them, was found in them.
+    let mut text = source.replace("\r\n", "\n");
     for &(find, replace) in patch.edits {
         if text.matches(find).count() != 1 {
             return Err(find);
@@ -518,6 +521,18 @@ mod tests {
         let registry = bevy_sources();
         for patch in PATCHES {
             let text = shader_of(&registry, patch);
+            if let Err(missing) = apply(patch, &text) {
+                panic!("{}: {missing:?}", patch.file);
+            }
+        }
+    }
+
+    /// A checkout on Windows may give the shaders of `third_party/bevy_pbr` its line endings.
+    #[test]
+    fn the_corrections_apply_whatever_the_line_endings() {
+        let registry = bevy_sources();
+        for patch in PATCHES {
+            let text = shader_of(&registry, patch).replace("\r\n", "\n").replace('\n', "\r\n");
             if let Err(missing) = apply(patch, &text) {
                 panic!("{}: {missing:?}", patch.file);
             }
