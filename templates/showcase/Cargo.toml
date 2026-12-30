@@ -30,6 +30,8 @@ bevy_rapier3d = { path = "{{engine_path}}/third_party/bevy_rapier3d" }
 # The commands of a frame in a few submissions, and compiled shaders kept on disk
 # (third_party/bevy_render/OXIDE.md).
 bevy_render = { path = "{{engine_path}}/third_party/bevy_render" }
+# A sun with as many cascades as its shadows need (third_party/bevy_pbr/OXIDE.md).
+bevy_pbr = { path = "{{engine_path}}/third_party/bevy_pbr" }
 
 # As in the engine: the game's code rebuilds quickly, dependencies run
 # optimized.

@@ -233,6 +233,10 @@ pub struct ShadowsScalability {
     pub soft_sun: bool,
     #[reflect(@CvarHelp("The shadow map of a spot or point light is drawn again only when something in front of it changes. Off: at every frame."))]
     pub still_lights: bool,
+    #[reflect(@CvarRange::new(1.0, 10.0), @CvarHelp("The most cascades the shadows of a sun are split in. A sun gets as many as it takes for no cascade to be more than three times as deep as the one before, up to this."))]
+    pub sun_cascades: u32,
+    #[reflect(@CvarRange::new(0.05, 4.0), @CvarHelp("How far the shadows of a sun reach, as a share of what its level asks for."))]
+    pub sun_distance: f32,
 }
 
 impl Default for ShadowsScalability {
@@ -242,6 +246,8 @@ impl Default for ShadowsScalability {
             point_map_size: 512,
             soft_sun: true,
             still_lights: true,
+            sun_cascades: 6,
+            sun_distance: 1.0,
         }
     }
 }

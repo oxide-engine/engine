@@ -89,8 +89,9 @@ levels use `{{name}}::` in the type paths of the game's own components
 dependency versions match. The `[patch.crates-io]` of a template's `Cargo.toml`
 puts the engine's corrected copies in the place of the published crates:
 `wgpu-hal` (`third_party/wgpu-hal/OXIDE.md`: a game without it takes gigabytes
-more of memory), `bevy_rapier3d` (`third_party/bevy_rapier3d/OXIDE.md`) and
-`bevy_render` (`third_party/bevy_render/OXIDE.md`: a game without it does not compile). A
+more of memory), `bevy_rapier3d` (`third_party/bevy_rapier3d/OXIDE.md`),
+`bevy_render` (`third_party/bevy_render/OXIDE.md`: a game without it does not compile) and
+`bevy_pbr` (`third_party/bevy_pbr/OXIDE.md`: a sun with more than four cascades). A
 project that lacks one gets the line when the editor opens it. `target/`, `Saved/`, `.oxide/`, `Build/`, `Cargo.lock` and `.oxideprj`
 files in a template folder are never copied, so a template can be tried in
 place.

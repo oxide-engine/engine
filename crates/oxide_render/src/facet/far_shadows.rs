@@ -38,9 +38,9 @@ const FAR: f32 = 40.0;
 const TURNS: u32 = 2;
 /// The most pieces a cascade is drawn in.
 const MOST_PIECES: u32 = 4;
-/// Frames after which nothing is left in a map of what was drawn into it, with three far
-/// cascades: from the first piece of a map to the last frame it is shown.
-pub(crate) const MEMORY: u32 = 2 * 3 * MOST_PIECES;
+/// Frames after which nothing is left in a map of what was drawn into it, when every cascade
+/// but the first is far: from the first piece of a map to the last frame it is shown.
+pub(crate) const MEMORY: u32 = 2 * (bevy::pbr::MAX_CASCADES_PER_LIGHT as u32 - 1) * MOST_PIECES;
 /// How far the camera may go before the cascade follows, as a share of its reach.
 const MARGIN: f32 = 0.05;
 /// The same for a camera that goes very fast: the texels are wider, but the map lasts.
