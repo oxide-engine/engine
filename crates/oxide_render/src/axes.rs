@@ -298,8 +298,13 @@ const PATCHES: &[Patch] = &[
 ];
 
 /// Applies the edits of a patch, or says which text is missing.
+///
+/// The texts to look for end their lines with a line feed. The shaders of the crates we
+/// keep a copy of (`third_party/bevy_pbr`) come from a checkout, and Git for Windows gives
+/// them carriage returns too: four corrections stopped applying, and with them the soft
+/// shadows of the sun and the axes of the sky. The source is read without them.
 fn apply(patch: &Patch, source: &str) -> Result<String, &'static str> {
-    let mut text = source.to_owned();
+    let mut text = source.replace("\r\n", "\n");
     for &(find, replace) in patch.edits {
         if text.matches(find).count() != 1 {
             return Err(find);
@@ -521,6 +526,15 @@ mod tests {
     /// An `@if` covers the statement after it and no more: a correction of that
     /// statement stays one statement, or what follows is left without its first
     /// half where the feature is off (the glass without a depth prepass, #107).
+    #[test]
+    fn the_corrections_apply_to_shaders_checked_out_on_windows() {
+        let registry = bevy_sources();
+        for patch in PATCHES {
+            let windows = shader_of(&registry, patch).replace("\r\n", "\n").replace('\n', "\r\n");
+            assert!(apply(patch, &windows).is_ok(), "{}", patch.file);
+        }
+    }
+
     #[test]
     fn a_correction_under_a_condition_is_one_statement() {
         let registry = bevy_sources();
