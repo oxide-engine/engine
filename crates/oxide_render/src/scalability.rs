@@ -32,6 +32,8 @@ use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
 pub struct RenderScalability {
     #[reflect(@CvarRange::new(0.0, 100.0), @CvarHelp("How much of the resolution of the window the game is drawn in, per side (25 to 100). 0 is what the antialiasing wants: 67 with TSR, 100 with the others. Below 100, with TSR or TAA, the frames before fill in the rest."))]
     pub screen_percentage: f32,
+    #[reflect(@CvarRange::new(1.0, 12.0), @CvarHelp("With TSR or TAA, how close to a pixel a sample must fall to count for it: higher is sharper, lower is smoother. 2.3 is the wide filter of most temporal anti-aliasing."))]
+    pub temporal_sharpness: f32,
     pub clouds: CloudsScalability,
     pub facet: FacetScalability,
     pub height_fog: HeightFogScalability,
@@ -53,6 +55,7 @@ impl Default for RenderScalability {
     fn default() -> Self {
         Self {
             screen_percentage: 0.0,
+            temporal_sharpness: 6.0,
             clouds: default(),
             facet: default(),
             height_fog: default(),

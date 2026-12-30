@@ -14,6 +14,8 @@ struct Params {
     reset: u32,
     /// 1: the colours go beyond 1.
     hdr: u32,
+    /// How fast the weight of a sample falls with its distance from the pixel.
+    falloff: f32,
 }
 
 @group(0) @binding(0) var current: texture_2d<f32>;
@@ -161,7 +163,7 @@ fn fragment(in: FullscreenInput) -> Output {
             let away = vec2<f32>(nearest + vec2(x, y)) + 0.5 + params.jitter - place;
             // In pixels of the window: a sample far from the pixel says little about it.
             let away_out = away * wanted / drawn;
-            let w = exp(-2.29 * dot(away_out, away_out));
+            let w = exp(-params.falloff * dot(away_out, away_out));
             color += sample * w;
             weight += w;
             best = max(best, w);

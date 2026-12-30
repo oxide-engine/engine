@@ -24,6 +24,7 @@ quality limits, the lowest always applies.
 | Name | Default | What it limits |
 |---|---|---|
 | `r.screen_percentage` | 0 | resolution the game is drawn in, per side, in percent of the window (25–100); 0 is what the antialiasing wants, 67 with TSR and 100 with the others. With TSR or TAA the frames before fill in the rest ([rendering.md](rendering.md)); the editor view has its own, in the quality menu of the viewport |
+| `r.temporal_sharpness` | 6 | with TSR or TAA, how close to a pixel a sample must fall to count for it: higher is sharper, lower is smoother (2.3 is the wide filter of most temporal anti-aliasing) |
 | `r.clouds.max_steps` | 128 | steps of the volumetric clouds (8–256) |
 | `r.clouds.shadows` | 1 | cloud shadows on the ground; 0 does not run the pass |
 | `r.clouds.max_distance` | 0 | maximum cloud distance in meters, 0 for no limit (with few steps it avoids banding at the horizon) |
