@@ -319,7 +319,7 @@ fn loose_width(indices: &[u32], positions: &[[f32; 3]]) -> Option<f32> {
         hi[island as usize] = hi[island as usize].max(a).max(b).max(c);
     }
     let round = round_pieces(indices, positions, &of_triangle, count);
-    let leaves: f32 = (0..count).filter(|&i| !round[i]).map(|i| area[i]).sum();
+    let leaves: f32 = (0..count).filter(|&i| !round[i].0).map(|i| area[i]).sum();
     if leaves < 0.5 * area.iter().sum::<f32>() {
         return None;
     }
@@ -331,7 +331,7 @@ fn loose_width(indices: &[u32], positions: &[[f32; 3]]) -> Option<f32> {
 /// Which pieces are branches and not leaves: those with a surface that closes on itself.
 /// In the trees of the Landscape template a leaf has one open edge a triangle, a branch
 /// less than 0.4 (its two ends); how flat a piece is does not tell, because leaves bend.
-fn round_pieces(indices: &[u32], positions: &[[f32; 3]], of_triangle: &[u32], count: usize) -> Vec<bool> {
+fn round_pieces(indices: &[u32], positions: &[[f32; 3]], of_triangle: &[u32], count: usize) -> Vec<(bool, bool)> {
     let remap = position_remap(positions);
     let mut edges: HashMap<(u32, u32), (u32, u32)> = HashMap::with_capacity(indices.len());
     let mut triangles = vec![0u32; count];
@@ -346,8 +346,11 @@ fn round_pieces(indices: &[u32], positions: &[[f32; 3]], of_triangle: &[u32], co
     for (island, uses) in edges.into_values() {
         open[island as usize] += (uses == 1) as u32;
     }
-    open.iter().zip(triangles).map(|(&open, triangles)| open * 2 < triangles).collect()
+    open.iter().zip(triangles).map(|(&open, triangles)| (open * 2 < triangles, open == 0)).collect()
 }
+
+/// A closed piece at least this part as wide as it is long is a stone, not a branch.
+const STOUT: f32 = 0.25;
 
 /// Shape of a loose piece: what decides when it can go and how it grows.
 #[derive(Clone, Default)]
@@ -362,9 +365,12 @@ struct Island {
     across: Vec3,
     /// A branch: it has no plane.
     round: bool,
-    /// It covers something: a sheet, or closed and flat (a shingle, a plank, a row of
-    /// them). Not a branch, however bent.
+    /// A sheet, or closed and flat (a shingle, a plank, a row of them). Not a branch,
+    /// however bent.
     flat: bool,
+    /// It covers something: it is flat, or as stout as a stone (a slab of a roof, a block of
+    /// a wall). A branch is many times longer than it is wide.
+    covers: bool,
     length: f32,
     /// The width it is seen with: of a blade, of a branch, the side of a square leaf.
     width: f32,
@@ -409,7 +415,7 @@ fn island_shapes(indices: &[u32], positions: &[[f32; 3]], locks: &[bool], of_tri
         *sum += if sum.dot(normal) < 0.0 { -normal } else { normal };
     }
     let round = round_pieces(indices, positions, of_triangle, count);
-    for ((island, normal), round) in all.iter_mut().zip(normals).zip(round) {
+    for ((island, normal), (round, closed)) in all.iter_mut().zip(normals).zip(round) {
         island.centre /= island.area.max(1e-12 * island.triangles.len() as f32);
         let points = island.triangles.iter().flat_map(|&t| [at(t, 0), at(t, 1), at(t, 2)]);
         (island.axis, island.length) = long_axis(points.clone());
@@ -430,9 +436,19 @@ fn island_shapes(indices: &[u32], positions: &[[f32; 3]], locks: &[bool], of_tri
             // without its lower face has three quarters of what is left of it on top.
             let facing = island.triangles.iter().map(|&t| ((at(t, 1) - at(t, 0)).cross(at(t, 2) - at(t, 0)).dot(third)).abs()).sum::<f32>() * 0.5;
             island.flat = high - low < 0.5 * breadth && facing > 0.7 * island.area;
-            island.width /= if island.flat { 2.0 } else { std::f32::consts::PI };
+            // A length of trunk between two groups is as stout, but it is open at its ends.
+            let stout = closed && !island.locked && breadth > STOUT * island.length;
+            island.covers = island.flat || stout;
+            // A stone is as wide as it looks; its surface says less, with all its sides.
+            island.width = match (island.flat, stout) {
+                (true, _) => island.width / 2.0,
+                (false, true) => breadth,
+                (false, false) => island.width / std::f32::consts::PI,
+            };
         } else {
-            island.flat = true;
+            // An open sheet that goes on in another group is a part of something larger, bark
+            // most of all, and not a piece by itself.
+            (island.flat, island.covers) = (true, !island.locked);
         }
     }
     all
@@ -596,7 +612,7 @@ fn thin_islands(
 /// in the next level: it counts for twice its width, a gap of half a pixel. (Only closed
 /// pieces come here: [`drop_thinnest`], and [`lost_pieces`] of solid things.)
 fn hole(island: &Island) -> f32 {
-    if island.flat { 2.0 * island.width } else { island.width }
+    if island.covers { 2.0 * island.width } else { island.width }
 }
 
 /// The area of the convex outline of points in a plane.
@@ -622,15 +638,47 @@ fn outline_area(mut points: Vec<(f32, f32)>) -> f32 {
     0.5 * (0..hull.len()).map(|i| hull[i].0 * hull[(i + 1) % hull.len()].1 - hull[(i + 1) % hull.len()].0 * hull[i].1).sum::<f32>().abs()
 }
 
-/// The largest hole left by the flat pieces of `before` that are not whole in `after` any
-/// more, and the width of the thinnest of them: gone, shorter, or covering less (a square cut down to
-/// one of its triangles is half a hole; the surface is no measure, because a box pressed
-/// flat has half of it and covers the same). `(0, 0)` when every piece is still there.
+/// What a simplification did to the pieces of a group that cover something.
+struct Lost {
+    /// The gap that each piece leaves: 0 where it is whole, twice the width of what is missing
+    /// at its edge where it is worn, and its [`hole`] where it is gone. Collapsing along the
+    /// plane of a piece moves no surface, and is no error for the simplification.
+    gaps: Vec<f32>,
+    /// The width of the thinnest one that is not whole.
+    thinnest: f32,
+    /// Some closed piece is not there at all.
+    gone: bool,
+    /// The piece of every triangle of `before` and of every vertex.
+    of_triangle: Vec<u32>,
+    of_vertex: Vec<u32>,
+}
+
+impl Lost {
+    /// The largest gap.
+    fn error(&self) -> f32 {
+        self.gaps.iter().copied().fold(0.0, f32::max)
+    }
+
+    /// `after` with the pieces that leave more than `most` as they are in `before`, and the
+    /// largest gap of the others.
+    fn put_back(&self, before: &[u32], after: &[u32], most: f32) -> (Vec<u32>, f32) {
+        let ruined = |piece: u32| self.gaps[piece as usize] > most;
+        let stays = after.chunks_exact(3).filter(|triangle| !ruined(self.of_vertex[triangle[0] as usize]));
+        let back = before.chunks_exact(3).zip(&self.of_triangle).filter(|(_, piece)| ruined(**piece)).map(|(triangle, _)| triangle);
+        (stays.chain(back).flatten().copied().collect(), self.gaps.iter().copied().filter(|gap| *gap <= most).fold(0.0, f32::max))
+    }
+}
+
+/// The pieces of `before` that cover something and are not whole in `after` any more: gone,
+/// shorter, or covering less (a square cut down to one of its triangles is half a hole; the
+/// surface is no measure, because a box pressed flat has half of it and covers the same).
+/// Each of their two faces counts by itself: a slab left with the lower one has the same
+/// outline and is a hole from above, where that face is seen from behind and not drawn.
 /// `after` uses the vertices of `before`.
-fn lost_pieces(before: &[u32], after: &[u32], positions: &[[f32; 3]], locks: &[bool]) -> (f32, f32) {
+fn lost_pieces(before: &[u32], after: &[u32], positions: &[[f32; 3]], locks: &[bool]) -> Lost {
     let (of_triangle, count) = islands(before, positions);
     if count < 2 {
-        return (0.0, 0.0);
+        return Lost { gaps: vec![0.0; count], thinnest: 0.0, gone: false, of_triangle, of_vertex: vec![0; positions.len()] };
     }
     let all = island_shapes(before, positions, locks, &of_triangle, count);
     let mut of_vertex = vec![u32::MAX; positions.len()];
@@ -644,23 +692,50 @@ fn lost_pieces(before: &[u32], after: &[u32], positions: &[[f32; 3]], locks: &[b
         let point = Vec3::from_array(positions[vertex as usize]);
         (point.dot(all[island].axis), point.dot(all[island].across))
     };
-    let mut was: Vec<Vec<(f32, f32)>> = vec![Vec::new(); count];
-    let mut is: Vec<Vec<(f32, f32)>> = vec![Vec::new(); count];
+    // Which way a triangle looks, 0 or 1; those on the edge of the piece are of neither face.
+    let face = |island: usize, triangle: &[u32]| {
+        let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_array(positions[triangle[k] as usize]));
+        let normal = (b - a).cross(c - a);
+        let facing = normal.dot(all[island].axis.cross(all[island].across));
+        (facing.abs() > 0.5 * normal.length()).then_some((facing > 0.0) as usize)
+    };
+    let mut was: Vec<[Vec<(f32, f32)>; 2]> = vec![Default::default(); count];
+    let mut is: Vec<[Vec<(f32, f32)>; 2]> = vec![Default::default(); count];
     for (triangle, &island) in before.chunks_exact(3).zip(&of_triangle) {
-        was[island as usize].extend(triangle.iter().map(|&vertex| flat(island as usize, vertex)));
+        if let Some(face) = face(island as usize, triangle) {
+            was[island as usize][face].extend(triangle.iter().map(|&vertex| flat(island as usize, vertex)));
+        }
     }
     for triangle in after.chunks_exact(3) {
         let island = of_vertex[triangle[0] as usize] as usize;
-        is[island].extend(triangle.iter().map(|&vertex| flat(island, vertex)));
+        if let Some(face) = face(island, triangle) {
+            is[island][face].extend(triangle.iter().map(|&vertex| flat(island, vertex)));
+        }
     }
-    // A tenth of a piece at every level would be half of it after six.
     // Branches are not counted: leaves hide most of them, and a wood that kept every twig
     // until it was thinner than a pixel had twice the triangles.
-    let gone = (0..count).filter(|&i| all[i].flat).filter(|&i| {
-        let (low, high) = is[i].iter().fold((f32::MAX, f32::MIN), |(low, high), point| (low.min(point.0), high.max(point.0)));
-        is[i].is_empty() || high - low < 0.9 * all[i].length || outline_area(is[i].clone()) < 0.9 * outline_area(was[i].clone())
+    let long = |points: &[(f32, f32)]| {
+        let (low, high) = points.iter().fold((f32::MAX, f32::MIN), |(low, high), point| (low.min(point.0), high.max(point.0)));
+        (high - low).max(0.0)
+    };
+    let gaps = (0..count).map(|i| {
+        let whole = hole(&all[i]);
+        let gap = |was: &Vec<(f32, f32)>, is: &Vec<(f32, f32)>| {
+            let covered = outline_area(was.clone());
+            // The other face of a sheet, or a splinter of it.
+            if covered <= 0.1 * all[i].area {
+                return 0.0;
+            }
+            let (length, left) = (long(was), long(is));
+            let worn = (length - left).max((covered - outline_area(is.clone())) / length.max(1e-12));
+            if is.is_empty() { whole } else { (2.0 * worn).clamp(0.0, whole) }
+        };
+        if all[i].covers { was[i].iter().zip(&is[i]).map(|(was, is)| gap(was, is)).fold(0.0, f32::max) } else { 0.0 }
     });
-    gone.fold((0.0f32, 0.0f32), |(largest, thinnest), i| (largest.max(hole(&all[i])), if thinnest == 0.0 { all[i].width } else { thinnest.min(all[i].width) }))
+    let gaps: Vec<f32> = gaps.collect();
+    let thinnest = all.iter().zip(&gaps).filter(|(_, gap)| **gap > 0.0).map(|(piece, _)| piece.width).reduce(f32::min).unwrap_or(0.0);
+    let gone = (0..count).any(|i| all[i].covers && all[i].round && is[i].iter().all(Vec::is_empty) && was[i].iter().any(|face| !face.is_empty()));
+    Lost { gaps, thinnest, gone, of_triangle, of_vertex }
 }
 
 /// Fewer closed pieces: the thinnest go, and the others stay as they are. Leaves hide most
@@ -837,14 +912,25 @@ fn reduce_group(
     // so it costs nothing by the measure of the simplification, and leaves a hole as large
     // as the piece: the shingles of a roof went with an error of two centimetres.
     if mesh.solid && !loose {
-        let (lost, thinnest) = lost_pieces(&indices, &simplified, &positions, &locks);
-        if lost > simplify_error {
-            // What can be done inside the pieces, all of them still there, comes first.
-            let (whole, error) = simplify(SimplifyOptions::ErrorAbsolute, weights, thinnest * 0.25);
-            if !stalled(&whole) && lost_pieces(&indices, &whole, &positions, &locks).0 <= error {
+        let lost = lost_pieces(&indices, &simplified, &positions, &locks);
+        if lost.error() > simplify_error {
+            // What can be done inside the pieces comes first, with those it ruins put back as
+            // they were; with the shape alone to decide where normals and seams stop it (as
+            // above, its triangles are then narrower than a pixel).
+            let inside = |options: SimplifyOptions, weights: &[f32], at_least: f32| {
+                let most = lost.thinnest * 0.25;
+                let (inside, error) = simplify(options | SimplifyOptions::ErrorAbsolute, weights, most);
+                let (whole, gap) = lost_pieces(&indices, &inside, &positions, &locks).put_back(&indices, &inside, most);
+                (whole, error.max(gap).max(at_least))
+            };
+            let (mut whole, mut error) = inside(SimplifyOptions::empty(), weights, 0.0);
+            if stalled(&whole) {
+                (whole, error) = inside(SimplifyOptions::Permissive, &faint, triangle_width(&indices, &positions));
+            }
+            if !stalled(&whole) && error < lost.error() {
                 (simplified, simplify_error) = (whole, error);
             } else {
-                simplify_error = lost;
+                simplify_error = lost.error();
             }
         }
     }
@@ -897,7 +983,14 @@ fn reduce_group(
     // fallback knows nothing of pieces, and a piece can also wear away a little at a time.
     // Fewer, larger pieces (new vertices) have said their own.
     if added.is_empty() && mesh.solid {
-        simplify_error = simplify_error.max(lost_pieces(&indices, &simplified, &positions, &locks).0);
+        let lost = lost_pieces(&indices, &simplified, &positions, &locks);
+        simplify_error = simplify_error.max(lost.error());
+        if lost.gone {
+            // Half of them went, and half of those before them in the level before: the holes
+            // are next to each other, and wider by as much as there is less of the rest.
+            let before = children.iter().map(|&c| dag.clusters[c as usize].lod_error).fold(0.0, f32::max);
+            simplify_error = simplify_error.max(before * std::f32::consts::SQRT_2);
+        }
     }
 
     // New vertices come after every vertex of the mesh: `build` moves them to

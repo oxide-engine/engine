@@ -16,10 +16,12 @@ summary = "With TSR and TAA, leaves and grass keep about twice the fine detail t
 also = [
     "r.temporal_sharpness says how sharp TSR and TAA are: 6 by default, 2.3 for the softer picture of before.",
     "r.shadows.plant_reach says how far a plant casts a shadow, in times its height. The quality levels set it.",
+    "Models with Virtual Geometry are converted again the first time a project is opened: it takes a minute or two.",
 ]
 fixed = [
     "Plants in the wind had a motion that was not there, and TSR and TAA blurred them.",
     "Some blades of grass of the Landscape template were wide triangles.",
+    "Roofs of thick stone slabs lost pieces from 60 metres away.",
 ]
 
 [[release]]

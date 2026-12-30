@@ -57,14 +57,16 @@ impl FacetAsset {
 
     /// In a browser nobody can build virtualized geometry, nor draw it: the mesh stays as it is.
     #[cfg(target_arch = "wasm32")]
-    pub fn from_mesh(_: &Mesh) -> Option<Self> {
+    pub fn from_mesh(_: &Mesh, _: bool) -> Option<Self> {
         None
     }
 
     /// The virtualized geometry of a mesh that does not have it from the import. It takes a
-    /// while: not in a frame.
+    /// while: not in a frame. `solid`: it is the skin of something, as the import takes it from
+    /// a material that is not double sided, and a piece that goes leaves a hole
+    /// ([`SourceMesh::solid`](super::core::dag::SourceMesh::solid)); leaves and grass are not.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn from_mesh(mesh: &Mesh) -> Option<Self> {
+    pub fn from_mesh(mesh: &Mesh, solid: bool) -> Option<Self> {
         use super::core::{dag, encode, hierarchy};
         use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
         if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
@@ -86,7 +88,7 @@ impl FacetAsset {
             None => (0..positions.len() as u32).collect(),
         };
         let indices = indices.chunks_exact(3).filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).flatten().copied().collect();
-        let mut source = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0, solid: false };
+        let mut source = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0, solid };
         source.validate().ok()?;
         if source.normals.is_empty() {
             source.normals = dag::smooth_normals(&source.positions, &source.indices);

@@ -266,7 +266,8 @@ fn look_at(world: &World, facet: &FacetUse, copy: Entity, made: &mut HashMap<Ent
                 None => {
                     whole = false;
                     if let Some(mesh) = meshes.and_then(|meshes| meshes.get(&mesh.0)).cloned() {
-                        made.insert(entity, Made::Now(AsyncComputeTaskPool::get().spawn(async move { FacetAsset::from_mesh(&mesh) })));
+                        let solid = standard.and_then(|materials| materials.get(&material)).is_some_and(|material| !material.double_sided);
+                        made.insert(entity, Made::Now(AsyncComputeTaskPool::get().spawn(async move { FacetAsset::from_mesh(&mesh, solid) })));
                     }
                     continue;
                 }
@@ -419,7 +420,7 @@ mod tests {
     fn a_ray_finds_what_has_no_mesh() {
         let mut world = World::new();
         let mut assets = Assets::<FacetAsset>::default();
-        let asset = assets.add(FacetAsset::from_mesh(&Sphere::new(1.0).mesh().uv(32, 18).into()).unwrap());
+        let asset = assets.add(FacetAsset::from_mesh(&Sphere::new(1.0).mesh().uv(32, 18).into(), true).unwrap());
         world.insert_resource(assets);
         let mut ball = |x: f32, size: f32, shown: InheritedVisibility| {
             let place = GlobalTransform::from(Transform::from_xyz(x, 0.0, 0.0).with_scale(Vec3::splat(size)));
