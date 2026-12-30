@@ -506,11 +506,17 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
     (R04-11).
 - **Radiosity** (R04-15…20):
   - one probe per 4×4 texel block, 16 rays with cosine distribution (one
-    per texel of the block);
+    per texel of the block), one in each of 4×4 cells of the hemisphere,
+    moved at every update by the R2 sequence;
   - hits shaded with the previous frame's final cache light;
   - misses: sky, that is `GlobalAmbientLight` as radiance;
   - ray intensity limit;
-  - temporal accumulation `1/(1+n)` with n ≤ 4 per tile.
+  - temporal accumulation `1/(1+n)` per tile. n ≤ 4 while the lights change;
+    once they stand still it grows until the average covers 128 frames, what 4
+    updates take with a full atlas, and at most 64 updates
+    (`lighting::radiosity_updates`). A tile whose place in the atlas belonged
+    to another card starts again from one update. The value is rounded at random
+    to the 9 bits of rgb9e5, or so long an average would stop short of it.
 - **Composition** `(direct + indirect) · albedo/π + emissive`, albedo
   limited to 0.99, finite values (R04-21).
 - **Global SDF hit → surface cache.** The 16³ object grid built to
@@ -757,6 +763,14 @@ Verification (RTX 4080, 1600×900):
   costs 1.7 ms more for the TLAS of 10,000 candles.
 
 Problems encountered:
+- **It never started in some games (#191).** Bevy makes the resources of the ray
+  tracing scene in `RenderStartup` (`init_gpu_resource`), in no order with the
+  systems of others. Patina's pipelines looked for them in the same schedule: when
+  they came first they had no variant with hardware rays, and the view stayed on
+  the distance fields until the game was started again, Ultra included. They are
+  now ordered after them (`hardware_rt::after_the_scene`). `HardwareRtInUse` tells
+  what the last view really traced with: `rt_compare` says so in its label, and the
+  log warns when the rays asked for have not started after 20 seconds.
 - With the RT copies on the entities themselves, so with their materials,
   variant 3 of Sponza froze: CPU and GPU stopped, no frames. The 10,000
   emissive flames become Solari lights. With the children and the neutral material the

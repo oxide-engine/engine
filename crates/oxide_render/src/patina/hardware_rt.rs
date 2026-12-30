@@ -23,13 +23,17 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::platform::collections::HashMap;
+use bevy::ecs::schedule::ScheduleConfigs;
+use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::renderer::RenderDevice;
-use bevy::render::RenderApp;
-use bevy::solari::scene::{RaytracingMesh3d, RaytracingScenePlugin};
+use bevy::render::{RenderApp, init_gpu_resource};
+use bevy::solari::scene::{RaytracingMesh3d, RaytracingSceneBindings, RaytracingScenePlugin};
 use bevy::solari::SolariPlugins;
 use oxide_protocol::visualization::Visualization;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::facet_fallback::FacetFallbackMeshes;
 use super::settings::PatinaSettings;
@@ -79,6 +83,65 @@ impl HardwareRtStatus {
     }
 }
 
+/// What the last view lit by Patina traced with, told by the render world.
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct HardwareRtInUse(Arc<AtomicU8>);
+
+impl HardwareRtInUse {
+    const DISTANCE_FIELDS: u8 = 1;
+    const HARDWARE: u8 = 2;
+
+    /// The render world drew a view: with hardware rays or with the distance fields.
+    pub(super) fn drew(&self, hardware: bool) {
+        self.0.store(if hardware { Self::HARDWARE } else { Self::DISTANCE_FIELDS }, Ordering::Relaxed);
+    }
+
+    /// A view was drawn with the distance fields.
+    pub fn is_off(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == Self::DISTANCE_FIELDS
+    }
+}
+
+/// Seconds that hardware rays may take to start (their shaders are compiled, the
+/// meshes copied) before the log says that they did not.
+const START_WITHIN: f32 = 20.0;
+
+/// Orders a start-up system after the resources of the ray tracing scene. Bevy makes them
+/// in `RenderStartup` too, in no order: who looks for them earlier does not find them, and
+/// stays without hardware rays until the game is started again (#191).
+pub(super) fn after_the_scene<M>(system: impl IntoScheduleConfigs<ScheduleSystem, M>) -> ScheduleConfigs<ScheduleSystem> {
+    system.after(init_gpu_resource::<RaytracingSceneBindings>)
+}
+
+/// Hardware rays asked for and not in use: the log says it once, with the reason.
+fn say_when_rays_stay_off(
+    time: Res<Time<Real>>,
+    settings: Res<PatinaSettings>,
+    status: Res<HardwareRtStatus>,
+    in_use: Res<HardwareRtInUse>,
+    mut off_for: Local<f32>,
+    mut said: Local<bool>,
+) {
+    let asked = status.ultra || settings.hardware_ray_tracing;
+    if !asked || !in_use.is_off() {
+        (*off_for, *said) = (0.0, false);
+        return;
+    }
+    // Nothing to trace yet, on a graphics card that could: it is not late.
+    if *said || (status.supported && status.meshes == 0) {
+        return;
+    }
+    *off_for += time.delta_secs();
+    if !status.supported {
+        info!("hardware ray tracing: this graphics card does not support it, global illumination uses the distance fields");
+        *said = true;
+    } else if *off_for > START_WITHIN {
+        warn!("hardware ray tracing is on but did not start: global illumination still uses the distance fields");
+        *said = true;
+    }
+}
+
 /// The child with the RT copy of an entity.
 #[derive(Component)]
 struct PatinaRtProxy;
@@ -117,11 +180,12 @@ pub(super) fn build(app: &mut App) {
     }
     app.init_resource::<HardwareRtStatus>()
         .init_resource::<RtMeshCopies>()
-        .add_plugins(ExtractResourcePlugin::<HardwareRtStatus>::default())
+        .init_resource::<HardwareRtInUse>()
+        .add_plugins((ExtractResourcePlugin::<HardwareRtStatus>::default(), ExtractResourcePlugin::<HardwareRtInUse>::default()))
         .add_systems(Startup, |mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>| {
             commands.insert_resource(RtMaterial(materials.add(StandardMaterial::default())));
         })
-        .add_systems(PostUpdate, sync_raytracing_meshes.after(TransformSystems::Propagate));
+        .add_systems(PostUpdate, (sync_raytracing_meshes.after(TransformSystems::Propagate), say_when_rays_stay_off));
 }
 
 /// The copy of a mesh in the Solari format, or `None` if it is not a list of
@@ -343,6 +407,47 @@ mod tests {
     #[test]
     fn sync_raytracing_meshes_has_no_access_conflicts() {
         IntoSystem::into_system(sync_raytracing_meshes).initialize(&mut World::new());
+    }
+
+    /// #191: Patina's pipelines looked for the ray tracing scene before Bevy had made it.
+    #[test]
+    fn patina_starts_after_the_ray_tracing_scene() {
+        use bevy::render::{GpuResourceAppExt, RenderStartup};
+        let mut render_app = SubApp::new();
+        render_app.init_schedule(RenderStartup);
+        // Ours first, the order in which they lost.
+        super::super::radiance_cache::add_start_up(&mut render_app);
+        super::super::gather::add_start_up(&mut render_app);
+        render_app.init_gpu_resource::<RaytracingSceneBindings>();
+        let world = render_app.world_mut();
+        world.schedule_scope(RenderStartup, |world, schedule| {
+            schedule.initialize(world).unwrap();
+            // By the set each system makes for itself: systems have no names without Bevy's
+            // `debug` feature.
+            use bevy::ecs::schedule::InternedSystemSet;
+            use bevy::ecs::system::System;
+            fn id_of<O: 'static, M>(system: impl IntoSystem<(), O, M>) -> Vec<InternedSystemSet> {
+                IntoSystem::into_system(system).default_system_sets()
+            }
+            let order: Vec<Vec<InternedSystemSet>> = schedule.systems().unwrap().map(|(_, system)| system.default_system_sets()).collect();
+            let place = |id: Vec<InternedSystemSet>, what: &str| order.iter().position(|known| *known == id).unwrap_or_else(|| panic!("{what} is not in the schedule"));
+            let scene = place(id_of(init_gpu_resource::<RaytracingSceneBindings>), "the ray tracing scene");
+            assert!(scene < place(id_of(super::super::radiance_cache::init_radiance_cache), "the radiance cache"));
+            assert!(scene < place(id_of(super::super::gather::init_gather), "the gather"));
+        });
+    }
+
+    #[test]
+    fn the_log_says_when_rays_stay_off() {
+        IntoSystem::into_system(say_when_rays_stay_off).initialize(&mut World::new());
+        let in_use = HardwareRtInUse::default();
+        // Nothing drawn yet: nothing to say.
+        assert!(!in_use.is_off());
+        in_use.drew(false);
+        assert!(in_use.is_off());
+        // The same value on both sides of the extraction.
+        in_use.clone().drew(true);
+        assert!(!in_use.is_off());
     }
 
     #[test]

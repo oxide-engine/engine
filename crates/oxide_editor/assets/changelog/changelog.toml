@@ -10,6 +10,15 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-30"
+title = "Reflections you can trust"
+summary = "Hardware ray tracing starts every time it is turned on, and the light that surfaces bounce is steady."
+fixed = [
+    "Hardware ray tracing (r.patina.hardware_ray_tracing, or Ultra global illumination) did nothing in some games. It now starts, and the log says so if it does not.",
+    "Light squares no longer come and go in reflections, near small bright objects.",
+]
+
+[[release]]
 date = "2026-12-29"
 title = "Light with depth"
 summary = "A level keeps the contrast of its light: a filmic tone curve by default, sharper floors and roads, and shade where things touch."

@@ -39,7 +39,7 @@ use oxide_protocol::visualization::Visualization;
 
 use super::core::units;
 use super::lighting::PatinaLights;
-use super::hardware_rt::HardwareRtStatus;
+use super::hardware_rt::{HardwareRtInUse, HardwareRtStatus};
 use super::radiance_cache::{RadianceCache, RadianceCachePipelines};
 use bevy::solari::scene::RaytracingSceneBindings;
 use super::sdf_gpu::{SdfCullGrid, SdfGpu};
@@ -223,10 +223,6 @@ pub(super) fn build(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<CompositePipelines>()
-        .add_systems(
-            RenderStartup,
-            init_gather.after(super::sdf_gpu::init_sdf_gpu).after(super::radiance_cache::init_radiance_cache),
-        )
         .add_systems(Render, prepare_gather.in_set(RenderSystems::PrepareResources))
         .add_systems(
             Core3d,
@@ -236,6 +232,13 @@ pub(super) fn build(app: &mut App) {
                 patina_scene_history.after(Core3dSystems::MainPass).before(Core3dSystems::EarlyPostProcess),
             ),
         );
+    add_start_up(render_app);
+}
+
+/// The pipelines, those with hardware rays included.
+pub(super) fn add_start_up(render_app: &mut SubApp) {
+    let init = init_gather.after(super::sdf_gpu::init_sdf_gpu).after(super::radiance_cache::init_radiance_cache);
+    render_app.add_systems(RenderStartup, super::hardware_rt::after_the_scene(init));
 }
 
 /// Bevy's ambient light is constant: with Patina the indirect light comes
@@ -256,7 +259,7 @@ fn let_history_go_back(mut cameras: Query<&mut CameraMainTextureUsages, With<Pat
 }
 
 #[allow(clippy::too_many_arguments)]
-fn init_gather(
+pub(super) fn init_gather(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     pipeline_cache: Res<PipelineCache>,
@@ -664,7 +667,7 @@ pub(crate) fn patina_gather(
     sdf: Res<SdfGpu>,
     lights: Option<Res<PatinaLights>>,
     settings: Option<Res<PatinaSettings>>,
-    hardware: Option<Res<HardwareRtStatus>>,
+    (hardware, in_use): (Option<Res<HardwareRtStatus>>, Option<Res<HardwareRtInUse>>),
     raytracing: Option<Res<RaytracingSceneBindings>>,
     active: Res<ActiveVisualization>,
     water: (
@@ -707,6 +710,9 @@ pub(crate) fn patina_gather(
         (Some(_), Some(_)) => hardware.as_ref().map(|h| h.mode(settings.as_deref(), active.0)).unwrap_or(0),
         _ => 0,
     };
+    if let Some(in_use) = in_use {
+        in_use.drew(rt_mode != 0);
+    }
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let filter_passes = settings.as_ref().map(|s| s.screen_probe_spatial_filter_passes).unwrap_or(3).min(8);
