@@ -139,44 +139,50 @@ pub(crate) fn left(event: On<Remove<StandsAt>>, stood: Query<&StandsAt>, mut sha
     }
 }
 
-/// The squares Bevy draws its moving meshes into in a frame: around their boxes, each at the
-/// level of the pixels that see it (not finer than what moves is drawn in, `finest`, and
-/// wide enough to hold it), `most` at most. When they are too many or too far apart for
-/// that, all of them a level wider, and wider again, until they fit: the shadows of a crowd
-/// are coarser, never missing.
+/// The squares Bevy draws its moving meshes into in a frame, `most` at most. The nearest
+/// meshes have squares around their boxes, each at the level of the pixels that see it (not
+/// finer than what moves is drawn in, `finest`, and wide enough to hold it). When there are
+/// more groups than that, the last square is one for all the others, at the level that
+/// holds them all: the far ones of a level full of things that move have coarser shadows,
+/// the one in front of the camera has its own, and none is missing.
 pub(crate) fn squares_of_movers(levels: &Levels, boxes: &[(Vec3, Vec3)], eye: Vec3, pixel: f32, finest: usize, square_pages: u32, most: usize) -> Vec<Square> {
     let side = IVec2::splat(square_pages as i32);
-    let mut squares = Vec::new();
+    let mut squares: Vec<Square> = Vec::new();
     if most == 0 {
         return squares;
     }
-    for wider in 0..LEVELS {
-        squares.clear();
-        let mut all = true;
-        for (low, high) in boxes {
-            let distance = eye.distance(eye.clamp(*low, *high));
-            let mut level = (level_of(distance * pixel, distance, 0.0).max(finest) + wider).min(LEVELS - 1);
-            // With a page to spare on each side, for what is read around a texel.
-            let pages = loop {
-                match levels.pages_of(level, *low, *high) {
-                    Some((first, last)) if (last - first).max_element() + 3 > side.x && level + 1 < LEVELS => level += 1,
-                    pages => break pages,
-                }
-            };
-            // Outside the window of its level, or nothing to it: no shadow anybody reads.
-            let Some((first, last)) = pages else { continue };
-            if squares.iter().any(|square: &Square| square.level == level as u32 && first.cmpge(square.first).all() && last.cmplt(square.first + side).all()) {
-                continue;
-            }
-            if squares.len() == most {
-                all = false;
-                break;
-            }
-            squares.push(Square { level: level as u32, first: first - (side - (last - first + IVec2::ONE)) / 2 });
+    // The pages of a box at the first level from `level` on that holds it in a square, with a
+    // page to spare on each side for what is read around a texel.
+    let fitted = |mut level: usize, low: Vec3, high: Vec3| loop {
+        match levels.pages_of(level, low, high) {
+            Some((first, last)) if (last - first).max_element() + 3 > side.x && level + 1 < LEVELS => level += 1,
+            pages => break pages.map(|(first, last)| (level, first, last)),
         }
-        if all {
-            break;
+    };
+    let around = |level: usize, first: IVec2, last: IVec2| Square { level: level as u32, first: first - (side - (last - first + IVec2::ONE)) / 2 };
+    let away = |(low, high): &(Vec3, Vec3)| eye.distance(eye.clamp(*low, *high));
+    let mut nearest: Vec<&(Vec3, Vec3)> = boxes.iter().collect();
+    nearest.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    let mut others: Option<(Vec3, Vec3, usize)> = None;
+    for mover in nearest {
+        let (low, high) = *mover;
+        let distance = away(mover);
+        let wanted = level_of(distance * pixel, distance, 0.0).max(finest);
+        // Outside the window of its level, or nothing to it: no shadow anybody reads.
+        let Some((level, first, last)) = fitted(wanted, low, high) else { continue };
+        if squares.iter().any(|square| square.level == level as u32 && first.cmpge(square.first).all() && last.cmplt(square.first + side).all()) {
+            continue;
         }
+        if squares.len() + 1 < most {
+            squares.push(around(level, first, last));
+        } else {
+            others = Some(others.map_or((low, high, wanted), |(a, b, level)| (a.min(low), b.max(high), level.min(wanted))));
+        }
+    }
+    if let Some((low, high, wanted)) = others
+        && let Some((level, first, last)) = fitted(wanted, low, high)
+    {
+        squares.push(around(level, first, last));
     }
     squares
 }
@@ -262,13 +268,16 @@ mod tests {
         assert!(first.cmpgt(squares[0].first).all() && last.cmplt(squares[0].first + IVec2::splat(15)).all());
         // Another next to it is in the same square; one far away has its own.
         let boxes = [walker(5.0, 0.0), walker(5.5, 1.0), walker(300.0, 40.0)];
-        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 2);
+        let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 3);
         assert_eq!(squares.len(), 2);
         assert!(squares[1].level > squares[0].level);
-        // More groups than squares: wider levels, until one square holds several.
-        let boxes = [walker(5.0, 0.0), walker(-6.0, 3.0), walker(2.0, -9.0), walker(300.0, 40.0)];
+        // More groups than squares: the nearest keeps its own, as fine as before, and one
+        // wide square holds all the others.
+        let boxes = [walker(300.0, 40.0), walker(5.0, 0.0), walker(-60.0, 30.0), walker(20.0, -90.0)];
         let squares = squares_of_movers(&levels, &boxes, eye, pixel, 4, 16, 2);
         assert_eq!(squares.len(), 2);
+        assert_eq!(squares[0].level, 4);
+        assert!(squares[1].level > 8);
         for (low, high) in &boxes {
             assert!(squares.iter().any(|square| {
                 levels.pages_of(square.level as usize, *low, *high).is_some_and(|(first, last)| first.cmpge(square.first).all() && last.cmplt(square.first + IVec2::splat(16)).all())

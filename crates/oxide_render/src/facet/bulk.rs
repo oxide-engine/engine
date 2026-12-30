@@ -143,9 +143,6 @@ struct Batch {
     margin: f32,
     /// Its instances have just come: [`BulkInstance::shift`] counts for one frame.
     fresh: bool,
-    /// It changed in a way the shadow maps that stay must know: other instances, or seen
-    /// and not seen.
-    told: bool,
 }
 
 #[derive(Resource)]
@@ -171,9 +168,8 @@ pub(crate) struct BulkInstances {
     wind_phase: f64,
     revision: u64,
     buffer: Option<Buffer>,
-    /// Where batches changed, as boxes of the world, and whether the meshes have other
-    /// numbers (some have just come, or gone): for the shadow maps that stay.
-    stale: Vec<(Vec3, Vec3)>,
+    /// The meshes have other numbers (some have just come, or gone): for the shadow maps
+    /// that stay.
     renumbered: bool,
 }
 
@@ -192,7 +188,6 @@ impl Default for BulkInstances {
             prev_wind: [0.0; 4],
             wind_phase: 0.0,
             revision: 0,
-            stale: default(),
             renumbered: false,
             buffer: None,
         }
@@ -214,7 +209,6 @@ pub(crate) fn extract_bulk(
         if !alive.contains(entity)
             && let Some(batch) = bulk.batches.remove(&entity)
         {
-            bulk.stale.extend(batch.bounds);
             bulk.release(batch.range);
         }
     }
@@ -222,10 +216,6 @@ pub(crate) fn extract_bulk(
         let before = bulk.batches.get(&entity);
         let range = before.map_or(0..0, |b| b.range.clone());
         let fresh = before.is_none_or(|b| !Arc::ptr_eq(&b.source.instances, &source.instances));
-        // As it was, where it was: what the shadow maps that stay hold of it.
-        let told = fresh || before.is_some_and(|b| b.told || b.visible != visibility.get());
-        let was = before.and_then(|b| b.bounds).filter(|_| told);
-        bulk.stale.extend(was);
         bulk.batches.insert(
             entity,
             Batch {
@@ -237,7 +227,6 @@ pub(crate) fn extract_bulk(
                 max_draw_distance: 0.0,
                 margin: 0.0,
                 fresh,
-                told,
             },
         );
         bulk.changed.push(entity);
@@ -256,11 +245,6 @@ impl BulkInstances {
             self.dirty.push(range.clone());
             self.free.free(range);
         }
-    }
-
-    /// Where batches changed since the last call.
-    pub(crate) fn take_stale(&mut self) -> Vec<(Vec3, Vec3)> {
-        std::mem::take(&mut self.stale)
     }
 
     /// Whether the meshes got other numbers since the last call.
@@ -354,7 +338,6 @@ impl BulkInstances {
                 limit: self.limit,
                 prev_wind: wind,
                 wind_phase: self.wind_phase,
-                stale: std::mem::take(&mut self.stale),
                 renumbered: self.renumbered,
                 ..default()
             };
@@ -386,7 +369,6 @@ impl BulkInstances {
             let Some(batch) = self.batches.get_mut(&id) else { continue };
             let old = std::mem::replace(&mut batch.range, 0..0);
             let fresh = std::mem::take(&mut batch.fresh);
-            let told = std::mem::take(&mut batch.told);
             let source = batch.source.clone();
             let mesh = if batch.visible { gpu.mesh_index(source.asset.id(), source.mesh) } else { None };
             let count = if mesh.is_some() { source.instances.len() as u32 } else { 0 };
@@ -467,9 +449,6 @@ impl BulkInstances {
             self.dirty.push(range.clone());
             if shifted {
                 self.shifted.push(id);
-            }
-            if told {
-                self.stale.extend(bounds);
             }
             if let Some(batch) = self.batches.get_mut(&id) {
                 batch.range = range;
@@ -768,7 +747,6 @@ mod tests {
             max_draw_distance,
             margin: 0.0,
             fresh: false,
-            told: false,
         };
 
         let mut bulk = BulkInstances::default();

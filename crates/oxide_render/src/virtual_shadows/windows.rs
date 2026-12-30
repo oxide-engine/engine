@@ -51,6 +51,9 @@ pub(crate) struct VirtualShadowView {
     /// From this one on the squares hold Bevy's meshes that move, and only those
     /// (`movers.rs`): they go into the pages of what moves.
     pub moving_from: usize,
+    /// What stands still is changing in this frame: batches of foliage came, went or were
+    /// made again.
+    pub churn: bool,
     /// Pages along the side of a square.
     pub square_pages: u32,
     /// Whether Bevy's meshes are drawn at all (`r.shadows.virtual_meshes`): without them a
@@ -118,7 +121,7 @@ impl VirtualSun {
 }
 
 /// The most squares of a frame that go to Bevy's meshes that move.
-const MOVER_SQUARES: usize = 2;
+const MOVER_SQUARES: usize = 3;
 
 /// What the pages on screen may be off by when their turn comes, in texels.
 const DRIFT: f32 = 0.35;
@@ -207,6 +210,7 @@ pub(crate) fn place_squares(
     mut sun: ResMut<VirtualSun>,
     reports: Res<Reports>,
     moving_meshes: Option<Res<super::movers::MeshShadows>>,
+    (batches, mut batches_gone): (Query<(), Changed<crate::facet::FacetInstances>>, RemovedComponents<crate::facet::FacetInstances>),
     shadow_map: Res<DirectionalLightShadowMap>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Has<VirtualShadowView>), With<Camera3d>>,
     mut lights: Query<(Entity, &GlobalTransform, &DirectionalLight, &CascadeShadowConfig, &mut Cascades, Has<VirtualSunLight>)>,
@@ -280,7 +284,12 @@ pub(crate) fn place_squares(
     // so that when the sun stops every page is of where it stopped. The round comes before
     // the pages that wait: it makes its pages whole too, and a page that is not drawn again
     // in time is thrown away and waits, which would leave the round even less room.
-    sun.turned |= levels.turn > 0.0;
+    // The same when what stands still changes without saying where: the batches of foliage
+    // are made again by the hundred while the camera moves, most of them the same plants
+    // with more or less detail, some of them plants that were not there. A round shows
+    // those within a third of a second, and no page is ever without its ground.
+    let churn = !batches.is_empty() || batches_gone.read().count() > 0;
+    sun.turned |= levels.turn > 0.0 || churn;
     if sun.round.0.is_empty() && std::mem::take(&mut sun.turned) {
         sun.round.0 = squares_over(&sun.on_screen, square_pages).into();
         sun.round.1 = sun.round.0.len();
@@ -316,7 +325,7 @@ pub(crate) fn place_squares(
             cascades.extend(squares.iter().map(|square| cascade(&levels, square, square_pages)));
         }
     }
-    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, moving_from, square_pages, meshes });
+    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, moving_from, churn, square_pages, meshes });
 }
 
 #[cfg(test)]

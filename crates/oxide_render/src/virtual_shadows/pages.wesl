@@ -243,7 +243,7 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
             && all(inside >= vec2(0))
             && all(inside < vec2(VSM_LEVEL_PAGES))
             && !changed(STALE, page.level, slot)
-            && (wanted || age <= KEPT);
+            && (wanted || (age <= KEPT && vsm_frame.churn == 0u));
         if usable {
             if wanted {
                 pool[index].asked = vsm_frame.frame;

@@ -130,12 +130,6 @@ pub(crate) struct ShadowChanges {
     /// Where something that stands still appeared, went away or began to move: what the
     /// pages there hold of what stands still is drawn again. Taken by the frame that does it.
     stale: Vec<(Vec3, Vec3)>,
-    /// The same of whole batches of instances (the foliage of a piece of ground). While the
-    /// camera moves these come by the hundred at every frame, as the batches are made
-    /// again with more or less detail for the distance: the same plants, and nothing to
-    /// draw again. So they count only while the camera stands still, when a batch that
-    /// changes is one that was painted, erased, shown, hidden, or has just loaded.
-    stale_batches: Vec<(Vec3, Vec3)>,
     /// Too much changed to say where: every page is drawn again.
     everything: bool,
     /// What moves by itself in this frame, or has moved: it is drawn at every frame, at every
@@ -164,12 +158,6 @@ impl ShadowChanges {
             self.everything();
         } else if !self.everything && low.cmple(high).all() {
             self.stale.push((low, high));
-        }
-    }
-
-    pub(crate) fn stale_batch(&mut self, low: Vec3, high: Vec3) {
-        if self.stale_batches.len() <= Self::MOST && low.cmple(high).all() {
-            self.stale_batches.push((low, high));
         }
     }
 
@@ -217,6 +205,8 @@ pub(crate) struct VirtualShadowSettings {
     pub moving_pages: u32,
     /// What moves is not drawn with texels finer than this many metres.
     pub moving_finest: f32,
+    /// Texels the shape of what moves may be off by.
+    pub moving_error: f32,
 }
 
 impl Default for VirtualShadowSettings {
@@ -233,6 +223,7 @@ impl Default for VirtualShadowSettings {
             moving_texel: shadows.virtual_moving_texel,
             moving_pages: shadows.virtual_moving_pages,
             moving_finest: shadows.virtual_moving_finest_texel,
+            moving_error: shadows.virtual_moving_error,
         }
     }
 }
@@ -252,6 +243,7 @@ fn extract_settings(scalability: Extract<Option<Res<RenderScalability>>>, suppor
         moving_texel: shadows.virtual_moving_texel.clamp(0.0, 1.0),
         moving_pages: shadows.virtual_moving_pages.clamp(0, 2048),
         moving_finest: shadows.virtual_moving_finest_texel.clamp(0.0, 0.1),
+        moving_error: shadows.virtual_moving_error.clamp(1.0, 8.0),
     };
     if *settings != now {
         *settings = now;
@@ -292,7 +284,8 @@ struct GpuFrame {
     moving_pages: u32,
     moving_first: u32,
     turn: f32,
-    pad: [u32; 2],
+    churn: u32,
+    moving_error: f32,
     levels: [GpuLevel; LEVELS],
     /// What the lighting reads (`sample.wesl`): 0 to 8 the axes, 9 to 11 the anchor, 12 the
     /// bias, 13 and 14 how far off a surface it is read, then eight for each level from 16 on.
@@ -350,7 +343,8 @@ impl GpuFrame {
             moving_pages: 0,
             moving_first: 0,
             turn: levels.turn,
-            pad: [0; 2],
+            churn: 0,
+            moving_error: 1.0,
             levels: gpu_levels,
             params,
         }
@@ -553,9 +547,6 @@ pub(crate) struct VirtualShadows {
     marked: bool,
     /// The epoch of the light in the last frame, to say when it jumps.
     light_epoch: u32,
-    /// Where the camera was in the last frame, and for how many frames it has stood there.
-    eye: Vec3,
-    stood: u32,
     /// The levels that draw what moves at every frame, and the finest it is drawn in.
     moving_levels: u32,
     moving_first: u32,
@@ -725,14 +716,6 @@ fn prepare(
     // What changed, as pages: those what moves by itself falls on, beyond the levels that
     // draw what moves for every page, and those to draw again.
     let changes = &mut *changes;
-    // The batches that changed, if the camera has not moved for a few frames.
-    shadows.stood = if eye.distance(shadows.eye) < 0.01 { shadows.stood.saturating_add(1) } else { 0 };
-    shadows.eye = eye;
-    for (low, high) in std::mem::take(&mut changes.stale_batches) {
-        if shadows.stood >= 3 {
-            changes.stale(low, high);
-        }
-    }
     if std::mem::take(&mut changes.everything) {
         shadows.reset = true;
         changes.stale.clear();
@@ -799,6 +782,8 @@ fn prepare(
     frame.scratch_pages = buffers.scratch_pages;
     frame.moving_levels = moving_levels;
     frame.moving_first = moving_first;
+    frame.churn = placed.churn as u32;
+    frame.moving_error = settings.moving_error;
     shadows.moving_first = moving_first;
     frame.moving_pages = moving_pages;
     frame.reset = shadows.reset as u32;

@@ -144,6 +144,15 @@ struct Immediates {
 // two sets of pages: those of what stands still, drawn once and kept, and those of what
 // moves (plants in the wind, objects that go), drawn at every frame. The second set is
 // the level plus `VSM_MOVING`.
+/// By how much the error allowed in the level this thread works for is larger than a texel.
+@if(VIRTUAL_SHADOWS)
+fn vsm_coarser() -> f32 {
+    return select(1.0, max(vsm_frame.moving_error, 1.0), vsm_level >= VSM_MOVING);
+}
+@if(!VIRTUAL_SHADOWS)
+fn vsm_coarser() -> f32 {
+    return 1.0;
+}
 @if(VIRTUAL_SHADOWS)
 const VIRTUAL: bool = true;
 @if(!VIRTUAL_SHADOWS)
@@ -220,7 +229,9 @@ fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
         return error;
     }
     // Each level has texels twice as large as the one before: half the error, in texels.
-    let in_level = select(error, error * exp2(-f32(vsm_level & 15u)), VIRTUAL);
+    // In the texels of its level; what moves may be off by more of them (it is drawn at
+    // every frame, and seen through a penumbra).
+    let in_level = select(error, error * exp2(-f32(vsm_level & 15u)) / vsm_coarser(), VIRTUAL);
     return min(in_level, projected_from(err, sphere, instance, occlusion.camera));
 }
 

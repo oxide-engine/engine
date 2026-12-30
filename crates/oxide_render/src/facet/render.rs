@@ -1416,9 +1416,9 @@ pub(crate) fn prepare_views(
     let instances = instances.in_order();
     let dynamic = instances.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
-    for (low, high) in bulk.take_stale() {
-        shadow_changes.stale_batch(low, high);
-    }
+    // (The batches of foliage say nothing here: they are made again all the time while the
+    // camera moves, and the virtual shadow maps draw the pages on screen again in turn while
+    // they do. `windows.rs`.)
     if bulk.take_renumbered() {
         shadow_changes.everything();
     }

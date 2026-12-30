@@ -52,8 +52,11 @@ struct VsmFrame {
     moving_first: u32,
     /// By how much the light turned since the frame before, around the camera, in radians.
     turn: f32,
-    pad1: u32,
-    pad2: u32,
+    /// 1: what stands still is changing (batches of foliage made again as the camera
+    /// moves): a page nobody asks for is not kept, it may not be as it was drawn.
+    churn: u32,
+    /// Texels the shape of what moves may be off by (`r.shadows.virtual_moving_error`).
+    moving_error: f32,
     levels: array<VsmLevel, 16>,
     /// What the lighting reads, as it is written into the texels of the pool.
     params: array<u32, 144>,

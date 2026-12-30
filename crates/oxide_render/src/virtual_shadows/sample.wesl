@@ -284,6 +284,14 @@ fn vsm_sun_shadow(world: vec3<f32>, surface_normal: vec3<f32>, frag_coord_xy: ve
             // Dark where a wider level stands in for the one of the pixel.
             return select(0.0, 1.0, level == first);
         }
+        if debug == 5u {
+            // How far above the point what its texel holds is, towards the light: black on
+            // the surface itself, white four metres above it or more.
+            let info = vsm_level(pool, level);
+            var kept = vsm_nothing_kept();
+            let stored = vsm_stored(pool, level, info, vec2<i32>(floor((across + info.offset) / info.texel)), &kept);
+            return clamp((stored - info.anchor_depth) / info.depth_per_metre - towards, 0.0, 4.0) / 4.0;
+        }
         if debug == 4u {
             // The shadow as it is, half as dark, with the borders of the pages of the level
             // each pixel reads drawn black, two texels wide.
