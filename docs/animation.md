@@ -98,12 +98,12 @@ layers and an additive one, in a program without a window
 (`crates/oxide_animation/examples/anim_bench.rs`, optimized, 32 threads, transform
 propagation included):
 
-| characters | Bevy's evaluation | poses of our own |
-|---|---|---|
-| 1 | 0.26 ms | 0.13 ms |
-| 100 | 2.7 ms | 1.4 ms |
-| 1000 | 17.0 ms | 3.7 ms |
-| each one, on one thread | 161 µs | 13 µs |
+| characters | Bevy's evaluation | poses of our own | with feet and look-at nodes |
+|---|---|---|---|
+| 1 | 0.26 ms | 0.13 ms | 0.19 ms |
+| 100 | 2.7 ms | 1.4 ms | 1.5 ms |
+| 1000 | 17.0 ms | 3.7 ms | 4.6 ms |
+| each one, on one thread | 161 µs | 13 µs | 16 µs |
 
 Most of the gain is that a character is one task that goes through its bones in
 order, where Bevy looks up player, graph and curves again for every bone. The
@@ -111,7 +111,8 @@ poses are the same as before: over a scene with walk, run, jump, wave and hit
 the bones are on average 0.4 mm from where Bevy put them. The largest distance,
 25 mm on the fingers, is in the middle of fades between poses that are far
 apart, where a normalized linear blend and Bevy's `slerp` take a slightly
-different way (with `slerp` in its place it goes down to 5 mm).
+different way: with `slerp` that one goes down to 5 mm, and the largest of the scene to
+10 mm, in the cross-fade of the jump.
 
 What still comes from Bevy: the glTF loader, its `AnimationClip`s (read once, when
 the graph is compiled) and the `AnimationPlayer` it puts on the models, which
@@ -332,7 +333,8 @@ Then:
   controller already raises it); a foot does not rise more than
   `max_foot_raise`;
 - thigh and knee are solved with two-bone IK, with the knee on the side
-  where the pose already bends it (or towards `forward` for a straight leg);
+  where the pose already bends it (towards `forward` as the leg gets straight): on a
+  plane the leg stays as it is animated;
 - the foot turns towards the ground normal, within `max_foot_angle`;
 - height differences, normals and weight are smoothed over `smoothing`
   seconds. In the air (the first `CharacterState` from the entity upwards is

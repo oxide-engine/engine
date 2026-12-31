@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn the_mannequin_is_complete() {
         let text = include_str!("../../assets/mannequin/mannequin.oxanim");
-        let graph: oxide_animation::AnimGraphDef = ron::from_str(text).unwrap();
+        let graph = oxide_animation::AnimGraphDef::from_ron(text).unwrap();
         assert_eq!(graph.validate(), Vec::<String>::new());
         assert_eq!(graph.dependencies(), [MANNEQUIN]);
         let parameters: Vec<&str> = graph.parameters.iter().map(|parameter| parameter.name.as_str()).collect();

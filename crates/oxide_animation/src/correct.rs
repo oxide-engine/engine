@@ -270,12 +270,14 @@ pub fn tilt(normal: Vec3, max_angle: f32) -> Quat {
     if angle > max && angle > 1e-6 { Quat::IDENTITY.slerp(full, max / angle) } else { full }
 }
 
-/// The knee pole: on the side where the pose already bends it, or in front
-/// if the leg is straight.
+/// The knee pole: on the side where the pose already bends it, so that a foot that
+/// does not move leaves the leg as it is; in front as the leg gets straight, when
+/// that side means little.
 pub fn knee_pole(hip: Vec3, knee: Vec3, foot: Vec3, forward: Vec3) -> Vec3 {
     let length = (knee - hip).length() + (foot - knee).length();
     let bent = knee - (hip + foot) * 0.5;
-    let toward = (bent + forward.normalize_or(FORWARD) * 0.05 * length).normalize_or(forward);
+    let straight = (0.02 * length - bent.length()).max(0.0);
+    let toward = (bent + forward.normalize_or(FORWARD) * straight).normalize_or(forward);
     knee + toward * length
 }
 
@@ -433,6 +435,39 @@ mod tests {
         let flat = Some(Ground { height: 0.0, normal: UP });
         assert_eq!(plan(0.0, &[flat, flat], 0.45, 0.5), (0.0, vec![0.0, 0.0]));
         assert_eq!(tilt(UP, 30.0), Quat::IDENTITY);
+    }
+
+    /// A leg in the middle of a step, the knee a little to the side: on a flat ground
+    /// the feet node gives the pose back.
+    #[test]
+    fn a_leg_on_a_plane_stays_as_animated() {
+        let at = Transform::from_xyz;
+        let skeleton = Skeleton::from_bones(vec![
+            ("pelvis".into(), None, at(0.0, 0.0, 0.9)),
+            ("thigh".into(), Some(0), at(0.0, 0.1, 0.0).with_rotation(Quat::from_euler(EulerRot::XYZ, 0.12, -0.5, 0.2))),
+            ("calf".into(), Some(1), at(0.0, 0.0, -0.42).with_rotation(Quat::from_rotation_y(0.7))),
+            ("foot".into(), Some(2), at(0.0, 0.0, -0.42)),
+        ]);
+        let rest: Vec<Transform> = skeleton.bones.iter().map(|b| b.rest).collect();
+        let mut bones = rest.clone();
+        let feet = FootIkRt {
+            pelvis: Some(0),
+            legs: vec![[1, 2, 3]],
+            ray_above: 0.5,
+            ray_below: 0.6,
+            max_pelvis_drop: 0.45,
+            max_foot_raise: 0.5,
+            max_foot_angle: 30.0,
+            forward: FORWARD,
+            smoothing: 0.0,
+            ground_layers: None,
+        };
+        let around = Surroundings { airborne: false, ground: &|_, _, _| Some(Ground { height: 0.0, normal: UP }), ..Surroundings::NOTHING };
+        feet.apply(&mut default(), 1.0, &skeleton, &mut bones, &around, 0.1);
+        for bone in 0..4 {
+            let moved = world(&skeleton, &bones, Transform::IDENTITY, bone).translation.distance(world(&skeleton, &rest, Transform::IDENTITY, bone).translation);
+            assert!(moved < 1e-3, "{}: {moved}", skeleton.bones[bone].name);
+        }
     }
 
     #[test]
