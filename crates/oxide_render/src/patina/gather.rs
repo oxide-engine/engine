@@ -1197,7 +1197,7 @@ pub(crate) fn patina_composite(
     let sky_intensity = environment.filter(|_| table.is_some()).map(|env| env.intensity).unwrap_or(0.0);
     let params = GpuCompositeParams {
         flags: [compare as u32, (occlusion && gather.occlusion_drawn.load(Ordering::Relaxed)) as u32, lit as u32, 0],
-        values: [pre_exposure, max_roughness, sky_intensity, 0.0],
+        values: [pre_exposure, max_roughness, sky_intensity, patina.sky_leaking.clamp(0.0, 1.0)],
         environment_rotation: environment.map(|env| env.rotation.inverse()).unwrap_or(Quat::IDENTITY).into(),
     };
     // The gather of this frame wrote the history at this index (see `patina_gather`).

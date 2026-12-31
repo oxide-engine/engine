@@ -16,7 +16,8 @@ struct CompositeParams {
     // occlusion; z: 1 = the gather has lit this view.
     flags: vec4<u32>,
     // x: pre-exposure of the cache; y: maximum roughness with traced
-    // reflections; z: intensity of the view's environment map (0: none).
+    // reflections; z: intensity of the view's environment map (0: none);
+    // w: the share of the open sky that lights also what the sky does not reach.
     values: vec4<f32>,
     // Rotation of the environment map (quaternion, world to cubemap).
     environment_rotation: vec4<f32>,
@@ -185,6 +186,11 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         let mirrored = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * sky;
         let scattered = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * sky;
         if params.flags.z == 1u {
+            // What the level lets leak in, where there is less light than under the open sky.
+            let luminance = vec3(0.2126, 0.7152, 0.0722);
+            let short = 1.0 - saturate(dot(e, luminance) / max(dot(scattered, luminance) * PI, 1e-9));
+            e += scattered * (PI * params.values.w * short);
+            rough_specular = e / PI;
             let seen = saturate(textureLoad(gather_frames, pixel, 0).g);
             let from_sky = saturate(scattered * PI * seen / max(e, vec3(1e-9)));
             let shape = clamp(mirrored / max(scattered, vec3(1e-9)), vec3(0.0), vec3(3.0));

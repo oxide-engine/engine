@@ -33,6 +33,10 @@ pub struct Patina {
     pub scene_lighting_update_speed: f32,
     /// Scalability level (R01-29): see [`PatinaQuality`].
     pub quality: PatinaQuality,
+    /// The share of the open sky that also lights what the sky does not reach, 0 to 1: see
+    /// `GlobalIlluminationSettings::sky_leaking`, which sets it where a level has rendering
+    /// settings.
+    pub sky_leaking: f32,
 }
 
 /// Short-range occlusion of the indirect light of a camera with [`Patina`] (R09-01…10, in
@@ -88,6 +92,7 @@ impl Default for Patina {
             scene_detail: 1.0,
             scene_lighting_update_speed: 1.0,
             quality: PatinaQuality::default(),
+            sky_leaking: 0.0,
         }
     }
 }

@@ -128,6 +128,11 @@ pub enum GlobalIlluminationMode {
 pub struct GlobalIlluminationSettings {
     pub mode: GlobalIlluminationMode,
     pub quality: crate::patina::PatinaQuality,
+    /// With Patina, the share of the open sky that lights also what the sky does not reach
+    /// (the usual Skylight Leaking). 0 is the light there is: a room is as dark as its windows
+    /// leave it. A little (0.02 to 0.1) makes the depth of an interior readable, evenly and from
+    /// nowhere.
+    pub sky_leaking: f32,
 }
 
 /// The tone curve of a level that does not choose one: filmic, with a toe that lets
@@ -1123,6 +1128,7 @@ fn patina_for(
     };
     if let Some(patina) = &mut wanted {
         patina.quality = settings.quality;
+        patina.sky_leaking = settings.sky_leaking;
     }
     wanted
 }
@@ -1270,9 +1276,10 @@ mod tests {
         // Two cameras, one made with Patina and one without: what each has, and what is kept of it.
         let mut cameras = [(Some(own), None), (None, None)];
         let mut set = |mode| {
-            let settings = GlobalIlluminationSettings { mode, quality: PatinaQuality::High };
+            let settings = GlobalIlluminationSettings { mode, quality: PatinaQuality::High, sky_leaking: 0.05 };
             cameras.each_mut().map(|(current, kept)| {
                 *current = patina_for(&settings, current.as_ref(), kept);
+                assert!(current.as_ref().is_none_or(|patina| patina.sky_leaking == 0.05));
                 current.as_ref().map(|patina| (patina.max_trace_distance, patina.quality))
             })
         };

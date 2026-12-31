@@ -11,6 +11,24 @@
 
 [[release]]
 date = "2026-12-31"
+title = "Rooms lit by their windows"
+summary = "The light of the sky reaches only what sees the sky: porches, rooms and woods get their depth back."
+also = [
+    "Rooms far from a window get darker than before. Render Settings > Global Illumination > Sky Leaking lets some light in: try 0.05.",
+    "r.patina.crown_openness, how much sky gets through a tree, takes the place of r.patina.sky_occlusion.",
+]
+fixed = [
+    "Dark stains on rocks and hollows of a landscape, lit by global illumination.",
+    "Low global illumination no longer makes a level brighter.",
+]
+
+[[release.highlight]]
+title = "Shade with depth"
+text = "With global illumination the sky used to light also what could not see it: a porch in the shade was several times too bright, and flat. Now each surface gets the part of the sky it sees and what bounces around it, close to a path-traced reference. Stains and decals follow the wall they are on."
+docs = "rendering/patina"
+
+[[release]]
+date = "2026-12-31"
 title = "Shadows as fine as the screen"
 summary = "Virtual shadow maps for the sun, grass that casts shadows, and leaves that keep their fine detail while you walk."
 also = [
