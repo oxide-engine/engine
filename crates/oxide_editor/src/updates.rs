@@ -10,7 +10,6 @@
 //! Only an editor installed by the setup updates itself: a portable copy and
 //! a build from the sources are pointed to the download page instead.
 
-use crate::download::Download;
 use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
 use crate::settings::Settings;
@@ -19,10 +18,10 @@ use crate::win32::AppInstances;
 use crate::workspace::{Workspace, unsaved};
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
+use oxide_addon_host::download::{Download, checksum};
 use oxide_protocol::editor_control::methods;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -405,16 +404,6 @@ fn download(release: &Release, received: &AtomicU64, cancel: &AtomicBool) -> Res
     }
     std::fs::rename(&partial, &setup)?;
     Ok(setup)
-}
-
-fn checksum(path: &Path) -> Result<String> {
-    let mut hash = Sha256::new();
-    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
-    Ok(hex(&hash.finalize()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Asks the other editors of this installation to close, waits for them, then

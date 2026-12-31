@@ -3,7 +3,7 @@
 //! The address of the installer gives a single connection a third of a megabyte per second
 //! where thirty-two together get ten, and drops one now and then. So a file comes in parts, many
 //! at once; a part that breaks goes on from its last byte; and the parts already on disk
-//! stay for the next try, also in another editor. A server that does not know about parts
+//! stay for the next try, also in another program. A server that does not know about parts
 //! gives the whole file, as before. Whoever calls checks the sum of the file.
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -14,6 +14,7 @@ use std::os::windows::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use sha2::{Digest as _, Sha256};
 use std::time::Duration;
 
 const PART: u64 = 4 * 1024 * 1024;
@@ -35,20 +36,25 @@ pub struct Download<'a> {
 }
 
 /// The parts on disk, next to the file: `sha256`, then a number per line.
-fn list_path(path: &Path) -> PathBuf {
+pub fn list_path(path: &Path) -> PathBuf {
     path.with_extension("parts")
 }
 
-fn parts_on_disk(download: &Download) -> BTreeSet<u64> {
-    if std::fs::metadata(download.path).map_or(0, |file| file.len()) != download.size {
+fn parts_on_disk(path: &Path, size: u64, sha256: &str) -> BTreeSet<u64> {
+    if std::fs::metadata(path).map_or(0, |file| file.len()) != size {
         return BTreeSet::new();
     }
-    let text = std::fs::read_to_string(list_path(download.path)).unwrap_or_default();
+    let text = std::fs::read_to_string(list_path(path)).unwrap_or_default();
     let mut lines = text.lines();
-    if lines.next() != Some(download.sha256) {
+    if lines.next() != Some(sha256) {
         return BTreeSet::new();
     }
-    lines.filter_map(|line| line.parse().ok()).filter(|part| part * PART < download.size).collect()
+    lines.filter_map(|line| line.parse().ok()).filter(|part| part * PART < size).collect()
+}
+
+/// How much of a download that was interrupted is on the disk.
+pub fn received(path: &Path, size: u64, sha256: &str) -> u64 {
+    parts_on_disk(path, size, sha256).iter().map(|part| PART.min(size - part * PART)).sum()
 }
 
 enum Answer {
@@ -64,7 +70,7 @@ impl Download<'_> {
     }
 
     fn run_with(&self, connections: usize, wait: Duration) -> Result<()> {
-        let done = parts_on_disk(self);
+        let done = parts_on_disk(self.path, self.size, self.sha256);
         let file = File::options().create(true).write(true).truncate(done.is_empty()).open(self.path);
         let file = file.with_context(|| format!("cannot write {}", self.path.display()))?;
         file.set_len(self.size)?;
@@ -185,6 +191,28 @@ impl Download<'_> {
     }
 }
 
+/// The SHA-256 of a file, in hexadecimal.
+pub fn checksum(path: &Path) -> Result<String> {
+    Ok(checksum_unless(path, &AtomicBool::new(false))?.unwrap_or_default())
+}
+
+/// [`checksum`], or `None` if `cancel` was set in the meantime.
+pub fn checksum_unless(path: &Path, cancel: &AtomicBool) -> Result<Option<String>> {
+    let mut file = File::open(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 1024 * 1024];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(Some(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()));
+        }
+        hash.update(&buffer[..read]);
+    }
+}
+
 fn write_at(file: &File, mut bytes: &[u8], mut at: u64) -> std::io::Result<()> {
     while !bytes.is_empty() {
         let written = file.seek_write(bytes, at)?;
@@ -194,7 +222,7 @@ fn write_at(file: &File, mut bytes: &[u8], mut at: u64) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead as _, BufReader, Write as _};
     use std::net::TcpListener;
@@ -202,7 +230,7 @@ mod tests {
 
     /// What the server does wrong.
     #[derive(Clone, Copy, PartialEq)]
-    enum Fault {
+    pub enum Fault {
         None,
         /// Two connections in three close halfway.
         Drops,
@@ -211,12 +239,12 @@ mod tests {
         Dies(u64),
     }
 
-    fn sample(size: u64) -> Arc<Vec<u8>> {
+    pub fn sample(size: u64) -> Arc<Vec<u8>> {
         Arc::new((0..size).map(|i| (i * 31 % 251) as u8).collect())
     }
 
     /// A server that takes 40 ms to answer; it returns its address and counts the bytes sent.
-    fn server(data: Arc<Vec<u8>>, fault: Fault) -> (String, Arc<AtomicU64>) {
+    pub fn server(data: Arc<Vec<u8>>, fault: Fault) -> (String, Arc<AtomicU64>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/setup.exe", listener.local_addr().unwrap());
         let sent = Arc::new(AtomicU64::new(0));

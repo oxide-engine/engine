@@ -14,6 +14,7 @@ oxide_project = { workspace = true, features = ["index"] }
 oxide_import.workspace = true
 oxide_build.workspace = true
 oxide_devloop.workspace = true
+oxide_addon_host.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 oxide_protocol.workspace = true

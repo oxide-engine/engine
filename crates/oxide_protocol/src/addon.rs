@@ -321,6 +321,11 @@ fn is_hex(text: &str, digits: usize) -> bool {
     text.len() == digits && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// `https`, or this computer: a server to try things with.
+pub fn is_safe_address(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://127.0.0.1:")
+}
+
 /// `#rrggbb` as a number.
 pub fn color(text: &str) -> Option<u32> {
     let digits = text.strip_prefix('#')?;
@@ -357,7 +362,7 @@ impl Manifest {
         }
         for (what, address) in [("website", &self.website), ("update", &self.update)] {
             if let Some(address) = address {
-                check(address.starts_with("https://"), format!("{what} \"{address}\": it must start with https://"));
+                check(is_safe_address(address), format!("{what} \"{address}\": it must start with https://"));
             }
         }
         let unique = |what: &str, ids: Vec<&str>, check: &mut dyn FnMut(bool, String)| {
@@ -403,7 +408,7 @@ impl Manifest {
             for file in &download.files {
                 check(is_inside_path(&file.path), format!("download \"{}\": the path \"{}\" is not inside its folder", download.id, file.path));
                 check(paths.insert(file.path.to_lowercase()), format!("download \"{}\": \"{}\" is there twice", download.id, file.path));
-                check(file.url.starts_with("https://"), format!("download \"{}\": \"{}\" must start with https://", download.id, file.url));
+                check(is_safe_address(&file.url), format!("download \"{}\": \"{}\" must start with https://", download.id, file.url));
                 check(is_hex(&file.sha256, 64), format!("download \"{}\": \"{}\" needs its sha256", download.id, file.path));
                 check(file.size > 0, format!("download \"{}\": \"{}\" needs its size", download.id, file.path));
             }
@@ -501,7 +506,7 @@ impl Message {
     }
 }
 
-/// The parameters of [`methods::HELLO`].
+/// The parameters of [`methods::HELLO`]. Any answer will do.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
     pub api: u32,
@@ -524,12 +529,6 @@ pub struct ProjectPaths {
     pub content: String,
     /// For the files that nobody keeps.
     pub temp: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct HelloAnswer {
-    #[serde(default)]
-    pub version: String,
 }
 
 /// The parameters of [`methods::COMMAND_RUN`]. The answer is the result, unless the work goes
