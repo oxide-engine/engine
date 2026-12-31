@@ -41,6 +41,9 @@ struct CompositeParams {
 // Short-range occlusion (`short_range_occlusion.wesl`): how much of the light from all
 // around gets to each pixel, before the average over its pattern.
 @group(0) @binding(11) var short_range_occlusion: texture_2d<f32>;
+// The light the surface gets, for the decals Bevy draws on it (`ViewSurfaceLight` in our copy
+// of `bevy_pbr`): the irradiance over pi without pre-exposure, and the distance of the surface.
+@group(0) @binding(12) var surface_light: texture_storage_2d<rgba16float, write>;
 
 // A direction as Bevy reads its environment map (rotation, then the axes of its
 // cubemaps: see `axes.rs`).
@@ -136,11 +139,13 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         return vec4(0.0);
     }
     if textureLoad(depth_buffer, pixel, 0) <= 0.0 {
+        textureStore(surface_light, pixel, vec4(0.0));
         return vec4(0.0);
     }
     let g = textureLoad(gbuffer, pixel, 0);
     // Unlit materials: no indirect light.
     if (((g.w >> 24u) & 0xFFu) & 1u) != 0u {
+        textureStore(surface_light, pixel, vec4(0.0));
         return vec4(0.0);
     }
     let color_roughness = unpack4x8unorm(g.x);
@@ -204,6 +209,7 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         open_diffuse = min(open_diffuse, ssao_multibounce(open, base));
         open_specular = min(open_specular, specular_visible(open, roughness, n_dot_v));
     }
+    textureStore(surface_light, pixel, vec4(e / PI * open_diffuse / params.values.x, view.clip_from_view[3][2] / depth));
     let specular = mix(rough_specular * open_specular, reflected, traced) * ambient.mirrored;
     // From the fixed pre-exposure of the cache to the exposure of the view.
     let radiance = (e / PI * ambient.scattered * open_diffuse + specular) / params.values.x * view.exposure;

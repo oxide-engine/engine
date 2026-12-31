@@ -499,6 +499,11 @@ fn layout_entries(
             (0, environment_map_entries[0]),
             (1, environment_map_entries[1]),
             (2, environment_map_entries[2]),
+            // Oxide: `ViewSurfaceLight`.
+            (
+                8,
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
         ));
     }
 
@@ -629,6 +634,17 @@ pub struct MeshViewBindGroup {
     pub empty: BindGroup,
 }
 
+/// Oxide: the light from all around that the opaque surfaces of a view get, for the views whose
+/// indirect light is not the environment map's. A translucent material that lies on one of those
+/// surfaces (a decal) takes it in the place of the environment map
+/// (`light_probe/environment_map.wesl`).
+///
+/// For each pixel: `rgb` the irradiance over pi, in the units of the environment map before the
+/// exposure; `a` how far the surface is from the plane of the camera, in metres, or zero where
+/// there is none.
+#[derive(Component)]
+pub struct ViewSurfaceLight(pub TextureView);
+
 pub fn prepare_mesh_view_bind_groups(
     mut commands: Commands,
     (render_device, pipeline_cache, render_adapter): (
@@ -670,6 +686,7 @@ pub fn prepare_mesh_view_bind_groups(
             Option<&ViewContactShadowsUniformOffset>,
             Option<&OrderIndependentTransparencySettingsOffset>,
             Has<ScreenSpaceTransmission>,
+            Option<&ViewSurfaceLight>,
         ),
     )>,
     (images, fallback_image, fallback_image_zero): (
@@ -740,6 +757,7 @@ pub fn prepare_mesh_view_bind_groups(
                 view_contact_shadows_offset,
                 view_oit_settings_offset,
                 has_transmission,
+                surface_light,
             ),
         ) in &views
         {
@@ -926,6 +944,14 @@ pub fn prepare_mesh_view_bind_groups(
                         &render_adapter,
                     )
                 });
+            // Oxide: `ViewSurfaceLight`.
+            if environment_map_bind_group_entries.is_some() {
+                let surface_light = surface_light
+                    .map(|light| &light.0)
+                    .unwrap_or(&fallback_image_zero.texture_view);
+                entries_binding_array =
+                    entries_binding_array.extend_with_indices(((8, surface_light),));
+            }
             match environment_map_bind_group_entries {
                 Some(RenderViewEnvironmentMapBindGroupEntries::Single {
                     diffuse_texture_view,

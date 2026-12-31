@@ -20,7 +20,7 @@ use bevy::pbr::deferred::deferred_lighting;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::camera::CameraMainTextureUsages;
-use bevy::pbr::{DfgLut, MeshPipelineKey, ViewKeyCache};
+use bevy::pbr::{DfgLut, MeshPipelineKey, ViewKeyCache, ViewSurfaceLight};
 use bevy::pbr::deferred::{DeferredLightingLayout, DeferredLightingPipeline, prepare_deferred_lighting_pipelines};
 use bevy::shader::ShaderDefVal;
 use bevy::pbr::generate::RenderEnvironmentMap;
@@ -141,6 +141,9 @@ pub struct GatherTextures {
     occlusion: (Texture, TextureView),
     /// The pass has written it (its pipeline is compiled and the view asks for it).
     occlusion_drawn: AtomicBool,
+    /// The light from all around that each surface gets, which the composite leaves for the
+    /// decals on it ([`ViewSurfaceLight`]).
+    surface_light: (Texture, TextureView),
     frame: AtomicU32,
 }
 
@@ -524,6 +527,8 @@ pub(super) fn init_gather(
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 // Short-range occlusion.
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                // The light of the surfaces, for the decals on them.
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
             ),
         ),
     );
@@ -629,7 +634,12 @@ fn prepare_gather(
     device: Res<RenderDevice>,
     views: Query<(Entity, &ExtractedCamera, Option<&GatherTextures>), With<Patina>>,
     targets: Query<(Entity, &ViewTarget, Option<&SceneColorHistory>), With<Patina>>,
+    left: Query<Entity, (With<ViewSurfaceLight>, Without<Patina>)>,
 ) {
+    // A view that Patina lights no more has Bevy's light again, decals included.
+    for entity in &left {
+        commands.entity(entity).remove::<(ViewSurfaceLight, GatherTextures)>();
+    }
     for (entity, target, existing) in &targets {
         let source = target.main_texture();
         if existing.is_some_and(|h| h.texture.size() == source.size() && h.texture.format() == source.format()) {
@@ -658,6 +668,8 @@ fn prepare_gather(
         let buffer = |label: &'static str, bytes: u64| {
             device.create_buffer(&BufferDescriptor { label: Some(label), size: bytes, usage: BufferUsages::STORAGE, mapped_at_creation: false })
         };
+        let surface_light = storage_texture(&device, "patina_surface_light", size);
+        commands.entity(entity).insert(ViewSurfaceLight(surface_light.1.clone()));
         commands.entity(entity).insert(GatherTextures {
             size,
             probes,
@@ -689,6 +701,7 @@ fn prepare_gather(
             reflection_denoised: storage_texture(&device, "patina_reflection_denoised", size),
             occlusion: storage_texture_with(&device, "patina_short_range_occlusion", size, TextureFormat::R32Float),
             occlusion_drawn: AtomicBool::new(false),
+            surface_light,
             frame: AtomicU32::new(0),
         });
     }
@@ -1212,6 +1225,7 @@ pub(crate) fn patina_composite(
             &pipelines.environment_sampler,
             table.map(|table| &table.texture_view).unwrap_or(&fallback.d2.texture_view),
             &gather.occlusion.1,
+            &gather.surface_light.1,
         )),
     );
     let diagnostics = ctx.diagnostic_recorder();
