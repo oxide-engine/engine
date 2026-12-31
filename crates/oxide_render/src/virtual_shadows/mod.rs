@@ -28,7 +28,7 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems, RootNonCameraView};
 use bevy::ecs::entity::EntityHashSet;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::light::SimulationLightSystems;
-use bevy::pbr::{ExtractedDirectionalLight, LightEntity, ShadowView, ViewLightEntities, ViewShadowBindings, prepare_lights};
+use bevy::pbr::{ExtractedDirectionalLight, ExtractedPointLight, LightEntity, ShadowView, ViewLightEntities, ViewShadowBindings, prepare_lights};
 use bevy::prelude::*;
 use bevy::shader::Source;
 use bevy::render::diagnostic::RecordDiagnostics;
@@ -887,7 +887,11 @@ fn prepare(
     light_views: Query<&LightEntity>,
     mut bindings: Query<(Entity, &mut ViewShadowBindings, Option<&RenderLayers>)>,
     suns: Query<&ExtractedDirectionalLight>,
-    (layers_of, shadow_views): (Query<&RenderLayers, With<ExtractedDirectionalLight>>, Query<(&ShadowView, &RootNonCameraView)>),
+    (layers_of, shadow_views, lamps): (
+        Query<&RenderLayers, With<ExtractedDirectionalLight>>,
+        Query<(&ShadowView, &RootNonCameraView, &LightEntity)>,
+        Query<(), With<ExtractedPointLight>>,
+    ),
     (device, queue, reports): (Res<RenderDevice>, Res<RenderQueue>, Res<Reports>),
 ) {
     let shadows = &mut *shadows;
@@ -948,7 +952,14 @@ fn prepare(
     // `light_shadows.rs`.)
     let theirs_layers = theirs.depth_or_array_layers();
     let spot = |view: &ShadowView| view.pass_name.strip_prefix("shadow_spot_light_").and_then(|number| number.parse::<u32>().ok());
-    let spots: Vec<(u32, bool)> = shadow_views.iter().filter_map(|(view, root)| Some((spot(view)?, root.0 != crate::light_shadows::StillShadowMap.intern()))).collect();
+    // (Of a lamp that goes out of view Bevy keeps the view of its map, with the number it had: it
+    // has no layer any more.)
+    let in_view = |light: &LightEntity| matches!(light, LightEntity::Spot { light_entity } if lamps.contains(*light_entity));
+    let spots: Vec<(u32, bool)> = shadow_views
+        .iter()
+        .filter(|(_, _, light)| in_view(light))
+        .filter_map(|(view, root, _)| Some((spot(view)?, root.0 != crate::light_shadows::StillShadowMap.intern())))
+        .collect();
     shadows.alone = suns.iter().filter(|light| light.shadow_maps_enabled).count() == 1;
     let needed = mirrored_layers(shadows.alone && spots.is_empty(), theirs_layers);
     let before = shadows.carrier.as_ref().filter(|carrier| carrier.side == side && carrier.pool.len() as u32 == layers && carrier.still_layers == pool_layers);
@@ -1245,7 +1256,15 @@ fn virtual_shadow_pass(
     if !shadows.viewers.contains(&entity) {
         return;
     }
-    let (Some(carrier), Some(buffers), Some(depth), Some(view_binding)) = (&shadows.carrier, &mut shadows.buffers, depth_to_mark(prepass), view_uniforms.uniforms.binding()) else {
+    let Some(carrier) = &shadows.carrier else { return };
+    // Our texture was made anew in this frame, with room for one more lamp: the pages go into it
+    // before the first view that reads them.
+    if let Some((before, layers)) = shadows.pages_in.take() {
+        let from = |texture, z| TexelCopyTextureInfo { texture, mip_level: 0, origin: Origin3d { x: 0, y: 0, z }, aspect: TextureAspect::All };
+        let size = Extent3d { width: carrier.side, height: carrier.side, depth_or_array_layers: carrier.pool.len() as u32 };
+        ctx.command_encoder().copy_texture_to_texture(from(&before, layers), from(&carrier.texture, carrier.mirrored), size);
+    }
+    let (Some(buffers), Some(depth), Some(view_binding)) = (&mut shadows.buffers, depth_to_mark(prepass), view_uniforms.uniforms.binding()) else {
         return;
     };
     let compute = |id| cache.get_compute_pipeline(id);
@@ -1342,11 +1361,6 @@ fn virtual_shadow_pass(
 
     let managing = diagnostics.time_span(ctx.command_encoder(), "pages");
     let encoder = ctx.command_encoder();
-    if let Some((before, layers)) = shadows.pages_in.take() {
-        let from = |texture, z| TexelCopyTextureInfo { texture, mip_level: 0, origin: Origin3d { x: 0, y: 0, z }, aspect: TextureAspect::All };
-        let size = Extent3d { width: carrier.side, height: carrier.side, depth_or_array_layers: carrier.pool.len() as u32 };
-        encoder.copy_texture_to_texture(from(&before, layers), from(&carrier.texture, carrier.mirrored), size);
-    }
     // What the other views asked for since the last time, and on top of it what this one does.
     encoder.copy_buffer_to_buffer(&buffers.others, 0, &buffers.requests, 0, Some(REQUEST_WORDS * 4));
     encoder.clear_buffer(&buffers.others, 0, None);
@@ -1730,6 +1744,15 @@ mod tests {
         let from = |drawn: u32, level: u32| level + (drawn >> level).trailing_zeros();
         assert_eq!([0, 4, 5, 6, 7, 15].map(|level| from(moving_drawn(4, 8, 3.0), level)), [4, 4, 6, 6, 7, 15]);
         assert!(include_str!("frame.wesl").contains("return level + firstTrailingBit(vsm_frame.moving_drawn >> level);"));
+        // What a level holds is for all that are filled from it (`vsm_moving_to`), and no level is
+        // left out: a plant so low that it only casts in one of them is drawn where that takes it.
+        let to = |drawn: u32, level: u32| 32 - (drawn & ((1 << level) - 1)).leading_zeros();
+        let drawn = moving_drawn(4, 8, 3.0);
+        assert_eq!([4, 6, 7, 8, 15].map(|level| to(drawn, level)), [0, 5, 7, 8, 15]);
+        for level in 0..LEVELS as u32 {
+            assert!((to(drawn, from(drawn, level))..=from(drawn, level)).contains(&level), "{level}");
+        }
+        assert!(include_str!("frame.wesl").contains("return 32u - countLeadingZeros(vsm_frame.moving_drawn & ((1u << level) - 1u));"));
         // Where what sways is not drawn as far as that level it stands still in it: nothing is taken
         // from there. Nor when nothing is finer, nor at the highest quality.
         assert_eq!(moving_drawn(4, 6, 3.0), u32::MAX << 4);

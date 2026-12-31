@@ -123,6 +123,11 @@ fn vsm_moving_from(level: u32) -> u32 {
     return level + firstTrailingBit(vsm_frame.moving_drawn >> level);
 }
 
+/// The finest of the levels that take what moves from one it is drawn in.
+fn vsm_moving_to(level: u32) -> u32 {
+    return 32u - countLeadingZeros(vsm_frame.moving_drawn & ((1u << level) - 1u));
+}
+
 /// A point of the world in texels of a level, from the corner of the page of the anchor.
 fn vsm_texels(level: u32, world: vec3<f32>) -> vec2<f32> {
     let from_anchor = world - vsm_frame.anchor.xyz;

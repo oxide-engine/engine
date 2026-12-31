@@ -3,6 +3,7 @@
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
+use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
@@ -18,6 +19,7 @@ use bytemuck::{Pod, Zeroable};
 use oxide_protocol::visualization::Visualization;
 
 use super::{VirtualShadows, VirtualSunLight, clipmap, depth_to_mark};
+use crate::settings::RenderInternal;
 use crate::visualize::{ActiveVisualization, VisualizationRegistry, VisualizeLabel, spawn_labels};
 
 /// The group of the views in the menu.
@@ -140,11 +142,12 @@ fn init_look(mut commands: Commands, mesh_view_layouts: Res<MeshPipelineViewLayo
     });
 }
 
-/// The active view, over the picture of a camera whose sun has pages. (The pipeline is made only
-/// then: until the mode is on the functions it calls are not in Bevy's shader.)
+/// The active view, over the picture of a camera whose sun has pages, but not of those the renderer
+/// has for itself: what they see is kept (a reflection probe). (The pipeline is made only then:
+/// until the mode is on the functions it calls are not in Bevy's shader.)
 #[allow(clippy::too_many_arguments)]
 fn look_inside(
-    view: ViewQuery<(Entity, &ViewTarget, &ExtractedView, &MeshViewBindGroup, &bevy::core_pipeline::prepass::ViewPrepassTextures)>,
+    view: ViewQuery<(Entity, &ViewTarget, &ExtractedView, &MeshViewBindGroup, &ViewPrepassTextures), Without<RenderInternal>>,
     active: Option<Res<ActiveVisualization>>,
     shadows: Res<VirtualShadows>,
     shader: Option<Res<LookShader>>,
@@ -402,13 +405,13 @@ mod tests {
             let source = format!(
                 "struct Globals {{ frame_count: u32 }}
                 struct View {{ clip_from_view: mat4x4<f32>, world_from_clip: mat4x4<f32>, viewport: vec4<f32>, world_position: vec3<f32>, mip_bias: f32 }}
-                struct DirectionalLight {{ direction_to_light: vec3<f32>, soft_shadow_size: f32 }} struct Lights {{ directional_lights: array<DirectionalLight, 4> }}
+                struct DirectionalLight {{ direction_to_light: vec3<f32>, soft_shadow_size: f32, shadow_depth_bias: f32 }}
+                struct Lights {{ directional_lights: array<DirectionalLight, 4>, n_directional_lights: u32 }}
                 struct FullscreenVertexOutput {{ @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }}
                 @group(0) @binding(0) var directional_shadow_textures: texture_depth_2d_array;
                 @group(0) @binding(1) var directional_shadow_textures_comparison_sampler: sampler_comparison;
                 @group(0) @binding(2) var<uniform> globals: Globals; @group(0) @binding(3) var<uniform> view: View;
                 @group(0) @binding(4) var<uniform> lights: Lights; @group(0) @binding(5) var deferred_prepass_texture: texture_2d<u32>;
-                fn sun_index() -> u32 {{ return 0u; }}
                 fn unpack_24bit_normal(packed: u32) -> vec2<f32> {{ return unpack2x16unorm(packed); }} fn octahedral_decode(v: vec2<f32>) -> vec3<f32> {{ return vec3(v, 0.0); }}
                 const PI_2: f32 = 6.2831855; fn interleaved_gradient_noise(at: vec2<f32>, frame: u32) -> f32 {{ return at.x; }}
                 fn sample_shadow_map_castano_thirteen(at: vec2<f32>, depth: f32, layer: i32) -> f32 {{ return depth; }}\n{}\n{}\n{source}",

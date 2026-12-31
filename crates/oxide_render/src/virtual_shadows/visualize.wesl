@@ -2,7 +2,6 @@
 // group "Virtual Shadow Map" of the editor (`visualize.rs`). They look the pages up as the lighting
 // does (`sample.wesl`), and in the records the renderer keeps of them (`pages.wesl`).
 
-import package::sun_light::sun_index;
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights, directional_shadow_textures};
 @if(DEFERRED_PREPASS)
@@ -11,7 +10,7 @@ import bevy_pbr::render::mesh_view_bindings::deferred_prepass_texture;
 import bevy_pbr::deferred::types::unpack_24bit_normal;
 @if(DEFERRED_PREPASS)
 import bevy_render::utils::octahedral_decode;
-import bevy_pbr::render::shadows::{vsm_axis, vsm_level, vsm_level_of, vsm_param, vsm_physical, vsm_pool, vsm_sun_shadow};
+import bevy_pbr::render::shadows::{vsm_axis, vsm_is_virtual, vsm_level, vsm_level_of, vsm_param, vsm_physical, vsm_pool, vsm_sun_shadow};
 
 /// `GpuLook` in `visualize.rs`.
 struct Look {
@@ -132,17 +131,31 @@ fn lately(page: Page) -> f32 {
 }
 
 fn color_of_cache(found: Found) -> vec3<f32> {
-    if found.level != found.wanted || (table[found.index] & WHOLE) == 0u {
+    let moves = moving[found.index];
+    if found.level != found.wanted || (table[found.index] & WHOLE) == 0u || moves == WITHOUT {
         return look.colors[STANDS_IN].rgb;
     }
-    let moves = moving[found.index] != 0u && moving[found.index] != WITHOUT;
-    let kept = look.colors[select(ON_SCREEN, MOVES, moves)].rgb;
+    let kept = look.colors[select(ON_SCREEN, MOVES, moves != 0u)].rgb;
     return mix(kept, look.colors[JUST_DRAWN].rgb, lately(pool[(table[found.index] & PHYSICAL) - 1u]));
+}
+
+/// The light the pages are of.
+fn virtual_sun() -> u32 {
+    for (var light = 0u; light < lights.n_directional_lights; light++) {
+        if vsm_is_virtual(lights.directional_lights[light].shadow_depth_bias) {
+            return light;
+        }
+    }
+    return 0u;
 }
 
 /// The shadow as the lighting reads it, without the noise that the frames are put together to hide.
 fn mask(world: vec3<f32>, normal: vec3<f32>, at: vec2<f32>) -> f32 {
-    let slope = lights.directional_lights[sun_index()].soft_shadow_size;
+    let sun = virtual_sun();
+    if dot(normal, lights.directional_lights[sun].direction_to_light.xyz) <= 0.0 {
+        return 0.0;
+    }
+    let slope = lights.directional_lights[sun].soft_shadow_size;
     var lit = 0.0;
     for (var i = 0u; i < 8u; i++) {
         lit += vsm_sun_shadow(world, normal, at + vec2(f32(i) * 5.0, f32(i) * 11.0), slope);
@@ -205,8 +218,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let depth = textureLoad(depth_texture, at, 0);
     let from_view = view.world_from_clip * vec4((vec2<f32>(at) + 0.5) / drawn * vec2(2.0, -2.0) + vec2(-1.0, 1.0), max(depth, 1e-9), 1.0);
     let world = from_view.xyz / from_view.w;
-    // (Derivatives are taken by every pixel, or by none.)
-    let flat_normal = cross(dpdy(world), dpdx(world));
+    // (Derivatives are taken by every pixel, or by none.) Which way they turn is of the camera.
+    var flat_normal = cross(dpdy(world), dpdx(world));
+    flat_normal *= select(1.0, -1.0, dot(flat_normal, world - view.world_position) > 0.0);
     if depth <= 0.0 {
         // The sky.
         return vec4(vec3(grey * 0.15), 1.0);
@@ -216,9 +230,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let normal = octahedral_decode(unpack_24bit_normal(textureLoad(deferred_prepass_texture, at, 0).a));
         @if(!DEFERRED_PREPASS)
         let normal = flat_normal / max(length(flat_normal), 1e-20);
-        let towards = lights.directional_lights[sun_index()].direction_to_light.xyz;
-        let lit = select(0.0, mask(world, normal, vec2<f32>(at)), dot(normal, towards) > 0.0);
-        return vec4(vec3(0.02 + 0.98 * lit), 1.0);
+        return vec4(vec3(0.02 + 0.98 * mask(world, normal, vec2<f32>(at))), 1.0);
     }
     let found = find(world);
     // The scene is seen under the colors.

@@ -20,7 +20,7 @@
 //! The queues have fixed capacity: whoever goes beyond does not write and counts the overflow.
 
 import bevy_render::view::View;
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_mip_offset, vsm_texel, vsm_texels, VSM_BLOCK, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_mip_offset, vsm_moving_to, vsm_texel, vsm_texels, VSM_BLOCK, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
 
 struct Instance {
     world_from_local: mat4x4<f32>,
@@ -488,10 +488,16 @@ fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invoca
     let goes = i >= occlusion.moving_first && i - occlusion.moving_first < occlusion.moving_count;
     let sways = (instance.flags & (0xffu | MOVES_ITSELF)) != 0u;
     let widest = vsm_plant_texel(instance.local_from_world[0].w);
-    for (var level = 0u; level < 16u && vsm_texel(level) <= widest; level++) {
+    for (var level = 0u; level < 16u; level++) {
         var into = level;
+        // The finest level that shows what is drawn into this one.
+        var shown = level;
         if vsm_frame.moving_pages > 0u && (goes || (sways && level < vsm_frame.moving_levels)) {
             into += VSM_MOVING;
+            shown = vsm_moving_to(level);
+        }
+        if vsm_texel(shown) > widest {
+            break;
         }
         // The coarsest table of a level: whether anything of it is drawn.
         if vsm_places[into * VSM_LEVEL_WORDS + vsm_mip_offset(7u)] == 0u || radius < vsm_texel(level) * vsm_frame.smallest {
