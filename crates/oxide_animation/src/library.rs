@@ -5,7 +5,6 @@
 
 use crate::asset::AnimGraphAsset;
 use crate::compile::{CompiledGraph, Sources, compile, gltf_preview_def};
-use bevy::animation::graph::AnimationGraph;
 use bevy::animation::AnimationClip;
 use bevy::asset::{AssetEvent, LoadState};
 use bevy::gltf::{Gltf, GltfNode};
@@ -83,8 +82,8 @@ pub fn drive_library(
     graph_assets: Res<Assets<AnimGraphAsset>>,
     gltfs: Res<Assets<Gltf>>,
     nodes: Res<Assets<GltfNode>>,
-    mut clips: ResMut<Assets<AnimationClip>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    clips: Res<Assets<AnimationClip>>,
+    content: Res<crate::AnimationContent>,
     mut graph_events: MessageReader<AssetEvent<AnimGraphAsset>>,
     mut gltf_events: MessageReader<AssetEvent<Gltf>>,
 ) {
@@ -190,9 +189,21 @@ pub fn drive_library(
         // 3. Compilation.
         let sources = Sources { gltfs: entry.gltfs.iter().filter_map(|(p, h)| Some((p.clone(), gltfs.get(h)?))).collect(), nodes: &nodes };
         generation += 1;
-        match compile(key, &def, &sources, &mut clips, &mut graphs, generation) {
+        match compile(key, &def, &sources, &clips, generation) {
             Ok(compiled) => {
-                info!("animation graph ready: {key} ({} clips, {} layers)", compiled.clips.len(), compiled.def.layers.len());
+                let kilobytes = |f: fn(&crate::compile::CompiledClip) -> usize| compiled.clips.iter().map(f).sum::<usize>() / 1024;
+                info!(
+                    "animation graph ready: {key} ({} clips in {} KB instead of {}, {} layers)",
+                    compiled.clips.len(),
+                    kilobytes(|c| c.bytes),
+                    kilobytes(|c| c.raw_bytes),
+                    compiled.def.layers.len()
+                );
+                // Nobody will change the files of a packaged game: the clips as they
+                // were in the glTF can go, unless something else uses them.
+                if content.content_dir.is_none() {
+                    entry.gltfs.clear();
+                }
                 entry.compiled = Some(Arc::new(compiled));
                 entry.status = GraphStatus::Ready;
             }

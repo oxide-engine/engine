@@ -131,15 +131,8 @@ fn draw_preview(
 /// The path the clip would make the character take, from the point where it is now.
 fn draw_root_path(gizmos: &mut Gizmos<PreviewBones>, runtime: &AnimatorRuntime, model: &GlobalTransform, transforms: &Query<&GlobalTransform>) {
     let Some(compiled) = &runtime.compiled else { return };
-    let (clip, time) = match runtime.machine.preview {
-        Some((clip, cursor)) => (clip, cursor.time),
-        None => {
-            let Some(top) = runtime.machine.current(0) else { return };
-            let clips = compiled.machine.layers[0].states[top.state].motion.clips();
-            let Some((k, cursor)) = top.cursors.iter().enumerate().max_by(|a, b| a.1.weight.total_cmp(&b.1.weight)) else { return };
-            (clips[k], cursor.time)
-        }
-    };
+    let Some(shown) = runtime.output.contributions.iter().max_by(|a, b| a.root.total_cmp(&b.root)) else { return };
+    let (clip, time) = (shown.clip, shown.cursor.time);
     let Some(track) = &compiled.clips[clip].root else { return };
     // The samples are in the space of the root bone's parent.
     let space = compiled

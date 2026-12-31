@@ -10,7 +10,7 @@
 //! the simulation paused.
 
 use crate::animator::{Animator, AnimatorRuntime, preview_clip};
-use crate::machine::ClipCursor;
+use crate::graph::ClipCursor;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
@@ -339,15 +339,15 @@ fn follow_preview_settings(preview: Res<AnimPreview>, mut models: Query<(&mut An
             continue;
         }
         let wanted = preview.clip.as_deref();
-        let current = runtime.machine.preview.map(|(c, _)| runtime.compiled.as_ref().map(|g| g.clips[c].name.clone()).unwrap_or_default());
+        let current = runtime.state.preview.map(|(c, _)| runtime.compiled.as_ref().map(|g| g.clips[c].name.clone()).unwrap_or_default());
         if current.as_deref() != wanted {
             preview_clip(&mut runtime, wanted);
         }
         // A clip in preview without loop stops at the end (or restarts).
-        if let (Some((index, cursor)), Some(compiled)) = (runtime.machine.preview, runtime.compiled.clone()) {
+        if let (Some((index, cursor)), Some(compiled)) = (runtime.state.preview, runtime.compiled.clone()) {
             let duration = compiled.clips[index].duration;
-            if preview.looping && !compiled.machine.clips[index].looping && cursor.time >= duration && preview.playing {
-                runtime.machine.preview = Some((index, ClipCursor::default()));
+            if preview.looping && !compiled.program.clips[index].looping && cursor.time >= duration && preview.playing {
+                runtime.state.preview = Some((index, ClipCursor::default()));
             }
         }
     }

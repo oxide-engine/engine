@@ -5,7 +5,9 @@ use crate::compile::{Sources, compile};
 use crate::curves::TransformFields;
 use crate::library::{AnimGraphLibrary, GraphEntry, GraphStatus};
 use crate::{AnimNotify, Animator, AnimatorRuntime, OxideAnimationPlugin};
-use bevy::animation::{AnimatedBy, AnimationClip, AnimationPlayer, AnimationTargetId};
+use bevy::animation::animation_curves::AnimatableCurve;
+use bevy::animation::{AnimatedBy, AnimationClip, AnimationPlayer, AnimationTargetId, VariableCurve};
+use bevy::curve::UnevenSampleAutoCurve;
 use bevy::gltf::{Gltf, GltfNode};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
@@ -80,15 +82,15 @@ fn def() -> AnimGraphDef {
 /// rotation of the spine and (optionally) of the head.
 fn clip(fields: &TransformFields, root_to: Vec3, spine: Quat, head: Option<Quat>) -> AnimationClip {
     let mut clip = AnimationClip::default();
-    clip.add_variable_curve_to_target(target(1), fields.translation_curve(vec![(0.0, Vec3::ZERO), (1.0, root_to)]).unwrap());
-    clip.add_variable_curve_to_target(target(1), fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)]).unwrap());
-    clip.add_variable_curve_to_target(target(2), fields.translation_curve(vec![(0.0, Vec3::Z), (1.0, Vec3::Z)]).unwrap());
-    clip.add_variable_curve_to_target(target(3), fields.rotation_curve(vec![(0.0, spine), (1.0, spine)]).unwrap());
+    clip.add_variable_curve_to_target(target(1), translation(fields, vec![(0.0, Vec3::ZERO), (1.0, root_to)]));
+    clip.add_variable_curve_to_target(target(1), turn(fields, vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)]));
+    clip.add_variable_curve_to_target(target(2), translation(fields, vec![(0.0, Vec3::Z), (1.0, Vec3::Z)]));
+    clip.add_variable_curve_to_target(target(3), turn(fields, vec![(0.0, spine), (1.0, spine)]));
     let head = head.unwrap_or(Quat::IDENTITY);
-    clip.add_variable_curve_to_target(target(4), fields.rotation_curve(vec![(0.0, head), (1.0, head)]).unwrap());
+    clip.add_variable_curve_to_target(target(4), turn(fields, vec![(0.0, head), (1.0, head)]));
     // The legs too, as in real clips: the IK starts again from the pose of the clip every frame.
     for bone in 5..BONES.len() {
-        clip.add_variable_curve_to_target(target(bone), fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)]).unwrap());
+        clip.add_variable_curve_to_target(target(bone), turn(fields, vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)]));
     }
     clip
 }
@@ -149,13 +151,10 @@ fn app() -> (App, Entity, Vec<Entity>) {
         named_animations: [("Idle".into(), clips[0].clone()), ("Walk".into(), clips[1].clone()), ("Wave".into(), clips[2].clone())].into_iter().collect(),
         source: None,
     };
-    let compiled = world.resource_scope(|world, mut clips: Mut<Assets<AnimationClip>>| {
-        world.resource_scope(|world, mut graphs: Mut<Assets<bevy::animation::graph::AnimationGraph>>| {
-            let nodes = world.resource::<Assets<GltfNode>>();
-            let sources = Sources { gltfs: [("m.glb".to_owned(), &gltf)].into_iter().collect(), nodes };
-            compile("test.oxanim", &def(), &sources, &mut clips, &mut graphs, 1).expect("compilation")
-        })
-    });
+    let compiled = {
+        let sources = Sources { gltfs: [("m.glb".to_owned(), &gltf)].into_iter().collect(), nodes: world.resource::<Assets<GltfNode>>() };
+        compile("test.oxanim", &def(), &sources, world.resource::<Assets<AnimationClip>>(), 1).expect("compilation")
+    };
     world.resource_mut::<AnimGraphLibrary>().entries.insert(
         "test.oxanim".into(),
         GraphEntry { asset: None, gltfs: Vec::new(), status: GraphStatus::Ready, compiled: Some(Arc::new(compiled)), dirty: false, last_used: 0 },
@@ -176,6 +175,15 @@ fn app() -> (App, Entity, Vec<Entity>) {
         bones.push(id);
     }
     (app, character, bones)
+}
+
+/// A curve on a bone, as the glTF loader makes it.
+fn translation(fields: &TransformFields, samples: Vec<(f32, Vec3)>) -> VariableCurve {
+    VariableCurve::new(AnimatableCurve::new(fields.translation.clone(), UnevenSampleAutoCurve::new(samples).unwrap()))
+}
+
+fn turn(fields: &TransformFields, samples: Vec<(f32, Quat)>) -> VariableCurve {
+    VariableCurve::new(AnimatableCurve::new(fields.rotation.clone(), UnevenSampleAutoCurve::new(samples).unwrap()))
 }
 
 fn rotation(app: &App, e: Entity) -> Quat {
@@ -241,4 +249,31 @@ fn foot_ik_raises_the_foot_on_a_step() {
     assert!(foot.abs_diff_eq(Vec3::new(0.0, -0.15, 0.3), 0.01), "left foot on the step: {foot}");
     assert!(knee.x > 0.05, "the knee bends forward: {knee}");
     assert!(at(10).abs_diff_eq(Vec3::new(0.0, 0.15, 0.1), 0.01), "right foot on the floor: {}", at(10));
+}
+
+/// The clips a glTF animates with sparse keys, played by the real systems, give
+/// the pose Bevy reads from the same curves.
+#[test]
+fn the_pose_is_the_one_of_the_curves() {
+    let (mut app, character, bones) = app();
+    app.world_mut().get_mut::<Animator>(character).unwrap().set_float("speed", 0.5);
+    for _ in 0..5 {
+        app.update();
+    }
+    // Halfway between idle (0.2) and walk (−0.2) around X.
+    assert!(rotation(&app, bones[3]).angle_between(Quat::IDENTITY) < 1e-3);
+    let runtime = app.world().get::<AnimatorRuntime>(character).unwrap();
+    assert_eq!(runtime.pose.bones.len(), BONES.len());
+    let compiled = runtime.compiled.as_ref().unwrap();
+    assert!(!compiled.animated[0] && compiled.animated[1], "the armature is not animated: its transform stays the one it has");
+    assert!(compiled.clips.iter().all(|clip| clip.bytes > 0 && clip.bytes < clip.raw_bytes));
+}
+
+#[test]
+fn systems_have_no_access_conflicts() {
+    let mut world = World::new();
+    IntoSystem::into_system(crate::animator::update_animators).initialize(&mut world);
+    IntoSystem::into_system(crate::animator::evaluate_poses).initialize(&mut world);
+    IntoSystem::into_system(crate::animator::apply_root_motion).initialize(&mut world);
+    IntoSystem::into_system(crate::library::drive_library).initialize(&mut world);
 }

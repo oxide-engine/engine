@@ -105,6 +105,10 @@ opt-level = 3
 [profile.dev.package.oxide_terrain]
 opt-level = 3
 
+# Poses of the characters: sampling and blending of every bone, every frame.
+[profile.dev.package.oxide_animation]
+opt-level = 3
+
 # Track analysis (oxide_beat): an FFT per 10 ms of a whole track, at import and in the editor.
 [profile.dev.package.oxide_beat]
 opt-level = 3
@@ -148,6 +152,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.development.package.oxide_terrain]
+opt-level = 3
+
+[profile.development.package.oxide_animation]
 opt-level = 3
 
 [profile.development.package.oxide_beat]

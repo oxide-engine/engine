@@ -66,8 +66,8 @@ pub fn animator_state(world: &World, entity: Entity) -> Option<AnimatorState> {
         return Some(state);
     };
     state.ready = true;
-    let def = &compiled.machine;
-    state.params = def
+    let program = &compiled.program;
+    state.params = program
         .params
         .iter()
         .zip(&runtime.values)
@@ -81,27 +81,27 @@ pub fn animator_state(world: &World, entity: Entity) -> Option<AnimatorState> {
             },
         })
         .collect();
-    for (li, layer) in def.layers.iter().enumerate() {
-        let Some(ls) = runtime.machine.layers.get(li) else { continue };
-        let Some(current) = ls.stack.last() else { continue };
-        let clips = runtime
-            .output
-            .contributions
-            .iter()
-            .filter(|c| c.layer == li && runtime.machine.preview.is_none())
-            .map(|c| ClipState { clip: def.clips[c.clip].name.clone(), weight: c.layer_weight, time: c.cursor.time, duration: def.clips[c.clip].duration })
+    state.curves = program.curves.iter().zip(&runtime.pose.curves).filter(|(_, v)| !v.is_nan()).map(|(name, v)| (name.clone(), *v)).collect();
+    for (id, name) in program.machines.iter().enumerate() {
+        let (Some(machine), Some(ms)) = (program.machine(id), runtime.state.graph.machine(&program.graph, id)) else { continue };
+        let Some(current) = ms.stack.last() else { continue };
+        let playing = runtime.output.contributions.iter().filter(|c| c.machine == Some(id) && runtime.state.preview.is_none());
+        let clips: Vec<ClipState> = playing
+            .clone()
+            .map(|c| ClipState { clip: program.clips[c.clip].name.clone(), weight: c.local, time: c.cursor.time, duration: program.clips[c.clip].duration })
             .collect();
         state.layers.push(LayerState {
-            name: layer.name.clone(),
-            mode: match layer.mode {
-                LayerMode::Override => "override".into(),
-                LayerMode::Additive => "additive".into(),
+            name: name.clone(),
+            mode: match compiled.def.layers.get(id).map(|l| l.mode) {
+                Some(LayerMode::Additive) => "additive".into(),
+                _ => "override".into(),
             },
-            weight: ls.weight,
-            state: layer.states[current.state].name.clone(),
+            // How much its clips count in the final pose.
+            weight: playing.map(|c| c.weight).sum::<f32>().min(1.0),
+            state: machine.states[current.state].name.clone(),
             state_time: current.time,
-            normalized_time: current.normalized(def, li),
-            fading: ls.stack[..ls.stack.len() - 1].iter().map(|i| (layer.states[i.state].name.clone(), i.weight)).collect(),
+            normalized_time: current.normalized,
+            fading: ms.stack[..ms.stack.len() - 1].iter().map(|i| (machine.states[i.state].name.clone(), i.weight)).collect(),
             clips,
         });
     }
@@ -133,14 +133,12 @@ fn list(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
             states: runtime
                 .and_then(|r| {
                     let compiled = r.compiled.as_ref()?;
-                    Some(
-                        r.machine
-                            .layers
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(li, l)| Some(compiled.machine.layers[li].states[l.stack.last()?.state].name.clone()))
-                            .collect(),
-                    )
+                    let program = &compiled.program;
+                    let current = |id| {
+                        let state = r.state.graph.machine(&program.graph, id)?.stack.last()?.state;
+                        Some(program.machine(id)?.states[state].name.clone())
+                    };
+                    Some((0..program.machines.len()).filter_map(current).collect())
                 })
                 .unwrap_or_default(),
             error: runtime.and_then(|r| r.error.clone()),
@@ -216,6 +214,7 @@ fn graph(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 root_motion: d.root_motion,
                 retargeted: c.retargeted,
                 root_distance: c.root.as_ref().map_or(0.0, |r| r.distance()),
+                bytes: c.bytes as u64,
                 events: d.events.clone(),
             })
             .collect();
@@ -341,7 +340,7 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         }
         if request.restart {
             if let Some(compiled) = runtime.compiled.clone() {
-                runtime.machine = crate::machine::MachineState::new(&compiled.machine);
+                runtime.state = crate::graph::ProgramState::new(&compiled.program);
                 crate::animator::preview_clip(&mut runtime, clip_name.as_deref());
             }
         }
@@ -356,30 +355,19 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// given second. Whoever calls it handles the pause.
 fn seek(runtime: &mut AnimatorRuntime, time: f32) {
     let Some(compiled) = runtime.compiled.clone() else { return };
-    let def = &compiled.machine;
-    if let Some((clip, cursor)) = &mut runtime.machine.preview {
-        let t = time.clamp(0.0, def.clips[*clip].duration);
-        *cursor = crate::machine::ClipCursor { time: t, prev: t, wraps: 0, weight: 1.0 };
-        // Output updated immediately, even when paused.
-        let mut values = runtime.values.clone();
-        crate::machine::update(def, &mut runtime.machine, &mut values, 0.0, &mut runtime.output);
-        return;
+    let program = &compiled.program;
+    if let Some((clip, cursor)) = &mut runtime.state.preview {
+        let t = time.clamp(0.0, program.clips[*clip].duration);
+        *cursor = crate::graph::ClipCursor { time: t, prev: t, wraps: 0, weight: 1.0 };
+    } else {
+        runtime.state.graph.for_each_player(&program.graph, &mut |player, state| {
+            let duration = player.motion.clips().iter().map(|&c| program.clips[c].duration).fold(1e-4f32, f32::max);
+            state.seek(program, player, time / duration);
+        });
     }
-    for (li, layer) in runtime.machine.layers.iter_mut().enumerate() {
-        let Some(top) = layer.stack.last_mut() else { continue };
-        let state = &def.layers[li].states[top.state];
-        let clips = state.motion.clips();
-        let duration = clips.iter().map(|&c| def.clips[c].duration).fold(0.0f32, f32::max).max(1e-4);
-        top.phase = (time / duration).max(0.0);
-        top.time = time;
-        for (k, cursor) in top.cursors.iter_mut().enumerate() {
-            let d = def.clips[clips[k]].duration;
-            let t = if def.clips[clips[k]].looping { (top.phase.fract()) * d } else { top.phase.clamp(0.0, 1.0) * d };
-            *cursor = crate::machine::ClipCursor { time: t, prev: t, wraps: 0, weight: cursor.weight };
-        }
-    }
+    // The output at once, even when paused.
     let mut values = runtime.values.clone();
-    crate::machine::update(def, &mut runtime.machine, &mut values, 0.0, &mut runtime.output);
+    crate::graph::update(program, &mut runtime.state, &mut values, 0.0, &mut runtime.output);
 }
 
 fn preview_frame(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -403,17 +391,11 @@ fn preview_frame(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         if let Some(runtime) = world.get::<AnimatorRuntime>(model)
             && let Some(compiled) = &runtime.compiled
         {
-            if let Some((clip, cursor)) = runtime.machine.preview {
-                frame.time = cursor.time;
-                frame.duration = compiled.clips[clip].duration;
-            } else if let Some(top) = runtime.machine.current(0) {
-                let def = &compiled.machine;
-                let state = &def.layers[0].states[top.state];
-                let dominant = top.cursors.iter().enumerate().max_by(|a, b| a.1.weight.total_cmp(&b.1.weight)).map(|(k, c)| (state.motion.clips()[k], *c));
-                if let Some((clip, cursor)) = dominant {
-                    frame.time = cursor.time;
-                    frame.duration = def.clips[clip].duration;
-                }
+            // The heaviest clip of the first state machine.
+            let shown = runtime.output.contributions.iter().filter(|c| c.machine.is_none_or(|m| m == 0)).max_by(|a, b| a.local.total_cmp(&b.local));
+            if let Some(shown) = shown {
+                frame.time = shown.cursor.time;
+                frame.duration = compiled.program.clips[shown.clip].duration;
             }
         }
         frame.state = animator_state(world, model);

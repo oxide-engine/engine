@@ -1,10 +1,9 @@
-//! Reading and writing the curves of Bevy's `AnimationClip`s: sampling
-//! translation and rotation of a bone (root motion, retarget, additive clips)
-//! and building new clips from samples.
+//! Reading the curves of Bevy's `AnimationClip`s (what the glTF loader gives),
+//! and the track of the root bone for root motion.
 
-use bevy::animation::animation_curves::{AnimatableCurve, AnimatedField};
-use bevy::animation::{AnimationClip, AnimationTargetId, VariableCurve};
-use bevy::curve::UnevenSampleAutoCurve;
+use bevy::animation::VariableCurve;
+use bevy::animation::animation_curves::AnimatedField;
+use crate::clip::RawClip;
 use bevy::prelude::*;
 use oxide_axes::ground;
 
@@ -48,33 +47,6 @@ impl TransformFields {
             None
         }
     }
-
-    /// The curve of a channel of a bone, if the clip animates it.
-    pub fn find<'a>(&self, clip: &'a AnimationClip, target: AnimationTargetId, channel: Channel) -> Option<&'a VariableCurve> {
-        clip.curves_for_target(target)?.iter().find(|c| self.channel(c) == Some(channel))
-    }
-
-    pub fn translation_curve(&self, samples: Vec<(f32, Vec3)>) -> Option<VariableCurve> {
-        Some(VariableCurve::new(AnimatableCurve::new(self.translation.clone(), UnevenSampleAutoCurve::new(dedup(samples)).ok()?)))
-    }
-
-    pub fn rotation_curve(&self, samples: Vec<(f32, Quat)>) -> Option<VariableCurve> {
-        Some(VariableCurve::new(AnimatableCurve::new(self.rotation.clone(), UnevenSampleAutoCurve::new(dedup(samples)).ok()?)))
-    }
-
-    pub fn scale_curve(&self, samples: Vec<(f32, Vec3)>) -> Option<VariableCurve> {
-        Some(VariableCurve::new(AnimatableCurve::new(self.scale.clone(), UnevenSampleAutoCurve::new(dedup(samples)).ok()?)))
-    }
-}
-
-/// A constant curve needs at least two samples at different times.
-fn dedup<T: Clone>(mut samples: Vec<(f32, T)>) -> Vec<(f32, T)> {
-    samples.dedup_by(|b, a| (b.0 - a.0).abs() < 1e-6);
-    if samples.len() == 1 {
-        let (t, v) = samples[0].clone();
-        samples.push((t + 1.0 / 30.0, v));
-    }
-    samples
 }
 
 pub fn sample_vec3(curve: &VariableCurve, t: f32) -> Option<Vec3> {
@@ -83,28 +55,6 @@ pub fn sample_vec3(curve: &VariableCurve, t: f32) -> Option<Vec3> {
 
 pub fn sample_quat(curve: &VariableCurve, t: f32) -> Option<Quat> {
     curve.0.sample_clamped(t).downcast::<Quat>().ok().map(|v| v.normalize())
-}
-
-/// The local pose of a bone at time `t`: the channels the clip does not animate
-/// stay at their rest value.
-pub fn sample_local(fields: &TransformFields, clip: &AnimationClip, target: AnimationTargetId, rest: Transform, t: f32) -> Transform {
-    let Some(curves) = clip.curves_for_target(target) else { return rest };
-    let mut out = rest;
-    for curve in curves {
-        match fields.channel(curve) {
-            Some(Channel::Translation) => out.translation = sample_vec3(curve, t).unwrap_or(out.translation),
-            Some(Channel::Rotation) => out.rotation = sample_quat(curve, t).unwrap_or(out.rotation),
-            Some(Channel::Scale) => out.scale = sample_vec3(curve, t).unwrap_or(out.scale),
-            None => {}
-        }
-    }
-    out
-}
-
-/// The times of the samples of a clip resampled at `fps`, last included.
-pub fn sample_times(duration: f32, fps: f32) -> Vec<f32> {
-    let frames = (duration * fps).ceil().max(1.0) as usize;
-    (0..=frames).map(|i| (i as f32 / fps).min(duration)).collect()
 }
 
 /// The root bone track of a clip, for root motion.
@@ -118,17 +68,17 @@ pub struct RootTrack {
 }
 
 impl RootTrack {
-    pub fn build(fields: &TransformFields, clip: &AnimationClip, target: AnimationTargetId, rest: Transform, fps: f32) -> Option<Self> {
-        let curves = clip.curves_for_target(target)?;
-        if !curves.iter().any(|c| matches!(fields.channel(c), Some(Channel::Translation | Channel::Rotation))) {
+    /// The track of a bone of a clip; `None` if the clip does not move it.
+    pub fn build(clip: &RawClip, bone: usize, rest: Transform) -> Option<Self> {
+        let track = &clip.tracks[bone];
+        if track.translation.is_empty() && track.rotation.is_empty() {
             return None;
         }
-        let times = sample_times(clip.duration(), fps);
-        let mut translation = Vec::with_capacity(times.len());
-        let mut yaw = Vec::with_capacity(times.len());
+        let mut translation = Vec::with_capacity(clip.frames);
+        let mut yaw = Vec::with_capacity(clip.frames);
         let mut previous: Option<f32> = None;
-        for &t in &times {
-            let local = sample_local(fields, clip, target, rest, t);
+        for frame in 0..clip.frames {
+            let local = clip.local(bone, rest, frame);
             translation.push(local.translation);
             let mut y = yaw_of(local.rotation * rest.rotation.inverse());
             // Unwrapped: no 2π jumps between one sample and the next.
@@ -143,7 +93,7 @@ impl RootTrack {
             previous = Some(y);
             yaw.push(y);
         }
-        Some(Self { fps, translation, yaw })
+        Some(Self { fps: (clip.frames - 1) as f32 / clip.duration, translation, yaw })
     }
 
     pub fn at(&self, t: f32) -> (Vec3, f32) {
@@ -204,15 +154,11 @@ mod tests {
 
     #[test]
     fn track_and_delta_with_loop() {
-        let fields = TransformFields::default();
-        let target = AnimationTargetId::from_name(&Name::new("root"));
-        let mut clip = AnimationClip::default();
-        clip.add_variable_curve_to_target(target, fields.translation_curve(vec![(0.0, Vec3::ZERO), (1.0, Vec3::new(2.0, 0.0, 0.5))]).unwrap());
-        clip.add_variable_curve_to_target(
-            target,
-            fields.rotation_curve(vec![(0.0, Quat::IDENTITY), (1.0, Quat::from_rotation_z(1.0))]).unwrap(),
-        );
-        let track = RootTrack::build(&fields, &clip, target, Transform::default(), 60.0).unwrap();
+        let mut clip = RawClip::new(1.0, 1);
+        let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
+        clip.tracks[0].translation = times.iter().map(|t| Vec3::new(2.0, 0.0, 0.5) * *t).collect();
+        clip.tracks[0].rotation = times.iter().map(|t| Quat::from_rotation_z(*t)).collect();
+        let track = RootTrack::build(&clip, 0, Transform::default()).unwrap();
         assert!((track.distance() - 2.0).abs() < 1e-4);
         let (d, yaw) = track.delta(0.25, 0.75, 0);
         assert!((d.x - 1.0).abs() < 1e-3 && d.z == 0.0 && (yaw - 0.5).abs() < 1e-3, "{d} {yaw}");

@@ -1,39 +1,39 @@
-//! Oxide's animation, on top of Bevy 0.20's (choices in
-//! `docs/animation.md`).
+//! Oxide's animation (choices and numbers in `docs/animation.md`).
 //!
-//! Bevy samples glTF clips and blends them per bone in parallel
-//! (`AnimationGraph`, `AnimationPlayer`); on top of that there are:
-//! - data-driven state machines (`.oxanim`, RON, hot-reloaded) with
-//!   parameters, conditional transitions and exit time, interruptible
-//!   cross-fades;
-//! - 1D and 2D blend spaces (Delaunay) with clips in phase;
-//! - `Override` layers with bone masks and `Additive` ones (clips converted
-//!   into differences from the reference pose);
+//! The clips come from glTFs through Bevy's loader; poses are ours, sampled,
+//! blended and corrected one character per task:
+//! - compressed clips, with events (steps, hits) and curves (`clip`);
+//! - state machines from data (`.oxanim`, RON, hot-reloaded) with parameters,
+//!   conditional transitions and exit time, cross-fades that can be interrupted
+//!   and inertialization (`graph`, `inertia`);
+//! - 1D and 2D blend spaces (Delaunay), clips in phase in the same state and,
+//!   with a group, anywhere;
+//! - `Override` layers with bone masks and `Additive` ones;
 //! - root motion (from the root bone to the character controller of
 //!   `oxide_physics`, or to the `Transform`);
-//! - events on clips (steps, hits) as messages and observers, with sound;
 //! - two-bone IK, look-at and feet on the physics ground;
 //! - retarget between humanoid skeletons;
 //! - Asset Editor preview and `oxide.animation.*` BRP methods.
-//!
-//! Per-entity work runs in parallel (`par_iter_mut`): state machines,
-//! driving the `AnimationPlayer`s, root motion removed from the pose, IK.
 
 pub mod animator;
 pub mod asset;
 pub mod blend;
 pub mod bone_view;
 pub mod brp;
+pub mod clip;
 pub mod compile;
 pub mod curves;
 #[cfg(feature = "physics")]
 pub mod foot_ik;
+pub mod graph;
 pub mod ik;
+pub mod inertia;
 pub mod library;
 #[cfg(feature = "physics")]
 pub mod locomotion;
-pub mod machine;
+pub mod pose;
 pub mod preview;
+pub mod program;
 pub mod retarget;
 pub mod skeleton;
 #[cfg(test)]
@@ -69,11 +69,9 @@ pub fn persistent_type_paths() -> Vec<&'static str> {
 /// The animation systems, in `PostUpdate`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AnimationControlSystems {
-    /// Graphs, links, state machines, `AnimationPlayer`s: before
-    /// Bevy samples the clips.
+    /// Graphs, links, state machines, times.
     Drive,
-    /// Root motion, IK, look-at, events: after the animation and before
-    /// transform propagation.
+    /// Root motion, poses, IK, look-at, events: before transform propagation.
     Post,
 }
 
@@ -115,10 +113,10 @@ impl Plugin for OxideAnimationPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    (animator::request_graphs, library::drive_library, animator::bind_animators, animator::update_animators, animator::drive_players)
+                    (animator::request_graphs, library::drive_library, animator::bind_animators, animator::update_animators)
                         .chain()
                         .in_set(AnimationControlSystems::Drive),
-                    (animator::strip_root_motion, animator::apply_root_motion, ik::solve_ik, animator::emit_events)
+                    (animator::apply_root_motion, animator::evaluate_poses, ik::solve_ik, animator::emit_events)
                         .chain()
                         .in_set(AnimationControlSystems::Post),
                 ),
@@ -126,7 +124,7 @@ impl Plugin for OxideAnimationPlugin {
         #[cfg(feature = "physics")]
         app.register_type::<foot_ik::FootIk>().register_type::<foot_ik::FootIkLeg>().add_systems(
             PostUpdate,
-            foot_ik::solve_foot_ik.after(animator::apply_root_motion).before(ik::solve_ik).in_set(AnimationControlSystems::Post),
+            foot_ik::solve_foot_ik.after(animator::evaluate_poses).before(ik::solve_ik).in_set(AnimationControlSystems::Post),
         );
         #[cfg(feature = "physics")]
         locomotion::plugin(app);

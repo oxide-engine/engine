@@ -1,44 +1,30 @@
-//! From the definition (`.oxanim`) to what the game needs: model skeleton,
-//! resolved clips (retarget and additive versions included), root motion
-//! tracks and Bevy's `AnimationGraph`.
-//!
-//! Shape of the graph:
-//!
-//! ```text
-//! root (Add)
-//! ├── pose (Blend)                 ← created first: Bevy adds the children in order
-//! │   ├── clips of the Override layers  (layer mask)
-//! │   └── one "preview" node per clip (no mask)
-//! └── clips of the Additive layers      (additive version, layer mask)
-//! ```
-//!
-//! The weight of each node is decided by the state machine at every update
-//! (see `machine.rs`), per entity: the graph is shared.
+//! From the definition (`.oxanim`) and the glTFs it names to what the game needs:
+//! the skeleton of the model, its clips (retargeted, compressed), the root motion
+//! tracks and the [`Program`] that every character with this file runs.
 
-use crate::curves::{RootTrack, TransformFields, sample_local, sample_times};
-use crate::machine::MachineDef;
+use crate::clip::{ClipData, MorphLayout, RawClip, reaches};
+use crate::curves::{RootTrack, TransformFields, strip_yaw};
+use crate::graph::Program;
+use crate::program;
 use crate::retarget::Retargeter;
 use crate::skeleton::Skeleton;
-use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
 use bevy::animation::AnimationClip;
 use bevy::gltf::{Gltf, GltfNode};
 use bevy::prelude::*;
-use oxide_protocol::animation::{AnimGraphDef, ClipDef, LayerMode};
+use bevy::tasks::{ComputeTaskPool, TaskPool};
+use oxide_protocol::animation::{AnimGraphDef, ClipDef};
 use std::collections::HashMap;
-
-/// Samples per second of the clips built here (retarget, additive).
-pub const RESAMPLE_FPS: f32 = 30.0;
-/// Samples per second of the root motion tracks.
-pub const ROOT_TRACK_FPS: f32 = 60.0;
 
 #[derive(Clone, Debug)]
 pub struct CompiledClip {
     pub name: String,
     pub source: String,
-    pub handle: Handle<AnimationClip>,
     pub duration: f32,
     pub root: Option<RootTrack>,
     pub retargeted: bool,
+    /// Memory of the clip, and of its samples before the compression.
+    pub bytes: usize,
+    pub raw_bytes: usize,
 }
 
 #[derive(Debug)]
@@ -46,11 +32,14 @@ pub struct CompiledGraph {
     /// Path of the `.oxanim` (or of the glTF for the preview of its clips).
     pub key: String,
     pub def: AnimGraphDef,
-    pub machine: MachineDef,
-    pub graph: Handle<AnimationGraph>,
+    pub program: Program,
+    /// Aligned with the clips of the program.
     pub clips: Vec<CompiledClip>,
     pub skeleton: Skeleton,
     pub root_bone: Option<usize>,
+    /// The bones that some clip animates: the others keep the transform they have.
+    pub animated: Vec<bool>,
+    pub morphs: MorphLayout,
     pub generation: u64,
 }
 
@@ -108,16 +97,27 @@ pub fn gltf_preview_def(path: &str, gltf: &Gltf) -> AnimGraphDef {
     }
 }
 
+/// Runs `f` on every item, in parallel, and gives the results in order.
+fn in_parallel<T: Sync, R: Send + 'static>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    let f = &f;
+    ComputeTaskPool::get_or_init(TaskPool::default).scope(|scope| {
+        for (i, item) in items.iter().enumerate() {
+            scope.spawn(async move { f(i, item) });
+        }
+    })
+}
+
+/// The movement on the ground and the rotation around Z leave the pose: the root
+/// motion gives them to the character.
+fn strip_root(raw: &mut RawClip, bone: usize, rest: Transform) {
+    let track = &mut raw.tracks[bone];
+    track.translation.iter_mut().for_each(|t| *t = rest.translation.with_z(t.z));
+    track.rotation.iter_mut().for_each(|r| *r = strip_yaw(*r, rest.rotation));
+}
+
 /// Builds everything. Errors are for the user (English, like the editor).
-pub fn compile(
-    key: &str,
-    def: &AnimGraphDef,
-    sources: &Sources,
-    clips: &mut Assets<AnimationClip>,
-    graphs: &mut Assets<AnimationGraph>,
-    generation: u64,
-) -> Result<CompiledGraph, Vec<String>> {
-    let mut errors = def.validate();
+pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<AnimationClip>, generation: u64) -> Result<CompiledGraph, Vec<String>> {
+    let errors = def.validate();
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -131,153 +131,73 @@ pub fn compile(
             None => return Err(vec![format!("root_bone \"{}\" is not in {}", def.root_bone, def.model)]),
         }
     };
-    let fields = TransformFields::default();
 
-    // Resolved clips (with retarget).
-    let mut compiled: Vec<CompiledClip> = Vec::with_capacity(def.clips.len());
-    let mut source_skeletons: HashMap<String, Skeleton> = HashMap::new();
-    for clip in &def.clips {
-        let handle = match sources.clip_handle(clip) {
-            Ok(h) => h,
-            Err(e) => {
-                errors.push(e);
-                continue;
-            }
-        };
-        let Some(asset) = clips.get(&handle) else {
-            errors.push(format!("clip \"{}\": animation not loaded", clip.name));
-            continue;
-        };
-        let (handle, retargeted) = if clip.retarget {
-            let (file, _) = clip.source_parts().unwrap_or_default();
-            let source = match source_skeletons.get(file) {
-                Some(s) => s.clone(),
-                None => {
-                    let Some(s) = sources.gltf(file).ok().and_then(|g| Skeleton::from_gltf(g, sources.nodes)) else {
-                        errors.push(format!("clip \"{}\": cannot read the skeleton of {file}", clip.name));
-                        continue;
-                    };
-                    source_skeletons.insert(file.to_owned(), s.clone());
-                    s
-                }
-            };
-            match Retargeter::new(&source, &skeleton, root_bone) {
-                Ok(r) => {
-                    let out = r.retarget(&fields, &source, &skeleton, asset, RESAMPLE_FPS);
-                    (clips.add(out), true)
-                }
-                Err(e) => {
-                    errors.push(format!("clip \"{}\": {e}", clip.name));
-                    continue;
-                }
-            }
-        } else {
-            (handle, false)
-        };
-        let asset = clips.get(&handle).expect("clip just checked or added");
-        let duration = asset.duration();
-        if duration <= 0.0 {
-            errors.push(format!("clip \"{}\" has no duration", clip.name));
+    // The skeletons of the clips to retarget, each one once.
+    let mut retargeters: HashMap<&str, Result<(Skeleton, Retargeter), String>> = HashMap::new();
+    for (file, _) in def.clips.iter().filter(|c| c.retarget).filter_map(ClipDef::source_parts) {
+        retargeters.entry(file).or_insert_with(|| {
+            let source = sources.gltf(file).ok().and_then(|g| Skeleton::from_gltf(g, sources.nodes)).ok_or_else(|| format!("cannot read the skeleton of {file}"))?;
+            let retargeter = Retargeter::new(&source, &skeleton, root_bone)?;
+            Ok((source, retargeter))
+        });
+    }
+
+    let fields = TransformFields::default();
+    let read = |clip: &ClipDef| -> Result<(RawClip, Option<RootTrack>, usize), String> {
+        let handle = sources.clip_handle(clip)?;
+        let asset = clips.get(&handle).ok_or_else(|| format!("clip \"{}\": animation not loaded", clip.name))?;
+        if asset.duration() <= 0.0 {
+            return Err(format!("clip \"{}\" has no duration", clip.name));
         }
-        let root = root_bone.and_then(|r| RootTrack::build(&fields, asset, skeleton.bones[r].target, skeleton.bones[r].rest, ROOT_TRACK_FPS));
-        compiled.push(CompiledClip { name: clip.name.clone(), source: clip.source.clone(), handle, duration, root, retargeted });
+        let mut raw = match clip.source_parts().filter(|_| clip.retarget).and_then(|(file, _)| retargeters.get(file)) {
+            Some(Ok((source, retargeter))) => retargeter.retarget(source, &skeleton, &RawClip::from_bevy(&fields, source, asset)),
+            Some(Err(e)) => return Err(format!("clip \"{}\": {e}", clip.name)),
+            None => RawClip::from_bevy(&fields, &skeleton, asset),
+        };
+        let bytes = raw.bytes();
+        let root = root_bone.and_then(|r| RootTrack::build(&raw, r, skeleton.bones[r].rest));
+        if let Some(r) = root_bone {
+            strip_root(&mut raw, r, skeleton.bones[r].rest);
+        }
+        Ok((raw, root, bytes))
+    };
+    let mut errors = Vec::new();
+    let mut raws = Vec::with_capacity(def.clips.len());
+    for result in in_parallel(&def.clips, |_, clip| read(clip)) {
+        match result {
+            Ok(raw) => raws.push(raw),
+            Err(e) => errors.push(e),
+        }
     }
     if !errors.is_empty() {
         return Err(errors);
     }
 
-    // Additive versions, one per (clip, reference).
-    let mut additive: HashMap<(usize, Option<(String, u32)>), Handle<AnimationClip>> = HashMap::new();
-    for layer in def.layers.iter().filter(|l| l.mode == LayerMode::Additive) {
-        let reference = layer.reference.as_ref().map(|(clip, t)| (clip.clone(), t.to_bits()));
-        for state in &layer.states {
-            for name in state.motion.clips() {
-                let index = def.clips.iter().position(|c| c.name == name).unwrap_or(0);
-                let key = (index, reference.clone());
-                if additive.contains_key(&key) {
-                    continue;
-                }
-                let (ref_clip, ref_time) = match &layer.reference {
-                    Some((clip, t)) => (def.clips.iter().position(|c| &c.name == clip).unwrap_or(index), *t),
-                    None => (index, 0.0),
-                };
-                let source = clips.get(&compiled[index].handle).cloned().unwrap_or_default();
-                let reference_clip = clips.get(&compiled[ref_clip].handle).cloned().unwrap_or_default();
-                let out = make_additive(&fields, &skeleton, &source, &reference_clip, ref_time);
-                additive.insert(key, clips.add(out));
-            }
+    let morphs = MorphLayout::of(raws.iter().map(|(raw, _, _)| raw));
+    let reaches = reaches(&skeleton);
+    let data: Vec<ClipData> = in_parallel(&raws, |_, (raw, _, _)| ClipData::compress(raw, &skeleton, &reaches, &morphs));
+    let mut animated = vec![false; skeleton.bones.len()];
+    // A clip can end at the rest pose without storing it: what it animated counts too.
+    for (raw, _, _) in &raws {
+        for (animated, track) in animated.iter_mut().zip(&raw.tracks) {
+            *animated |= !track.translation.is_empty() || !track.rotation.is_empty() || !track.scale.is_empty();
         }
     }
-
-    // The graph.
-    let mut machine = MachineDef::from_def(def, &compiled.iter().map(|c| c.duration).collect::<Vec<_>>());
-    let mut graph = AnimationGraph::new();
-    let root = graph.root;
-    graph.graph[root].node_type = AnimationNodeType::Add;
-    let pose = graph.add_blend(1.0, root);
-    for (li, layer) in def.layers.iter().enumerate() {
-        let mask_bit: u64 = if layer.mask.is_empty() && layer.mask_exclude.is_empty() {
-            0
-        } else {
-            match skeleton.mask(&layer.mask, &layer.mask_exclude) {
-                Ok(inside) => {
-                    for (bone, inside) in skeleton.bones.iter().zip(inside) {
-                        if !inside {
-                            graph.add_target_to_mask_group(bone.target, li as u32);
-                        }
-                    }
-                    1 << li
-                }
-                Err(e) => return Err(vec![format!("layer \"{}\": {e}", layer.name)]),
-            }
-        };
-        let reference = layer.reference.as_ref().map(|(clip, t)| (clip.clone(), t.to_bits()));
-        for (si, state) in layer.states.iter().enumerate() {
-            let mut nodes = Vec::new();
-            for name in state.motion.clips() {
-                let index = def.clips.iter().position(|c| c.name == name).unwrap_or(0);
-                let node = match layer.mode {
-                    LayerMode::Override => graph.add_clip_with_mask(compiled[index].handle.clone(), mask_bit, 1.0, pose),
-                    LayerMode::Additive => {
-                        let handle = additive[&(index, reference.clone())].clone();
-                        graph.add_clip_with_mask(handle, mask_bit, 1.0, root)
-                    }
-                };
-                nodes.push(node.index() as u32);
-            }
-            machine.layers[li].states[si].nodes = nodes;
-        }
-    }
-    machine.preview_nodes = compiled.iter().map(|c| graph.add_clip(c.handle.clone(), 1.0, pose).index() as u32).collect();
-    machine.node_count = graph.graph.node_count();
-    let graph = graphs.add(graph);
-    Ok(CompiledGraph { key: key.to_owned(), def: def.clone(), machine, graph, clips: compiled, skeleton, root_bone, generation })
-}
-
-/// The clip minus the reference pose: rotations `q · q_ref⁻¹`, translations
-/// `p − p_ref`. Bevy adds it with `slerp(I, Δ, weight) · base`.
-pub fn make_additive(fields: &TransformFields, skeleton: &Skeleton, clip: &AnimationClip, reference: &AnimationClip, ref_time: f32) -> AnimationClip {
-    let times = sample_times(clip.duration(), RESAMPLE_FPS);
-    let mut out = AnimationClip::default();
-    for bone in &skeleton.bones {
-        if clip.curves_for_target(bone.target).is_none() {
-            continue;
-        }
-        let base = sample_local(fields, reference, bone.target, bone.rest, ref_time);
-        let mut rot = Vec::with_capacity(times.len());
-        let mut pos = Vec::with_capacity(times.len());
-        for &t in &times {
-            let local = sample_local(fields, clip, bone.target, bone.rest, t);
-            rot.push((t, (local.rotation * base.rotation.inverse()).normalize()));
-            pos.push((t, local.translation - base.translation));
-        }
-        if let Some(c) = fields.rotation_curve(rot) {
-            out.add_variable_curve_to_target(bone.target, c);
-        }
-        if let Some(c) = fields.translation_curve(pos) {
-            out.add_variable_curve_to_target(bone.target, c);
-        }
-    }
-    out.set_duration(clip.duration());
-    out
+    let compiled = def
+        .clips
+        .iter()
+        .zip(raws)
+        .zip(&data)
+        .map(|((clip, (raw, root, raw_bytes)), data)| CompiledClip {
+            name: clip.name.clone(),
+            source: clip.source.clone(),
+            duration: raw.duration,
+            root,
+            retargeted: clip.retarget,
+            bytes: data.bytes(),
+            raw_bytes,
+        })
+        .collect();
+    let program = program::build(def, data, &skeleton, root_bone, morphs.total)?;
+    Ok(CompiledGraph { key: key.to_owned(), def: def.clone(), program, clips: compiled, skeleton, root_bone, animated, morphs, generation })
 }

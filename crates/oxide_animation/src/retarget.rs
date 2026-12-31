@@ -9,7 +9,7 @@
 //!    (forward, right, up) of the two skeletons are derived, along with the rotation that takes one
 //!    onto the other; for each limb bone, the rotation that aligns its rest
 //!    direction (A-pose against T-pose).
-//! 3. **Poses**: at each sample (30 per second) the global rotation of a source
+//! 3. **Poses**: at each sample the global rotation of a source
 //!    bone relative to rest is carried over to the target bone: the
 //!    direction of the bones is the same, the twist follows the source.
 //! 4. **Pelvis**: the displacement is scaled by the ratio of the pelvis
@@ -18,9 +18,8 @@
 //!
 //! Bones without a role (fingers, twist bones) stay at rest.
 
-use crate::curves::{TransformFields, sample_local, sample_times};
+use crate::clip::RawClip;
 use crate::skeleton::Skeleton;
-use bevy::animation::AnimationClip;
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -310,91 +309,48 @@ impl Retargeter {
     }
 
     /// Converts `clip` (of the source skeleton) into a clip of the target.
-    pub fn retarget(&self, fields: &TransformFields, source: &Skeleton, target: &Skeleton, clip: &AnimationClip, fps: f32) -> AnimationClip {
-        let times = sample_times(clip.duration(), fps);
-        let n_t = target.bones.len();
-        let mut rotations: Vec<Vec<(f32, Quat)>> = vec![Vec::with_capacity(times.len()); n_t];
-        let mut hips_translation: Vec<(f32, Vec3)> = Vec::with_capacity(times.len());
-        let mut root_translation: Vec<(f32, Vec3)> = Vec::with_capacity(times.len());
-        let target_of: Vec<Option<usize>> = {
-            let mut v = vec![None; n_t];
-            for (k, &(_, t)) in self.pairs.iter().enumerate() {
-                v[t] = Some(k);
-            }
-            v
-        };
-        let source_hips_rest = self.source_rest[self.source_hips].translation;
-        let target_hips_rest = self.target_rest[self.target_hips].translation;
-        for &t in &times {
+    pub fn retarget(&self, source: &Skeleton, target: &Skeleton, clip: &RawClip) -> RawClip {
+        let mut out = RawClip { duration: clip.duration, frames: clip.frames, tracks: vec![default(); target.bones.len()] };
+        let mut pair_of = vec![None; target.bones.len()];
+        for (k, &(s, t)) in self.pairs.iter().enumerate() {
+            pair_of[t] = Some((k, s));
+        }
+        let mut sg: Vec<Transform> = Vec::with_capacity(source.bones.len());
+        let mut tg: Vec<Transform> = Vec::with_capacity(target.bones.len());
+        for frame in 0..clip.frames {
             // Global poses of the source.
-            let mut sg: Vec<Transform> = Vec::with_capacity(source.bones.len());
-            for bone in &source.bones {
-                let local = sample_local(fields, clip, bone.target, bone.rest, t);
-                sg.push(match bone.parent {
-                    Some(p) => sg[p].mul_transform(local),
-                    None => local,
-                });
+            sg.clear();
+            for (i, bone) in source.bones.iter().enumerate() {
+                let local = clip.local(i, bone.rest, frame);
+                sg.push(bone.parent.map_or(local, |p| sg[p].mul_transform(local)));
             }
+            let step = sg[self.source_hips].translation - self.source_rest[self.source_hips].translation;
+            let hips_rest = self.target_rest[self.target_hips].translation;
+            let hips = hips_rest + self.align * step * self.scale;
             // Global poses of the target, from the root downwards.
-            let mut tg: Vec<Transform> = Vec::with_capacity(n_t);
-            let mut hips_world = target_hips_rest;
-            {
-                let ds = sg[self.source_hips].translation - source_hips_rest;
-                hips_world += self.align * ds * self.scale;
-            }
-            let mut root_offset = Vec3::ZERO;
+            tg.clear();
             for (i, bone) in target.bones.iter().enumerate() {
                 let parent = bone.parent.map(|p| tg[p]).unwrap_or(Transform::IDENTITY);
                 let mut local = bone.rest;
-                if let Some(k) = target_of[i] {
-                    let (s, _) = self.pairs[k];
+                if let Some((k, s)) = pair_of[i] {
                     let delta = sg[s].rotation * self.source_rest[s].rotation.inverse();
                     let global = (self.align * delta * self.align.inverse() * self.fix[k] * self.target_rest[i].rotation).normalize();
                     local.rotation = (parent.rotation.inverse() * global).normalize();
+                    out.tracks[i].rotation.push(local.rotation);
                 }
-                if Some(i) == self.target_root {
-                    // The horizontal part of the pelvis displacement goes here.
-                    let horizontal = (hips_world - target_hips_rest).with_z(0.0);
-                    root_offset = horizontal;
-                    let parent_inv = parent.compute_affine().inverse();
-                    let world = self.target_rest[i].translation + horizontal;
-                    local.translation = parent_inv.transform_point3(world);
-                    root_translation.push((t, local.translation));
+                let place = if Some(i) == self.target_root {
+                    // The horizontal part of the movement of the pelvis goes here.
+                    Some(self.target_rest[i].translation + (hips - hips_rest).with_z(0.0))
+                } else {
+                    (i == self.target_hips).then_some(hips)
+                };
+                if let Some(world) = place {
+                    local.translation = parent.compute_affine().inverse().transform_point3(world);
+                    out.tracks[i].translation.push(local.translation);
                 }
-                if i == self.target_hips {
-                    let parent_inv = parent.compute_affine().inverse();
-                    let world = if self.target_root.is_some() { hips_world } else { hips_world };
-                    local.translation = parent_inv.transform_point3(world);
-                    hips_translation.push((t, local.translation));
-                }
-                let _ = root_offset;
                 tg.push(parent.mul_transform(local));
-                rotations[i].push((t, local.rotation));
             }
         }
-        let mut out = AnimationClip::default();
-        for (i, bone) in target.bones.iter().enumerate() {
-            if let Some(curve) = fields.rotation_curve(std::mem::take(&mut rotations[i])) {
-                out.add_variable_curve_to_target(bone.target, curve);
-            }
-            if i == self.target_hips
-                && let Some(curve) = fields.translation_curve(std::mem::take(&mut hips_translation))
-            {
-                out.add_variable_curve_to_target(bone.target, curve);
-            } else if Some(i) == self.target_root
-                && let Some(curve) = fields.translation_curve(std::mem::take(&mut root_translation))
-            {
-                out.add_variable_curve_to_target(bone.target, curve);
-            } else if let Some(curve) = fields.translation_curve(vec![(0.0, bone.rest.translation), (clip.duration(), bone.rest.translation)]) {
-                // The other translations stay at rest: without a curve Bevy
-                // would leave that of the last clip played.
-                out.add_variable_curve_to_target(bone.target, curve);
-            }
-            if let Some(curve) = fields.scale_curve(vec![(0.0, bone.rest.scale), (clip.duration(), bone.rest.scale)]) {
-                out.add_variable_curve_to_target(bone.target, curve);
-            }
-        }
-        out.set_duration(clip.duration());
         out
     }
 }
@@ -455,24 +411,19 @@ mod tests {
         // target in T-pose with 2 vertebrae.
         let source = rig("s_", 4, 1.5, std::f32::consts::FRAC_PI_4);
         let target = rig("t_", 2, 1.0, 0.0);
-        let fields = TransformFields::default();
         // The source lifts the left arm (towards -Y) until it is vertical: 135°
         // around X, from 45° below the horizon.
-        let up_l = source.index("upperarm_l").unwrap();
-        let mut clip = AnimationClip::default();
+        let mut clip = RawClip::new(1.0, source.bones.len());
         let lift = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_4 * 3.0);
-        clip.add_variable_curve_to_target(source.bones[up_l].target, fields.rotation_curve(vec![(0.0, lift), (1.0, lift)]).unwrap());
-        let hips = source.index("pelvis").unwrap();
-        clip.add_variable_curve_to_target(
-            source.bones[hips].target,
-            fields.translation_curve(vec![(0.0, Vec3::new(0.0, 0.0, 1.5)), (1.0, Vec3::new(3.0, 0.0, 1.5))]).unwrap(),
-        );
+        clip.tracks[source.index("upperarm_l").unwrap()].rotation = vec![lift; clip.frames];
+        let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
+        clip.tracks[source.index("pelvis").unwrap()].translation = times.iter().map(|t| Vec3::new(3.0 * t, 0.0, 1.5)).collect();
         let r = Retargeter::new(&source, &target, target.index("t_root")).unwrap();
-        let out = r.retarget(&fields, &source, &target, &clip, 30.0);
+        let out = r.retarget(&source, &target, &clip);
         // Target pose at t = 0.5.
         let mut g: Vec<Transform> = Vec::new();
-        for bone in &target.bones {
-            let local = sample_local(&fields, &out, bone.target, bone.rest, 0.5);
+        for (i, bone) in target.bones.iter().enumerate() {
+            let local = out.local(i, bone.rest, 30);
             g.push(match bone.parent {
                 Some(p) => g[p].mul_transform(local),
                 None => local,

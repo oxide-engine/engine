@@ -167,7 +167,7 @@ pub(crate) fn solve_ik(
         let Some(compiled) = &runtime.compiled else { return };
         let bone = |name: &str| compiled.skeleton.index(name).and_then(|i| runtime.bones.get(i).copied().flatten());
         // SAFETY: each bone belongs to a single skeleton, and each skeleton to
-        // a single animated entity (one `DrivenBy` per `AnimationPlayer`): the
+        // a single animated entity (see `bind_animators`): the
         // parallel tasks write disjoint `Transform`s. Reads go up
         // to the ancestors of the animated entity, which no task writes.
         let transforms: &Query<&mut Transform> = &transforms;

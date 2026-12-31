@@ -144,6 +144,10 @@ pub struct ClipDef {
     pub retarget: bool,
     /// Events (notifies) at times of the clip: steps, hits, sounds.
     pub events: Vec<EventDef>,
+    /// Values that go with the clip (how much a foot is planted, how open a
+    /// hand is): blended like the pose, read by the game and by the weights of
+    /// the graph.
+    pub curves: Vec<CurveDef>,
 }
 
 impl Default for ClipDef {
@@ -156,6 +160,7 @@ impl Default for ClipDef {
             root_motion: false,
             retarget: false,
             events: Vec::new(),
+            curves: Vec::new(),
         }
     }
 }
@@ -180,6 +185,16 @@ pub struct EventDef {
     pub sound: String,
 }
 
+/// A curve of a clip. Clips that name the same curve blend their values; one
+/// without it counts as zero.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CurveDef {
+    pub name: String,
+    /// (second, value), in order of time: straight lines between them.
+    pub keys: Vec<(f32, f32)>,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum LayerMode {
     /// Replaces the pose of the layers below (on the bones of the mask), with
@@ -198,7 +213,8 @@ pub struct LayerDef {
     pub name: String,
     pub mode: LayerMode,
     pub weight: f32,
-    /// Parameter that multiplies the weight (`Float` between 0 and 1, or `Bool`).
+    /// What multiplies the weight: a parameter (`Float` between 0 and 1, or
+    /// `Bool`) or a curve of the clips. Empty: nothing.
     pub weight_param: String,
     /// Seconds to follow a change of weight (0 = immediately).
     pub fade: f32,
@@ -242,11 +258,15 @@ pub struct StateDef {
     pub speed: f32,
     /// `Float` parameter that multiplies the speed (empty: none).
     pub speed_param: String,
+    /// Group of synchronization (empty: none). The clips of a group share one
+    /// phase wherever they are, also in different layers: their steps land
+    /// together, and a state enters where the others of the group are.
+    pub sync: String,
 }
 
 impl Default for StateDef {
     fn default() -> Self {
-        Self { name: String::new(), motion: Motion::Clip(String::new()), speed: 1.0, speed_param: String::new() }
+        Self { name: String::new(), motion: Motion::Clip(String::new()), speed: 1.0, speed_param: String::new(), sync: String::new() }
     }
 }
 
@@ -301,14 +321,27 @@ pub struct TransitionDef {
     /// Fraction of the cycle of the starting state (0–1) before which the
     /// transition does not fire.
     pub exit_time: Option<f32>,
-    /// Seconds of cross-fade.
+    /// Seconds to go from one state to the other.
     pub duration: f32,
+    pub blend: TransitionBlend,
 }
 
 impl Default for TransitionDef {
     fn default() -> Self {
-        Self { from: String::new(), to: String::new(), when: Vec::new(), exit_time: None, duration: 0.2 }
+        Self { from: String::new(), to: String::new(), when: Vec::new(), exit_time: None, duration: 0.2, blend: TransitionBlend::CrossFade }
     }
+}
+
+/// How a transition goes from one pose to the other.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TransitionBlend {
+    /// Both states play, one fades into the other.
+    #[default]
+    CrossFade,
+    /// Only the new state plays: the difference from the old pose dies out,
+    /// starting from the speed it had. For quick changes of movement; it costs
+    /// one animation and not two.
+    Inertial,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -334,6 +367,22 @@ impl AnimGraphDef {
 
     pub fn clip(&self, name: &str) -> Option<&ClipDef> {
         self.clips.iter().find(|c| c.name == name)
+    }
+
+    /// Some clip has this curve.
+    pub fn has_curve(&self, name: &str) -> bool {
+        self.clips.iter().any(|clip| clip.curves.iter().any(|curve| curve.name == name))
+    }
+
+    /// The names of the curves of the clips, each one once.
+    pub fn curve_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for curve in self.clips.iter().flat_map(|clip| &clip.curves) {
+            if !out.contains(&curve.name) {
+                out.push(curve.name.clone());
+            }
+        }
+        out
     }
 
     /// The glTFs in the Content in use (model and clip sources), without duplicates.
@@ -378,6 +427,16 @@ impl AnimGraphDef {
             if clip.events.iter().any(|e| e.name.is_empty() || !e.time.is_finite() || e.time < 0.0) {
                 errors.push(format!("clip \"{}\": every event needs a name and a time >= 0", clip.name));
             }
+            for curve in &clip.curves {
+                if curve.name.is_empty() || curve.keys.is_empty() {
+                    errors.push(format!("clip \"{}\": every curve needs a name and at least one key", clip.name));
+                } else if self.param(&curve.name).is_some() {
+                    errors.push(format!("curve \"{}\" of clip \"{}\" has the name of a parameter", curve.name, clip.name));
+                }
+                if curve.keys.iter().any(|(t, v)| !t.is_finite() || !v.is_finite()) || curve.keys.windows(2).any(|k| k[1].0 <= k[0].0) {
+                    errors.push(format!("curve \"{}\" of clip \"{}\": the keys must be in order of time", curve.name, clip.name));
+                }
+            }
         }
         if self.layers.is_empty() {
             errors.push("the graph has no layers".to_owned());
@@ -392,8 +451,11 @@ impl AnimGraphDef {
             if !layer_names.insert(layer.name.as_str()) {
                 errors.push(at("the name is used twice".to_owned()));
             }
-            if !layer.weight_param.is_empty() && matches!(param_kind(&layer.weight_param), None | Some(ParamValue::Trigger)) {
-                errors.push(at(format!("weight_param \"{}\" is not a Float or Bool parameter", layer.weight_param)));
+            if !layer.weight_param.is_empty()
+                && !self.has_curve(&layer.weight_param)
+                && matches!(param_kind(&layer.weight_param), None | Some(ParamValue::Trigger))
+            {
+                errors.push(at(format!("weight_param \"{}\" is neither a Float or Bool parameter nor a curve", layer.weight_param)));
             }
             if let Some((clip, _)) = &layer.reference
                 && !clip_names.contains(clip.as_str())
@@ -547,6 +609,8 @@ pub struct AnimatorState {
     pub root_motion: String,
     pub params: Vec<ParamState>,
     pub layers: Vec<LayerState>,
+    /// The curves of the clips that play, with their value.
+    pub curves: Vec<(String, f32)>,
     /// Latest events (notifies), the most recent last.
     pub events: Vec<String>,
     /// Root motion displacement in the last update (m/s, world).
@@ -565,7 +629,7 @@ pub struct ParamState {
 pub struct LayerState {
     pub name: String,
     pub mode: String,
-    /// Effective weight (after parameter and fade).
+    /// How much it counts in the final pose.
     pub weight: f32,
     pub state: String,
     /// Seconds in the current state.
@@ -610,6 +674,8 @@ pub struct ClipInfo {
     pub retargeted: bool,
     /// Distance covered by the root bone in one cycle (m), if any.
     pub root_distance: f32,
+    /// Memory it takes in the game.
+    pub bytes: u64,
     pub events: Vec<EventDef>,
 }
 
