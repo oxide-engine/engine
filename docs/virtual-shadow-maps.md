@@ -405,6 +405,8 @@ is all grass that sways.
 the cascades takes 1.5 ms more with them. A project opened in the editor after an update is converted again, a copy of
 it is not: for some hours the pages were measured on the new models and the cascades on the old ones.
 
+**The first start** takes 0.6 s more in the Landscape: 24 shaders more to prepare. From the second on there is no difference.
+
 **Video memory**, at High: the pages take 201 MB, what they are drawn into 105 and their records 6. The cascades have
 some 150 MB of their own, the maps of the far ones among them. In the Landscape the card has 3.3 GB allocated with the
 pages and 3.1 with the cascades. With spot lights that cast there are 67 MB more, for four of them.
@@ -459,9 +461,12 @@ Each next to the cascades, at the same moment:
 | Third Person | the player and the walker (skins), platforms that move | as with the cascades |
 | Third Person | a flag and a cut-out panel, of Facet and of Bevy, with graph materials | the shadow waves with the flag |
 | Third Person | a spot light with shadows; a second sun | as with the cascades (it crashed before) |
+| Third Person | three spot lights, of which one and then two are hidden and come back | as with the cascades (the others read the wrong map before) |
 | Co-op | split screen, the players together and 25 m apart | both halves as with the cascades |
 | Editor | the viewport: moving, creating, undoing, Play, low quality, no antialiasing | as with the cascades; a saved level has nothing of the pages in it |
 | Editor | the window of an Actor, with a light of its own | has its shadow (it had none) |
+| All four templates | the option on from the start, then off and on while they run, with the validation of the driver | no message that a build without the pages does not have |
+| Landscape | the option off, against a build without any of this | the same passes, times and pictures, nothing of the pages allocated |
 
 ## Missing
 
