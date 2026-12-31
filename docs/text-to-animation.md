@@ -50,4 +50,4 @@ An RTX 4080, clips of 4–5 seconds, the model already in memory:
 
 10 seconds of motion take about 9 s. The model loads in 8–12 s the first time and leaves the memory after 10 minutes without work (a setting).
 The same model on CUDA takes 3.4 s where Vulkan takes 4.8 s, and gives the same motion: 0.03° of difference on average, 1.2° at most, less than
-2 mm on the ground. The package with Vulkan is 19 MB, with CUDA it would be about 250, and runs on AMD and Intel cards too, which nobody has tried yet.
+2 mm on the ground. The libraries of Vulkan are 54 MB, those of CUDA about 580; and it runs on AMD and Intel cards too, which nobody has tried yet.
