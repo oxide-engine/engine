@@ -1618,6 +1618,17 @@ mod tests {
     }
 
     #[test]
+    fn nobody_gives_a_light_the_mark_of_a_virtual_sun() {
+        // The shaders look for it where `mark_the_sun` puts it, far from any bias a level may have.
+        let says = IN_SHADERS.split("return depth_bias < ").nth(1).and_then(|text| text.split(';').next()).unwrap();
+        let below: f32 = says.parse().unwrap();
+        assert!(VIRTUAL_BIAS < below, "{VIRTUAL_BIAS} is not below {below}");
+        for bias in [0.0, 0.02, -0.02, -1.0, -1000.0, DirectionalLight::DEFAULT_SHADOW_DEPTH_BIAS] {
+            assert!(bias >= below, "{bias} would be taken for it");
+        }
+    }
+
+    #[test]
     fn the_shaders_read_the_pages_once_the_mode_is_on() {
         // The two texts say the same functions, with the same arguments.
         let says = |text: &str| -> Vec<String> {

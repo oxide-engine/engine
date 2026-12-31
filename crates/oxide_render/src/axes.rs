@@ -196,9 +196,15 @@ const PATCHES: &[Patch] = &[
                 "import package::render::shadows::{get_cascade_index, world_to_directional_light_local};",
                 "import package::render::shadows::{get_cascade_index, world_to_directional_light_local, vsm_is_virtual, vsm_point_shadow};",
             ),
+            // (The bias of a virtual sun is a mark and not a distance, `VIRTUAL_BIAS`: this is where the
+            // fog also asks the atmosphere for the colour of the sun.)
+            (
+                "        let depth_offset = (*light).shadow_depth_bias * L;\n",
+                "        let virtual_sun = vsm_is_virtual((*light).shadow_depth_bias);\n        let depth_offset = select((*light).shadow_depth_bias, 0.0, virtual_sun) * L;\n",
+            ),
             (
                 "            var local_light_attenuation = f32(light_local.w != 0.0);\n",
-                "            var local_light_attenuation = f32(light_local.w != 0.0);\n            let virtual_sun = vsm_is_virtual((*light).shadow_depth_bias);\n            if virtual_sun {\n                local_light_attenuation = 0.0;\n            }\n",
+                "            var local_light_attenuation = f32(light_local.w != 0.0);\n            if virtual_sun {\n                local_light_attenuation = 0.0;\n            }\n",
             ),
             (
                 "            if (local_light_attenuation != 0.0) {\n                let light_attenuation = exp(",

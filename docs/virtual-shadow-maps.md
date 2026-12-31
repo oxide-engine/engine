@@ -296,7 +296,7 @@ the whole answer. A penumbra that does not fit the level of the pixel is made in
 to the truth.)
 
 **Against the truth.** The mean of 48 pictures with sharp shadows, each with the sun at another point of its disc, is
-what the filter should give (`C:\oxide-vsm\tools\truth.py`). The sharp pictures are drawn twice, with the pages a level
+what the filter should give. The sharp pictures are drawn twice, with the pages a level
 finer and with short cascades of 8192 texels, so that neither technique is judged by itself alone. Mean difference in
 codes of 255, from the truth drawn with the pages / with the cascades:
 
@@ -339,9 +339,8 @@ wrong picture:
 ## Costs
 
 Milliseconds of GPU for the whole frame and, in parentheses, for the passes that draw the shadows. RTX 4080, development
-build, 2026-12-31, the templates with the grass that casts. Each kind of shadow in games of its own, two of each, in turn
-(`C:\oxide-vsm\tools\sessions.py`; in motion the camera is moved by camera rails). **Other programs were using the card**
-meanwhile, so each number is that of the quietest tenth of the samples, and half a millisecond more or less says
+build, 2026-12-31, the templates with the grass that casts. Each kind of shadow in games of its own, two of each, in
+turn; in motion the camera is moved by camera rails. **Other programs were using the card** meanwhile, so each number is that of the quietest tenth of the samples, and half a millisecond more or less says
 nothing. To be taken again on a free machine before the option is on by default.
 
 | Landscape | Cascades | Virtual | Virtual, nothing redrawn |
@@ -419,7 +418,7 @@ atomics (30 % of its time).
 
 ## Checked
 
-Each next to the cascades, at the same moment (pictures in `C:\oxide-vsm\shots`):
+Each next to the cascades, at the same moment:
 
 | Where | What | |
 |---|---|---|
