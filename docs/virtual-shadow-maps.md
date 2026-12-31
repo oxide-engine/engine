@@ -408,8 +408,8 @@ it is not: for some hours the pages were measured on the new models and the casc
 **The first start** takes 0.6 s more in the Landscape: 24 shaders more to prepare. From the second on there is no difference.
 
 **Video memory**, at High: the pages take 201 MB, what they are drawn into 105 and their records 6. The cascades have
-some 150 MB of their own, the maps of the far ones among them. In the Landscape the card has 3.3 GB allocated with the
-pages and 3.1 with the cascades. With spot lights that cast there are 67 MB more, for four of them.
+some 150 MB of their own, the maps of the far ones among them. In the Landscape the card has 130 to 180 MB more
+allocated with the pages, of 3.2 GB. With spot lights that cast there are 67 MB more, for four of them.
 
 What the pages cost where little is on screen: the passes that mark, manage and resolve take 0.35 ms whether there is
 something to draw or not, 0.45 at 2560 x 1440 without upscaling, and the filter runs on every pixel. Third Person, a floor
