@@ -252,10 +252,6 @@ pub struct ShadowsScalability {
     pub virtual_pages_per_frame: u32,
     #[reflect(@CvarHelp("Virtual shadow maps: writes how many pages are asked for, kept and drawn in the log, every two seconds."))]
     pub virtual_stats: bool,
-    #[reflect(@CvarRange::new(0.0, 31.0), @CvarHelp("Virtual shadow maps, to look inside: 1 shows the level each pixel reads as bands, 2 darkens where a wider level stands in for the one of the pixel, 3 takes the shadow of the sun away, 4 draws the borders of the pages over the shadow, 5 shows how far above each point what casts on it is (white: four metres); add 16 to leave the virtual geometry out of the pages."))]
-    pub virtual_debug: u32,
-    #[reflect(@CvarHelp("Virtual shadow maps: the terrain and the meshes that are not virtual geometry cast shadows too. Off, to see what they cost and what they add."))]
-    pub virtual_meshes: bool,
     #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, along its normal, in shadow texels. Less shows stripes on surfaces the sun grazes, more detaches the shadow from what casts it."))]
     pub virtual_normal_offset: f32,
     #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, towards the sun, in shadow texels."))]
@@ -285,8 +281,6 @@ impl Default for ShadowsScalability {
             virtual_pool_pages: 2048,
             virtual_pages_per_frame: 512,
             virtual_stats: false,
-            virtual_debug: 0,
-            virtual_meshes: true,
             virtual_normal_offset: 1.5,
             virtual_depth_offset: 1.5,
             virtual_moving_texel: 50.0,

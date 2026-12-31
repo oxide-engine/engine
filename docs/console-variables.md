@@ -52,7 +52,7 @@ quality limits, the lowest always applies.
 | `r.shadows.virtual_moving_error` | 2 | texels the shape of what moves may be off (1–8) |
 | `r.shadows.virtual_pages_per_frame` | 512 | the most pages drawn in a frame, beside those of what moves; the others wait and show the wider level meanwhile. Each has 64 kB of its own |
 | `r.shadows.virtual_normal_offset`, `r.shadows.virtual_depth_offset` | 1.5 | how far off a surface its shadow is read, in texels, along its normal and towards the sun |
-| `r.shadows.virtual_stats`, `r.shadows.virtual_debug`, `r.shadows.virtual_meshes` | 0, 0, 1 | to look inside: the counts in the log, what each pixel reads, the pages without the terrain and Bevy's meshes |
+| `r.shadows.virtual_stats` | 0 | writes in the log every two seconds how many pages are asked for, kept and drawn; the views of the editor's Visualize menu show the same on the screen ([to look inside](virtual-shadow-maps.md#to-look-inside)) |
 | `r.displacement.max_triangles` | 8000000 | triangles that the meshes subdivided for Displacement have together (100,000–100,000,000); beyond it the heaviest get longer edges ([material-graph.md](material-graph.md)) |
 | `r.displacement.max_distance` | 25 | how far from the camera Displacement moves and subdivides the meshes, in metres (0–1000; 0 has no end); it fades before it ends, and a material can have a distance of its own |
 | `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |

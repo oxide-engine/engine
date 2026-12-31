@@ -16,6 +16,7 @@
 
 pub mod clipmap;
 mod movers;
+mod visualize;
 mod windows;
 
 pub use movers::{MovesShadow, ShadowStandsStill, StillShadowChanged};
@@ -120,6 +121,7 @@ impl Plugin for VirtualShadowsPlugin {
         bevy::shader::load_shader_library!(app, "frame.wesl");
         embedded_asset!(app, "pages.wesl");
         embedded_asset!(app, "resolve.wesl");
+        visualize::build(app);
         let reports = Reports::default();
         app.init_resource::<ShadersReadPages>()
             .init_resource::<VirtualSun>()
@@ -317,7 +319,6 @@ pub(crate) struct VirtualShadowSettings {
     pub stats: bool,
     /// Texels a surface is read off along its normal, and towards the light.
     pub offsets: [f32; 2],
-    pub debug: u32,
     /// The levels with texels up to this many metres draw what moves at every frame.
     pub moving_texel: f32,
     /// How many pages for what moves there may be in a frame.
@@ -341,7 +342,6 @@ impl Default for VirtualShadowSettings {
             pages_per_frame: shadows.virtual_pages_per_frame,
             stats: shadows.virtual_stats,
             offsets: [shadows.virtual_normal_offset, shadows.virtual_depth_offset],
-            debug: shadows.virtual_debug,
             moving_texel: shadows.virtual_moving_texel / 1000.0,
             moving_pages: shadows.virtual_moving_pages,
             moving_finest: shadows.virtual_moving_finest_texel / 1000.0,
@@ -367,7 +367,6 @@ fn extract_settings(
         pages_per_frame: shadows.virtual_pages_per_frame.clamp(64, 4096),
         stats: shadows.virtual_stats,
         offsets: [shadows.virtual_normal_offset.clamp(0.0, 64.0), shadows.virtual_depth_offset.clamp(0.0, 64.0)],
-        debug: shadows.virtual_debug,
         moving_texel: shadows.virtual_moving_texel.clamp(0.0, 1000.0) / 1000.0,
         moving_pages: shadows.virtual_moving_pages.clamp(0, 2048),
         moving_finest: shadows.virtual_moving_finest_texel.clamp(0.0, 100.0) / 1000.0,
@@ -682,6 +681,8 @@ struct Buffers {
     places: Buffer,
     requests: Buffer,
     table: Buffer,
+    /// A [`GpuPage`] for each physical page of what stands still.
+    pool: Buffer,
     lists: Buffer,
     squares: Buffer,
     moving: Buffer,
@@ -726,8 +727,6 @@ pub(crate) struct VirtualShadows {
     /// Bevy's own shadow texture, which our own takes the place of in the shaders, how
     /// many squares of Bevy's meshes it holds in this frame, and the pages along one.
     theirs: Option<(TextureView, u32, u32)>,
-    /// Bevy's meshes come into the pages through squares, some frames after Facet.
-    meshes_later: bool,
     /// The pages of [`ShadowChanges`] were marked in the frame before: they are to be wiped.
     marked: bool,
     /// Something appeared in this frame, and goes over what the pages hold.
@@ -1093,7 +1092,6 @@ fn prepare(
     // The size of a pixel a metre away.
     let pixel = 2.0 / (view.clip_from_view.y_axis.y.abs() * view.viewport.w as f32).max(1e-6);
     let mut frame = GpuFrame::new(&levels, eye, pixel, settings.bias + shadows.pressure.bias, settings.offsets);
-    frame.params[15] = settings.debug;
     frame.moving_seen = moving_seen;
     frame.frame = placed.serial;
     frame.squares = count as u32;
@@ -1124,7 +1122,6 @@ fn prepare(
         }
     }
     shadows.theirs = Some((their_view, count as u32, frame.square_pages));
-    shadows.meshes_later = placed.meshes;
     // The spot lights are in the last layers of Bevy's texture, by their number.
     let another = shadows.copied.replace(theirs.id()) != Some(theirs.id());
     let first_spot = theirs_layers.saturating_sub(spots.len() as u32);
@@ -1194,6 +1191,7 @@ impl Buffers {
             places,
             requests,
             table,
+            pool,
             lists,
             squares,
             moving,
@@ -1227,7 +1225,6 @@ fn virtual_shadow_pass(
     pipelines: Option<Res<Pipelines>>,
     cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
-    settings: Res<VirtualShadowSettings>,
     casters: crate::facet::render::VirtualCasters,
     mut ctx: RenderContext,
 ) {
@@ -1383,12 +1380,8 @@ fn virtual_shadow_pass(
 
     managing.end(ctx.command_encoder());
 
-    // Facet's clusters, into the places of the frame. (`r.shadows.virtual_debug` 16: without
-    // them, to see what Bevy's meshes cast by themselves.)
-    let drew = (settings.debug & 16) != 0
-        || shadows.active.as_ref().is_some_and(|(_, levels)| {
-            casters.draw(&mut ctx, &buffers.targets(entity, levels))
-        });
+    // Facet's clusters, into the places of the frame.
+    let drew = shadows.active.as_ref().is_some_and(|(_, levels)| casters.draw(&mut ctx, &buffers.targets(entity, levels)));
 
     let resolving = diagnostics.time_span(ctx.command_encoder(), "resolve");
     let encoder = ctx.command_encoder();
@@ -1398,7 +1391,7 @@ fn virtual_shadow_pass(
         pass.set_bind_group(0, &buffers.group, &[]);
         if drew {
             pass.set_pipeline(finish);
-            pass.set_immediates(0, bytemuck::bytes_of(&[shadows.meshes_later as u32, 0]));
+            pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0]));
             pass.dispatch_workgroups(buffers.places_in_frame.div_ceil(64), 1, 1);
         }
         if square_instances > 0 {

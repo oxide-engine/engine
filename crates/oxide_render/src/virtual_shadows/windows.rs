@@ -71,9 +71,6 @@ pub(crate) struct VirtualShadowView {
     pub changed_at: [u32; LEVELS],
     /// Pages along the side of a square.
     pub square_pages: u32,
-    /// Whether Bevy's meshes are drawn at all (`r.shadows.virtual_meshes`): without them a
-    /// page has everything as soon as Facet is in it.
-    pub meshes: bool,
 }
 
 /// On the light that has the virtual shadow map.
@@ -483,10 +480,9 @@ pub(crate) fn place_squares(
     sun.asked.retain(|(asked, _)| serial.wrapping_sub(*asked) < PATIENCE && known.wrapping_sub(*asked) > u32::MAX / 2);
     let skip: Vec<Square> = sun.asked.iter().map(|(_, square)| *square).collect();
     let most = SQUARES;
-    let meshes = scalability.is_none_or(|shadows| shadows.virtual_meshes);
     // Bevy's meshes that move come first of all: they are drawn at every frame.
     let movers = match (&moving_meshes, scalability) {
-        (Some(moving), Some(shadows)) if meshes && shadows.virtual_moving_pages > 0 => {
+        (Some(moving), Some(shadows)) if shadows.virtual_moving_pages > 0 => {
             let finest = super::clipmap::level_not_finer(shadows.virtual_moving_finest_texel / 1000.0);
             squares_of_movers(&levels, &moving.moving, &eyes, finest, square_pages, MOVER_SQUARES.min(most.saturating_sub(1)))
         }
@@ -524,7 +520,7 @@ pub(crate) fn place_squares(
             again.push(square);
         }
     }
-    let mut squares = if meshes { plan(&sun.waiting.1, &skip, most - again.len(), square_pages) } else { Vec::new() };
+    let mut squares = plan(&sun.waiting.1, &skip, most - again.len(), square_pages);
     sun.asked.extend(squares.iter().map(|square| (serial, *square)));
     let refresh_from = squares.len();
     squares.extend(again);
@@ -551,7 +547,7 @@ pub(crate) fn place_squares(
         }
     }
     let changed_at = sun.ages.changed_at;
-    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, moving_from, changed_at, square_pages, meshes });
+    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, moving_from, changed_at, square_pages });
 }
 
 #[cfg(test)]

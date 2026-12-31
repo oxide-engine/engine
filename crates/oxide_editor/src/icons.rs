@@ -213,6 +213,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("wireframe", include_bytes!("../assets/icons/wireframe.svg")),
     ("camera-speed", include_bytes!("../assets/icons/camera-speed.svg")),
     ("view-quality", include_bytes!("../assets/icons/view-quality.svg")),
+    ("virtual-shadow", include_bytes!("../assets/icons/virtual-shadow.svg")),
     ("visualize", include_bytes!("../assets/icons/visualize.svg")),
     ("overview-final", include_bytes!("../assets/icons/overview-final.svg")),
     ("shader-complexity", include_bytes!("../assets/icons/shader-complexity.svg")),

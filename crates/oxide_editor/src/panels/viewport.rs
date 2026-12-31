@@ -1268,7 +1268,7 @@ fn visualize_menu(
             }
             tree.fill(menu, session.clone(), current, window, cx)
         });
-    ui::with_tooltip("view-visualize-tip", button, tr("More views: lighting and material buffers, Patina, Facet, shader complexity"))
+    ui::with_tooltip("view-visualize-tip", button, tr("More views: lighting and material buffers, shadows, Patina, Facet, shader complexity"))
 }
 
 /// A level of the Visualize menu: the direct entries and the submenus, in
@@ -1342,6 +1342,7 @@ impl VisualizeNode {
                 "Final Gather" | "Radiance Cache" => Some("light-point"),
                 "Reflections" => Some("probe"),
                 "Hardware RT" => Some("visualize"),
+                "Virtual Shadow Map" => Some("virtual-shadow"),
                 "Optimization" => Some("shader-complexity"),
                 _ => None,
             }

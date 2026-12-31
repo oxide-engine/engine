@@ -486,9 +486,8 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         return;
     }
-    let index = atomicLoad(&lists[at + 1u]);
-    // `immediates.index`: whether Bevy's meshes come later, through their windows.
-    table[index] |= VALID | select(WHOLE, 0u, immediates.index != 0u);
+    // (Bevy's meshes come later, through their squares: `whole`.)
+    table[atomicLoad(&lists[at + 1u])] |= VALID;
     if (physical & OVER) == 0u {
         pool[physical].drift = 0.0;
         pool[physical].drawn = vsm_frame.frame;

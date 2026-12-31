@@ -456,10 +456,23 @@ Each next to the cascades, at the same moment:
 
 ## To look inside
 
+In the editor, **Visualize > Virtual Shadow Map** (`virtual_shadows/visualize.rs`), with what the colours mean in a corner
+of the view. From the command line `oxide editor viewport.view_mode mode=virtual_shadow.cache`, or `--oxide-view
+virtual_shadow.cache` for a game:
+
+| View | Id | Shows |
+|---|---|---|
+| Shadow Mask | `virtual_shadow.mask` | the shadow of the sun by itself, as the lighting reads it |
+| Clipmap Level | `virtual_shadow.levels` | the level each pixel reads; white stripes where a wider one stands in |
+| Virtual Pages | `virtual_shadow.pages` | a colour for each page, and their borders |
+| Cached Pages | `virtual_shadow.cache` | green: kept; orange: drawn a moment ago; blue: kept, with what moves drawn over it at every frame; red: not ready, a wider page stands in |
+| Physical Pages | `virtual_shadow.physical_pages` | the memory: every page there is, with what is in it as a relief; grey: kept, out of sight |
+
+What to expect: standing still, all green and blue. Walking, orange where pages come into view. A turning sun, a square of
+orange at a time. Orange everywhere at every frame: something says that it changes and does not.
+
 - `r.shadows.virtual_stats 1`: in the log every two seconds, how many pages are asked for, kept, drawn, waiting, old, how
   much coarser the texels are for want of pages, and what the culling went through.
-- `r.shadows.virtual_debug`: 1 bands for the level each pixel reads, 2 where a wider level stands in, 3 no shadow of the
-  sun, 4 the borders of the pages, 5 how far above each point what casts on it is; add 16 to leave Facet out.
 - Changing `r.shadows.virtual_moving_pages` and back draws every page anew: what the picture should be, next to what the
   kept pages make of it.
 - The profiler has `virtual_shadows` with its parts: `pages`, `facet_virtual_shadows` (culling, small and large

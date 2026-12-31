@@ -374,44 +374,6 @@ fn vsm_near_shadow(pool: VsmPool, first: u32, point: VsmPoint) -> f32 {
     return vsm_shadow_from(pool, first, point);
 }
 
-/// `r.shadows.virtual_debug`, from 1 to 5: what the pixel reads from.
-fn vsm_look_inside(pool: VsmPool, first: u32, point: VsmPoint, debug: u32) -> f32 {
-    var level = first;
-    var here = vsm_level_shadow(pool, level, point);
-    while here.lit < 0.0 && level + 1u < VSM_LEVELS {
-        level++;
-        here = vsm_level_shadow(pool, level, point);
-    }
-    let info = vsm_level(pool, level);
-    let texels = (point.across + info.offset) / info.texel;
-    switch debug {
-        case 1u: {
-            // Bands: the level each pixel reads.
-            return f32(level & 1u) * 0.75 + 0.25;
-        }
-        case 2u: {
-            // Dark where a wider level stands in for the one of the pixel.
-            return select(0.0, 1.0, level == first);
-        }
-        case 4u: {
-            // The shadow as it is, half as dark, with the borders of the pages of the level
-            // each pixel reads drawn black, two texels wide.
-            return select(here.lit * 0.5 + 0.5, 0.0, any(fract(texels / f32(VSM_PAGE)) < vec2(2.0 / f32(VSM_PAGE))));
-        }
-        case 5u: {
-            // How far above the point what its texel holds is, towards the light: black on
-            // the surface itself, white four metres above it or more.
-            let texel_at = vec2<i32>(floor(texels));
-            let stored = vsm_stored(vsm_pages(pool, level, info, texel_at, texel_at), texel_at);
-            return clamp((stored - info.anchor_depth) / info.depth_per_metre - point.towards, 0.0, 4.0) / 4.0;
-        }
-        default: {
-            // 3: no shadow of the sun at all.
-            return 1.0;
-        }
-    }
-}
-
 /// The shadow of the virtual sun at a point of the world: 1 in the light.
 fn vsm_sun_shadow(world: vec3<f32>, surface_normal: vec3<f32>, frag_coord_xy: vec2<f32>, slope: f32) -> f32 {
     let pool = vsm_pool();
@@ -435,11 +397,6 @@ fn vsm_sun_shadow(world: vec3<f32>, surface_normal: vec3<f32>, frag_coord_xy: ve
         slope,
         frag_coord_xy,
     );
-    let debug = vsm_param(pool, 15) & 15u;
-    if debug != 0u {
-        return vsm_look_inside(pool, first, point, debug);
-    }
-
     if first >= VSM_SOFT_LEVEL || slope <= 0.0 {
         return vsm_shadow_from(pool, first, point);
     }
