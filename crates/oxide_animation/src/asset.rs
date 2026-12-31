@@ -1,4 +1,4 @@
-//! The `.oxanim` asset: the RON of the state machine, read by the `AssetServer`
+//! The `.oxanim` asset: the RON of the graph, read by the `AssetServer`
 //! (so hot-reloaded when the editor reimports the file).
 
 use bevy::asset::io::Reader;
@@ -15,18 +15,9 @@ pub struct AnimGraphAsset {
 
 impl AnimGraphAsset {
     pub fn parse(text: String) -> Self {
-        let def = ron::from_str::<AnimGraphDef>(&text).map_err(|err| err.to_string());
+        let def = AnimGraphDef::from_ron(&text);
         Self { text, def }
     }
-}
-
-/// Writes a definition the way we want it in files: readable RON, with the names
-/// of structs and variants.
-pub fn to_ron(def: &AnimGraphDef) -> Result<String, String> {
-    let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned()).struct_names(false);
-    let mut text = ron::ser::to_string_pretty(def, config).map_err(|err| err.to_string())?;
-    text.push('\n');
-    Ok(text)
 }
 
 #[derive(Default, TypePath)]

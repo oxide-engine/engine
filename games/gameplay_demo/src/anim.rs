@@ -7,8 +7,8 @@
 //! - jump in three phases (take-off, flight, landing) from `grounded` and from the
 //!   take-off asked of the controller;
 //! - hit taken (additive layer), death and respawn, wave when winning;
-//! - head and neck that follow the nearest threat (look-at);
-//! - feet resting on ramp and step (`FootIk`, mannequin bones);
+//! - head and neck that follow the nearest threat (look-at, parameter `threat`);
+//! - feet resting on ramp and step;
 //! - the footsteps (clip events) are played by `sounds.rs`.
 
 use bevy::ecs::entity::EntityHashMap;
@@ -17,7 +17,7 @@ use oxide_runtime::animation::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::instances::AssetInstance;
 use oxide_runtime::physics::CharacterState;
-use oxide_runtime::axes::{UP, ground};
+use oxide_runtime::axes::ground;
 
 use crate::game::{Enemy, GameSet, Hero};
 use crate::hunter::Hunter;
@@ -35,21 +35,9 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, (drive_animation, look_at_threats).in_set(GameSet::Present));
 }
 
-/// Components of the animated player: state machine, look-at and feet on the ground.
+/// Components of the animated player.
 pub fn player_animation() -> impl Bundle {
-    (
-        Animator::new(GRAPH),
-        LookAt {
-            enabled: false,
-            bones: vec![("spine_03".into(), 0.2), ("neck_01".into(), 0.3), ("Head".into(), 0.5)],
-            target_offset: UP * 0.2,
-            max_angle: 75.0,
-            ..default()
-        },
-        // The default bones are those of the mannequin; the measures are in
-        // world metres (the model is at scale 0.6).
-        FootIk { max_pelvis_drop: 0.3, ..default() },
-    )
+    Animator::new(GRAPH)
 }
 
 /// The model, child of the capsule: its feet at the bottom of the capsule.
@@ -95,19 +83,15 @@ fn drive_animation(
 
 /// The head follows the nearest guard or hunter, if they are close.
 fn look_at_threats(
-    mut players: Query<(&Transform, &mut LookAt), With<Hero>>,
+    mut players: Query<(&Transform, &mut Animator), With<Hero>>,
     threats: Query<(Entity, &Transform), (Or<(With<Enemy>, With<Hunter>)>, Without<Hero>)>,
 ) {
-    for (transform, mut look) in &mut players {
+    for (transform, mut animator) in &mut players {
         let nearest = threats
             .iter()
             .map(|(e, t)| (e, t.translation.distance(transform.translation)))
             .filter(|(_, d)| *d < LOOK_DISTANCE)
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        let target = nearest.map(|(e, _)| e);
-        if look.target != target || look.enabled != target.is_some() {
-            look.target = target;
-            look.enabled = target.is_some();
-        }
+        animator.set_entity("threat", nearest.map(|(e, _)| e));
     }
 }

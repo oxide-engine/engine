@@ -8,21 +8,27 @@
 //!    transitions, weights, times, events and root motion;
 //! 4. `apply_root_motion`: the character moves;
 //! 5. `evaluate_poses` (in parallel, one entity per task): the clips that count are
-//!    sampled and blended, and the pose goes to the bones.
+//!    sampled, blended and corrected (IK, look-at, feet), and the pose goes to the
+//!    bones;
+//! 6. `emit_events`.
 //!
-//! Then IK, look-at and events, before transform propagation. Bevy's own
+//! All of it before transform propagation. Bevy's own
 //! `animate_targets` has nothing to do on these models: their `AnimationPlayer`
 //! has no graph.
 
 use crate::compile::CompiledGraph;
+use crate::correct::{Ground, Surroundings};
 use crate::library::{AnimGraphLibrary, GraphRequests, GraphStatus};
 use crate::graph::{self, ClipCursor, FrameOutput, ParamValues, ProgramState};
 use crate::pose::{Pose, PosePool};
 use bevy::animation::{AnimationPlayer, AnimationTargetId};
+use bevy::ecs::entity::{EntityMapper, MapEntities};
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::morph::MorphWeights;
 use bevy::prelude::*;
 use oxide_protocol::animation::ParamValue;
 use oxide_remote::editor::EditorState;
+use smallvec::SmallVec;
 use std::collections::VecDeque;
 use bevy::utils::Parallel;
 use std::sync::Arc;
@@ -37,6 +43,7 @@ use std::sync::Arc;
 ///     for mut animator in &mut q {
 ///         animator.set_float("speed", 3.0);
 ///         animator.trigger("jump");
+///         animator.set_point("look_at", Vec3::new(3.0, 0.0, 1.5));
 ///     }
 /// }
 /// ```
@@ -48,6 +55,7 @@ pub struct Animator {
     pub graph: String,
     /// Parameters set by the game. Those of the definition that are missing
     /// take their default value.
+    #[entities]
     pub params: Vec<AnimParam>,
     /// Multiplies the time of all clips.
     pub speed: f32,
@@ -67,11 +75,25 @@ pub struct AnimParam {
     pub value: AnimValue,
 }
 
+impl MapEntities for AnimParam {
+    fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
+        if let AnimValue::Entity(entity) = &mut self.value {
+            *entity = mapper.get_mapped(*entity);
+        }
+    }
+}
+
 /// Value of a parameter. `Trigger`s are `Bool(true)` for one update.
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
 pub enum AnimValue {
     Float(f32),
     Bool(bool),
+    /// For a `Target`: a point in the world.
+    Point(Vec3),
+    /// For a `Target`: an object to follow, with its rotation.
+    Entity(Entity),
+    /// For a `Target`: nothing, the nodes that use it let go.
+    Nothing,
 }
 
 #[derive(Reflect, Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,17 +142,36 @@ impl Animator {
         self.set_bool(name, true);
     }
 
+    /// Where a `Target` is, in the world.
+    pub fn set_point(&mut self, name: &str, point: Vec3) {
+        self.set_value(name, AnimValue::Point(point));
+    }
+
+    /// The object a `Target` follows; `None`: the nodes that use it let go.
+    pub fn set_entity(&mut self, name: &str, entity: Option<Entity>) {
+        self.set_value(name, entity.map_or(AnimValue::Nothing, AnimValue::Entity));
+    }
+
+    fn set_value(&mut self, name: &str, value: AnimValue) {
+        let slot = self.slot(name);
+        if *slot != value {
+            *slot = value;
+        }
+    }
+
     pub fn float(&self, name: &str) -> Option<f32> {
         self.params.iter().find(|p| p.name == name).and_then(|p| match p.value {
             AnimValue::Float(x) => Some(x),
             AnimValue::Bool(b) => Some(f32::from(u8::from(b))),
+            _ => None,
         })
     }
 
     pub fn bool(&self, name: &str) -> Option<bool> {
-        self.params.iter().find(|p| p.name == name).map(|p| match p.value {
-            AnimValue::Float(x) => x != 0.0,
-            AnimValue::Bool(b) => b,
+        self.params.iter().find(|p| p.name == name).and_then(|p| match p.value {
+            AnimValue::Float(x) => Some(x != 0.0),
+            AnimValue::Bool(b) => Some(b),
+            _ => None,
         })
     }
 }
@@ -143,7 +184,7 @@ pub struct AnimatorRuntime {
     pub state: ProgramState,
     pub values: ParamValues,
     pub output: FrameOutput,
-    /// The local pose of the last frame, before IK.
+    /// The local pose of the last frame.
     pub pose: Pose,
     /// Entity with the `AnimationPlayer`.
     pub player: Option<Entity>,
@@ -345,6 +386,8 @@ pub(crate) fn update_animators(
         for param in &animator.params {
             let Some(i) = def.param_index(&param.name) else { continue };
             runtime.values[i] = match (param.value, def.params[i].1) {
+                // Where the targets are is read later, when everything has moved.
+                (_, ParamValue::Target) | (AnimValue::Point(_) | AnimValue::Entity(_) | AnimValue::Nothing, _) => continue,
                 (AnimValue::Bool(b), ParamValue::Trigger) => {
                     triggered |= b;
                     ParamValue::Bool(b)
@@ -431,20 +474,103 @@ pub(crate) fn update_animators(
     });
 }
 
-/// Samples and blends the clips of each entity and writes its bones, in parallel.
+/// The transform in the world of an entity, from the `Transform`s of this frame up to
+/// `top` and the `GlobalTransform` of the last one above it.
+fn world_of(entity: Entity, top: Entity, transforms: &Query<&mut Transform>, parents: &Query<&ChildOf>, globals: &Query<&GlobalTransform>) -> Transform {
+    let mut out = Transform::IDENTITY;
+    let mut cursor = Some(entity);
+    let mut above = false;
+    while let Some(e) = cursor {
+        if above {
+            return globals.get(e).map(GlobalTransform::compute_transform).unwrap_or_default().mul_transform(out);
+        }
+        out = transforms.get(e).copied().unwrap_or_default().mul_transform(out);
+        above = e == top;
+        cursor = parents.get(e).ok().map(ChildOf::parent);
+    }
+    out
+}
+
+/// What the nodes of the graph see of the world.
+#[derive(SystemParam)]
+pub(crate) struct WorldAround<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    globals: Query<'w, 's, &'static GlobalTransform>,
+    #[cfg(feature = "physics")]
+    characters: Query<'w, 's, &'static oxide_physics::CharacterState>,
+    #[cfg(feature = "physics")]
+    physics: oxide_physics::PhysicsQuery<'w, 's>,
+}
+
+impl WorldAround<'_, '_> {
+    /// The entity and what is above it.
+    fn line(&self, entity: Entity) -> Vec<Entity> {
+        let mut out = vec![entity];
+        while let Some(parent) = out.last().and_then(|e| self.parents.get(*e).ok()) {
+            out.push(parent.parent());
+        }
+        out
+    }
+
+    /// Evaluates the pose with what the character has around.
+    fn evaluate(&self, entity: Entity, animator: &Animator, runtime: &mut AnimatorRuntime, transforms: &Query<&mut Transform>, pool: &mut PosePool) {
+        let Some(compiled) = &runtime.compiled else { return };
+        let program = &compiled.program;
+        if !program.needs_surroundings() {
+            return graph::evaluate(program, &mut runtime.state, &Surroundings::NOTHING, runtime.dt, pool, &mut runtime.pose);
+        }
+        let line = self.line(entity);
+        let world = |e: Entity| world_of(e, entity, transforms, &self.parents, &self.globals);
+        // The space of the first bone.
+        let model = match runtime.player.filter(|p| *p != entity).and_then(|p| self.parents.get(p).ok()) {
+            Some(parent) => world(parent.parent()),
+            None => line.get(1).and_then(|p| self.globals.get(*p).ok()).map(GlobalTransform::compute_transform).unwrap_or_default(),
+        };
+        let targets: SmallVec<[Option<Transform>; 8]> = program
+            .params
+            .iter()
+            .map(|(name, _)| match animator.params.iter().find(|p| p.name == *name)?.value {
+                AnimValue::Point(point) => Some(Transform::from_translation(point)),
+                AnimValue::Entity(e) => self.globals.get(e).ok().map(GlobalTransform::compute_transform),
+                _ => None,
+            })
+            .collect();
+        #[cfg(feature = "physics")]
+        {
+            let airborne = line.iter().find_map(|e| self.characters.get(*e).ok()).is_some_and(|c| !c.grounded);
+            let filter = oxide_physics::QueryFilter::excluding(line).without_sensors();
+            let ground = |origin: Vec3, reach: f32, layers: Option<u32>| {
+                let filter = oxide_physics::QueryFilter { layers, ..filter.clone() };
+                let hit = self.physics.raycast(origin, Dir3::NEG_Z, reach, &filter)?;
+                // Started inside a collider: the ground is higher than the ray.
+                (hit.distance > 0.0).then_some(Ground { height: hit.point.z, normal: hit.normal })
+            };
+            let around = Surroundings { model, body: world(entity), airborne, targets: &targets, ground: &ground };
+            graph::evaluate(program, &mut runtime.state, &around, runtime.dt, pool, &mut runtime.pose);
+        }
+        #[cfg(not(feature = "physics"))]
+        {
+            let around = Surroundings { model, body: world(entity), targets: &targets, ..Surroundings::NOTHING };
+            graph::evaluate(program, &mut runtime.state, &around, runtime.dt, pool, &mut runtime.pose);
+        }
+    }
+}
+
+/// Makes the pose of each entity and writes it on its bones, in parallel.
 pub(crate) fn evaluate_poses(
-    mut animators: Query<(&Animator, &mut AnimatorRuntime)>,
+    mut animators: Query<(Entity, &Animator, &mut AnimatorRuntime)>,
     transforms: Query<&mut Transform>,
     morphs: Query<&mut MorphWeights>,
+    around: WorldAround,
     pools: Local<Parallel<PosePool>>,
 ) {
-    animators.par_iter_mut().for_each(|(animator, mut runtime)| {
+    animators.par_iter_mut().for_each(|(entity, animator, mut runtime)| {
         let runtime = &mut *runtime;
-        let Some(compiled) = &runtime.compiled else { return };
         if runtime.key != animator.graph {
             return;
         }
-        graph::evaluate(&compiled.program, &mut runtime.state, runtime.dt, &mut pools.borrow_local_mut(), &mut runtime.pose);
+        around.evaluate(entity, animator, runtime, &transforms, &mut pools.borrow_local_mut());
+        let Some(compiled) = &runtime.compiled else { return };
         for ((bone, pose), _) in runtime.bones.iter().zip(&runtime.pose.bones).zip(&compiled.animated).filter(|(_, animated)| **animated) {
             // SAFETY: each bone belongs to a single skeleton and each skeleton to a
             // single animated entity: the parallel tasks write disjoint `Transform`s.

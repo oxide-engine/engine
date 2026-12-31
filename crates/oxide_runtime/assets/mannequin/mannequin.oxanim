@@ -32,38 +32,36 @@
         ]),
         (name: "wave", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Wave"),
     ],
-    layers: [
-        (
-            name: "Base",
-            default_state: "Locomotion",
-            states: [
-                (
-                    name: "Locomotion",
-                    motion: BlendSpace1D(param: "speed", points: [(0.0, "idle"), (0.975, "walk"), (5.26, "jog"), (8.25, "sprint")]),
-                    speed_param: "rate",
-                ),
-                (name: "JumpStart", motion: Clip("jump_start")),
-                (name: "Fall", motion: Clip("jump_loop")),
-                (name: "Land", motion: Clip("jump_land")),
-            ],
-            transitions: [
-                (from: "Locomotion", to: "JumpStart", when: [(param: "jump", test: Triggered)], duration: 0.06),
-                (from: "Locomotion", to: "Fall", when: [(param: "grounded", test: IsFalse)], duration: 0.2),
-                (from: "JumpStart", to: "Land", when: [(param: "grounded", test: IsTrue)], exit_time: Some(0.5), duration: 0.08),
-                (from: "JumpStart", to: "Fall", exit_time: Some(0.8), duration: 0.15),
-                (from: "Fall", to: "Land", when: [(param: "grounded", test: IsTrue)], duration: 0.06),
-                (from: "Land", to: "Locomotion", when: [(param: "speed", test: Greater(1.0))], duration: 0.15),
-                (from: "Land", to: "Locomotion", exit_time: Some(0.4), duration: 0.25),
-            ],
-        ),
-        (
+    graph: (
+        nodes: [
+            (name: "Body", node: StateMachine(
+                default_state: "Locomotion",
+                states: [
+                    (
+                        name: "Locomotion",
+                        motion: BlendSpace1D(param: "speed", points: [(0.0, "idle"), (0.975, "walk"), (5.26, "jog"), (8.25, "sprint")]),
+                        speed_param: "rate",
+                    ),
+                    (name: "JumpStart", motion: Clip("jump_start")),
+                    (name: "Fall", motion: Clip("jump_loop")),
+                    (name: "Land", motion: Clip("jump_land")),
+                ],
+                transitions: [
+                    (from: "Locomotion", to: "JumpStart", when: [(param: "jump", test: Triggered)], duration: 0.06),
+                    (from: "Locomotion", to: "Fall", when: [(param: "grounded", test: IsFalse)], duration: 0.2),
+                    (from: "JumpStart", to: "Land", when: [(param: "grounded", test: IsTrue)], exit_time: Some(0.5), duration: 0.08),
+                    (from: "JumpStart", to: "Fall", exit_time: Some(0.8), duration: 0.15),
+                    (from: "Fall", to: "Land", when: [(param: "grounded", test: IsTrue)], duration: 0.06),
+                    (from: "Land", to: "Locomotion", when: [(param: "speed", test: Greater(1.0))], duration: 0.15),
+                    (from: "Land", to: "Locomotion", exit_time: Some(0.4), duration: 0.25),
+                ],
+            )),
+            (name: "Waving", node: Play(motion: Clip("wave"))),
             // A wave of the right arm (the strolling Mannequin, when it stops).
-            name: "Wave",
-            weight_param: "wave",
-            fade: 0.4,
-            mask: ["clavicle_r"],
-            default_state: "Wave",
-            states: [(name: "Wave", motion: Clip("wave"))],
-        ),
-    ],
+            (name: "Right Arm", node: Blend(base: "Body", pose: "Waving", weight_by: "wave", fade: 0.4, mask: ["clavicle_r"])),
+            // Slopes and steps under the feet.
+            (name: "Feet", node: FootIk(pose: "Right Arm")),
+        ],
+        output: "Feet",
+    ),
 )

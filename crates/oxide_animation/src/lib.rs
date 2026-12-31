@@ -8,10 +8,10 @@
 //!   and inertialization (`graph`, `inertia`);
 //! - 1D and 2D blend spaces (Delaunay), clips in phase in the same state and,
 //!   with a group, anywhere;
-//! - `Override` layers with bone masks and `Additive` ones;
+//! - layers with bone masks, additive poses, graphs inside the states;
 //! - root motion (from the root bone to the character controller of
 //!   `oxide_physics`, or to the `Transform`);
-//! - two-bone IK, look-at and feet on the physics ground;
+//! - two-bone IK, look-at and feet on the physics ground, as nodes (`correct`);
 //! - retarget between humanoid skeletons;
 //! - Asset Editor preview and `oxide.animation.*` BRP methods.
 
@@ -22,11 +22,9 @@ pub mod bone_view;
 pub mod brp;
 pub mod clip;
 pub mod compile;
+pub mod correct;
 pub mod curves;
-#[cfg(feature = "physics")]
-pub mod foot_ik;
 pub mod graph;
-pub mod ik;
 pub mod inertia;
 pub mod library;
 #[cfg(feature = "physics")]
@@ -46,9 +44,6 @@ use std::path::PathBuf;
 pub use animator::{AnimNotify, AnimParam, AnimValue, Animator, AnimatorRuntime, RootMotionMode};
 pub use asset::{AnimGraphAsset, AnimGraphLoader};
 pub use brp::register_methods;
-pub use ik::{IkChain, LookAt, TwoBoneIk};
-#[cfg(feature = "physics")]
-pub use foot_ik::{FootIk, FootIkLeg};
 pub use library::AnimGraphLibrary;
 #[cfg(feature = "physics")]
 pub use locomotion::CharacterAnimation;
@@ -56,14 +51,14 @@ pub use oxide_protocol::animation::{AnimGraphDef, ParamValue};
 pub use preview::{AnimPreview, AnimPreviewCamera, PREVIEW_LAYER};
 
 pub mod prelude {
-    pub use crate::{AnimNotify, Animator, IkChain, LookAt, RootMotionMode, TwoBoneIk};
+    pub use crate::{AnimNotify, Animator, RootMotionMode};
     #[cfg(feature = "physics")]
-    pub use crate::{CharacterAnimation, FootIk, FootIkLeg};
+    pub use crate::CharacterAnimation;
 }
 
 /// Types to keep across hot-restarts (besides those of scenes).
 pub fn persistent_type_paths() -> Vec<&'static str> {
-    vec![oxide_protocol::animation::ANIMATOR, "oxide_animation::ik::LookAt", "oxide_animation::ik::TwoBoneIk", "oxide_animation::foot_ik::FootIk"]
+    vec![oxide_protocol::animation::ANIMATOR]
 }
 
 /// The animation systems, in `PostUpdate`.
@@ -71,7 +66,7 @@ pub fn persistent_type_paths() -> Vec<&'static str> {
 pub enum AnimationControlSystems {
     /// Graphs, links, state machines, times.
     Drive,
-    /// Root motion, poses, IK, look-at, events: before transform propagation.
+    /// Root motion, poses, events: before transform propagation.
     Post,
 }
 
@@ -96,9 +91,6 @@ impl Plugin for OxideAnimationPlugin {
             .register_type::<AnimParam>()
             .register_type::<AnimValue>()
             .register_type::<RootMotionMode>()
-            .register_type::<TwoBoneIk>()
-            .register_type::<IkChain>()
-            .register_type::<LookAt>()
             .init_resource::<AnimGraphLibrary>()
             .init_resource::<library::GraphRequests>()
             .init_resource::<AnimationContent>()
@@ -116,16 +108,11 @@ impl Plugin for OxideAnimationPlugin {
                     (animator::request_graphs, library::drive_library, animator::bind_animators, animator::update_animators)
                         .chain()
                         .in_set(AnimationControlSystems::Drive),
-                    (animator::apply_root_motion, animator::evaluate_poses, ik::solve_ik, animator::emit_events)
+                    (animator::apply_root_motion, animator::evaluate_poses, animator::emit_events)
                         .chain()
                         .in_set(AnimationControlSystems::Post),
                 ),
             );
-        #[cfg(feature = "physics")]
-        app.register_type::<foot_ik::FootIk>().register_type::<foot_ik::FootIkLeg>().add_systems(
-            PostUpdate,
-            foot_ik::solve_foot_ik.after(animator::evaluate_poses).before(ik::solve_ik).in_set(AnimationControlSystems::Post),
-        );
         #[cfg(feature = "physics")]
         locomotion::plugin(app);
         if app.is_plugin_added::<bevy::render::RenderPlugin>() {

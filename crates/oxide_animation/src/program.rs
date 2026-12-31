@@ -1,14 +1,15 @@
-//! From the definition to the [`Program`] a character runs: names become
-//! indices, layers become nodes.
+//! From the definition to the [`Program`] a character runs: names become indices,
+//! and the nodes that give nothing to the output are left out.
 
 use crate::blend::BlendSpace2D;
+use crate::clip::{ClipData, CurveKeys};
+use crate::correct::{FootIkRt, LookAtRt, TargetRt, TwoBoneIkRt};
 use crate::graph::{ClipRt, EventRt, GraphRt, MachineRt, MaskRt, MotionRt, NodeRt, PlayerRt, Program, StateRt, TransitionRt, WeightBy, WeightRt};
 use crate::pose::Pose;
 use crate::skeleton::Skeleton;
-use crate::clip::{ClipData, CurveKeys};
-use bevy::math::Vec2;
+use bevy::math::{Vec2, Vec3};
 use bevy::prelude::Transform;
-use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, LayerDef, LayerMode, Motion, StateDef};
+use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, GraphPath, IkTarget, Motion, NodeKind, PoseGraph, StateMachineDef, path_text};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -20,45 +21,53 @@ struct Builder<'a> {
     def: &'a AnimGraphDef,
     program: Program,
     root_bone: Option<usize>,
-    skeleton: &'a Skeleton,
     references: HashMap<(usize, u32), Arc<[Transform]>>,
+    /// Nodes of the main graph already built, for the saved poses.
+    main: HashMap<String, usize>,
+}
+
+/// A graph while it is built.
+#[derive(Default)]
+struct Building {
+    graph: GraphRt,
+    /// A node under an additive one is another node: it gives a difference.
+    done: HashMap<(String, Option<Reference>), usize>,
+    /// How many take each node.
+    takers: Vec<usize>,
 }
 
 /// Builds the program. `data` are the clips of the definition, in its order;
 /// the definition must be valid (`validate` empty).
-pub fn build(def: &AnimGraphDef, data: Vec<ClipData>, skeleton: &Skeleton, root_bone: Option<usize>, morphs: usize) -> Result<Program, Vec<String>> {
+pub fn build(def: &AnimGraphDef, data: Vec<ClipData>, skeleton: &Arc<Skeleton>, root_bone: Option<usize>, morphs: usize) -> Result<Program, Vec<String>> {
     let curves = def.curve_names();
-    let bones = skeleton.bones.len();
     let clips = def
         .clips
         .iter()
         .zip(data)
         .map(|(c, mut data)| {
             data.curves = c.curves.iter().filter_map(|k| Some(CurveKeys { at: curves.iter().position(|n| *n == k.name)?, keys: k.keys.clone() })).collect();
-            (c, data)
-        })
-        .map(|(c, data)| ClipRt {
-            name: c.name.clone(),
-            duration: data.duration.max(1e-4),
-            looping: c.looping,
-            speed: c.speed,
-            root_motion: c.root_motion,
-            events: c.events.iter().map(|e| EventRt { time: e.time, name: e.name.clone(), sound: e.sound.clone() }).collect(),
-            data,
+            ClipRt {
+                name: c.name.clone(),
+                duration: data.duration.max(1e-4),
+                looping: c.looping,
+                speed: c.speed,
+                root_motion: c.root_motion,
+                events: c.events.iter().map(|e| EventRt { time: e.time, name: e.name.clone(), sound: e.sound.clone() }).collect(),
+                data,
+            }
         })
         .collect();
     let program = Program {
         params: def.parameters.iter().map(|p| (p.name.clone(), p.default)).collect(),
-        groups: Vec::new(),
         clips,
-        machines: Vec::new(),
-        graph: GraphRt::default(),
         rest: Pose { bones: skeleton.bones.iter().map(|b| b.rest).collect(), curves: vec![f32::NAN; curves.len()], morphs: vec![0.0; morphs] },
-        zero: Pose::zero_difference(bones, curves.len(), morphs),
+        zero: Pose::zero_difference(skeleton.bones.len(), curves.len(), morphs),
         curves,
+        skeleton: skeleton.clone(),
+        ..Program::default()
     };
-    let mut builder = Builder { def, program, root_bone, skeleton, references: HashMap::new() };
-    let graph = builder.layers()?;
+    let mut builder = Builder { def, program, root_bone, references: HashMap::new(), main: HashMap::new() };
+    let graph = builder.graph(&def.graph, &mut Vec::new(), None).map_err(|e| vec![e])?;
     builder.program.graph = graph;
     Ok(builder.program)
 }
@@ -92,13 +101,17 @@ impl Builder<'_> {
         }))
     }
 
-    fn mask(&self, include: &[String], exclude: &[String]) -> Result<Option<MaskRt>, String> {
+    fn mask(&self, include: &[String], exclude: &[String], steps: u32) -> Result<Option<MaskRt>, String> {
         if include.is_empty() && exclude.is_empty() {
             return Ok(None);
         }
-        let bones: Arc<[f32]> = self.skeleton.mask(include, exclude)?.into_iter().map(|inside| f32::from(u8::from(inside))).collect();
+        let bones: Arc<[f32]> = self.program.skeleton.mask(include, exclude, steps)?.into();
         let root = self.root_bone.map_or(0.0, |r| bones[r]);
         Ok(Some(MaskRt { bones, root }))
+    }
+
+    fn bone(&self, name: &str) -> Result<usize, String> {
+        self.program.skeleton.index(name).ok_or_else(|| format!("bone \"{name}\" is not in the model"))
     }
 
     /// The pose of a clip at a second, to take a difference from.
@@ -114,8 +127,8 @@ impl Builder<'_> {
             .clone()
     }
 
-    fn player(&mut self, state: &StateDef, difference: Option<Reference>) -> PlayerRt {
-        let motion = match &state.motion {
+    fn player(&mut self, motion: &Motion, speed: f32, speed_param: &str, sync: &str, difference: Option<Reference>) -> PlayerRt {
+        let motion = match motion {
             Motion::Clip(c) => MotionRt::Clip(self.clip(c)),
             Motion::BlendSpace1D { param, points } => MotionRt::Blend1D {
                 param: self.param(param).unwrap_or(0),
@@ -128,6 +141,7 @@ impl Builder<'_> {
                 space: BlendSpace2D::new(points.iter().map(|((x, y), _)| Vec2::new(*x, *y)).collect()),
                 clips: points.iter().map(|(_, c)| self.clip(c)).collect(),
             },
+            Motion::Graph(_) => unreachable!("a graph is not played by a player"),
         };
         let difference = difference.map(|reference| {
             motion
@@ -139,25 +153,144 @@ impl Builder<'_> {
                 })
                 .collect()
         });
-        PlayerRt {
-            motion,
-            speed: state.speed,
-            speed_param: if state.speed_param.is_empty() { None } else { self.param(&state.speed_param) },
-            group: self.group(&state.sync),
-            difference,
-        }
+        PlayerRt { motion, speed, speed_param: if speed_param.is_empty() { None } else { self.param(speed_param) }, group: self.group(sync), difference }
     }
 
-    fn machine(&mut self, layer: &LayerDef, difference: Option<Reference>) -> MachineRt {
-        let index = |name: &str| layer.states.iter().position(|s| s.name == name);
-        self.program.machines.push(layer.name.clone());
+    fn graph(&mut self, graph: &PoseGraph, path: &mut GraphPath, difference: Option<Reference>) -> Result<GraphRt, String> {
+        let mut building = Building::default();
+        let output = self.node(graph, &graph.output, path, difference, &mut building)?;
+        building.graph.output = output;
+        if path.is_empty() {
+            self.program.saved.sort_unstable();
+            for &saved in &self.program.saved {
+                building.takers[saved] += 1;
+            }
+        }
+        building.graph.shared = (0..building.takers.len()).filter(|&i| building.takers[i] > 1).collect();
+        Ok(building.graph)
+    }
+
+    /// Builds a node after the ones it takes, and gives its index.
+    fn node(&mut self, graph: &PoseGraph, name: &str, path: &mut GraphPath, difference: Option<Reference>, building: &mut Building) -> Result<usize, String> {
+        let key = (name.to_owned(), difference);
+        if let Some(&done) = building.done.get(&key) {
+            building.takers[done] += 1;
+            return Ok(done);
+        }
+        let node = graph.node(name).ok_or_else(|| format!("there is no node \"{name}\""))?;
+        let at = |e: String| format!("\"{}\": {e}", path_text(path, name));
+        let vector = |(x, y, z): (f32, f32, f32)| Vec3::new(x, y, z);
+        let built = match &node.node {
+            NodeKind::RestPose => NodeRt::Rest { difference: difference.is_some() },
+            NodeKind::Play(play) => NodeRt::Player(self.player(&play.motion, play.speed, &play.speed_param, &play.sync, difference)),
+            NodeKind::StateMachine(machine) => {
+                for saved in node.node.saved_poses() {
+                    let taken = self.node(graph, &saved, path, None, building)?;
+                    // Counted once, however many states take it.
+                    building.takers[taken] -= 1;
+                    if !self.program.saved.contains(&taken) {
+                        self.program.saved.push(taken);
+                    }
+                }
+                NodeRt::Machine(self.machine(name, machine, path, difference)?)
+            }
+            NodeKind::Blend(blend) => NodeRt::Blend {
+                mask: self.mask(&blend.mask, &blend.mask_exclude, blend.mask_steps).map_err(at)?,
+                weight: self.weight(blend.weight, &blend.weight_by, blend.fade),
+                base: self.node(graph, &blend.base, path, difference, building)?,
+                pose: self.node(graph, &blend.pose, path, difference, building)?,
+            },
+            NodeKind::Additive(additive) => {
+                let reference = additive.reference.as_ref().map(|(clip, t)| (self.clip(clip), t.to_bits()));
+                NodeRt::Additive {
+                    mask: self.mask(&additive.mask, &additive.mask_exclude, additive.mask_steps).map_err(at)?,
+                    weight: self.weight(additive.weight, &additive.weight_by, additive.fade),
+                    base: self.node(graph, &additive.base, path, difference, building)?,
+                    pose: self.node(graph, &additive.pose, path, Some(reference), building)?,
+                }
+            }
+            NodeKind::Inertialization(inertia) => {
+                NodeRt::Inertia { pose: self.node(graph, &inertia.pose, path, difference, building)?, duration: inertia.duration.max(0.0) }
+            }
+            NodeKind::SavedPose(saved) => NodeRt::Saved(*self.main.get(&saved.node).ok_or_else(|| at(format!("the main graph has no node \"{}\"", saved.node)))?),
+            NodeKind::TwoBoneIk(ik) => {
+                let bone = |name: &str| self.bone(name).map_err(at);
+                let target = match &ik.target {
+                    IkTarget::Param(param) => TargetRt::Param(self.param(param).unwrap_or(0)),
+                    IkTarget::Bone { bone: name, offset } => TargetRt::Bone { bone: bone(name)?, offset: vector(*offset) },
+                };
+                let chain = [bone(&ik.root)?, bone(&ik.mid)?, bone(&ik.tip)?];
+                NodeRt::TwoBoneIk {
+                    weight: self.weight(ik.weight, &ik.weight_by, 0.0),
+                    ik: TwoBoneIkRt { chain, target, pole: vector(ik.pole), tip_rotation: ik.tip_rotation, fade: ik.fade },
+                    pose: self.node(graph, &ik.pose, path, difference, building)?,
+                }
+            }
+            NodeKind::LookAt(look) => NodeRt::LookAt {
+                weight: self.weight(look.weight, &look.weight_by, 0.0),
+                look: LookAtRt {
+                    target: self.param(&look.target).unwrap_or(0),
+                    offset: vector(look.offset),
+                    bones: look.bones.iter().map(|(name, share)| Ok((self.bone(name).map_err(at)?, *share))).collect::<Result<_, String>>()?,
+                    max_angle: look.max_angle.to_radians(),
+                    forward: vector(look.forward),
+                    smoothing: look.smoothing,
+                },
+                pose: self.node(graph, &look.pose, path, difference, building)?,
+            },
+            NodeKind::FootIk(feet) => {
+                let bone = |name: &str| self.bone(name).map_err(at);
+                let legs = feet.legs.iter().map(|leg| Ok([bone(&leg.thigh)?, bone(&leg.calf)?, bone(&leg.foot)?])).collect::<Result<_, String>>()?;
+                NodeRt::FootIk {
+                    weight: self.weight(feet.weight, &feet.weight_by, 0.0),
+                    feet: FootIkRt {
+                        pelvis: if feet.pelvis.is_empty() { None } else { Some(bone(&feet.pelvis)?) },
+                        legs,
+                        ray_above: feet.ray_above,
+                        ray_below: feet.ray_below,
+                        max_pelvis_drop: feet.max_pelvis_drop,
+                        max_foot_raise: feet.max_foot_raise,
+                        max_foot_angle: feet.max_foot_angle,
+                        forward: vector(feet.forward),
+                        smoothing: feet.smoothing,
+                        ground_layers: feet.ground_layers,
+                    },
+                    pose: self.node(graph, &feet.pose, path, difference, building)?,
+                }
+            }
+        };
+        building.graph.nodes.push(built);
+        building.graph.names.push(name.to_owned());
+        building.takers.push(1);
+        let index = building.graph.nodes.len() - 1;
+        building.done.insert(key, index);
+        if path.is_empty() && difference.is_none() {
+            self.main.insert(name.to_owned(), index);
+        }
+        Ok(index)
+    }
+
+    fn machine(&mut self, name: &str, machine: &StateMachineDef, path: &mut GraphPath, difference: Option<Reference>) -> Result<MachineRt, String> {
+        let index = |name: &str| machine.states.iter().position(|s| s.name == name);
+        self.program.machines.push(path_text(path, name));
         let id = self.program.machines.len() - 1;
-        let states = layer
-            .states
-            .iter()
-            .map(|s| StateRt { name: s.name.clone(), graph: GraphRt::single(NodeRt::Player(self.player(s, difference))) })
-            .collect();
-        let transitions = layer
+        let mut states = Vec::with_capacity(machine.states.len());
+        for state in &machine.states {
+            let (graph, speed, speed_param) = match &state.motion {
+                Motion::Graph(graph) => {
+                    path.push((name.to_owned(), state.name.clone()));
+                    let built = self.graph(graph, path, difference)?;
+                    path.pop();
+                    (built, state.speed, self.param(&state.speed_param))
+                }
+                motion => {
+                    let player = self.player(motion, state.speed, &state.speed_param, &state.sync, difference);
+                    (GraphRt::single(NodeRt::Player(player), &state.name), 1.0, None)
+                }
+            };
+            states.push(StateRt { name: state.name.clone(), graph, speed, speed_param });
+        }
+        let transitions = machine
             .transitions
             .iter()
             .filter_map(|t| {
@@ -171,31 +304,7 @@ impl Builder<'_> {
                 })
             })
             .collect();
-        MachineRt { id, default_state: index(&layer.default_state).unwrap_or(0), states, transitions }
-    }
-
-    /// Each layer over the ones before it.
-    fn layers(&mut self) -> Result<GraphRt, Vec<String>> {
-        let mut nodes = vec![NodeRt::Rest { difference: false }];
-        let mut below = 0;
-        let def = self.def;
-        for (i, layer) in def.layers.iter().enumerate() {
-            let mask = self.mask(&layer.mask, &layer.mask_exclude).map_err(|e| vec![format!("layer \"{}\": {e}", layer.name)])?;
-            let difference = (layer.mode == LayerMode::Additive).then(|| layer.reference.as_ref().map(|(clip, t)| (self.clip(clip), t.to_bits())));
-            nodes.push(NodeRt::Machine(self.machine(layer, difference)));
-            let pose = nodes.len() - 1;
-            if i == 0 && layer.mode == LayerMode::Override && mask.is_none() {
-                below = pose;
-                continue;
-            }
-            let weight = self.weight(layer.weight, &layer.weight_param, layer.fade);
-            nodes.push(match layer.mode {
-                LayerMode::Override => NodeRt::Blend { base: below, pose, weight, mask },
-                LayerMode::Additive => NodeRt::Additive { base: below, pose, weight, mask },
-            });
-            below = nodes.len() - 1;
-        }
-        Ok(GraphRt { nodes, output: below, shared: Vec::new() })
+        Ok(MachineRt { id, default_state: index(&machine.default_state).unwrap_or(0), states, transitions })
     }
 }
 
@@ -204,6 +313,7 @@ mod tests {
     use super::*;
     use crate::clip::{MorphLayout, RawClip, reaches};
     use crate::graph::*;
+    use crate::correct::Surroundings;
     use crate::pose::PosePool;
     use bevy::prelude::*;
     use oxide_protocol::animation::*;
@@ -240,32 +350,52 @@ mod tests {
             model: "m.glb".into(),
             parameters: vec![param("speed", ParamValue::Float(0.0)), param("jump", ParamValue::Trigger), param("wave", ParamValue::Bool(false))],
             clips: vec![clip("idle", true), walk, clip("run", true), clip("jump", false), clip("wave", true)],
-            layers: vec![
-                LayerDef {
-                    name: "Base".into(),
-                    default_state: "Move".into(),
-                    states: vec![
-                        state("Move", Motion::BlendSpace1D { param: "speed".into(), points: vec![(0.0, "idle".into()), (1.0, "walk".into()), (4.0, "run".into())] }),
-                        state("Jump", Motion::Clip("jump".into())),
-                    ],
-                    transitions: vec![
-                        TransitionDef { from: "Move".into(), to: "Jump".into(), when: vec![Condition { param: "jump".into(), test: Test::Triggered }], ..default() },
-                        TransitionDef { from: "Jump".into(), to: "Move".into(), exit_time: Some(0.9), ..default() },
-                    ],
-                    ..default()
-                },
-                LayerDef {
-                    name: "Upper".into(),
-                    weight_param: "wave".into(),
-                    fade: 0.5,
-                    mask: vec!["spine".into()],
-                    default_state: "Wave".into(),
-                    states: vec![state("Wave", Motion::Clip("wave".into()))],
-                    ..default()
-                },
-            ],
+            graph: PoseGraph {
+                nodes: vec![
+                    node(
+                        "Base",
+                        NodeKind::StateMachine(StateMachineDef {
+                            default_state: "Move".into(),
+                            states: vec![
+                                state("Move", Motion::BlendSpace1D { param: "speed".into(), points: vec![(0.0, "idle".into()), (1.0, "walk".into()), (4.0, "run".into())] }),
+                                state("Jump", Motion::Clip("jump".into())),
+                            ],
+                            transitions: vec![
+                                TransitionDef { from: "Move".into(), to: "Jump".into(), when: vec![Condition { param: "jump".into(), test: Test::Triggered }], ..default() },
+                                TransitionDef { from: "Jump".into(), to: "Move".into(), exit_time: Some(0.9), ..default() },
+                            ],
+                        }),
+                    ),
+                    node("Wave", NodeKind::Play(PlayDef { motion: Motion::Clip("wave".into()), ..default() })),
+                    node(
+                        "Upper",
+                        NodeKind::Blend(BlendDef { base: "Base".into(), pose: "Wave".into(), weight_by: "wave".into(), fade: 0.5, mask: vec!["spine".into()], ..default() }),
+                    ),
+                ],
+                output: "Upper".into(),
+                ..default()
+            },
             ..default()
         }
+    }
+
+    fn node(name: &str, node: NodeKind) -> PoseNode {
+        PoseNode { name: name.into(), at: None, node }
+    }
+
+    fn base(def: &mut AnimGraphDef) -> &mut StateMachineDef {
+        def.graph.machine_mut("Base").unwrap()
+    }
+
+    fn upper(def: &mut AnimGraphDef) -> &mut BlendDef {
+        match &mut def.graph.node_mut("Upper").unwrap().node {
+            NodeKind::Blend(blend) => blend,
+            _ => unreachable!(),
+        }
+    }
+
+    fn set_node(def: &mut AnimGraphDef, name: &str, node: NodeKind) {
+        def.graph.node_mut(name).unwrap().node = node;
     }
 
     const ANGLES: [f32; 5] = [0.0, 0.2, 0.6, 1.0, -1.0];
@@ -282,7 +412,7 @@ mod tests {
     impl Rig {
         fn new(def: &AnimGraphDef) -> Self {
             assert!(def.validate().is_empty(), "{:?}", def.validate());
-            let skeleton = skeleton();
+            let skeleton = Arc::new(skeleton());
             // idle 2 s, walk 1 s, run 0.5 s, jump 1 s, wave 2 s.
             let clips = [2.0, 1.0, 0.5, 1.0, 2.0].iter().zip(ANGLES).map(|(d, a)| data(&skeleton, *d, a, 0.0)).collect();
             let program = build(def, clips, &skeleton, Some(0), 0).unwrap();
@@ -297,14 +427,14 @@ mod tests {
 
         fn step(&mut self, dt: f32) {
             update(&self.program, &mut self.state, &mut self.params, dt, &mut self.out);
-            evaluate(&self.program, &mut self.state, dt, &mut self.pool, &mut self.pose);
+            evaluate(&self.program, &mut self.state, &Surroundings::NOTHING, dt, &mut self.pool, &mut self.pose);
         }
 
         fn clip(&self, name: &str) -> Option<Contribution> {
             self.out.contributions.iter().find(|c| self.program.clips[c.clip].name == name).copied()
         }
 
-        fn machine(&self, id: usize) -> &MachineState {
+        fn machine(&self, id: usize) -> &crate::graph::MachineState {
             self.state.graph.machine(&self.program.graph, id).unwrap()
         }
 
@@ -380,13 +510,12 @@ mod tests {
     #[test]
     fn an_interrupted_fade_starts_from_the_pose_on_screen() {
         let mut def = def();
-        def.layers[0].transitions[1] = TransitionDef { from: "Jump".into(), to: "Move".into(), when: vec![Condition { param: "wave".into(), test: Test::IsTrue }], ..default() };
+        base(&mut def).transitions[1] = TransitionDef { from: "Jump".into(), to: "Move".into(), when: vec![Condition { param: "wave".into(), test: Test::IsTrue }], ..default() };
         let mut rig = Rig::new(&def);
         rig.set("jump", ParamValue::Bool(true));
         rig.step(0.1);
         let before = rig.angle(1);
         rig.set("wave", ParamValue::Bool(true));
-        def.layers.truncate(1);
         rig.step(0.0);
         // The upper layer fades in with time: with no time passed the pose is the same.
         assert_eq!(rig.machine(0).stack.len(), 3);
@@ -396,8 +525,8 @@ mod tests {
     #[test]
     fn a_group_shares_the_phase_between_layers() {
         let mut def = def();
-        def.layers[0].states[0].sync = "steps".into();
-        def.layers[1].states[0] = StateDef { sync: "steps".into(), ..state("Wave", Motion::Clip("run".into())) };
+        base(&mut def).states[0].sync = "steps".into();
+        set_node(&mut def, "Wave", NodeKind::Play(PlayDef { motion: Motion::Clip("run".into()), sync: "steps".into(), ..default() }));
         let mut rig = Rig::new(&def);
         rig.set("speed", ParamValue::Float(1.0));
         for _ in 0..7 {
@@ -421,7 +550,7 @@ mod tests {
     #[test]
     fn a_state_enters_where_its_group_is() {
         let mut def = def();
-        for state in &mut def.layers[0].states {
+        for state in &mut base(&mut def).states {
             state.sync = "steps".into();
         }
         def.clips[3].looping = true;
@@ -437,8 +566,8 @@ mod tests {
     #[test]
     fn an_inertial_transition_moves_on_without_the_old_state() {
         let mut def = def();
-        def.layers[0].transitions[0].blend = TransitionBlend::Inertial;
-        def.layers[0].transitions[0].duration = 0.3;
+        base(&mut def).transitions[0].blend = TransitionBlend::Inertial;
+        base(&mut def).transitions[0].duration = 0.3;
         let mut rig = Rig::new(&def);
         for _ in 0..5 {
             rig.step(1.0 / 60.0);
@@ -460,7 +589,7 @@ mod tests {
         let curve = |value: f32| vec![CurveDef { name: "arms".into(), keys: vec![(0.0, value)] }];
         def.clips[1].curves = curve(0.4);
         def.clips[2].curves = curve(1.0);
-        def.layers[1] = LayerDef { weight_param: "arms".into(), fade: 0.0, ..def.layers[1].clone() };
+        *upper(&mut def) = BlendDef { weight_by: "arms".into(), fade: 0.0, ..upper(&mut def).clone() };
         let mut rig = Rig::new(&def);
         rig.step(0.01);
         assert!(rig.state.curves[0].is_nan(), "idle has no such curve");
@@ -474,7 +603,8 @@ mod tests {
     #[test]
     fn an_additive_layer_adds_the_difference() {
         let mut def = def();
-        def.layers[1] = LayerDef { mode: LayerMode::Additive, weight_param: String::new(), mask: vec!["arm".into()], reference: Some(("idle".into(), 0.0)), ..def.layers[1].clone() };
+        let additive = AdditiveDef { base: "Base".into(), pose: "Wave".into(), mask: vec!["arm".into()], reference: Some(("idle".into(), 0.0)), ..default() };
+        set_node(&mut def, "Upper", NodeKind::Additive(additive));
         let mut rig = Rig::new(&def);
         rig.set("speed", ParamValue::Float(1.0));
         rig.step(0.1);
@@ -509,7 +639,7 @@ mod tests {
     fn a_state_that_restarts_reaches_an_exit_at_the_end_of_the_cycle() {
         let mut def = def();
         def.clips[3].looping = true;
-        def.layers[0].transitions[1].exit_time = Some(1.0);
+        base(&mut def).transitions[1].exit_time = Some(1.0);
         let mut rig = Rig::new(&def);
         rig.set("jump", ParamValue::Bool(true));
         let mut back = 0;
@@ -521,5 +651,110 @@ mod tests {
             }
         }
         assert!((9..=11).contains(&back), "after the cycle of 1 s: {back}");
+    }
+
+    #[test]
+    fn a_state_holds_a_graph_with_a_machine_and_a_saved_pose() {
+        let mut def = def();
+        let inner = PoseGraph {
+            nodes: vec![
+                node("Legs", NodeKind::SavedPose(SavedPoseDef { node: "Wave".into() })),
+                node(
+                    "Arms",
+                    NodeKind::StateMachine(StateMachineDef { default_state: "Hold".into(), states: vec![state("Hold", Motion::Clip("run".into()))], transitions: vec![] }),
+                ),
+                node("Both", NodeKind::Blend(BlendDef { base: "Legs".into(), pose: "Arms".into(), mask: vec!["arm".into()], ..default() })),
+            ],
+            output: "Both".into(),
+            ..default()
+        };
+        base(&mut def).states[1].motion = Motion::Graph(inner);
+        def.graph.output = "Base".into();
+        let mut rig = Rig::new(&def);
+        assert_eq!(rig.program.machines, ["Base", "Base/Jump/Arms"]);
+        assert_eq!(rig.program.graph.nodes.len(), 2, "the layer gives nothing to the output: it is left out");
+        rig.step(0.1);
+        assert!(rig.clip("wave").is_none(), "nobody takes the saved pose yet");
+        rig.set("jump", ParamValue::Bool(true));
+        for _ in 0..5 {
+            rig.step(0.1);
+        }
+        assert!((rig.angle(1) + 1.0).abs() < 1e-3, "the saved pose: {}", rig.angle(1));
+        assert!((rig.angle(2) - 0.6).abs() < 1e-3, "the machine inside: {}", rig.angle(2));
+        assert_eq!(rig.clip("run").unwrap().machine, Some(1));
+        assert!((rig.clip("wave").unwrap().weight - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_pose_taken_twice_is_made_once() {
+        let mut def = def();
+        // The same walk under a layer and, as a difference, on top of it.
+        let shake = AdditiveDef { base: "Upper".into(), pose: "Wave".into(), reference: Some(("idle".into(), 0.0)), ..default() };
+        def.graph.nodes.push(node("Shake", NodeKind::Additive(shake)));
+        def.graph.nodes.push(node("Again", NodeKind::Blend(BlendDef { base: "Shake".into(), pose: "Upper".into(), weight: 0.5, ..default() })));
+        def.graph.output = "Again".into();
+        let mut rig = Rig::new(&def);
+        // Base, Wave, Upper, Wave as a difference, Shake, Again.
+        assert_eq!(rig.program.graph.nodes.len(), 6);
+        assert_eq!(rig.program.graph.shared.len(), 1);
+        rig.step(0.1);
+        assert!((rig.angle(1) + 0.5).abs() < 1e-3, "halfway between 0 and −1: {}", rig.angle(1));
+    }
+
+    #[test]
+    fn inertialization_absorbs_a_switch() {
+        let mut def = def();
+        *upper(&mut def) = BlendDef { fade: 0.0, mask: vec![], ..upper(&mut def).clone() };
+        def.graph.nodes.push(node("Smooth", NodeKind::Inertialization(InertializationDef { pose: "Upper".into(), duration: 0.3 })));
+        def.graph.output = "Smooth".into();
+        let mut rig = Rig::new(&def);
+        for _ in 0..5 {
+            rig.step(1.0 / 60.0);
+        }
+        rig.set("wave", ParamValue::Bool(true));
+        let mut last = rig.angle(1);
+        for i in 0..30 {
+            rig.step(1.0 / 60.0);
+            assert!(rig.angle(1) <= last + 1e-4 && last - rig.angle(1) < 0.12, "step {i}: {last} → {}", rig.angle(1));
+            last = rig.angle(1);
+        }
+        assert!((last + 1.0).abs() < 1e-3, "arrived: {last}");
+        assert!(rig.clip("idle").is_none(), "only the new pose is sampled");
+    }
+
+    #[test]
+    fn corrections_go_in_the_order_of_the_graph() {
+        let mut def = def();
+        def.parameters.push(ParamDef { name: "hand".into(), default: ParamValue::Target });
+        let ik = TwoBoneIkDef { pose: "Base".into(), root: "root".into(), mid: "spine".into(), tip: "arm".into(), target: IkTarget::Param("hand".into()), fade: 0.0, ..default() };
+        def.graph.nodes.push(node("Reach", NodeKind::TwoBoneIk(ik)));
+        // The wave comes after the IK: it covers it on the arm.
+        *upper(&mut def) = BlendDef { base: "Reach".into(), mask: vec!["arm".into()], fade: 0.0, ..upper(&mut def).clone() };
+        let mut rig = Rig::new(&def);
+        assert!(rig.program.needs_surroundings());
+        let goal = Transform::from_xyz(0.7, 0.0, 0.7);
+        let mut reach = |wave: bool| {
+            rig.set("wave", ParamValue::Bool(wave));
+            let targets = [None, None, None, Some(goal)];
+            update(&rig.program, &mut rig.state, &mut rig.params, 0.1, &mut rig.out);
+            evaluate(&rig.program, &mut rig.state, &Surroundings { targets: &targets, ..Surroundings::NOTHING }, 0.1, &mut rig.pool, &mut rig.pose);
+            let b = &rig.pose.bones;
+            (b[0].mul_transform(b[1]).mul_transform(b[2]).translation, rig.angle(2))
+        };
+        let (hand, _) = reach(false);
+        assert!(hand.distance(goal.translation) < 1e-3, "{hand}");
+        let (hand, angle) = reach(true);
+        assert!(hand.distance(goal.translation) < 1e-3 && (angle + 1.0).abs() < 1e-3, "{hand} {angle}");
+    }
+
+    #[test]
+    fn a_bone_that_is_not_there_is_told() {
+        let mut def = def();
+        def.graph.nodes.push(node("Feet", NodeKind::FootIk(FootIkDef { pose: "Upper".into(), ..default() })));
+        def.graph.output = "Feet".into();
+        let skeleton = Arc::new(skeleton());
+        let clips = [2.0, 1.0, 0.5, 1.0, 2.0].iter().zip(ANGLES).map(|(d, a)| data(&skeleton, *d, a, 0.0)).collect();
+        let errors = build(&def, clips, &skeleton, Some(0), 0).unwrap_err();
+        assert!(errors[0].contains("\"Feet\"") && errors[0].contains("thigh_l"), "{errors:?}");
     }
 }

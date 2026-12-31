@@ -9,7 +9,7 @@
 //!    which goes at the average of their speeds, so their steps land together
 //!    wherever in the graph they are;
 //! 3. **evaluate**, from the clips towards the output: only the nodes that count
-//!    are sampled and blended. It is a step apart because root motion moves the
+//!    are sampled, blended and corrected. It is a step apart because root motion moves the
 //!    character in between.
 //!
 //! **Fades of a state machine.** The active states are a stack, the last one is the
@@ -20,8 +20,10 @@
 
 use crate::blend::{BlendSpace2D, Weights, weights_1d};
 use crate::clip::ClipData;
+use crate::correct::{FootIkRt, FootIkState, LookAtRt, LookAtState, Surroundings, TwoBoneIkRt, TwoBoneIkState};
 use crate::inertia::Inertializer;
 use crate::pose::{Pose, PosePool};
+use crate::skeleton::Skeleton;
 use bevy::math::Vec2;
 use bevy::prelude::Transform;
 use oxide_protocol::animation::{ParamValue, Test, TransitionBlend};
@@ -112,12 +114,22 @@ pub enum NodeRt {
     Blend { base: usize, pose: usize, weight: WeightRt, mask: Option<MaskRt> },
     /// The difference `pose` on top of `base`.
     Additive { base: usize, pose: usize, weight: WeightRt, mask: Option<MaskRt> },
+    /// Absorbs the jumps of `pose` in so many seconds.
+    Inertia { pose: usize, duration: f32 },
+    /// The pose of a node of the main graph.
+    Saved(usize),
+    TwoBoneIk { pose: usize, weight: WeightRt, ik: TwoBoneIkRt },
+    LookAt { pose: usize, weight: WeightRt, look: LookAtRt },
+    FootIk { pose: usize, weight: WeightRt, feet: FootIkRt },
 }
 
 #[derive(Clone, Debug)]
 pub struct StateRt {
     pub name: String,
     pub graph: GraphRt,
+    /// Of all that is in the graph.
+    pub speed: f32,
+    pub speed_param: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -146,12 +158,14 @@ pub struct GraphRt {
     pub output: usize,
     /// Nodes that more than one other takes: evaluated once and kept.
     pub shared: Vec<usize>,
+    /// Names of the nodes, for the editor.
+    pub names: Vec<String>,
 }
 
 impl GraphRt {
     /// A graph of one node.
-    pub fn single(node: NodeRt) -> Self {
-        Self { nodes: vec![node], output: 0, shared: Vec::new() }
+    pub fn single(node: NodeRt, name: &str) -> Self {
+        Self { nodes: vec![node], names: vec![name.to_owned()], ..Default::default() }
     }
 
     fn players<'a>(&'a self, out: &mut Vec<&'a PlayerRt>) {
@@ -172,9 +186,12 @@ pub struct Program {
     pub curves: Vec<String>,
     pub groups: Vec<String>,
     pub clips: Vec<ClipRt>,
-    /// Names of the state machines, by [`MachineRt::id`].
+    /// Paths of the state machines (`Body`, `Body/Combat/Arms`), by [`MachineRt::id`].
     pub machines: Vec<String>,
     pub graph: GraphRt,
+    /// Nodes of the main graph that states take, in order.
+    pub saved: Vec<usize>,
+    pub skeleton: Arc<Skeleton>,
     /// The pose of the model at rest.
     pub rest: Pose,
     pub zero: Pose,
@@ -199,6 +216,36 @@ impl Program {
             })
         }
         find(&self.graph, id)
+    }
+
+    /// The bones that some node corrects.
+    pub fn corrected(&self) -> Vec<usize> {
+        fn add(graph: &GraphRt, out: &mut Vec<usize>) {
+            for node in &graph.nodes {
+                match node {
+                    NodeRt::TwoBoneIk { ik, .. } => out.extend(ik.chain),
+                    NodeRt::LookAt { look, .. } => out.extend(look.bones.iter().map(|(bone, _)| *bone)),
+                    NodeRt::FootIk { feet, .. } => out.extend(feet.pelvis.into_iter().chain(feet.legs.iter().flatten().copied())),
+                    NodeRt::Machine(machine) => machine.states.iter().for_each(|s| add(&s.graph, out)),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        add(&self.graph, &mut out);
+        out
+    }
+
+    /// The graph looks at the world around the character.
+    pub fn needs_surroundings(&self) -> bool {
+        fn any(graph: &GraphRt) -> bool {
+            graph.nodes.iter().any(|node| match node {
+                NodeRt::TwoBoneIk { .. } | NodeRt::LookAt { .. } | NodeRt::FootIk { .. } => true,
+                NodeRt::Machine(machine) => machine.states.iter().any(|s| any(&s.graph)),
+                _ => false,
+            })
+        }
+        any(&self.graph)
     }
 
     /// Every player of the graph, those inside the states included.
@@ -375,6 +422,8 @@ pub struct MachineState {
     pub stack: Vec<StateInstance>,
     /// The last transition: its place in the list, and seconds since it fired.
     pub last_transition: Option<(usize, f32)>,
+    /// The state changed at once in this frame.
+    cut: bool,
     inertia: Option<Box<Inertializer>>,
 }
 
@@ -400,13 +449,20 @@ pub enum NodeState {
     Still,
     Player(PlayerState),
     Machine(MachineState),
-    /// Weight of the moment, which follows the wanted one.
-    Weight(f32),
+    /// Weight of the moment, which follows the wanted one; `cut`: it jumped in this frame.
+    Weight { now: f32, cut: bool },
+    Inertia(Box<Inertializer>),
+    /// The corrections follow their weight by themselves: here is the wanted one.
+    TwoBoneIk(f32, TwoBoneIkState),
+    LookAt(f32, LookAtState),
+    FootIk(f32, FootIkState),
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct GraphState {
     pub nodes: Vec<NodeState>,
+    /// How much each node counted in the last pose.
+    pub weights: Vec<f32>,
 }
 
 impl GraphState {
@@ -415,15 +471,19 @@ impl GraphState {
             .nodes
             .iter()
             .map(|node| match node {
-                NodeRt::Rest { .. } => NodeState::Still,
+                NodeRt::Rest { .. } | NodeRt::Saved(_) => NodeState::Still,
                 NodeRt::Player(player) => NodeState::Player(PlayerState::new(player)),
                 NodeRt::Machine(machine) => {
                     NodeState::Machine(MachineState { stack: vec![StateInstance::new(program, machine, machine.default_state, params, 0.0)], ..Default::default() })
                 }
-                NodeRt::Blend { weight, .. } | NodeRt::Additive { weight, .. } => NodeState::Weight(weight.wanted(params, &[])),
+                NodeRt::Blend { weight, .. } | NodeRt::Additive { weight, .. } => NodeState::Weight { now: weight.wanted(params, &[]), cut: false },
+                NodeRt::Inertia { .. } => NodeState::Inertia(Box::default()),
+                NodeRt::TwoBoneIk { .. } => NodeState::TwoBoneIk(0.0, TwoBoneIkState::default()),
+                NodeRt::LookAt { .. } => NodeState::LookAt(0.0, LookAtState::default()),
+                NodeRt::FootIk { .. } => NodeState::FootIk(0.0, FootIkState::default()),
             })
             .collect();
-        Self { nodes }
+        Self { nodes, weights: vec![0.0; graph.nodes.len()] }
     }
 
     /// Runs `f` on every player, those of the active states included.
@@ -477,6 +537,8 @@ struct GroupState {
 pub struct ProgramState {
     pub graph: GraphState,
     groups: Vec<GroupState>,
+    /// Which of [`Program::saved`] some active state takes.
+    saved: Vec<bool>,
     /// Plays this clip alone, in the place of the graph.
     pub preview: Option<(usize, ClipCursor)>,
     /// Values of the curves at the last evaluation.
@@ -489,6 +551,7 @@ impl ProgramState {
         Self {
             graph: GraphState::new(program, &program.graph, &default_params(program)),
             groups: vec![GroupState::default(); program.groups.len()],
+            saved: vec![false; program.saved.len()],
             preview: None,
             curves: vec![f32::NAN; program.curves.len()],
             frame: 0,
@@ -555,10 +618,12 @@ impl WeightRt {
         (self.value * factor.clamp(0.0, 1.0)).clamp(0.0, 1.0)
     }
 
-    fn follow(&self, now: &mut f32, params: &ParamValues, curves: &[f32], dt: f32) -> f32 {
-        let wanted = self.wanted(params, curves);
+    fn follow(&self, now: &mut f32, cut: &mut bool, cx: &Update) -> f32 {
+        let wanted = self.wanted(cx.params, cx.curves);
+        // More than a slow change of the parameter makes in a frame.
+        *cut = self.fade <= 0.0 && (wanted - *now).abs() > 0.1;
         *now = if self.fade > 0.0 {
-            let step = dt / self.fade;
+            let step = cx.dt / self.fade;
             *now + (wanted - *now).clamp(-step, step)
         } else {
             wanted
@@ -572,6 +637,8 @@ struct Update<'a> {
     params: &'a ParamValues,
     curves: &'a [f32],
     groups: &'a mut [GroupState],
+    /// Poses of the main graph taken by the states: node, how much.
+    saved: SmallVec<[(usize, Share); 4]>,
     consumed: SmallVec<[usize; 4]>,
     dt: f32,
     out: &'a mut FrameOutput,
@@ -593,8 +660,11 @@ pub fn update(program: &Program, state: &mut ProgramState, params: &mut ParamVal
     for group in &mut state.groups {
         (group.rate, group.weight) = (0.0, 0.0);
     }
-    let mut cx = Update { program, params, curves: &state.curves, groups: &mut state.groups, consumed: SmallVec::new(), dt, out };
-    prepare(&program.graph, &mut state.graph, Share::FULL, &mut cx);
+    let mut cx = Update { program, params, curves: &state.curves, groups: &mut state.groups, saved: SmallVec::new(), consumed: SmallVec::new(), dt, out };
+    prepare(&program.graph, &mut state.graph, Share::FULL, true, &mut cx);
+    for (used, node) in state.saved.iter_mut().zip(&program.saved) {
+        *used = cx.saved.iter().any(|(i, share)| i == node && share.weight > 0.0);
+    }
     let consumed = std::mem::take(&mut cx.consumed);
     for group in cx.groups.iter_mut() {
         if group.weight <= 0.0 {
@@ -627,29 +697,48 @@ fn clear_triggers(program: &Program, params: &mut ParamValues) {
     }
 }
 
-fn prepare(graph: &GraphRt, state: &mut GraphState, share: Share, cx: &mut Update) {
+fn prepare(graph: &GraphRt, state: &mut GraphState, share: Share, main: bool, cx: &mut Update) {
     let nothing = Share { weight: 0.0, root: 0.0, local: 0.0, newest: false, ..share };
     let mut shares: SmallVec<[Share; 8]> = SmallVec::from_elem(nothing, graph.nodes.len());
     let Some(output) = shares.get_mut(graph.output) else { return };
     *output = share;
-    for (i, (node, state)) in graph.nodes.iter().zip(&mut state.nodes).enumerate().rev() {
+    let mut joined = 0;
+    for (i, (node, node_state)) in graph.nodes.iter().zip(&mut state.nodes).enumerate().rev() {
         let own = shares[i];
-        match (node, state) {
+        state.weights[i] = own.weight;
+        match (node, node_state) {
             (NodeRt::Player(player), NodeState::Player(state)) => prepare_player(player, state, own, cx),
             (NodeRt::Machine(machine), NodeState::Machine(state)) => prepare_machine(machine, state, own, cx),
-            (NodeRt::Blend { base, pose, weight, mask }, NodeState::Weight(now)) => {
-                let w = weight.follow(now, cx.params, cx.curves, cx.dt);
+            (NodeRt::Blend { base, pose, weight, mask }, NodeState::Weight { now, cut }) => {
+                let w = weight.follow(now, cut, cx);
                 let root = mask.as_ref().map_or(w, |m| w * m.root);
                 let below = if mask.is_none() { 1.0 - w } else { 1.0 };
                 shares[*base].join(Share { weight: own.weight * below, root: own.root * (1.0 - root), ..own });
                 shares[*pose].join(Share { weight: own.weight * w, root: own.root * root, ..own });
             }
-            (NodeRt::Additive { base, pose, weight, .. }, NodeState::Weight(now)) => {
-                let w = weight.follow(now, cx.params, cx.curves, cx.dt);
+            (NodeRt::Additive { base, pose, weight, .. }, NodeState::Weight { now, cut }) => {
+                let w = weight.follow(now, cut, cx);
                 shares[*base].join(own);
                 shares[*pose].join(Share { root: 0.0, ..own.scaled(w) });
             }
+            (NodeRt::Inertia { pose, .. }, _) => shares[*pose].join(own),
+            (NodeRt::Saved(node), _) => cx.saved.push((*node, Share { machine: None, local: 1.0, newest: true, speed: 1.0, ..own })),
+            (NodeRt::TwoBoneIk { pose, weight, .. }, NodeState::TwoBoneIk(wanted, _))
+            | (NodeRt::LookAt { pose, weight, .. }, NodeState::LookAt(wanted, _))
+            | (NodeRt::FootIk { pose, weight, .. }, NodeState::FootIk(wanted, _)) => {
+                *wanted = weight.wanted(cx.params, cx.curves);
+                shares[*pose].join(own);
+            }
             _ => {}
+        }
+        // What the states of this machine take: those nodes come later in this loop.
+        if main && matches!(node, NodeRt::Machine(_)) {
+            for &(node, share) in &cx.saved[joined..] {
+                if share.weight > 0.0 && node < i {
+                    shares[node].join(share);
+                }
+            }
+            joined = cx.saved.len();
         }
     }
 }
@@ -680,6 +769,7 @@ fn prepare_player(player: &PlayerRt, state: &mut PlayerState, share: Share, cx: 
 }
 
 fn prepare_machine(machine: &MachineRt, state: &mut MachineState, share: Share, cx: &mut Update) {
+    state.cut = false;
     if let Some((_, age)) = &mut state.last_transition {
         *age += cx.dt;
     }
@@ -706,6 +796,7 @@ fn prepare_machine(machine: &MachineRt, state: &mut MachineState, share: Share, 
                     cx.out.root_cut = Some(t.duration);
                 }
             }
+            state.cut = t.duration <= 0.0;
             state.last_transition = Some((index, 0.0));
             cx.out.transitions.push(Fired { machine: machine.id, from, to: t.to });
         }
@@ -725,9 +816,11 @@ fn prepare_machine(machine: &MachineRt, state: &mut MachineState, share: Share, 
     }
     let newest = state.stack.len() - 1;
     for (i, instance) in state.stack.iter_mut().enumerate() {
-        instance.time += cx.dt * share.speed;
-        let own = Share { local: instance.weight, newest: share.newest && i == newest, machine: Some(machine.id), ..share.scaled(instance.weight) };
-        prepare(&machine.states[instance.state].graph, &mut instance.graph, own, cx);
+        let def = &machine.states[instance.state];
+        let speed = share.speed * def.speed * def.speed_param.map_or(1.0, |p| float(cx.params, p)).max(0.0);
+        instance.time += cx.dt * speed;
+        let own = Share { speed, local: instance.weight, newest: share.newest && i == newest, machine: Some(machine.id), ..share.scaled(instance.weight) };
+        prepare(&def.graph, &mut instance.graph, own, false, cx);
     }
 }
 
@@ -848,20 +941,33 @@ pub fn crossed_events<'a>(clip: &'a ClipRt, cursor: &ClipCursor) -> impl Iterato
 struct Evaluate<'a> {
     program: &'a Program,
     pool: &'a mut PosePool,
+    around: &'a Surroundings<'a>,
+    saved: Kept,
     dt: f32,
     frame: u64,
+    /// Something above made the pose jump in this frame.
+    cut: bool,
 }
 
 /// The pose of the frame, after [`update`]. `out` is written whole.
-pub fn evaluate(program: &Program, state: &mut ProgramState, dt: f32, pool: &mut PosePool, out: &mut Pose) {
+pub fn evaluate(program: &Program, state: &mut ProgramState, around: &Surroundings, dt: f32, pool: &mut PosePool, out: &mut Pose) {
     state.frame += 1;
     if let Some((clip, cursor)) = state.preview {
         program.clips[clip].data.sample(cursor.time, &program.rest, out);
     } else {
-        let mut cx = Evaluate { program, pool, dt, frame: state.frame };
-        let pose = evaluate_graph(&program.graph, &mut state.graph, &mut cx);
+        let mut cx = Evaluate { program, pool, around, saved: Kept::new(), dt, frame: state.frame, cut: false };
+        let mut kept = Kept::new();
+        // First the poses that the states take from here.
+        for (&node, _) in program.saved.iter().zip(&state.saved).filter(|(_, used)| **used) {
+            let pose = evaluate_node(&program.graph, &mut state.graph, node, &mut kept, &mut cx);
+            cx.saved.push((node, pose));
+        }
+        let pose = evaluate_node(&program.graph, &mut state.graph, program.graph.output, &mut kept, &mut cx);
         out.copy_from(&pose);
-        pool.give(pose);
+        cx.pool.give(pose);
+        for (_, pose) in kept.into_iter().chain(std::mem::take(&mut cx.saved)) {
+            cx.pool.give(pose);
+        }
     }
     state.curves.clone_from(&out.curves);
 }
@@ -895,8 +1001,47 @@ fn evaluate_node(graph: &GraphRt, state: &mut GraphState, index: usize, kept: &m
             NodeState::Machine(state) => evaluate_machine(machine, state, cx),
             _ => unreachable!("the state follows the graph"),
         },
+        NodeRt::Saved(node) => {
+            let mut pose = cx.pool.take();
+            pose.copy_from(cx.saved.iter().find(|(i, _)| i == node).map_or(&cx.program.rest, |(_, pose)| pose));
+            pose
+        }
+        NodeRt::Inertia { pose, duration } => {
+            // The jumps from here up are its own: who takes this pose sees none.
+            let outside = std::mem::replace(&mut cx.cut, false);
+            let mut pose = evaluate_node(graph, state, *pose, kept, cx);
+            let cut = std::mem::replace(&mut cx.cut, outside);
+            if let NodeState::Inertia(inertia) = &mut state.nodes[index] {
+                if cut {
+                    inertia.request(*duration);
+                }
+                inertia.apply(&mut pose, cx.dt, cx.frame);
+            }
+            pose
+        }
+        NodeRt::TwoBoneIk { pose, ik, .. } => {
+            let mut pose = evaluate_node(graph, state, *pose, kept, cx);
+            if let NodeState::TwoBoneIk(weight, state) = &mut state.nodes[index] {
+                ik.apply(state, *weight, &cx.program.skeleton, &mut pose.bones, cx.around, cx.dt);
+            }
+            pose
+        }
+        NodeRt::LookAt { pose, look, .. } => {
+            let mut pose = evaluate_node(graph, state, *pose, kept, cx);
+            if let NodeState::LookAt(weight, state) = &mut state.nodes[index] {
+                look.apply(state, *weight, &cx.program.skeleton, &mut pose.bones, cx.around, cx.dt);
+            }
+            pose
+        }
+        NodeRt::FootIk { pose, feet, .. } => {
+            let mut pose = evaluate_node(graph, state, *pose, kept, cx);
+            if let NodeState::FootIk(weight, state) = &mut state.nodes[index] {
+                feet.apply(state, *weight, &cx.program.skeleton, &mut pose.bones, cx.around, cx.dt);
+            }
+            pose
+        }
         NodeRt::Blend { base, pose, mask, .. } => {
-            let w = weight_of(state, index);
+            let w = weight_of(state, index, cx);
             if w <= 0.0 {
                 evaluate_node(graph, state, *base, kept, cx)
             } else if w >= 1.0 && mask.is_none() {
@@ -913,7 +1058,7 @@ fn evaluate_node(graph: &GraphRt, state: &mut GraphState, index: usize, kept: &m
             }
         }
         NodeRt::Additive { base, pose, mask, .. } => {
-            let w = weight_of(state, index);
+            let w = weight_of(state, index, cx);
             let mut below = evaluate_node(graph, state, *base, kept, cx);
             if w > 0.0 {
                 let difference = evaluate_node(graph, state, *pose, kept, cx);
@@ -931,9 +1076,12 @@ fn evaluate_node(graph: &GraphRt, state: &mut GraphState, index: usize, kept: &m
     pose
 }
 
-fn weight_of(state: &GraphState, index: usize) -> f32 {
+fn weight_of(state: &GraphState, index: usize, cx: &mut Evaluate) -> f32 {
     match state.nodes[index] {
-        NodeState::Weight(w) => w,
+        NodeState::Weight { now, cut } => {
+            cx.cut |= cut;
+            now
+        }
         _ => 0.0,
     }
 }
@@ -970,6 +1118,7 @@ fn evaluate_player(player: &PlayerRt, state: &PlayerState, cx: &mut Evaluate) ->
 }
 
 fn evaluate_machine(machine: &MachineRt, state: &mut MachineState, cx: &mut Evaluate) -> Pose {
+    cx.cut |= state.cut;
     let graph_of = |instance: &mut StateInstance, cx: &mut Evaluate| evaluate_graph(&machine.states[instance.state].graph, &mut instance.graph, cx);
     let playing: SmallVec<[usize; 4]> = (0..state.stack.len()).filter(|&i| state.stack[i].weight > 0.0).collect();
     let mut pose = match playing.split_first() {

@@ -193,11 +193,11 @@ pub fn drive_library(
             Ok(compiled) => {
                 let kilobytes = |f: fn(&crate::compile::CompiledClip) -> usize| compiled.clips.iter().map(f).sum::<usize>() / 1024;
                 info!(
-                    "animation graph ready: {key} ({} clips in {} KB instead of {}, {} layers)",
+                    "animation graph ready: {key} ({} clips in {} KB instead of {}, {} nodes)",
                     compiled.clips.len(),
                     kilobytes(|c| c.bytes),
                     kilobytes(|c| c.raw_bytes),
-                    compiled.def.layers.len()
+                    compiled.program.graph.nodes.len()
                 );
                 // Nobody will change the files of a packaged game: the clips as they
                 // were in the glTF can go, unless something else uses them.

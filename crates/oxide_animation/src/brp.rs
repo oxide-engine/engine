@@ -3,14 +3,15 @@
 //! `oxide_protocol::animation`.
 
 use crate::animator::{AnimValue, Animator, AnimatorRuntime};
-use crate::asset::{AnimGraphAsset, to_ron};
+use crate::asset::AnimGraphAsset;
+use crate::graph::{GraphRt, GraphState, NodeRt, NodeState};
 use crate::library::{AnimGraphLibrary, GraphRequests, GraphStatus};
 use crate::preview::{self, AnimPreview, AnimPreviewModel};
 use crate::AnimationContent;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_protocol::animation::{
-    AnimatorList, AnimatorRow, AnimatorState, ClipInfo, ClipState, EntityRef, GraphInfo, GraphRef, LayerMode, LayerState, ParamState, ParamValue,
+    AnimatorList, AnimatorRow, AnimatorState, ClipInfo, ClipState, EntityRef, GraphInfo, GraphRef, MachineState, ParamState, ParamValue,
     PreviewControl, PreviewFrame, PreviewOpen, SaveGraph, SetParam, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
@@ -78,40 +79,62 @@ pub fn animator_state(world: &World, entity: Entity) -> Option<AnimatorState> {
                 ParamValue::Float(x) => json!(x),
                 ParamValue::Bool(b) => json!(b),
                 ParamValue::Trigger => json!(false),
+                ParamValue::Target => animator.params.iter().find(|p| p.name == *name).map_or(Value::Null, |p| value_of(p.value)),
             },
         })
         .collect();
     state.curves = program.curves.iter().zip(&runtime.pose.curves).filter(|(_, v)| !v.is_nan()).map(|(name, v)| (name.clone(), *v)).collect();
-    for (id, name) in program.machines.iter().enumerate() {
+    let playing = || runtime.output.contributions.iter().filter(|_| runtime.state.preview.is_none());
+    let clip = |c: &crate::graph::Contribution, weight: f32| {
+        let clip = &program.clips[c.clip];
+        ClipState { clip: clip.name.clone(), weight, time: c.cursor.time, duration: clip.duration }
+    };
+    state.clips = playing().map(|c| clip(c, c.weight)).collect();
+    if runtime.state.preview.is_none() {
+        node_weights(&program.graph, &runtime.state.graph, "", &mut state.nodes);
+    }
+    for (id, path) in program.machines.iter().enumerate() {
         let (Some(machine), Some(ms)) = (program.machine(id), runtime.state.graph.machine(&program.graph, id)) else { continue };
         let Some(current) = ms.stack.last() else { continue };
-        let playing = runtime.output.contributions.iter().filter(|c| c.machine == Some(id) && runtime.state.preview.is_none());
-        let clips: Vec<ClipState> = playing
-            .clone()
-            .map(|c| ClipState { clip: program.clips[c.clip].name.clone(), weight: c.local, time: c.cursor.time, duration: program.clips[c.clip].duration })
-            .collect();
-        state.layers.push(LayerState {
-            name: name.clone(),
-            mode: match compiled.def.layers.get(id).map(|l| l.mode) {
-                Some(LayerMode::Additive) => "additive".into(),
-                _ => "override".into(),
-            },
-            // How much its clips count in the final pose.
-            weight: playing.map(|c| c.weight).sum::<f32>().min(1.0),
+        state.machines.push(MachineState {
+            path: path.clone(),
+            weight: state.nodes.iter().find(|(p, _)| p == path).map_or(0.0, |(_, w)| *w),
             state: machine.states[current.state].name.clone(),
             state_time: current.time,
             normalized_time: current.normalized,
             fading: ms.stack[..ms.stack.len() - 1].iter().map(|i| (machine.states[i.state].name.clone(), i.weight)).collect(),
-            clips,
+            transition: ms.last_transition,
+            clips: playing().filter(|c| c.machine == Some(id)).map(|c| clip(c, c.local)).collect(),
         });
     }
     Some(state)
+}
+
+/// How much each node of the active graphs counts, by path.
+fn node_weights(graph: &GraphRt, state: &GraphState, above: &str, out: &mut Vec<(String, f32)>) {
+    for (((node, state), name), weight) in graph.nodes.iter().zip(&state.nodes).zip(&graph.names).zip(&state.weights) {
+        let path = format!("{above}{name}");
+        if let (NodeRt::Machine(machine), NodeState::Machine(state)) = (node, state) {
+            for instance in &state.stack {
+                let inside = &machine.states[instance.state];
+                // A state with only a clip has no graph to show.
+                if inside.graph.names != [inside.name.clone()] {
+                    node_weights(&inside.graph, &instance.graph, &format!("{path}/{}/", inside.name), out);
+                }
+            }
+        }
+        match out.iter_mut().find(|(p, _)| *p == path) {
+            Some((_, sum)) => *sum = (*sum + weight).min(1.0),
+            None => out.push((path, *weight)),
+        }
+    }
 }
 
 fn kind_of(value: AnimValue) -> String {
     match value {
         AnimValue::Float(_) => "float".into(),
         AnimValue::Bool(_) => "bool".into(),
+        AnimValue::Point(_) | AnimValue::Entity(_) | AnimValue::Nothing => "target".into(),
     }
 }
 
@@ -119,6 +142,9 @@ fn value_of(value: AnimValue) -> Value {
     match value {
         AnimValue::Float(x) => json!(x),
         AnimValue::Bool(b) => json!(b),
+        AnimValue::Point(point) => json!(point.to_array()),
+        AnimValue::Entity(entity) => json!({ "entity": entity.to_bits() }),
+        AnimValue::Nothing => Value::Null,
     }
 }
 
@@ -157,12 +183,20 @@ fn inspect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     to_json(animator_state(world, entity).ok_or_else(|| invalid_params("the entity has no Animator"))?)
 }
 
-/// A JSON value for a parameter: number, boolean.
+/// A JSON value for a parameter: number, boolean; for a target a point, an object, nothing.
 fn anim_value(value: &Value) -> Result<AnimValue, bevy::remote::BrpError> {
     match value {
         Value::Bool(b) => Ok(AnimValue::Bool(*b)),
         Value::Number(n) => Ok(AnimValue::Float(n.as_f64().unwrap_or(0.0) as f32)),
-        _ => Err(invalid_params("a parameter value is a number or a boolean")),
+        Value::Null => Ok(AnimValue::Nothing),
+        Value::Array(_) => serde_json::from_value::<[f32; 3]>(value.clone()).map(|p| AnimValue::Point(Vec3::from_array(p))).map_err(|_| invalid_params("a point is [x, y, z]")),
+        Value::Object(object) => object
+            .get("entity")
+            .and_then(Value::as_u64)
+            .and_then(Entity::try_from_bits)
+            .map(AnimValue::Entity)
+            .ok_or_else(|| invalid_params("an object is {\"entity\": number}")),
+        _ => Err(invalid_params("a parameter value is a number, a boolean, a point [x, y, z] or {\"entity\": number}")),
     }
 }
 
@@ -170,6 +204,9 @@ fn apply_param(animator: &mut Animator, name: &str, value: AnimValue) {
     match value {
         AnimValue::Float(x) => animator.set_float(name, x),
         AnimValue::Bool(b) => animator.set_bool(name, b),
+        AnimValue::Point(point) => animator.set_point(name, point),
+        AnimValue::Entity(entity) => animator.set_entity(name, Some(entity)),
+        AnimValue::Nothing => animator.set_entity(name, None),
     }
 }
 
@@ -229,7 +266,7 @@ fn save_graph(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         return Err(invalid_params("the path must be a .oxanim file inside Content"));
     }
     let errors = request.graph.validate();
-    let text = to_ron(&request.graph).map_err(internal_error)?;
+    let text = request.graph.to_ron().map_err(internal_error)?;
     let dir = world.resource::<AnimationContent>().content_dir.clone().ok_or_else(|| internal_error("the project Content folder is not known (packaged game?)"))?;
     let file = dir.join(&request.path);
     if let Some(parent) = file.parent() {
@@ -284,7 +321,7 @@ fn preview_open(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn read_model_from_file(world: &World, path: &str) -> Option<String> {
     let dir = world.resource::<AnimationContent>().content_dir.clone()?;
     let text = std::fs::read_to_string(dir.join(path)).ok()?;
-    ron::from_str::<oxide_protocol::animation::AnimGraphDef>(&text).ok().map(|d| d.model).filter(|m| !m.is_empty())
+    oxide_protocol::animation::AnimGraphDef::from_ron(&text).ok().map(|d| d.model).filter(|m| !m.is_empty())
 }
 
 fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {

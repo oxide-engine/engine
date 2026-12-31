@@ -1,0 +1,480 @@
+//! The nodes that correct a pose for where the character is in the world:
+//! two-bone IK, look-at, feet on the ground. They work on the pose, before it is
+//! written on the bones, in the order of the graph.
+//!
+//! **Feet.** The animation is made on a flat floor, the plane of the model's
+//! origin. For each foot a vertical ray is cast at the animated foot's position
+//! and it measures how far the real ground is above or below that plane: the foot
+//! moves by that amount, and keeps its height from the ground. So a foot lifted in
+//! a step stays lifted (no need to detect when a foot is planted) and on a plane
+//! nothing changes. The pelvis drops by the height difference of the lowest foot,
+//! up to `max_pelvis_drop`: on a step the lower leg reaches the ground without
+//! stretching. The foot turns towards the ground normal, within `max_foot_angle`.
+//! Everything is damped over time, and in the air the weight goes to zero.
+
+use crate::skeleton::Skeleton;
+use bevy::prelude::*;
+use oxide_axes::{FORWARD, UP};
+use oxide_protocol::animation::TipRotation;
+
+/// What a character has around it, for the nodes that need it.
+pub struct Surroundings<'a> {
+    /// From the space of the model (the parent of its first bone) to the world.
+    pub model: Transform,
+    /// The entity with the `Animator`, in the world.
+    pub body: Transform,
+    /// The character is in the air: no ground for the feet.
+    pub airborne: bool,
+    /// Values of the `Target` parameters, aligned with the parameters.
+    pub targets: &'a [Option<Transform>],
+    /// The ground below a point, at most this far, on these layers.
+    pub ground: &'a (dyn Fn(Vec3, f32, Option<u32>) -> Option<Ground> + Sync),
+}
+
+impl Surroundings<'_> {
+    /// A character in the origin with nothing around.
+    pub const NOTHING: Surroundings<'static> =
+        Surroundings { model: Transform::IDENTITY, body: Transform::IDENTITY, airborne: true, targets: &[], ground: &|_, _, _| None };
+
+    fn target(&self, index: usize) -> Option<Transform> {
+        self.targets.get(index).copied().flatten()
+    }
+}
+
+/// The ground under a foot: contact height and normal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    pub height: f32,
+    pub normal: Vec3,
+}
+
+/// A pose in the world: reads and turns single bones.
+struct Posed<'a> {
+    skeleton: &'a Skeleton,
+    bones: &'a mut [Transform],
+    model: Transform,
+}
+
+impl Posed<'_> {
+    fn parent(&self, bone: usize) -> Transform {
+        self.skeleton.bones[bone].parent.map_or(self.model, |p| self.world(p))
+    }
+
+    fn world(&self, bone: usize) -> Transform {
+        self.parent(bone).mul_transform(self.bones[bone])
+    }
+
+    /// Turns the three bones of a chain so that its end reaches `target`; `tip`:
+    /// the rotation of the last bone in the world, or with the chain.
+    fn solve(&mut self, [a, b, c]: [usize; 3], target: Vec3, pole: Vec3, tip: impl FnOnce(Transform, Quat) -> Quat) {
+        let parent = self.parent(a);
+        let ga = parent.mul_transform(self.bones[a]);
+        let gb = ga.mul_transform(self.bones[b]);
+        let gc = gb.mul_transform(self.bones[c]);
+        let (r_root, r_mid) = solve_two_bone(ga.translation, gb.translation, gc.translation, target, pole);
+        let new_a = r_root * ga.rotation;
+        let new_b = r_mid * r_root * gb.rotation;
+        let new_c = tip(gc, r_mid * r_root * gc.rotation);
+        self.bones[a].rotation = (parent.rotation.inverse() * new_a).normalize();
+        self.bones[b].rotation = (new_a.inverse() * new_b).normalize();
+        self.bones[c].rotation = (new_b.inverse() * new_c).normalize();
+    }
+}
+
+/// Analytic solution: the rotations in the world to add to the first and middle
+/// bone so that the end reaches `target` (or as close as possible),
+/// with the knee/elbow towards `pole`.
+pub fn solve_two_bone(a: Vec3, b: Vec3, c: Vec3, target: Vec3, pole: Vec3) -> (Quat, Quat) {
+    let l1 = (b - a).length();
+    let l2 = (c - b).length();
+    if l1 < 1e-6 || l2 < 1e-6 {
+        return (Quat::IDENTITY, Quat::IDENTITY);
+    }
+    let to_target = target - a;
+    let dist = to_target.length().clamp((l1 - l2).abs() + 1e-4, l1 + l2 - 1e-4);
+    let dir = to_target.normalize_or(c - a);
+    // Bending plane: first bone, target and pole.
+    let mut bend = (pole - a) - dir * (pole - a).dot(dir);
+    if bend.length_squared() < 1e-10 {
+        bend = (b - a) - dir * (b - a).dot(dir);
+    }
+    let bend = bend.normalize_or(dir.any_orthonormal_vector());
+    // Law of cosines: angle at the root between the target direction and the first bone.
+    let cos_a = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
+    let sin_a = (1.0 - cos_a * cos_a).sqrt();
+    let new_b = a + (dir * cos_a + bend * sin_a) * l1;
+    let new_c = a + dir * dist;
+    let r_root = Quat::from_rotation_arc((b - a).normalize(), (new_b - a).normalize());
+    // After the root, the end is here; the middle bone brings it to the target.
+    let c1 = a + r_root * (c - a);
+    let r_mid = Quat::from_rotation_arc((c1 - new_b).normalize(), (new_c - new_b).normalize());
+    (r_root, r_mid)
+}
+
+/// The part of the way to go in `dt` for something that follows in `smoothing` seconds.
+fn follow(dt: f32, smoothing: f32) -> f32 {
+    if smoothing > 0.0 { (dt / smoothing).min(1.0) } else { 1.0 }
+}
+
+// ---------------------------------------------------------------------------
+// Two-bone IK
+
+#[derive(Clone, Copy, Debug)]
+pub enum TargetRt {
+    Param(usize),
+    Bone { bone: usize, offset: Vec3 },
+}
+
+#[derive(Clone, Debug)]
+pub struct TwoBoneIkRt {
+    pub chain: [usize; 3],
+    pub target: TargetRt,
+    pub pole: Vec3,
+    pub tip_rotation: TipRotation,
+    pub fade: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TwoBoneIkState {
+    weight: f32,
+    /// The last target: the chain leaves it slowly when it goes away.
+    last: Option<Transform>,
+}
+
+impl TwoBoneIkRt {
+    pub fn apply(&self, state: &mut TwoBoneIkState, weight: f32, skeleton: &Skeleton, bones: &mut [Transform], around: &Surroundings, dt: f32) {
+        let mut posed = Posed { skeleton, bones, model: around.model };
+        let target = match self.target {
+            TargetRt::Param(index) => around.target(index),
+            TargetRt::Bone { bone, offset } => Some(posed.world(bone).mul_transform(Transform::from_translation(offset))),
+        };
+        let wanted = if target.is_some() { weight } else { 0.0 };
+        let step = if self.fade > 0.0 { dt / self.fade } else { 1.0 };
+        state.weight += (wanted - state.weight).clamp(-step, step);
+        state.last = target.or(state.last);
+        let (Some(target), true) = (state.last, state.weight > 1e-3) else { return };
+        let w = state.weight;
+        let first = posed.world(self.chain[0]).translation;
+        let end = posed.world(self.chain[2]).translation;
+        let pole = first + around.body.rotation * self.pole;
+        posed.solve(self.chain, end.lerp(target.translation, w), pole, |animated, with_chain| match self.tip_rotation {
+            TipRotation::Follow => with_chain,
+            TipRotation::Keep => with_chain.slerp(animated.rotation, w),
+            TipRotation::Target => with_chain.slerp(target.rotation, w),
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Look-at
+
+#[derive(Clone, Debug)]
+pub struct LookAtRt {
+    pub target: usize,
+    pub offset: Vec3,
+    pub bones: Vec<(usize, f32)>,
+    /// Radians.
+    pub max_angle: f32,
+    pub forward: Vec3,
+    pub smoothing: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LookAtState {
+    weight: f32,
+    point: Option<Vec3>,
+}
+
+impl LookAtRt {
+    pub fn apply(&self, state: &mut LookAtState, weight: f32, skeleton: &Skeleton, bones: &mut [Transform], around: &Surroundings, dt: f32) {
+        let goal = around.target(self.target).map(|t| t.translation + self.offset);
+        let k = follow(dt, self.smoothing);
+        let wanted = if goal.is_some() { weight } else { 0.0 };
+        state.weight += (wanted - state.weight) * k;
+        if state.weight <= 1e-3 {
+            // The next target is looked at from the pose, not from the old one.
+            state.point = None;
+            return;
+        }
+        let point = match (state.point, goal) {
+            (Some(point), Some(goal)) => point.lerp(goal, k),
+            (point, goal) => goal.or(point).unwrap_or_default(),
+        };
+        state.point = Some(point);
+        let posed = Posed { skeleton, bones, model: around.model };
+        let Some(&(head, _)) = self.bones.last() else { return };
+        let forward = (around.body.rotation * self.forward).normalize_or(FORWARD);
+        let wanted = (point - posed.world(head).translation).normalize_or(forward);
+        // No farther than this from the front of the body.
+        let angle = forward.angle_between(wanted);
+        let wanted = if angle > self.max_angle { forward.slerp(wanted, self.max_angle / angle) } else { wanted };
+        let total = Quat::IDENTITY.slerp(Quat::from_rotation_arc(forward, wanted), state.weight);
+        // Each bone turns by its part in the world, on top of what its parents did.
+        for &(bone, share) in &self.bones {
+            let parent = posed.parent(bone).rotation;
+            let world = parent * posed.bones[bone].rotation;
+            let turned = Quat::IDENTITY.slerp(total, share.clamp(0.0, 1.0)) * world;
+            posed.bones[bone].rotation = (parent.inverse() * turned).normalize();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Feet on the ground
+
+#[derive(Clone, Debug)]
+pub struct FootIkRt {
+    pub pelvis: Option<usize>,
+    /// Thigh, calf, foot.
+    pub legs: Vec<[usize; 3]>,
+    pub ray_above: f32,
+    pub ray_below: f32,
+    pub max_pelvis_drop: f32,
+    pub max_foot_raise: f32,
+    pub max_foot_angle: f32,
+    pub forward: Vec3,
+    pub smoothing: f32,
+    pub ground_layers: Option<u32>,
+}
+
+/// Values damped between one frame and the next.
+#[derive(Clone, Debug, Default)]
+pub struct FootIkState {
+    weight: f32,
+    /// Movement of the pelvis along Z (metres, ≤ 0).
+    pelvis: f32,
+    /// Per leg: ground height difference and normal.
+    feet: Vec<(f32, Vec3)>,
+}
+
+/// Height differences of the feet from the plane of the animation, and drop of
+/// the pelvis. A foot without ground below stays as it is; no foot rises more than
+/// `max_raise`. The pelvis drops by the lowest height difference (never rises: on
+/// uphill steps the character controller already raises it).
+pub fn plan(floor: f32, feet: &[Option<Ground>], max_drop: f32, max_raise: f32) -> (f32, Vec<f32>) {
+    let deltas: Vec<f32> = feet.iter().map(|g| g.map_or(0.0, |g| (g.height - floor).clamp(-max_drop, max_raise))).collect();
+    let lowest = deltas.iter().copied().fold(0.0f32, f32::min);
+    (lowest.max(-max_drop), deltas)
+}
+
+/// The rotation in the world that aligns the foot to the ground normal, within
+/// `max_angle` degrees.
+pub fn tilt(normal: Vec3, max_angle: f32) -> Quat {
+    let normal = normal.normalize_or(UP);
+    if normal.z <= 0.0 {
+        return Quat::IDENTITY;
+    }
+    let angle = UP.angle_between(normal);
+    let max = max_angle.max(0.0).to_radians();
+    let full = Quat::from_rotation_arc(UP, normal);
+    if angle > max && angle > 1e-6 { Quat::IDENTITY.slerp(full, max / angle) } else { full }
+}
+
+/// The knee pole: on the side where the pose already bends it, or in front
+/// if the leg is straight.
+pub fn knee_pole(hip: Vec3, knee: Vec3, foot: Vec3, forward: Vec3) -> Vec3 {
+    let length = (knee - hip).length() + (foot - knee).length();
+    let bent = knee - (hip + foot) * 0.5;
+    let toward = (bent + forward.normalize_or(FORWARD) * 0.05 * length).normalize_or(forward);
+    knee + toward * length
+}
+
+impl FootIkRt {
+    pub fn apply(&self, state: &mut FootIkState, weight: f32, skeleton: &Skeleton, bones: &mut [Transform], around: &Surroundings, dt: f32) {
+        let k = follow(dt, self.smoothing);
+        let wanted = if around.airborne { 0.0 } else { weight };
+        state.weight += (wanted - state.weight) * k;
+        state.feet.resize(self.legs.len(), (0.0, UP));
+        if state.weight <= 1e-3 {
+            state.pelvis = 0.0;
+            state.feet.iter_mut().for_each(|f| *f = (0.0, UP));
+            return;
+        }
+        let mut posed = Posed { skeleton, bones, model: around.model };
+        let floor = around.model.translation.z;
+        let forward = around.body.rotation * self.forward;
+        let grounds: Vec<Option<Ground>> = self
+            .legs
+            .iter()
+            .map(|leg| {
+                let foot = posed.world(leg[2]).translation;
+                let origin = foot.with_z(foot.z.max(floor) + self.ray_above);
+                (around.ground)(origin, origin.z - floor + self.ray_below, self.ground_layers)
+            })
+            .collect();
+        let (pelvis, deltas) = plan(floor, &grounds, self.max_pelvis_drop, self.max_foot_raise);
+        state.pelvis += (pelvis - state.pelvis) * k;
+        for ((delta, ground), (d, n)) in deltas.iter().zip(&grounds).zip(&mut state.feet) {
+            *d += (delta - *d) * k;
+            *n = n.lerp(ground.map_or(UP, |g| g.normal), k).normalize_or(UP);
+        }
+        let w = state.weight;
+        // The pelvis goes down along Z of the world.
+        let drop = UP * state.pelvis * w;
+        if let Some(pelvis) = self.pelvis {
+            let parent = posed.parent(pelvis);
+            posed.bones[pelvis].translation += (parent.rotation.inverse() * drop) / parent.scale.max(Vec3::splat(1e-6));
+        }
+        // The legs: the animated foot moved by the height difference of its ground.
+        for (leg, &(delta, normal)) in self.legs.iter().zip(&state.feet) {
+            let [hip, knee, foot] = leg.map(|bone| posed.world(bone).translation);
+            // The pelvis took the animated foot down with it.
+            let target = foot - if self.pelvis.is_some() { drop } else { Vec3::ZERO } + UP * delta * w;
+            let pole = knee_pole(hip, knee, foot, forward);
+            let turn = Quat::IDENTITY.slerp(tilt(normal, self.max_foot_angle), w);
+            posed.solve(*leg, target, pole, |animated, _| turn * animated.rotation);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_bones_reach_the_target() {
+        let a = Vec3::new(0.0, 0.0, 1.0);
+        let b = Vec3::new(0.0, 0.0, 0.55);
+        let c = Vec3::new(0.0, 0.0, 0.1);
+        let target = Vec3::new(0.3, 0.2, 0.3);
+        let pole = Vec3::new(1.0, 0.0, 0.55);
+        let (r_root, r_mid) = solve_two_bone(a, b, c, target, pole);
+        let nb = a + r_root * (b - a);
+        let nc = nb + r_mid * (r_root * (c - b));
+        assert!((nc - target).length() < 1e-3, "{nc} != {target}");
+        assert!(((nb - a).length() - 0.45).abs() < 1e-4 && ((nc - nb).length() - 0.45).abs() < 1e-4, "lengths preserved");
+        assert!(nb.x > 0.0, "the knee points towards the pole: {nb}");
+        // Target too far: the chain stretches towards it.
+        let far = Vec3::new(5.0, 0.0, 1.0);
+        let (r_root, r_mid) = solve_two_bone(a, b, c, far, pole);
+        let nb = a + r_root * (b - a);
+        let nc = nb + r_mid * (r_root * (c - b));
+        assert!((nc - a).normalize().dot(FORWARD) > 0.999 && (nc - a).length() > 0.89, "{nc}");
+    }
+
+    /// Spine, head, and an arm along +Y: shoulder, elbow, hand.
+    fn body() -> Skeleton {
+        let at = Transform::from_xyz;
+        Skeleton::from_bones(vec![
+            ("spine".into(), None, at(0.0, 0.0, 1.0)),
+            ("head".into(), Some(0), at(0.0, 0.0, 0.6)),
+            ("shoulder".into(), Some(0), at(0.0, 0.2, 0.4)),
+            ("elbow".into(), Some(2), at(0.0, 0.3, 0.0)),
+            ("hand".into(), Some(3), at(0.0, 0.3, 0.0)),
+        ])
+    }
+
+    fn world(skeleton: &Skeleton, bones: &[Transform], model: Transform, bone: usize) -> Transform {
+        let mut bones = bones.to_vec();
+        Posed { skeleton, bones: &mut bones, model }.world(bone)
+    }
+
+    #[test]
+    fn a_hand_reaches_its_target_and_leaves_it_slowly() {
+        let skeleton = body();
+        let rest: Vec<Transform> = skeleton.bones.iter().map(|b| b.rest).collect();
+        let model = Transform::from_xyz(5.0, 0.0, 0.0).with_rotation(Quat::from_rotation_z(1.0));
+        let goal = Transform { translation: Vec3::new(5.2, 0.3, 1.3), rotation: Quat::from_rotation_x(0.5), scale: Vec3::ONE };
+        let ik = TwoBoneIkRt { chain: [2, 3, 4], target: TargetRt::Param(1), pole: Vec3::NEG_X, tip_rotation: TipRotation::Target, fade: 0.2 };
+        let mut state = TwoBoneIkState::default();
+        let mut hand = |target: Option<Transform>, dt: f32| {
+            let mut bones = rest.clone();
+            let around = Surroundings { model, body: model, targets: &[None, target], ..Surroundings::NOTHING };
+            ik.apply(&mut state, 1.0, &skeleton, &mut bones, &around, dt);
+            world(&skeleton, &bones, model, 4)
+        };
+        let animated = hand(None, 0.1);
+        assert!(animated.translation.distance(world(&skeleton, &rest, model, 4).translation) < 1e-5, "no target, nothing changes");
+        hand(Some(goal), 0.1);
+        let reached = hand(Some(goal), 0.2);
+        assert!(reached.translation.distance(goal.translation) < 1e-3, "{}", reached.translation);
+        assert!(reached.rotation.angle_between(goal.rotation) < 1e-3);
+        // The target goes away: halfway back after half of the fade.
+        let leaving = hand(None, 0.1).translation;
+        assert!(leaving.distance(goal.translation) > 0.05 && leaving.distance(animated.translation) > 0.05, "{leaving}");
+        assert!(hand(None, 0.1).translation.distance(animated.translation) < 1e-3);
+    }
+
+    #[test]
+    fn a_hand_follows_a_bone() {
+        let skeleton = body();
+        let mut bones: Vec<Transform> = skeleton.bones.iter().map(|b| b.rest).collect();
+        let ik = TwoBoneIkRt {
+            chain: [2, 3, 4],
+            target: TargetRt::Bone { bone: 1, offset: Vec3::new(0.2, 0.0, 0.0) },
+            pole: Vec3::NEG_X,
+            tip_rotation: TipRotation::Follow,
+            fade: 0.0,
+        };
+        ik.apply(&mut default(), 1.0, &skeleton, &mut bones, &Surroundings::NOTHING, 0.1);
+        let hand = world(&skeleton, &bones, Transform::IDENTITY, 4).translation;
+        assert!(hand.distance(Vec3::new(0.2, 0.0, 1.6)) < 1e-3, "{hand}");
+    }
+
+    #[test]
+    fn the_head_turns_to_the_target_within_its_limit() {
+        let skeleton = body();
+        let rest: Vec<Transform> = skeleton.bones.iter().map(|b| b.rest).collect();
+        let look = LookAtRt { target: 0, offset: Vec3::ZERO, bones: vec![(0, 0.4), (1, 0.6)], max_angle: 60f32.to_radians(), forward: FORWARD, smoothing: 0.0 };
+        let front = |target: Vec3| {
+            let mut bones = rest.clone();
+            let around = Surroundings { targets: &[Some(Transform::from_translation(target))], ..Surroundings::NOTHING };
+            look.apply(&mut default(), 1.0, &skeleton, &mut bones, &around, 0.1);
+            world(&skeleton, &bones, Transform::IDENTITY, 1).rotation * FORWARD
+        };
+        let half_right = front(Vec3::new(10.0, 10.0, 1.6));
+        assert!((half_right.y.atan2(half_right.x).to_degrees() - 45.0).abs() < 0.5, "{half_right}");
+        let behind = front(Vec3::new(-10.0, 1.0, 1.6));
+        assert!((FORWARD.angle_between(behind).to_degrees() - 60.0).abs() < 0.5, "{behind}");
+    }
+
+    #[test]
+    fn nothing_changes_on_a_plane() {
+        let flat = Some(Ground { height: 0.0, normal: UP });
+        assert_eq!(plan(0.0, &[flat, flat], 0.45, 0.5), (0.0, vec![0.0, 0.0]));
+        assert_eq!(tilt(UP, 30.0), Quat::IDENTITY);
+    }
+
+    #[test]
+    fn on_a_step_the_pelvis_drops_for_the_lower_foot() {
+        // The character stands on the step (plane at 0.25), one foot is down.
+        let up = Some(Ground { height: 0.25, normal: UP });
+        let down = Some(Ground { height: 0.0, normal: UP });
+        let (pelvis, deltas) = plan(0.25, &[up, down], 0.45, 0.5);
+        assert!((pelvis + 0.25).abs() < 1e-6 && deltas[0] == 0.0 && (deltas[1] + 0.25).abs() < 1e-6);
+        // Too low: the pelvis stops, the foot does not go beyond the limit.
+        let (pelvis, deltas) = plan(1.0, &[up, down], 0.45, 0.5);
+        assert_eq!(pelvis, -0.45);
+        assert_eq!(deltas[1], -0.45);
+        // Without ground below (edge over the void) the foot stays animated.
+        assert_eq!(plan(0.0, &[None, up], 0.45, 0.5), (0.0, vec![0.0, 0.25]));
+    }
+
+    #[test]
+    fn the_foot_follows_the_slope_up_to_the_limit() {
+        let slope = Vec3::new(-15f32.to_radians().sin(), 0.0, 15f32.to_radians().cos());
+        let q = tilt(slope, 30.0);
+        assert!((q * UP - slope).length() < 1e-5);
+        let steep = Vec3::new(-60f32.to_radians().sin(), 0.0, 60f32.to_radians().cos());
+        let q = tilt(steep, 30.0);
+        assert!(((q * UP).angle_between(UP).to_degrees() - 30.0).abs() < 1e-3);
+        // A ceiling does not turn the foot.
+        assert_eq!(tilt(-UP, 30.0), Quat::IDENTITY);
+    }
+
+    #[test]
+    fn the_knee_bends_forward_even_with_a_straight_leg() {
+        let (hip, knee, foot) = (UP * 0.9, UP * 0.5, UP * 0.1);
+        let pole = knee_pole(hip, knee, foot, FORWARD);
+        assert!(pole.x > 0.5, "{pole}");
+        // Knee already bent backwards (odd pose): the pole follows it.
+        let back = knee_pole(hip, Vec3::new(-0.2, 0.0, 0.5), foot, FORWARD);
+        assert!(back.x < 0.0, "{back}");
+        // The solver brings the foot to the target higher up with the knee in front.
+        let target = foot + UP * 0.25;
+        let (r_root, r_mid) = solve_two_bone(hip, knee, foot, target, pole);
+        let nb = hip + r_root * (knee - hip);
+        let nc = nb + r_mid * (r_root * (foot - knee));
+        assert!((nc - target).length() < 1e-3 && nb.x > 0.0 && nc.z > foot.z, "{nb} {nc}");
+    }
+}

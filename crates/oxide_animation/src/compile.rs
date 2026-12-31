@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 use oxide_protocol::animation::{AnimGraphDef, ClipDef};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct CompiledClip {
@@ -35,9 +36,10 @@ pub struct CompiledGraph {
     pub program: Program,
     /// Aligned with the clips of the program.
     pub clips: Vec<CompiledClip>,
-    pub skeleton: Skeleton,
+    pub skeleton: Arc<Skeleton>,
     pub root_bone: Option<usize>,
-    /// The bones that some clip animates: the others keep the transform they have.
+    /// The bones that some clip animates or some node corrects: the others keep the
+    /// transform they have.
     pub animated: Vec<bool>,
     pub morphs: MorphLayout,
     pub generation: u64,
@@ -80,20 +82,21 @@ impl Sources<'_> {
 /// A definition that plays the clips of a glTF as they are: for
 /// previewing a model in the Asset Editor.
 pub fn gltf_preview_def(path: &str, gltf: &Gltf) -> AnimGraphDef {
-    use oxide_protocol::animation::{LayerDef, Motion, StateDef};
+    use oxide_protocol::animation::{Motion, NodeKind, PoseGraph, PoseNode, StateDef, StateMachineDef};
     let mut names: Vec<String> = gltf.named_animations.keys().map(|k| k.to_string()).collect();
     names.sort();
     let clips: Vec<ClipDef> = names.iter().map(|n| ClipDef { name: n.clone(), source: format!("{path}#{n}"), ..Default::default() }).collect();
-    let states: Vec<StateDef> = names.iter().map(|n| StateDef { name: n.clone(), motion: Motion::Clip(n.clone()), ..Default::default() }).collect();
+    let states = names.iter().map(|n| StateDef { name: n.clone(), motion: Motion::Clip(n.clone()), ..Default::default() }).collect();
     // A root bone with the usual name: clips with root motion stay
     // in the preview's frame.
     let root_bone = ["root", "Root", "ROOT"].into_iter().find(|n| gltf.named_nodes.contains_key(*n)).unwrap_or_default().to_owned();
+    let machine = StateMachineDef { default_state: names.first().cloned().unwrap_or_default(), states, transitions: Vec::new() };
     AnimGraphDef {
         model: path.to_owned(),
         root_bone,
         parameters: Vec::new(),
         clips,
-        layers: vec![LayerDef { name: "Base".into(), default_state: names.first().cloned().unwrap_or_default(), states, ..Default::default() }],
+        graph: PoseGraph { nodes: vec![PoseNode { name: "Clips".into(), at: None, node: NodeKind::StateMachine(machine) }], output: "Clips".into(), ..Default::default() },
     }
 }
 
@@ -122,7 +125,7 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
         return Err(errors);
     }
     let model = sources.gltf(&def.model).map_err(|e| vec![e])?;
-    let skeleton = Skeleton::from_gltf(model, sources.nodes).ok_or_else(|| vec![format!("{}: nodes not loaded", def.model)])?;
+    let skeleton = Arc::new(Skeleton::from_gltf(model, sources.nodes).ok_or_else(|| vec![format!("{}: nodes not loaded", def.model)])?);
     let root_bone = if def.root_bone.is_empty() {
         None
     } else {
@@ -199,5 +202,8 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
         })
         .collect();
     let program = program::build(def, data, &skeleton, root_bone, morphs.total)?;
+    for bone in program.corrected() {
+        animated[bone] = true;
+    }
     Ok(CompiledGraph { key: key.to_owned(), def: def.clone(), program, clips: compiled, skeleton, root_bone, animated, morphs, generation })
 }

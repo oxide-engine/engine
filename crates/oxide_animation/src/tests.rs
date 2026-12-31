@@ -54,28 +54,31 @@ fn def() -> AnimGraphDef {
         root_bone: "root".into(),
         parameters: vec![ParamDef { name: "speed".into(), default: ParamValue::Float(0.0) }, ParamDef { name: "wave".into(), default: ParamValue::Bool(false) }],
         clips: vec![clip("idle", "Idle"), walk, clip("wave", "Wave")],
-        layers: vec![
-            LayerDef {
-                name: "Base".into(),
-                default_state: "Move".into(),
-                states: vec![StateDef {
-                    name: "Move".into(),
-                    motion: Motion::BlendSpace1D { param: "speed".into(), points: vec![(0.0, "idle".into()), (1.0, "walk".into())] },
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            LayerDef {
-                name: "Head".into(),
-                weight_param: "wave".into(),
-                fade: 0.0,
-                mask: vec!["Head".into()],
-                default_state: "Wave".into(),
-                states: vec![StateDef { name: "Wave".into(), motion: Motion::Clip("wave".into()), ..Default::default() }],
-                ..Default::default()
-            },
-        ],
+        graph: PoseGraph {
+            nodes: vec![
+                node(
+                    "Base",
+                    NodeKind::StateMachine(StateMachineDef {
+                        default_state: "Move".into(),
+                        states: vec![StateDef {
+                            name: "Move".into(),
+                            motion: Motion::BlendSpace1D { param: "speed".into(), points: vec![(0.0, "idle".into()), (1.0, "walk".into())] },
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                ),
+                node("Wave", NodeKind::Play(PlayDef { motion: Motion::Clip("wave".into()), ..Default::default() })),
+                node("Head", NodeKind::Blend(BlendDef { base: "Base".into(), pose: "Wave".into(), weight_by: "wave".into(), fade: 0.0, mask: vec!["Head".into()], ..Default::default() })),
+            ],
+            output: "Head".into(),
+            ..Default::default()
+        },
     }
+}
+
+fn node(name: &str, node: NodeKind) -> PoseNode {
+    PoseNode { name: name.into(), at: None, node }
 }
 
 /// A clip with: translation of the root bone from `root_from` to `root_to`,
@@ -96,6 +99,10 @@ fn clip(fields: &TransformFields, root_to: Vec3, spine: Quat, head: Option<Quat>
 }
 
 fn app() -> (App, Entity, Vec<Entity>) {
+    app_with(&def())
+}
+
+fn app_with(def: &AnimGraphDef) -> (App, Entity, Vec<Entity>) {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin, OxideAnimationPlugin));
     app.init_asset::<Gltf>().init_asset::<GltfNode>();
@@ -153,7 +160,7 @@ fn app() -> (App, Entity, Vec<Entity>) {
     };
     let compiled = {
         let sources = Sources { gltfs: [("m.glb".to_owned(), &gltf)].into_iter().collect(), nodes: world.resource::<Assets<GltfNode>>() };
-        compile("test.oxanim", &def(), &sources, world.resource::<Assets<AnimationClip>>(), 1).expect("compilation")
+        compile("test.oxanim", def, &sources, world.resource::<Assets<AnimationClip>>(), 1).expect("compilation")
     };
     world.resource_mut::<AnimGraphLibrary>().entries.insert(
         "test.oxanim".into(),
@@ -233,12 +240,14 @@ fn blend_space_root_motion_masks_and_events() {
 #[cfg(feature = "physics")]
 #[test]
 fn foot_ik_raises_the_foot_on_a_step() {
-    use crate::foot_ik::FootIk;
     use oxide_physics::{Collider, OxidePhysicsPlugin, RigidBody};
-    let (mut app, character, bones) = app();
+    let mut def = def();
+    let legs = ["l", "r"].map(|side| LegDef { thigh: format!("thigh_{side}"), calf: format!("calf_{side}"), foot: format!("foot_{side}") }).to_vec();
+    def.graph.nodes.push(node("Feet", NodeKind::FootIk(FootIkDef { pose: "Head".into(), pelvis: "hips".into(), legs, ..Default::default() })));
+    def.graph.output = "Feet".into();
+    let (mut app, _, bones) = app_with(&def);
     app.add_plugins(OxidePhysicsPlugin);
     let world = app.world_mut();
-    world.entity_mut(character).insert(FootIk { pelvis: "hips".into(), ..default() });
     world.spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::new(10.0, 10.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5)));
     world.spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::new(0.4, 0.2, 0.2) }, Transform::from_xyz(0.0, -0.15, 0.1)));
     for _ in 0..20 {
@@ -276,4 +285,31 @@ fn systems_have_no_access_conflicts() {
     IntoSystem::into_system(crate::animator::evaluate_poses).initialize(&mut world);
     IntoSystem::into_system(crate::animator::apply_root_motion).initialize(&mut world);
     IntoSystem::into_system(crate::library::drive_library).initialize(&mut world);
+}
+
+/// The graph of a character that looks at an object and holds its hand on a point.
+#[test]
+fn targets_come_from_the_game() {
+    let mut def = def();
+    def.parameters.push(ParamDef { name: "eyes".into(), default: ParamValue::Target });
+    let look = LookAtDef { pose: "Head".into(), target: "eyes".into(), bones: vec![("Head".into(), 1.0)], smoothing: 0.0, max_angle: 90.0, ..Default::default() };
+    def.graph.nodes.push(node("Look", NodeKind::LookAt(look)));
+    def.graph.output = "Look".into();
+    let (mut app, character, bones) = app_with(&def);
+    let ball = app.world_mut().spawn((Transform::from_xyz(5.0, 5.0, 1.8), GlobalTransform::default())).id();
+    let mut front = |set: &dyn Fn(&mut Animator)| {
+        set(&mut app.world_mut().get_mut::<Animator>(character).unwrap());
+        for _ in 0..4 {
+            app.update();
+        }
+        let head = app.world().get::<GlobalTransform>(bones[4]).unwrap();
+        let front = head.rotation() * oxide_axes::FORWARD;
+        front.y.atan2(front.x).to_degrees()
+    };
+    assert!(front(&|_| {}).abs() < 0.5, "nothing to look at");
+    let at_the_ball = front(&|a| a.set_entity("eyes", Some(ball)));
+    assert!((at_the_ball - 45.0).abs() < 3.0, "{at_the_ball}");
+    let at_the_point = front(&|a| a.set_point("eyes", Vec3::new(5.0, -5.0, 1.8)));
+    assert!((at_the_point + 45.0).abs() < 3.0, "{at_the_point}");
+    assert!(front(&|a| a.set_entity("eyes", None)).abs() < 0.5, "it lets go");
 }

@@ -115,16 +115,48 @@ impl Skeleton {
         out
     }
 
-    /// The bones of the mask: `include` with descendants (all if empty),
-    /// minus `exclude` with descendants. Unknown names: error.
-    pub fn mask(&self, include: &[String], exclude: &[String]) -> Result<Vec<bool>, String> {
+    /// How much of each bone a mask takes: `include` with descendants (all if
+    /// empty), minus `exclude` with descendants. From the bones of `include` down,
+    /// it grows to 1 in `steps` bones. Unknown names: error.
+    pub fn mask(&self, include: &[String], exclude: &[String], steps: u32) -> Result<Vec<f32>, String> {
         let resolve = |names: &[String]| -> Result<Vec<usize>, String> {
             names.iter().map(|n| self.index(n).ok_or_else(|| format!("mask bone \"{n}\" is not in the model"))).collect()
         };
         let inc = resolve(include)?;
         let exc = resolve(exclude)?;
-        Ok((0..self.bones.len())
-            .map(|b| (inc.is_empty() || inc.iter().any(|&a| self.is_under(b, a))) && !exc.iter().any(|&a| self.is_under(b, a)))
-            .collect())
+        let mut out: Vec<f32> = Vec::with_capacity(self.bones.len());
+        let step = 1.0 / steps.max(1) as f32;
+        for (b, bone) in self.bones.iter().enumerate() {
+            let above = bone.parent.map_or(0.0, |p| out[p]);
+            out.push(if inc.is_empty() {
+                1.0
+            } else if inc.contains(&b) || above > 0.0 {
+                (above + step).min(1.0)
+            } else {
+                0.0
+            });
+        }
+        for b in 0..self.bones.len() {
+            if exc.iter().any(|&a| self.is_under(b, a)) {
+                out[b] = 0.0;
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mask_grows_along_the_bones() {
+        let bone = |name: &str, parent| (name.to_owned(), parent, Transform::IDENTITY);
+        let skeleton = Skeleton::from_bones(vec![bone("root", None), bone("spine", Some(0)), bone("chest", Some(1)), bone("arm", Some(2)), bone("hand", Some(3)), bone("leg", Some(0))]);
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert_eq!(skeleton.mask(&names(&["spine"]), &[], 1).unwrap(), [0.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(skeleton.mask(&names(&["spine"]), &names(&["hand"]), 2).unwrap(), [0.0, 0.5, 1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(skeleton.mask(&[], &names(&["leg"]), 3).unwrap(), [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
+        assert!(skeleton.mask(&names(&["tail"]), &[], 1).is_err());
     }
 }
