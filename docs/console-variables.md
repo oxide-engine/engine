@@ -49,7 +49,7 @@ quality limits, the lowest always applies.
 | `r.shadows.virtual_moving_pages` | 1024 | pages drawn at every frame for what moves, 64 kB each |
 | `r.shadows.virtual_moving_texel` | 50 | the shadow of what sways moves with it where a texel is up to so many millimetres in a picture of 1080 rows with upscaling, some 50 to 70 m from the camera; farther away it stands still. 0: nowhere |
 | `r.shadows.virtual_moving_finest_texel` | 5 | what moves is not drawn with texels finer than so many millimetres |
-| `r.shadows.virtual_moving_error` | 2 | texels the shape of what moves may be off (1–8) |
+| `r.shadows.virtual_moving_error` | 3 | texels the shape of what moves may be off (1–8); with more than 2 one of the levels near the camera is filled from the next one instead of drawn |
 | `r.shadows.virtual_pages_per_frame` | 512 | the most pages drawn in a frame, beside those of what moves; the others wait and show the wider level meanwhile. Each has 64 kB of its own |
 | `r.shadows.virtual_normal_offset`, `r.shadows.virtual_depth_offset` | 1.5 | how far off a surface its shadow is read, in texels, along its normal and towards the sun |
 | `r.shadows.virtual_stats` | 0 | writes in the log every two seconds how many pages are asked for, kept and drawn; the views of the editor's Visualize menu show the same on the screen ([to look inside](virtual-shadow-maps.md#to-look-inside)) |
@@ -131,6 +131,7 @@ changes (a test checks it, variable by variable).
 | `r.shadows.virtual_moving_pages` | 512 | 768 | 1024 | 2048 |
 | `r.shadows.virtual_pages_per_frame` | 512 | 512 | 512 | 1024 |
 | `r.shadows.virtual_moving_finest_texel` | 20 | 10 | 5 | 5 |
+| `r.shadows.virtual_moving_error` | 4 | 4 | 3 | 2 |
 | `r.contact_shadows.enabled` | 0 | 1 | 1 | 1 |
 | `r.ssr.enabled` | 0 | 1 | 1 | 1 |
 | `r.motion_blur.max_samples` | 1 | 1 | 16 | 32 |

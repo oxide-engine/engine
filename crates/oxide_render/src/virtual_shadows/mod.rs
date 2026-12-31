@@ -70,6 +70,8 @@ const MOST_CHANGES: usize = 256;
 /// thirds. On a larger screen its cost grew with the pixels, while its penumbra stayed as wide
 /// and what sways far away as small.
 const MOVING_ROWS: f32 = 724.0;
+/// `VSM_SOFT_LEVEL` in `frame.wesl`.
+const SOFT_LEVEL: u32 = 6;
 /// The depth of the pool, and of Bevy's shadow maps.
 const DEPTH_FORMAT: TextureFormat = bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT;
 /// What the rasters write the depth of a frame into, with `atomicMax`.
@@ -410,7 +412,7 @@ struct GpuFrame {
     square_pages: u32,
     moving_levels: u32,
     moving_pages: u32,
-    moving_first: u32,
+    moving_drawn: u32,
     turn: f32,
     moving_error: f32,
     smallest: f32,
@@ -429,6 +431,15 @@ struct GpuFrame {
 /// has to be that of the leaf on screen.
 fn moving_seen(rows: f32) -> f32 {
     (MOVING_ROWS / rows.max(1.0)).min(1.0)
+}
+
+/// The levels what moves is drawn in, a bit each: from `first` on. When its shape may be off by more
+/// than two texels (`error`), not in the one below [`SOFT_LEVEL`]: all the finer pixels ask for the
+/// pages of that, which are drawn anyway, and the one below is filled from them. (If what sways is
+/// drawn as far as there: in `levels` levels.)
+fn moving_drawn(first: u32, levels: u32, error: f32) -> u32 {
+    let drawn = u32::MAX << first;
+    if error > 2.0 && first + 1 < SOFT_LEVEL && SOFT_LEVEL < levels { drawn & !(1 << (SOFT_LEVEL - 1)) } else { drawn }
 }
 
 /// How many levels, from the finest on, have texels of `texel` metres at most.
@@ -485,7 +496,7 @@ impl GpuFrame {
             square_pages: 1,
             moving_levels: 0,
             moving_pages: 0,
-            moving_first: 0,
+            moving_drawn: u32::MAX,
             turn: levels.turn,
             moving_error: 1.0,
             // What is lower than the shadow is read at has none on what it stands on. (Not
@@ -742,9 +753,9 @@ pub(crate) struct VirtualShadows {
     /// this one: whole layers of the pool, each a pass of its own, and no more than needed.
     moving_asked: Option<u32>,
     moving_most: u32,
-    /// The levels that draw what moves at every frame, and the finest it is drawn in.
+    /// The levels that show what moves at every frame, and those it is drawn in ([`moving_drawn`]).
     moving_levels: u32,
-    moving_first: u32,
+    moving_drawn: u32,
     /// How far the plants of the pages cast ([`VirtualShadowSettings::plant_reach`]).
     plant_reach: f32,
     /// The last frame of the main world that was drawn (`VirtualShadowView::serial`).
@@ -919,8 +930,8 @@ fn prepare(
     let moving_pages = if pool_pages != pool_layers * per_layer { 0 } else { settings.moving_pages.min(MOST_PAGES - pool_pages) };
     let moving_layers = moving_pages.div_ceil(per_layer);
     let moving_levels = if moving_pages == 0 { 0 } else { moving_levels };
-    // The level what moves is drawn in for those finer than it: one of those that draw it.
     let moving_first = (clipmap::level_not_finer(settings.moving_finest) as u32).min(moving_levels.saturating_sub(1));
+    let moving_drawn = moving_drawn(moving_first, moving_levels, settings.moving_error);
     if shadows.moving_levels != moving_levels || shadows.plant_reach != settings.plant_reach {
         // What the pages that stand still hold is another thing now.
         shadows.moving_levels = moving_levels;
@@ -1101,10 +1112,10 @@ fn prepare(
     frame.places = places_in_frame;
     frame.scratch_pages = buffers.scratch_pages;
     frame.moving_levels = moving_levels;
-    frame.moving_first = moving_first;
+    frame.moving_drawn = moving_drawn;
     frame.changed_at = placed.changed_at;
     frame.moving_error = settings.moving_error;
-    shadows.moving_first = moving_first;
+    shadows.moving_drawn = moving_drawn;
     // A quarter more than two frames ago. Those of a frame that wants more than that look in
     // the wider level, until the next ones.
     let most = shadows.moving_asked.map_or(moving_pages, |asked| (asked + asked / 4 + 32).next_multiple_of(per_layer).min(moving_pages));
@@ -1359,11 +1370,13 @@ fn virtual_shadow_pass(
         // What moves, in the levels near the camera.
         if moves {
             pass.set_pipeline(allocate_moving);
-            // The level the finer ones are filled from first, then the wide levels, where
-            // only what moves by itself has pages: when the pages run out they are not
-            // the ones to go without.
-            let first = shadows.moving_first;
-            for level in std::iter::once(first).chain((0..LEVELS as u32).rev().filter(|level| *level != first)) {
+            // The levels that others are filled from first, then the wide levels, where only
+            // what moves by itself has pages: when the pages run out they are not the ones to
+            // go without.
+            let is_drawn = |level: u32| (shadows.moving_drawn >> level) & 1 == 1;
+            let fills = |level: &u32| *level > 0 && is_drawn(*level) && !is_drawn(*level - 1);
+            let levels = 0..LEVELS as u32;
+            for level in levels.clone().filter(fills).chain(levels.rev().filter(|level| !fills(level))) {
                 pass.set_immediates(0, bytemuck::bytes_of(&[level, 0]));
                 pass.dispatch_workgroups(LEVEL_PAGES * LEVEL_PAGES / 64, 1, 1);
             }
@@ -1710,6 +1723,22 @@ mod tests {
     }
 
     #[test]
+    fn a_level_takes_what_moves_from_one_that_draws_it() {
+        // Up to 5 cm: from 5 mm on, without the level below the one the penumbra is read in.
+        assert_eq!(moving_drawn(4, 8, 3.0) & 0xff, 0b1101_0000);
+        // As `vsm_moving_from` has it.
+        let from = |drawn: u32, level: u32| level + (drawn >> level).trailing_zeros();
+        assert_eq!([0, 4, 5, 6, 7, 15].map(|level| from(moving_drawn(4, 8, 3.0), level)), [4, 4, 6, 6, 7, 15]);
+        assert!(include_str!("frame.wesl").contains("return level + firstTrailingBit(vsm_frame.moving_drawn >> level);"));
+        // Where what sways is not drawn as far as that level it stands still in it: nothing is taken
+        // from there. Nor when nothing is finer, nor at the highest quality.
+        assert_eq!(moving_drawn(4, 6, 3.0), u32::MAX << 4);
+        assert_eq!(moving_drawn(5, 8, 4.0), u32::MAX << 5);
+        assert_eq!(moving_drawn(4, 8, 2.0), u32::MAX << 4);
+        assert_eq!(moving_drawn(0, 0, 3.0), u32::MAX);
+    }
+
+    #[test]
     fn what_moves_is_not_finer_on_a_larger_screen() {
         // A window of 1080 rows drawn at two thirds, half of one in split screen: all of it counts.
         assert_eq!((moving_seen(724.0), moving_seen(362.0), moving_seen(0.0)), (1.0, 1.0, 1.0));
@@ -1775,6 +1804,40 @@ mod tests {
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
                 .validate(&module)
                 .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        }
+    }
+
+    /// The parser of WESL is stricter than the one of naga (`from` is a word of its own).
+    #[test]
+    fn the_shaders_are_wesl() {
+        for (name, source) in [
+            ("frame", include_str!("frame.wesl")),
+            ("pages", include_str!("pages.wesl")),
+            ("resolve", include_str!("resolve.wesl")),
+            ("sample", IN_SHADERS),
+            ("none", NOT_IN_SHADERS),
+            ("visualize", include_str!("visualize.wesl")),
+        ] {
+            if let Err(error) = wgsl_parse::parse_str(source) {
+                panic!("{name}: {error}");
+            }
+        }
+    }
+
+    /// What the tests above put together by hand the engine finds by the imports.
+    #[test]
+    fn the_shaders_import_what_they_use() {
+        for (name, source) in [("pages", include_str!("pages.wesl")), ("resolve", include_str!("resolve.wesl")), ("visualize", include_str!("visualize.wesl"))] {
+            let code: String = source.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+            let words = |text: &str| -> Vec<String> {
+                let word = |c: char| c.is_alphanumeric() || c == '_';
+                text.split(|c| !word(c)).filter(|word| word.starts_with("vsm_") || word.starts_with("VSM_")).map(str::to_owned).collect()
+            };
+            let (imports, rest): (Vec<&str>, Vec<&str>) = code.split_inclusive(';').partition(|part| part.contains("import "));
+            let known = words(&imports.concat());
+            for word in words(&rest.concat()) {
+                assert!(known.contains(&word), "{name}: {word} is not imported");
+            }
         }
     }
 

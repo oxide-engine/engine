@@ -18,7 +18,7 @@
 //    are older than what they show, for the main world to read.
 
 import bevy_render::view::View;
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE, VSM_SOFT_LEVEL};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_moving_from, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE, VSM_SOFT_LEVEL};
 
 /// A physical page: `GpuPage` in `mod.rs`.
 struct Page {
@@ -199,8 +199,9 @@ fn ask(level: u32, texels: vec2<f32>) {
     ask_for(level, page);
     // What moves is drawn in a wider level for this one: the page this one is in there
     // (the pages of a level are four of the level below).
-    if level < vsm_frame.moving_first {
-        ask_for(vsm_frame.moving_first, page >> vec2(vsm_frame.moving_first - level));
+    let drawn_in = vsm_moving_from(level);
+    if drawn_in > level {
+        ask_for(drawn_in, page >> vec2(drawn_in - level));
     }
 }
 
@@ -422,8 +423,8 @@ const WITHOUT: u32 = 0xffffffffu;
 /// A thread per page of a level: near the camera every requested page, and farther those
 /// that what moves by itself falls on, take one of the pages for what moves, and the place
 /// of the frame that goes with it (they come after the places of the pages that stand
-/// still). A level finer than what moves is drawn in has no place: its pages are filled
-/// from those of `moving_first`.
+/// still). A level what moves is not drawn in has no place: its pages are filled from those
+/// of `vsm_moving_from`.
 @compute @workgroup_size(64, 1, 1)
 fn allocate_moving(@builtin(global_invocation_id) id: vec3<u32>) {
     let level = immediates.index;
@@ -438,7 +439,7 @@ fn allocate_moving(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     moving[index] = vsm_frame.pool_pages + page + 1u;
-    if level >= vsm_frame.moving_first {
+    if vsm_moving_from(level) == level {
         places[(level + VSM_MOVING) * VSM_LEVEL_WORDS + slot] = vsm_frame.places + page + 1u;
     }
     atomicStore(&lists[LISTS + 3u * vsm_frame.pool_pages + 2u * vsm_frame.places + page], index);

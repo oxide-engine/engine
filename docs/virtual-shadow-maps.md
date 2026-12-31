@@ -40,7 +40,7 @@ point through a **page table**; where a page is missing it uses the next wider l
 | Pages drawn in a frame | at most 512 (`r.shadows.virtual_pages_per_frame`), and as many as the culling has room for | See [Too much at once](#too-much-at-once) |
 | Depth | 32-bit float, 1 towards the sun; each level 524,288 of its texels deep each way around the camera | Fixed while the camera stays within half of it, so that kept pages stay comparable |
 | Bevy's meshes | six squares of 16 x 16 pages a frame | See [Bevy's meshes and the terrain](#bevys-meshes-and-the-terrain) |
-| Facet's detail | an error of 1 texel in the shape of what casts, 2 for what moves (`r.shadows.virtual_moving_error`) | The cascades allow 4 of their texels, which near the camera are far smaller than a pixel; here a texel is a pixel, and a coarser tree would shade the one on screen |
+| Facet's detail | an error of 1 texel in the shape of what casts, 3 for what moves (`r.shadows.virtual_moving_error`; 4 at Medium, 2 at Ultra) | The cascades allow 4 of their texels, which near the camera are far smaller than a pixel; here a texel is a pixel, and a coarser tree would shade the one on screen |
 | Read off the surface | 1.5 texels along the normal and 1.5 towards the sun (`r.shadows.virtual_normal_offset`, `r.shadows.virtual_depth_offset`) | |
 | Smallest thing drawn | a radius of 0.75 texels | Lower than the shadow is read at, it has none on what it stands on. In a forest the wide levels are full of such things |
 | What moves is drawn for | a picture of 724 rows (`MOVING_ROWS`), however many more there are: its shapes, and how far away it sways | 1080 rows with upscaling. A penumbra is as wide on any screen and what sways far away as small, and with the pixels of a larger one what moves cost more than the cascades, at every frame |
@@ -157,6 +157,10 @@ one's feet is at 2.5 mm), and a crown of leaves drawn into them at every frame c
 those pages are not drawn for what moves: the resolve fills them from the page of the 5 mm level they are in (a page
 is four pages of the level below), with the depth put 1.5 of those texels back so that a leaf does not shade itself.
 What stands still is as fine as the screen either way.
+
+**One level less** (`moving_drawn`). The level of 2 cm is drawn all around the camera, because the penumbra of what is
+high above is looked for in it. So the one before, read between 9 and 17 m from the camera, takes what moves from there
+like the finest ones, and is not drawn. Not at Ultra.
 
 **How far a plant casts** (`r.shadows.plant_reach`, in times its height) is asked for every plant at every frame in the
 cascades. A page is kept while the camera goes, so here its level says it: a plant is in the levels that are read from

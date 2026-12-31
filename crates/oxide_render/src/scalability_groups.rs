@@ -126,6 +126,7 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Shadows, "r.shadows.virtual_moving_pages", ["512", "768", "1024", "2048"]),
     (Group::Shadows, "r.shadows.virtual_pages_per_frame", ["512", "512", "512", "1024"]),
     (Group::Shadows, "r.shadows.virtual_moving_finest_texel", ["20", "10", "5", "5"]),
+    (Group::Shadows, "r.shadows.virtual_moving_error", ["4", "4", "3", "2"]),
     (Group::Shadows, "r.contact_shadows.enabled", ["0", "1", "1", "1"]),
     (Group::Effects, "r.ssr.enabled", ["0", "1", "1", "1"]),
     (Group::Effects, "r.motion_blur.max_samples", ["1", "1", "16", "32"]),

@@ -47,9 +47,9 @@ struct VsmFrame {
     moving_levels: u32,
     /// How many such pages there may be in a frame: the physical pages after `pool_pages`.
     moving_pages: u32,
-    /// What moves is not drawn with texels finer than those of this level: the pages of the
-    /// levels below it take what moves from the page of this level they are in.
-    moving_first: u32,
+    /// The levels what moves is drawn in, a bit each. The pages of the others take it from the
+    /// page they are in of the next wider level that is ([`vsm_moving_from`]).
+    moving_drawn: u32,
     /// By how much the light turned since the frame before, around the camera, in radians.
     turn: f32,
     /// Texels the shape of what moves may be off by (`r.shadows.virtual_moving_error`).
@@ -104,6 +104,11 @@ fn vsm_texel(level: u32) -> f32 {
 fn vsm_mip_offset(mip: u32) -> u32 {
     // 16384 * (1 + 1/4 + ... + 1/4^(mip-1)) = (16384 * 4 - 16384 * 4 / 4^mip) / 3.
     return (65536u - (65536u >> (2u * mip))) / 3u;
+}
+
+/// The level the pages of a level take what moves from: itself if it is drawn there.
+fn vsm_moving_from(level: u32) -> u32 {
+    return level + firstTrailingBit(vsm_frame.moving_drawn >> level);
 }
 
 /// A point of the world in texels of a level, from the corner of the page of the anchor.

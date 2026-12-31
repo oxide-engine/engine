@@ -7,7 +7,7 @@
 // to the light. The pages for what moves come last, in layers of their own: what moved in this
 // frame over what their page holds of what stands still.
 
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_slot, VSM_DEPTH_TEXELS, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_moving_from, vsm_slot, VSM_DEPTH_TEXELS, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
 
 struct Immediates {
     /// The layer of the pool this pass draws into.
@@ -299,8 +299,8 @@ fn moved_meshes(level: u32, page: vec2<i32>, inside: vec2<u32>) -> f32 {
     return nearest;
 }
 
-/// What moves in a texel of a page: as it was drawn in this frame, or, in a level finer
-/// than what moves is drawn in, the texel of the wider level that covers it.
+/// What moves in a texel of a page: as it was drawn in this frame, or, in a level it is not
+/// drawn in, the texel of the wider level that covers it.
 @if(MOVING)
 fn moved(in: MovingVertex, inside: vec2<u32>) -> f32 {
     let level = in.entry / 16384u;
@@ -313,14 +313,14 @@ fn moved(in: MovingVertex, inside: vec2<u32>) -> f32 {
 /// What Facet drew of what moves in a texel of a page.
 @if(MOVING)
 fn moved_facet(in: MovingVertex, level: u32, page: vec2<i32>, inside: vec2<u32>) -> f32 {
-    let first = vsm_frame.moving_first;
-    if level >= first {
+    let drawn_in = vsm_moving_from(level);
+    if drawn_in == level {
         let place = vec2(in.place % vsm_frame.scratch_pages, in.place / vsm_frame.scratch_pages);
         return bitcast<f32>(textureLoad(scratch, place * u32(VSM_PAGE) + inside).r);
     }
-    let shift = first - level;
+    let shift = drawn_in - level;
     let above = page >> vec2(shift);
-    let place = places[(first + VSM_MOVING) * VSM_LEVEL_WORDS + vsm_slot(above)];
+    let place = places[(drawn_in + VSM_MOVING) * VSM_LEVEL_WORDS + vsm_slot(above)];
     if place == 0u {
         return 0.0;
     }
@@ -332,7 +332,7 @@ fn moved_facet(in: MovingVertex, level: u32, page: vec2<i32>, inside: vec2<u32>)
     }
     // The depths of a level are those of the one above, twice as far apart.
     let scale = f32(1u << shift);
-    let depth = vsm_frame.levels[level].depth + (wide - vsm_frame.levels[first].depth) * scale;
+    let depth = vsm_frame.levels[level].depth + (wide - vsm_frame.levels[drawn_in].depth) * scale;
     return clamp(depth - MOVING_BEHIND * scale * 0.5 / VSM_DEPTH_TEXELS, 0.0, 1.0);
 }
 

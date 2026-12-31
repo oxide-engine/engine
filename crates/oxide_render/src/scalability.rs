@@ -262,7 +262,7 @@ pub struct ShadowsScalability {
     pub virtual_moving_pages: u32,
     #[reflect(@CvarRange::new(0.0, 100.0), @CvarHelp("Virtual shadow maps: what moves is not drawn with shadow texels finer than this many millimetres, however near the camera is. Finer costs more at every frame; what stands still is as fine as the screen either way."))]
     pub virtual_moving_finest_texel: f32,
-    #[reflect(@CvarRange::new(1.0, 8.0), @CvarHelp("Virtual shadow maps: shadow texels the shape of what moves may be off by. What stands still is drawn once, to a texel; what moves is drawn at every frame, and its shadow goes through a penumbra and moves."))]
+    #[reflect(@CvarRange::new(1.0, 8.0), @CvarHelp("Virtual shadow maps: shadow texels the shape of what moves may be off by. What stands still is drawn once, to a texel; what moves is drawn at every frame, and its shadow goes through a penumbra and moves. With more than 2 one of the levels near the camera is not drawn, but filled from the next."))]
     pub virtual_moving_error: f32,
 }
 
@@ -286,7 +286,7 @@ impl Default for ShadowsScalability {
             virtual_moving_texel: 50.0,
             virtual_moving_pages: 1024,
             virtual_moving_finest_texel: 5.0,
-            virtual_moving_error: 2.0,
+            virtual_moving_error: 3.0,
         }
     }
 }
