@@ -143,7 +143,7 @@ pub fn scene_geometry(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>) 
         .map(|link| SceneWire { from: (link.from.node.0, link.from.pin.clone()), to: (link.to.node.0, link.to.pin.clone()), ..Default::default() })
         .collect();
     let comments = graph.comments.iter().map(|c| SceneComment { id: c.id.0, pos: c.pos, size: c.size, ..Default::default() }).collect();
-    Scene { nodes, wires, comments }
+    Scene { nodes, wires, comments, ..Default::default() }
 }
 
 /// What is under `p`: pins first, then nodes (the one drawn on top wins),
@@ -156,7 +156,8 @@ pub fn hit_test(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, p: Poi
         CanvasHit::CommentTitle(id) => Hit::CommentTitle(NodeId(id)),
         CanvasHit::CommentResize(id) => Hit::CommentResize(NodeId(id)),
         CanvasHit::Wire(index) => Hit::Link(index),
-        CanvasHit::Empty => Hit::Empty,
+        // A material has no states.
+        CanvasHit::Arrow(_) | CanvasHit::Empty => Hit::Empty,
     }
 }
 

@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_protocol::animation::{
     AnimatorList, AnimatorRow, AnimatorState, ClipInfo, ClipState, EntityRef, GraphInfo, GraphRef, MachineState, ParamState, ParamValue,
-    PreviewControl, PreviewFrame, PreviewOpen, SaveGraph, SetParam, methods,
+    PreviewControl, PreviewFrame, PreviewOpen, SaveGraph, SetParam, TryGraph, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::SET_PARAM, set_param)
         .with_method(methods::GRAPH, graph)
         .with_method(methods::SAVE_GRAPH, save_graph)
+        .with_method(methods::TRY_GRAPH, try_graph)
         .with_method(methods::PREVIEW_OPEN, preview_open)
         .with_method(methods::PREVIEW_SET, preview_set)
         .with_method(methods::PREVIEW_FRAME, preview_frame)
@@ -287,6 +288,24 @@ fn save_graph(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     to_json(json!({ "file": file.to_string_lossy(), "errors": errors }))
 }
 
+fn try_graph(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: TryGraph = parse_params(params)?;
+    let handle = world.resource::<AnimGraphLibrary>().get(&request.path).and_then(|e| e.asset.clone());
+    let handle = handle.ok_or_else(|| invalid_params("the graph is not loaded"))?;
+    let Some(def) = request.graph else {
+        // The file again.
+        world.resource::<AssetServer>().reload(request.path.clone());
+        return to_json(json!({ "errors": [] }));
+    };
+    let errors = def.validate();
+    if errors.is_empty()
+        && let Some(mut asset) = world.resource_mut::<Assets<AnimGraphAsset>>().get_mut(&handle)
+    {
+        *asset = AnimGraphAsset { text: String::new(), def: Ok(def) };
+    }
+    to_json(json!({ "errors": errors }))
+}
+
 fn no_preview() -> bevy::remote::BrpError {
     internal_error("the animation preview needs the renderer")
 }
@@ -360,9 +379,14 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         preview::resize(world, UVec2::from_array(size));
     }
     let Some(model) = model else { return to_json(json!({})) };
+    let character = world.get::<GlobalTransform>(model).copied().unwrap_or_default();
     if let Some(mut animator) = world.get_mut::<Animator>(model) {
         for (name, value) in &request.params {
-            apply_param(&mut animator, name, anim_value(value)?);
+            let value = match anim_value(value)? {
+                AnimValue::Point(point) => AnimValue::Point(character.transform_point(point)),
+                value => value,
+            };
+            apply_param(&mut animator, name, value);
         }
         if let Some(speed) = request.speed {
             animator.speed = speed.max(0.0);
@@ -436,6 +460,13 @@ fn preview_frame(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
             }
         }
         frame.state = animator_state(world, model);
+        // As they are given: from the character.
+        let to_model = world.get::<GlobalTransform>(model).map(|t| t.affine().inverse()).unwrap_or_default();
+        for param in frame.state.iter_mut().flat_map(|state| &mut state.params).filter(|param| param.kind == "target") {
+            if let Ok(point) = serde_json::from_value::<[f32; 3]>(param.value.clone()) {
+                param.value = json!(to_model.transform_point3(Vec3::from_array(point)).to_array());
+            }
+        }
         if frame.error.is_none() {
             frame.error = frame.state.as_ref().and_then(|s| s.error.clone());
         }

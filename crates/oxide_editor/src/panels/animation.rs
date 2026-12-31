@@ -1,10 +1,10 @@
 //! Animation panel: the animation of the entity selected in the game, live
 //!: `.oxanim` graph, current state of
-//! each layer with the weight and the states fading out, contributing clips
+//! each state machine with the weight and the states fading out, contributing clips
 //! (weight and time), editable parameters, latest events (notify), root
 //! motion speed. With no animated selection it lists the animated entities.
 //!
-//! The drawing functions for layers and parameters are also used by the editor of
+//! The drawing functions for state machines and parameters are also used by the editor of
 //! the animation documents (`anim_document.rs`).
 
 use gpui_component::scroll::ScrollableElement as _;
@@ -12,10 +12,10 @@ use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
 use crate::ui;
-use gpui::{AnyElement, Context, Entity, FocusHandle, Render, SharedString, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, Render, SharedString, Subscription, Window, div, prelude::*, px, rgb};
 use gpui_component::dock::BasePanel;
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
-use oxide_protocol::animation::{AnimatorList, AnimatorState, GraphInfo, LayerState, Motion, ParamState, methods};
+use oxide_protocol::animation::{AnimatorList, AnimatorState, GraphInfo, MachineState, Motion, NodeKind, ParamState, methods};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -43,6 +43,11 @@ struct ParamSlider {
 pub trait ParamTarget: Sized + 'static {
     fn sliders(&mut self) -> &mut ParamSliders;
     fn send_param(&mut self, name: &str, value: Value, cx: &mut Context<Self>);
+
+    /// The point of a `Target` is from the character (in the preview), not in the world.
+    fn points_from_character(&self, _: &App) -> bool {
+        false
+    }
 }
 
 impl ParamSliders {
@@ -82,33 +87,41 @@ impl ParamSliders {
 }
 
 /// The sensible maximum for the slider of a parameter: the farthest point of the
-/// blend spaces that read it (with some margin), otherwise 1 or 10.
+/// blend spaces that read it (with some margin), 1 for a weight, otherwise 10.
 pub fn param_max(info: Option<&GraphInfo>, name: &str) -> f32 {
     let mut max: f32 = 0.0;
-    if let Some(graph) = info.and_then(|i| i.graph.as_ref()) {
-        for layer in &graph.layers {
-            if layer.weight_param == name {
-                max = max.max(1.0);
-            }
-            for state in &layer.states {
-                match &state.motion {
-                    Motion::BlendSpace1D { param, points } if param == name => {
-                        max = max.max(points.iter().map(|p| p.0.abs()).fold(0.0, f32::max) * 1.15);
-                    }
-                    Motion::BlendSpace2D { x, y, points } => {
-                        if x == name {
-                            max = max.max(points.iter().map(|p| p.0.0.abs()).fold(0.0, f32::max) * 1.15);
-                        }
-                        if y == name {
-                            max = max.max(points.iter().map(|p| p.0.1.abs()).fold(0.0, f32::max) * 1.15);
-                        }
-                    }
-                    _ => {}
+    let mut space = |motion: &Motion| {
+        let farthest = |values: &mut dyn Iterator<Item = f32>| values.map(f32::abs).fold(0.0, f32::max) * 1.15;
+        match motion {
+            Motion::BlendSpace1D { param, points } if param == name => max = max.max(farthest(&mut points.iter().map(|p| p.0))),
+            Motion::BlendSpace2D { x, y, points } => {
+                if x == name {
+                    max = max.max(farthest(&mut points.iter().map(|p| p.0.0)));
+                }
+                if y == name {
+                    max = max.max(farthest(&mut points.iter().map(|p| p.0.1)));
                 }
             }
+            _ => {}
         }
+    };
+    let mut weighs = false;
+    if let Some(graph) = info.and_then(|i| i.graph.as_ref()) {
+        graph.for_each_graph(|_, graph| {
+            for node in &graph.nodes {
+                match &node.node {
+                    NodeKind::Play(play) => space(&play.motion),
+                    NodeKind::StateMachine(machine) => machine.states.iter().for_each(|state| space(&state.motion)),
+                    other => weighs |= other.params().iter().any(|param| param == name),
+                }
+            }
+        });
     }
-    if max > 0.0 { max } else { 10.0 }
+    match (max > 0.0, weighs) {
+        (true, _) => max,
+        (false, true) => 1.0,
+        (false, false) => 10.0,
+    }
 }
 
 /// The parameters with their controls: sliders for `Float`, a switch for
@@ -141,6 +154,31 @@ pub fn params_view<T: ParamTarget>(owner: &mut T, params: &[ParamState], info: O
                 }))
                 .into_any_element()
             }
+            "target" if owner.points_from_character(cx) => {
+                // In the preview: a point around the character, to try the graph.
+                let now = param.value.as_array().and_then(|p| Some([p.first()?.as_f64()?, p.get(1)?.as_f64()?]));
+                let places = [(tr("Off"), None), (tr("Left"), Some([2.0, -2.0, 1.6])), (tr("Front"), Some([2.0, 0.0, 1.6])), (tr("Right"), Some([2.0, 2.0, 1.6]))];
+                let mut choices = div().flex().flex_wrap().gap_1();
+                for (place, (label, point)) in places.into_iter().enumerate() {
+                    let name = name.clone();
+                    let on = match (point, now) {
+                        (None, None) => param.value.is_null(),
+                        (Some([x, y, _]), Some(now)) => (now[0] - x).abs() + (now[1] - y).abs() < 0.01,
+                        _ => false,
+                    };
+                    let value = point.map_or(Value::Null, |point: [f64; 3]| json!(point));
+                    choices = choices.child(ui::tool_button(("anim-param-target", index * 8 + place), label, on, cx.listener(move |this, _, _, cx| this.send_param(&name, value.clone(), cx))));
+                }
+                choices.into_any_element()
+            }
+            "target" => {
+                let told = match &param.value {
+                    Value::Null => tr("Nothing").to_string(),
+                    Value::Array(p) => p.iter().filter_map(Value::as_f64).map(|v| format!("{v:.2}")).collect::<Vec<_>>().join(", "),
+                    _ => tr("An object").to_string(),
+                };
+                div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(told).into_any_element()
+            }
             _ => ui::tool_button(("anim-param-trigger", index), tr("Fire"), false, cx.listener(move |this, _, _, cx| {
                 this.send_param(&name, json!(true), cx);
             }))
@@ -161,17 +199,16 @@ fn bar(fraction: f32, color: u32) -> impl IntoElement {
         .child(div().h_full().rounded(px(2.)).bg(rgb(color)).w(px(60.0 * fraction.clamp(0.0, 1.0))))
 }
 
-/// A layer: current state highlighted, outgoing states, clips with weight and time.
-pub fn layer_view(layer: &LayerState) -> impl IntoElement {
+/// A state machine: current state highlighted, outgoing states, clips with weight and time.
+pub fn machine_view(machine: &MachineState) -> impl IntoElement {
     let header = div()
         .flex()
         .items_center()
         .gap_2()
-        .child(div().text_sm().child(layer.name.clone()))
-        .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(layer.mode.clone()))
+        .child(div().text_sm().child(machine.path.clone()))
         .child(div().flex_1())
-        .child(bar(layer.weight, ui::ACCENT))
-        .child(div().w(px(36.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{:.0}%", layer.weight * 100.0)));
+        .child(bar(machine.weight, ui::ACCENT))
+        .child(div().w(px(36.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{:.0}%", machine.weight * 100.0)));
     let current = div()
         .flex()
         .items_center()
@@ -182,10 +219,10 @@ pub fn layer_view(layer: &LayerState) -> impl IntoElement {
         .bg(rgb(0x1d3d5e))
         .border_1()
         .border_color(rgb(ui::ACCENT))
-        .child(div().text_sm().text_color(rgb(0xffffff)).child(format!("● {}", layer.state)))
+        .child(div().text_sm().text_color(rgb(0xffffff)).child(format!("● {}", machine.state)))
         .child(div().flex_1())
-        .child(div().text_xs().text_color(rgb(0xb8cfe6)).child(format!("{:.2} s · {:.0}%", layer.state_time, layer.normalized_time * 100.0)));
-    let fading = layer.fading.iter().map(|(name, weight)| {
+        .child(div().text_xs().text_color(rgb(0xb8cfe6)).child(format!("{:.2} s · {:.0}%", machine.state_time, machine.normalized_time * 100.0)));
+    let fading = machine.fading.iter().map(|(name, weight)| {
         div()
             .flex()
             .items_center()
@@ -197,7 +234,7 @@ pub fn layer_view(layer: &LayerState) -> impl IntoElement {
             .child(div().flex_1())
             .child(bar(*weight, 0x6a6a6a))
     });
-    let clips = layer.clips.iter().map(|clip| {
+    let clips = machine.clips.iter().map(|clip| {
         div()
             .flex()
             .items_center()
@@ -372,8 +409,13 @@ impl Render for AnimationPanel {
                     let info = self.info.clone();
                     params_view(self, &state.params, info.as_ref(), window, cx)
                 }))
-                .child(section(tr("Layers")))
-                .children(state.layers.iter().map(layer_view))
+                .child(section(tr("State Machines")))
+                .children(state.machines.iter().map(machine_view))
+                .when(!state.curves.is_empty(), |body| {
+                    body.child(section(tr("Curves"))).children(state.curves.iter().map(|(name, value)| {
+                        div().flex().items_center().gap_2().px_2().text_xs().child(div().flex_1().child(name.clone())).child(bar(*value, ui::OK)).child(div().w(px(44.)).child(format!("{value:.2}")))
+                    }))
+                })
                 .child(section(tr("Recent events")))
                 .child(
                     div()

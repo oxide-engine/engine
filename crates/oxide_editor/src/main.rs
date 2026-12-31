@@ -39,6 +39,7 @@ mod control_blender;
 mod control_track;
 mod control_live;
 mod control_paint;
+mod control_animation;
 mod control_procedural;
 mod control_profiler;
 mod control_references;

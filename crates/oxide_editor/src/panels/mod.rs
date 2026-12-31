@@ -8,8 +8,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod anim_canvas;
 pub mod anim_document;
 pub mod anim_edit;
+pub mod anim_inspector;
 pub mod animation;
 pub mod ai_debugger;
 pub mod asset_document;

@@ -367,7 +367,7 @@ impl ProceduralPanel {
             color: [0.35, 0.4, 0.45],
             selected: self.selection.contains(&comment.id),
         });
-        Scene { nodes: nodes.collect(), wires: wires.collect(), comments: comments.collect() }
+        Scene { nodes: nodes.collect(), wires: wires.collect(), comments: comments.collect(), ..Default::default() }
     }
 
     fn scene_node(&self, node: &Node, connected: &HashSet<(NodeId, &str, bool)>) -> SceneNode {
@@ -592,7 +592,7 @@ impl ProceduralPanel {
                 let to = graph.links.get(index).map(|link| link.to.clone());
                 self.change(false, cx, |graph| to.iter().for_each(|to| graph.unlink(to)));
             }
-            Hit::Wire(_) | Hit::Empty => {
+            Hit::Wire(_) | Hit::Arrow(_) | Hit::Empty => {
                 let before = if additive { self.selection.clone() } else { Vec::new() };
                 self.selection = before.clone();
                 self.drag = Some(Drag::Select { from: p, to: p, before });

@@ -1507,8 +1507,12 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         methods::ANIMATION_OPEN => {
             let path = params.get("path").and_then(Value::as_str).context("path required")?.to_owned();
             open_asset_or_scene(&path, &params, cx)?;
+            if path.to_ascii_lowercase().ends_with(".oxanim") {
+                return done(crate::control_animation::show(&path, &params, cx)?);
+            }
             done(documents_json(cx))
         }
+        methods::ANIMATION_EDIT => done(crate::control_animation::edit(&params, cx)?),
         methods::ANIMATION_PREVIEW => {
             let client = client(cx)?;
             let has_params = params.as_object().is_some_and(|o| !o.is_empty());

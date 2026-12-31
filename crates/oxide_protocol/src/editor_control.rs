@@ -608,13 +608,15 @@ pub mod methods {
     /// `{ "stop": true }` it stops it. Answers with what is playing.
     pub const AUDIO_PREVIEW: &str = "audio.preview";
     /// No parameters: the animated entities of the game (name, graph, current
-    /// state of each layer, errors).
+    /// state of each state machine, errors).
     pub const ANIMATION_LIST: &str = "animation.list";
-    /// `{ "entity": <id> }`: animation state of an entity (layers, states,
-    /// clips with weight and time, parameters, events, root motion).
+    /// `{ "entity": <id> }`: animation state of an entity: state machines
+    /// (state, time, last transition), how much each node counts, clips with weight and
+    /// time, curves, parameters, events, root motion.
     pub const ANIMATION_INSPECT: &str = "animation.inspect";
-    /// `{ "entity": <id>, "name", "value": number | bool }`: changes a
-    /// parameter (a `Trigger` is fired with `true`).
+    /// `{ "entity": <id>, "name", "value": number | bool | [x, y, z] |
+    /// {"entity": <id>} | null }`: changes a parameter (a `Trigger` is fired with
+    /// `true`; a `Target` is a point, an object or nothing).
     pub const ANIMATION_SET_PARAM: &str = "animation.set_param";
     /// `{ "path": <.oxanim or glTF> }`: definition, errors, clips (duration,
     /// root motion, retarget, events) and bones of the model.
@@ -622,11 +624,24 @@ pub mod methods {
     /// `{ "path": <.oxanim>, "graph": <definition as in animation.graph> }`:
     /// writes the file in the Content and reloads it in the game.
     pub const ANIMATION_SAVE: &str = "animation.save_graph";
-    /// `{ "path": <.oxanim or glTF with clips> }`: opens the animation editor
-    /// (like the double click in the Content Browser).
+    /// `{ "path": <.oxanim or glTF with clips>, "place"?: "Body/Combat", "select"?:
+    /// [names] | {"transition": n}, "watch"?: <entity> | null }`: opens the animation
+    /// editor (like the double click in the Content Browser), on a state machine, the
+    /// graph of a state or a blend space. `watch`: shows the live values of a character
+    /// of the level instead of the preview's. Answers with what is open and chosen.
     pub const ANIMATION_OPEN: &str = "animation.open";
+    /// `{ "path": <.oxanim>, "edits": [..], "then"?: "save" | "revert" | "undo" | "redo" }`:
+    /// changes the graph as the editor does (a draft, played at once, one step to
+    /// undo). Each edit has `op` and `place` ("" = the main graph): `add_node`
+    /// (`kind`, `name`?, `inputs`?, `at`?), `connect` (`from`, `to`: "" = the output,
+    /// `pin`?), `disconnect` (`to`, `pin`), `rename` (`old`, `new`), `remove`
+    /// (`nodes` | `states` | `transition`), `add_state` (`name`, `clip` | `motion`),
+    /// `add_transition` (`from`, `to`), `add_param` (`name`, `default`),
+    /// `remove_param` (`name`), `set` (`node` | `state` | `transition` | `clip`,
+    /// `value`: the fields to change). All of them, or none.
+    pub const ANIMATION_EDIT: &str = "animation.edit";
     /// Controls the animation editor preview: `{ "clip"?: <name,
-    /// "" = state machine>, "playing"?, "looping"?, "time"?: s, "speed"?,
+    /// "" = whole graph>, "playing"?, "looping"?, "time"?: s, "speed"?,
     /// "params"?: { name: value }, "orbit"?: [degrees, degrees, m], "in_place"?,
     /// "restart"? }`. Answers with the preview state (without the image).
     pub const ANIMATION_PREVIEW: &str = "animation.preview";
@@ -1586,11 +1601,12 @@ pub mod methods {
         (AUDIO_PREVIEW, r#"{ "path": <content path> } | { "stop": true }"#),
         (ANIMATION_LIST, "{}"),
         (ANIMATION_INSPECT, r#"{ "entity": <id> }"#),
-        (ANIMATION_SET_PARAM, r#"{ "entity": <id>, "name", "value": number | bool }"#),
+        (ANIMATION_SET_PARAM, r#"{ "entity": <id>, "name", "value": number | bool | [x, y, z] | {"entity": <id>} | null }"#),
         (ANIMATION_GRAPH, r#"{ "path": <.oxanim or glTF> }"#),
         (ANIMATION_SAVE, r#"{ "path": <.oxanim>, "graph": <definition> }"#),
-        (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips> }"#),
-        (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = state machine>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
+        (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips>, "place"?: <"Body/Combat">, "select"?: [names] | {"transition": n}, "watch"?: <entity> | null }"#),
+        (ANIMATION_EDIT, r#"{ "path": <.oxanim>, "edits": [{ "op": "add_node" | "connect" | "disconnect" | "rename" | "remove" | "add_state" | "add_transition" | "add_param" | "remove_param" | "set", "place"?: <"Body">, .. }], "then"?: "save" | "revert" | "undo" | "redo" }"#),
+        (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = whole graph>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (ACTOR_LIST, "{}"),
         (ACTOR_CREATE, r#"{ "path": <.oxactor>, "entities"?: [id], "base"?: <actor> }"#),

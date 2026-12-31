@@ -364,6 +364,7 @@ impl Workspace {
                     }
                     Ok(1) => {
                         asset_document::discard_draft(&path);
+                        crate::panels::anim_document::draft_dropped(&path, cx);
                         workspace.update(cx, |this, cx| this.close_document(id, cx));
                     }
                     _ => {}

@@ -31,6 +31,9 @@ pub mod methods {
     /// Parameters: [`super::SaveGraph`]. Writes the definition into the Content
     /// (RON); the game hot-reloads it.
     pub const SAVE_GRAPH: &str = "oxide.animation.save_graph";
+    /// Parameters: [`super::TryGraph`]. Plays a definition without writing it: the
+    /// draft of the editor. `null` goes back to the file.
+    pub const TRY_GRAPH: &str = "oxide.animation.try_graph";
     /// Parameters: [`super::PreviewOpen`]. Prepares the Asset Editor preview:
     /// the model in a studio outside the scene, filmed by a camera that
     /// renders into an image.
@@ -73,6 +76,13 @@ pub struct SetParam {
 pub struct SaveGraph {
     pub path: String,
     pub graph: AnimGraphDef,
+}
+
+/// Parameters of [`methods::TRY_GRAPH`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TryGraph {
+    pub path: String,
+    pub graph: Option<AnimGraphDef>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -204,6 +214,7 @@ pub struct PreviewControl {
     /// Takes the clip to this second (and pauses it).
     pub time: Option<f32>,
     pub speed: Option<f32>,
+    /// The point of a `Target` is from the character, in metres.
     pub params: BTreeMap<String, serde_json::Value>,
     /// Framing: degrees around the character, degrees from the horizon, metres.
     pub orbit: Option<[f32; 3]>,

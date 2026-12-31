@@ -9,7 +9,7 @@ use crate::reflect::Field;
 use crate::session::Session;
 use crate::ui;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgb};
-use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, Motion, ParamDef, ParamValue, methods};
+use oxide_protocol::animation::{AnimGraphDef, ParamDef, ParamValue, methods};
 use serde_json::{Value, json};
 use std::time::SystemTime;
 
@@ -30,7 +30,7 @@ impl DetailsPanel {
         let modified = std::fs::metadata(&file).and_then(|data| data.modified()).ok();
         if self.anim_graph.as_ref().is_none_or(|loaded| loaded.path != path || loaded.modified != modified) {
             let text = path.ends_with(".oxanim").then(|| std::fs::read_to_string(&file).ok()).flatten();
-            let graph = text.and_then(|text| ron::from_str(&text).ok());
+            let graph = text.and_then(|text| AnimGraphDef::from_ron(&text).ok());
             self.anim_graph = Some(LoadedGraph { path: path.to_owned(), modified, graph });
         }
         self.anim_graph.as_ref()?.graph.as_ref()
@@ -87,6 +87,7 @@ impl DetailsPanel {
             ParamValue::Float(_) => (0x8fce5a, tr("Number")),
             ParamValue::Bool(_) => (0xd0503c, tr("On or off")),
             ParamValue::Trigger => (0xe8b04b, tr("Trigger: fires once")),
+            ParamValue::Target => (0x6cb6e8, tr("A place or an object")),
         };
         let control = match row.value {
             ParamValue::Float(value) => {
@@ -120,8 +121,10 @@ impl DetailsPanel {
                 });
                 ui::tool_button(id("fire"), tr("Fire"), false, fire).into_any_element()
             }
+            // The game says where: a point, or an object to follow.
+            ParamValue::Target => div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Given by the game")).into_any_element(),
         };
-        let hint = match (known && !row.in_graph, usage(graph, &row.name)) {
+        let hint = match (known && !row.in_graph, crate::panels::anim_edit::users_of(graph, &row.name)) {
             (true, _) => tr("The graph does not have this parameter").to_string(),
             (_, used) if used.is_empty() => kind.to_string(),
             (_, used) => trf("{kind}. Drives {used}", &[("kind", &kind), ("used", &used.join(", "))]).to_string(),
@@ -225,33 +228,6 @@ pub fn with_param(raw: &Value, name: &str, value: Option<Value>) -> Value {
         (None, None) => {}
     }
     Value::Array(list)
-}
-
-/// What a parameter drives: states, layers and transitions.
-fn usage(graph: &AnimGraphDef, name: &str) -> Vec<String> {
-    let mut used = Vec::new();
-    for layer in &graph.layers {
-        if layer.weight_param == name {
-            used.push(trf("the {layer} layer", &[("layer", &layer.name)]).to_string());
-        }
-        for state in &layer.states {
-            let driven = match &state.motion {
-                Motion::BlendSpace1D { param, .. } => param == name,
-                Motion::BlendSpace2D { x, y, .. } => x == name || y == name,
-                _ => false,
-            };
-            if driven {
-                used.push(state.name.clone());
-            }
-        }
-        for transition in &layer.transitions {
-            if transition.when.iter().any(|condition| condition.param == name) {
-                let from = if transition.from == ANY_STATE { tr("any state").to_string() } else { transition.from.clone() };
-                used.push(format!("{from} → {}", transition.to));
-            }
-        }
-    }
-    used
 }
 
 #[cfg(test)]

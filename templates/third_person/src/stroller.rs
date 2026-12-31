@@ -3,12 +3,14 @@
 //!
 //! The animation is data: `Content/characters/mannequin/mannequin.oxanim`
 //! says which clips to use and how to blend them (a blend space on the speed,
-//! the wave on a layer that only moves the right arm). The code only sets
-//! the parameters: `speed` (the real speed, in m/s) and `wave`.
+//! the wave on a layer that only moves the right arm, the feet on the ground, the
+//! head that turns). The code only sets the parameters: `speed` (the real speed,
+//! in m/s), `wave`, and `look_at`, the player when it is near.
 
 use bevy::prelude::*;
 use oxide_runtime::animation::prelude::*;
 use oxide_runtime::axes::{facing, ground};
+use oxide_runtime::physics::CharacterController;
 
 /// Walks in a circle changing pace: walks, jogs, stops to wave.
 #[derive(Component, Reflect, Debug, Clone)]
@@ -40,7 +42,15 @@ fn speed_at(t: f32) -> f32 {
     }
 }
 
-fn stroll(time: Res<Time>, mut query: Query<(&mut Stroller, &mut Transform, &mut Animator)>) {
+/// Nearer than this, the player is looked at (metres).
+const NOTICES: f32 = 6.0;
+
+#[allow(clippy::type_complexity)]
+fn stroll(
+    time: Res<Time>,
+    mut query: Query<(&mut Stroller, &mut Transform, &mut Animator)>,
+    players: Query<(Entity, &GlobalTransform), (With<CharacterController>, Without<Stroller>)>,
+) {
     let dt = time.delta_secs();
     for (mut stroller, mut transform, mut animator) in &mut query {
         stroller.time += dt;
@@ -50,6 +60,8 @@ fn stroll(time: Res<Time>, mut query: Query<(&mut Stroller, &mut Transform, &mut
         let speed = current + (wanted - current).clamp(-3.0 * dt, 3.0 * dt);
         animator.set_float("speed", speed);
         animator.set_bool("wave", wanted == 0.0);
+        let near = players.iter().map(|(player, at)| (player, at.translation().distance(transform.translation))).filter(|(_, distance)| *distance < NOTICES);
+        animator.set_entity("look_at", near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(player, _)| player));
         // Along the circle, facing where it goes.
         let angle = ground(transform.translation - stroller.center);
         let angle = angle.y.atan2(angle.x) + speed * dt / stroller.radius.max(0.1);

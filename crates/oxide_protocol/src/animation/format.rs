@@ -601,6 +601,11 @@ impl NodeKind {
         matches!(self, Self::TwoBoneIk(_) | Self::LookAt(_) | Self::FootIk(_))
     }
 
+    /// The parameters (or curves) it reads by name.
+    pub fn params(&self) -> Vec<String> {
+        self.clone().params_mut().into_iter().filter(|name| !name.is_empty()).map(|name| name.clone()).collect()
+    }
+
     /// The parameters (or curves) it reads by name, the ones inside its states left out.
     fn params_mut(&mut self) -> Vec<&mut String> {
         match self {
@@ -907,6 +912,11 @@ impl AnimGraphDef {
     /// Runs `f` on the main graph and on those inside the states.
     pub fn for_each_graph<'a>(&'a self, mut f: impl FnMut(&GraphPath, &'a PoseGraph)) {
         self.graph.walk(&mut Vec::new(), &mut f);
+    }
+
+    /// As [`Self::for_each_graph`], to change them.
+    pub fn for_each_graph_mut(&mut self, mut f: impl FnMut(&mut PoseGraph)) {
+        self.graph.walk_mut(&mut f);
     }
 
     /// Every state machine with its path, the main graph first.
@@ -1258,20 +1268,37 @@ pub fn arrange(graph: &PoseGraph, column: f32, row: f32) -> BTreeMap<String, (f3
         depth.insert(&node.name, d);
         open.extend(node.node.inputs().iter().map(|(_, from)| (*from, d + 1)));
     }
-    let last = depth.values().copied().max().unwrap_or(0);
-    let mut used = vec![0usize; last + 2];
-    let mut out = BTreeMap::new();
-    // From the output back, so that an input is beside what takes it.
-    let mut nodes: Vec<&PoseNode> = graph.order_from(&graph.output).unwrap_or_default();
-    nodes.reverse();
-    nodes.extend(graph.nodes.iter().filter(|n| !depth.contains_key(n.name.as_str())));
-    for node in nodes {
-        let d = depth.get(node.name.as_str()).copied().unwrap_or(last + 1);
-        let place = node.at.unwrap_or((-(d as f32) * column, used[d] as f32 * row));
-        used[d] += 1;
-        out.insert(node.name.clone(), place);
+    // Row by row from the output: the first pose a node takes is on its line, so that
+    // the main chain is straight, the others below.
+    struct Rows<'a> {
+        graph: &'a PoseGraph,
+        depth: BTreeMap<&'a str, usize>,
+        next: Vec<usize>,
+        out: BTreeMap<String, (usize, usize)>,
     }
-    out
+    impl Rows<'_> {
+        fn put(&mut self, name: &str, row: usize) {
+            let Some(node) = self.graph.node(name).filter(|node| !self.out.contains_key(&node.name)) else { return };
+            let column = self.depth.get(name).copied().unwrap_or(self.next.len() - 1);
+            let row = row.max(self.next[column]);
+            self.next[column] = row + 1;
+            self.out.insert(node.name.clone(), (column, row));
+            for (i, (_, from)) in node.node.inputs().into_iter().enumerate() {
+                self.put(from, row + i);
+            }
+        }
+    }
+    let last = depth.values().copied().max().unwrap_or(0);
+    let mut rows = Rows { graph, depth, next: vec![0; last + 2], out: BTreeMap::new() };
+    rows.put(&graph.output, 0);
+    for node in &graph.nodes {
+        rows.put(&node.name, 0);
+    }
+    let place = |node: &PoseNode| {
+        let (column_of, row_of) = rows.out[&node.name];
+        node.at.unwrap_or((-(column_of as f32) * column, row_of as f32 * row))
+    };
+    graph.nodes.iter().map(|node| (node.name.clone(), place(node))).collect()
 }
 
 #[cfg(test)]
@@ -1381,6 +1408,7 @@ mod tests {
         let places = arrange(&def.graph, 260.0, 160.0);
         assert_eq!(places["Head"], (100.0, 0.0), "it had one");
         assert!(places["Feet"].0 > places["Arms"].0 && places["Arms"].0 > places["Body"].0);
+        assert_eq!((places["Feet"].1, places["Arms"].1), (0.0, 0.0), "the main chain is straight");
         let mut seen: Vec<(i32, i32)> = places.values().map(|p| (p.0 as i32, p.1 as i32)).collect();
         seen.sort_unstable();
         seen.dedup();

@@ -12,6 +12,8 @@
         (name: "grounded", default: Bool(true)),
         (name: "jump", default: Trigger),
         (name: "wave", default: Bool(false)),
+        // What the head turns to: an object or a point, given by the game.
+        (name: "look_at", default: Target),
     ],
     clips: [
         (name: "idle", source: "characters/mannequin/Mannequin.glb#Idle_Loop"),
@@ -63,7 +65,14 @@
             (name: "Right Arm", node: Blend(base: "Body", pose: "Waving", weight_by: "wave", fade: 0.4, mask: ["clavicle_r"])),
             // Slopes and steps under the feet.
             (name: "Feet", node: FootIk(pose: "Right Arm")),
+            (name: "Head", node: LookAt(
+                pose: "Feet",
+                target: "look_at",
+                // The eyes of who is looked at, not the feet.
+                offset: (0.0, 0.0, 0.6),
+                bones: [("spine_03", 0.2), ("neck_01", 0.3), ("Head", 0.5)],
+            )),
         ],
-        output: "Feet",
+        output: "Head",
     ),
 )

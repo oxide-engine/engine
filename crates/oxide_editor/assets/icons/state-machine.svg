@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>state-machine</title>
+  <rect x="3" y="6" width="26" height="18" rx="6" fill="#ffffff"/>
+  <rect x="35" y="40" width="26" height="18" rx="6" fill="#ffffff" opacity="0.6"/>
+  <path d="M35 15 H48 V31 M42 26 L48 33 L54 26" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M29 49 H16 V33 M10 38 L16 31 L22 38" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

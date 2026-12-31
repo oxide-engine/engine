@@ -597,7 +597,7 @@ impl PatchView {
                     self.apply(vec![GraphEdit::Disconnect { node: link.to.clone(), pin: link.pin.clone() }], cx);
                 }
             }
-            Hit::CommentTitle(_) | Hit::CommentResize(_) | Hit::Empty => {
+            Hit::CommentTitle(_) | Hit::CommentResize(_) | Hit::Arrow(_) | Hit::Empty => {
                 if !additive {
                     self.selection.clear();
                 }
@@ -669,7 +669,7 @@ impl PatchView {
                         edits.push(GraphEdit::Connect { from, to, pin: to_pin });
                         self.apply(edits, cx);
                     }
-                    Hit::Empty | Hit::Wire(_) => {
+                    Hit::Empty | Hit::Wire(_) | Hit::Arrow(_) => {
                         if let Some((old, old_pin)) = detach {
                             // A wire taken off and dropped: the input goes back to its default.
                             self.apply(vec![GraphEdit::Disconnect { node: old, pin: old_pin }], cx);

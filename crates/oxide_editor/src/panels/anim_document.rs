@@ -1,29 +1,33 @@
-//! The editor of an animation asset: an `.oxanim` (state machine) or a
+//! The editor of an animation asset: an `.oxanim` (the graph of a pose) or a
 //! glTF with clips. It opens like the other asset documents (double click
-//! in the Content Browser) and has four panels of its own:
+//! in the Content Browser) and has panels of its own:
 //!
 //! - **Preview**: the animated model, rendered by the game in a studio outside
 //!   the scene (`oxide.animation.preview.*`) and shown here as an image; below,
 //!   the timeline with play/pause, loop, scrub and the time; dragging
 //!   on the image orbits around the character, the wheel zooms in.
 //! - **Clips**: the clips (duration, loop, root motion, retarget); a click plays
-//!   one on its own, "State Machine" goes back to the state machine. For a glTF,
-//!   "Create State Machine" writes an `.oxanim` with one clip per state.
+//!   one on its own, "Whole Graph" goes back to the graph. For a glTF,
+//!   "Create Animation Graph" writes an `.oxanim` with one clip per state.
 //! - **Skeleton**: the tree of bones; the chosen one is highlighted in the preview.
-//! - **State Machine**: parameters editable live, layers with the current
-//!   state highlighted, table of states and transitions (no node
-//!   editor), inspector of the chosen element. The edited values
-//!   become the draft of the document, as for shaders and effects: ● on the
-//!   tab, Save / Revert, confirmation on close. Save writes the RON into
-//!   Content (the comments of the file are not kept), Content reimports it and the
-//!   game hot-reloads it.
+//! - **Graph** (`anim_canvas.rs`): the nodes, the states, the blend spaces, drawn.
+//! - **State Machine**: the same file as tables: parameters editable live, states
+//!   and transitions of a machine, with the current state highlighted.
+//! - **Inspector** (`anim_inspector.rs`): what is chosen in the graph or in the tables.
+//!
+//! The edited definition becomes the draft of the document, as for shaders and
+//! effects: ● on the tab, Save / Revert, confirmation on close. The game plays the
+//! draft at once, as long as it has no errors; Save writes the RON into Content
+//! (the comments of the file are not kept).
 //!
 //! The panels share one [`AnimSession`] per asset. The game's studio
 //! is only one: the document drawn last takes it.
 
 use gpui_component::scroll::ScrollableElement as _;
-use super::anim_edit;
-use super::animation::{ParamSliders, ParamTarget, dim, layer_view, params_view, section};
+use super::anim_canvas::{AnimCanvasPanel, motion_label};
+use super::anim_edit::{self, Inside, Place};
+use super::anim_inspector::{AnimInspectorPanel, transition_label};
+use super::animation::{ParamSliders, ParamTarget, dim, machine_view, params_view, section};
 use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
 use crate::session::Session;
@@ -36,11 +40,10 @@ use gpui::{
 use gpui_component::dock::{BasePanel, DockArea, DockLayout, PanelEvent, panel_handle, register_panel};
 use gpui_component::Sizable as _;
 use gpui_component::button::Button;
-use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use oxide_protocol::animation::{
-    ANY_STATE, AnimGraphDef, ParamValue, Test, ClipDef, GraphInfo, LayerDef, Motion, PreviewFrame, PreviewShow, StateDef, TransitionDef, methods,
+    ANY_STATE, AnimGraphDef, AnimatorList, AnimatorRow, AnimatorState, ClipDef, GraphInfo, Motion, ParamValue, PreviewFrame, PreviewShow, StateDef, StateMachineDef, methods,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -52,6 +55,8 @@ pub const PREVIEW_NAME: &str = "oxide.anim_preview";
 pub const CLIPS_NAME: &str = "oxide.anim_clips";
 pub const SKELETON_NAME: &str = "oxide.anim_skeleton";
 pub const GRAPH_NAME: &str = "oxide.anim_graph";
+pub const CANVAS_NAME: &str = "oxide.anim_canvas";
+pub const INSPECTOR_NAME: &str = "oxide.anim_inspector";
 
 /// Frames per second asked of the game.
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
@@ -61,6 +66,9 @@ const RESIZE_STEP: u32 = 8;
 const RESIZE_INTERVAL: Duration = Duration::from_millis(250);
 /// How often the definition (clips, errors) is read again.
 const INFO_INTERVAL: Duration = Duration::from_millis(1500);
+/// How often the characters of the level are asked, and the one that is watched.
+const LEVEL_INTERVAL: Duration = Duration::from_millis(1500);
+const WATCH_INTERVAL: Duration = Duration::from_millis(66);
 /// How long to wait for the game to reload the file just saved.
 const SAVED_HOLD: Duration = Duration::from_secs(15);
 /// Undo steps kept per document.
@@ -85,7 +93,7 @@ pub fn handles(path: &str, kind: oxide_project::AssetKind, cx: &App) -> bool {
 /// of the animation editors is not remembered: it is always the default).
 pub fn is_anim_layout(state: &Value) -> bool {
     let text = state.to_string();
-    text.contains(PREVIEW_NAME) || text.contains(CLIPS_NAME) || text.contains(SKELETON_NAME) || text.contains(GRAPH_NAME)
+    [PREVIEW_NAME, CLIPS_NAME, SKELETON_NAME, GRAPH_NAME, CANVAS_NAME, INSPECTOR_NAME].iter().any(|name| text.contains(name))
 }
 
 pub fn register(cx: &mut App) {
@@ -105,29 +113,41 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|b| b.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AnimGraphPanel::new(path, cx)))
     });
+    register_panel(cx, CANVAS_NAME, |_, _, cx| {
+        let path = BUILDING.with(|b| b.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| AnimCanvasPanel::new(path, cx)))
+    });
+    register_panel(cx, INSPECTOR_NAME, |_, _, cx| {
+        let path = BUILDING.with(|b| b.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| AnimInspectorPanel::new(path, cx)))
+    });
 }
 
-/// Clips on the left, Preview in the middle, State Machine and Details on the right.
+/// A graph: the preview above the clips on the left, the graph in the middle, the
+/// Inspector on the right. A glTF: clips, preview, the clips as states and Details.
 pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_component::dock::BasePanelView>, window: &mut Window, cx: &mut App) {
     BUILDING.with(|b| *b.borrow_mut() = Some(path.to_owned()));
     let preview = panel_handle(cx.new(|cx| AnimPreviewPanel::new(path.to_owned(), cx)));
     let clips = panel_handle(cx.new(|cx| AnimClipsPanel::new(path.to_owned(), cx)));
     let skeleton = panel_handle(cx.new(|cx| AnimSkeletonPanel::new(path.to_owned(), cx)));
     let graph = panel_handle(cx.new(|cx| AnimGraphPanel::new(path.to_owned(), cx)));
-    let layout = DockLayout::h_split()
-        .child(DockLayout::tabs().panel_view(clips, cx).panel_view(skeleton, cx).active_index(0), Some(px(280.)))
-        .child(DockLayout::tabs().panel_view(preview, cx), None)
-        .child(DockLayout::tabs().panel_view(graph, cx).panel_view(details, cx).active_index(0), Some(px(420.)));
+    let clips = DockLayout::tabs().panel_view(clips, cx).panel_view(skeleton, cx).active_index(0);
+    let preview = DockLayout::tabs().panel_view(preview, cx);
+    let layout = if path.to_ascii_lowercase().ends_with(".oxanim") {
+        let canvas = panel_handle(cx.new(|cx| AnimCanvasPanel::new(path.to_owned(), cx)));
+        let inspector = panel_handle(cx.new(|cx| AnimInspectorPanel::new(path.to_owned(), cx)));
+        DockLayout::h_split()
+            .child(DockLayout::v_split().child(preview, Some(px(380.))).child(clips, None), Some(px(340.)))
+            .child(DockLayout::tabs().panel_view(canvas, cx).panel_view(graph, cx).active_index(0), None)
+            .child(DockLayout::tabs().panel_view(inspector, cx).panel_view(details, cx).active_index(0), Some(px(330.)))
+    } else {
+        DockLayout::h_split()
+            .child(clips, Some(px(280.)))
+            .child(preview, None)
+            .child(DockLayout::tabs().panel_view(graph, cx).panel_view(details, cx).active_index(0), Some(px(420.)))
+    };
     area.update(cx, |area, cx| area.set_center(layout, window, cx));
     BUILDING.with(|b| *b.borrow_mut() = None);
-}
-
-/// The definition in RON, as the game writes it (`oxide_animation::asset::to_ron`).
-pub fn to_ron(def: &AnimGraphDef) -> Result<String, String> {
-    let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned()).struct_names(false);
-    let mut text = ron::ser::to_string_pretty(def, config).map_err(|err| err.to_string())?;
-    text.push_str("\n");
-    Ok(text)
 }
 
 fn log(level: crate::log::Level, text: String, cx: &mut App) {
@@ -140,11 +160,21 @@ fn log(level: crate::log::Level, text: String, cx: &mut App) {
 // ---------------------------------------------------------------------------
 // Shared session
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What is chosen in the place that is open; parameters and clips are of the whole file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Selection {
-    State(usize, usize),
-    Transition(usize, usize),
+    #[default]
+    Nothing,
+    /// Nodes of the graph, by name.
+    Nodes(Vec<String>),
+    /// States of the machine, by name.
+    States(Vec<String>),
+    Transition(usize),
+    /// A clip of the blend space.
+    Point(usize),
+    Comment(usize),
     Param(usize),
+    Clip(usize),
 }
 
 pub struct AnimSession {
@@ -163,8 +193,9 @@ pub struct AnimSession {
     sent_size: [u32; 2],
     last_resize: Option<Instant>,
     pub error: Option<String>,
-    pub selected_layer: usize,
-    pub selection: Option<Selection>,
+    /// The graph, the state machine or the blend space that is open.
+    pub place: Place,
+    pub selection: Selection,
     /// Definition edited and not yet saved.
     pub edited: Option<AnimGraphDef>,
     /// Just saved: it holds until the game has reloaded the file,
@@ -172,6 +203,20 @@ pub struct AnimSession {
     saved: Option<(AnimGraphDef, Instant)>,
     undo: Vec<AnimGraphDef>,
     redo: Vec<AnimGraphDef>,
+    /// The definition before the drag that is going on.
+    hold: Option<AnimGraphDef>,
+    /// The game plays the draft, not the file.
+    trying: bool,
+    /// The character of the level whose values are shown; `None`: the preview's.
+    pub watch: Option<u64>,
+    /// Its name: a character that comes back to life is another object.
+    watch_name: Option<String>,
+    watched: Option<AnimatorState>,
+    /// The characters of the level that use this graph.
+    pub characters: Vec<AnimatorRow>,
+    level_in_flight: bool,
+    last_level: Option<Instant>,
+    last_watch: Option<Instant>,
     /// Why the last edit was refused.
     pub refused: Option<String>,
     pub orbit: [f32; 3],
@@ -180,6 +225,14 @@ pub struct AnimSession {
     info_in_flight: bool,
     last_info: Option<Instant>,
     opening: bool,
+}
+
+/// A document closed without saving: the game goes back to the file.
+pub fn draft_dropped(path: &str, cx: &mut App) {
+    let session = cx.try_global::<AnimSessions>().and_then(|all| all.sessions.get(path).cloned());
+    if let Some(session) = session {
+        session.update(cx, |session, cx| session.drop_draft(cx));
+    }
 }
 
 /// The open sessions and which one holds the game's studio.
@@ -215,12 +268,21 @@ impl AnimSession {
             sent_size: [0; 2],
             last_resize: None,
             error: None,
-            selected_layer: 0,
-            selection: None,
+            place: Place::default(),
+            selection: Selection::Nothing,
             edited: None,
             saved: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            hold: None,
+            trying: false,
+            watch: None,
+            watch_name: None,
+            watched: None,
+            characters: Vec::new(),
+            level_in_flight: false,
+            last_level: None,
+            last_watch: None,
             refused: None,
             orbit: [30.0, 8.0, 3.4],
             frame_in_flight: false,
@@ -241,17 +303,149 @@ impl AnimSession {
             .or_else(|| self.info.as_ref()?.graph.as_ref())
     }
 
+    /// What the animation does now: in the preview, or on the character that is watched.
+    pub fn state(&self) -> Option<&AnimatorState> {
+        match self.watch {
+            Some(_) => self.watched.as_ref(),
+            // A clip played on its own says nothing about the graph.
+            None => self.frame.as_ref().filter(|frame| frame.clip.is_none())?.state.as_ref(),
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Opens a graph, a state machine or a blend space.
+    pub fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.def().is_some_and(|def| place.exists(def)) && place != self.place {
+            self.place = place;
+            self.selection = Selection::Nothing;
+            self.refused = None;
+            cx.notify();
+        }
+    }
+
+    pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        if self.selection != selection {
+            self.selection = selection;
+            self.refused = None;
+            cx.notify();
+        }
+    }
+
+    /// Shows the live values of a character of the level, or of the preview.
+    pub fn watch(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
+        self.watch = entity;
+        self.watch_name = entity.and_then(|entity| self.characters.iter().find(|row| row.entity == entity)).map(|row| row.name.clone());
+        self.watched = None;
+        self.last_watch = None;
+        cx.notify();
+    }
+
+    /// The definition from its file, when the game has not told it yet.
+    pub fn read_file(&mut self, cx: &mut Context<Self>) {
+        if self.def().is_some() || !self.is_graph {
+            return;
+        }
+        let file = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(&self.path));
+        let def = file.and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| AnimGraphDef::from_ron(&text).ok());
+        self.saved = def.map(|def| (def, Instant::now()));
+    }
+
+    /// Gives values to the parameters of the character that is shown.
+    pub fn set_params(&mut self, params: serde_json::Map<String, Value>, cx: &mut Context<Self>) {
+        match self.watch {
+            None => self.set(json!({ "params": params }), cx),
+            Some(entity) => {
+                for (name, value) in params {
+                    self.send(methods::SET_PARAM, json!({ "entity": entity, "name": name, "value": value }), cx);
+                }
+            }
+        }
+    }
+
+    /// Asks for the characters of the level that use this graph, and for the values of
+    /// the one that is watched.
+    fn tick_level(&mut self, client: &Arc<crate::brp::BrpClient>, cx: &mut Context<Self>) {
+        if self.level_in_flight || !self.is_graph {
+            return;
+        }
+        let list = self.last_level.is_none_or(|t| t.elapsed() >= LEVEL_INTERVAL);
+        let watch = self.watch.filter(|_| self.last_watch.is_none_or(|t| t.elapsed() >= WATCH_INTERVAL));
+        if !list && watch.is_none() {
+            return;
+        }
+        self.level_in_flight = true;
+        let now = Instant::now();
+        if list {
+            self.last_level = Some(now);
+        }
+        self.last_watch = Some(now);
+        let client = client.clone();
+        cx.spawn(async move |this, cx| {
+            let (rows, state) = cx
+                .background_executor()
+                .spawn(async move {
+                    let rows = list.then(|| client.call(methods::LIST, None).ok().and_then(|list| serde_json::from_value::<AnimatorList>(list).ok())).flatten();
+                    let state = watch.and_then(|entity| serde_json::from_value::<AnimatorState>(client.call(methods::INSPECT, Some(json!({ "entity": entity }))).ok()?).ok());
+                    (rows, state)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.level_in_flight = false;
+                if let Some(rows) = rows {
+                    this.characters = rows.animators.into_iter().filter(|row| row.graph == this.path).collect();
+                    let now = this.watch.and_then(|entity| this.characters.iter().find(|row| row.entity == entity));
+                    match (this.watch, now) {
+                        (Some(_), Some(row)) => this.watch_name = Some(row.name.clone()),
+                        // It left the level: the one that took its name, or the preview.
+                        (Some(_), None) => this.watch = this.characters.iter().find(|row| Some(&row.name) == this.watch_name.as_ref()).map(|row| row.entity),
+                        (None, _) => {}
+                    }
+                }
+                if watch.is_some() && watch == this.watch {
+                    this.watched = state;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The game plays the draft, also in the level, without waiting for Save.
+    fn try_out(&mut self, def: &AnimGraphDef, cx: &mut Context<Self>) {
+        if self.is_graph && def.validate().is_empty() {
+            self.trying = true;
+            self.send(methods::TRY_GRAPH, json!({ "path": self.path, "graph": def }), cx);
+        }
+    }
+
+    /// The draft is gone: the game goes back to the file.
+    fn stop_trying(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.trying) {
+            self.send(methods::TRY_GRAPH, json!({ "path": self.path, "graph": null }), cx);
+        }
+    }
+
     /// Asks the game for images and the definition, at the right pace. It is called by the
     /// `render` of the panels (only visible panels are drawn).
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         // Draft saved or thrown away elsewhere (document closed, control API).
-        if self.edited.is_some() && !super::asset_document::is_dirty(&self.path) {
+        if self.edited.is_some() && self.hold.is_none() && !super::asset_document::is_dirty(&self.path) {
             let edited = self.edited.take().expect("checked above");
             let file = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(&self.path));
             let on_disk = file.and_then(|file| std::fs::read_to_string(file).ok());
-            if on_disk.is_some() && on_disk == to_ron(&edited).ok() {
+            if on_disk.is_some() && on_disk == edited.to_ron().ok() {
                 self.saved = Some((edited, Instant::now()));
+                self.trying = false;
             } else {
+                self.stop_trying(cx);
                 self.forget_history();
             }
         }
@@ -268,6 +462,7 @@ impl AnimSession {
             self.error = Some(tr("Loading…").to_string());
             return;
         };
+        self.tick_level(&client, cx);
         // The game's studio: this document takes it (also after a
         // game restart, which changes the port).
         let owner = cx.global::<AnimSessions>().owner.clone();
@@ -417,6 +612,7 @@ impl AnimSession {
             self.error = Some(format!("{err:#}"));
         } else {
             self.saved = self.edited.take().map(|def| (def, Instant::now()));
+            self.trying = false;
             self.last_info = None;
         }
         Workspace::global(cx).update(cx, |_, cx| cx.notify());
@@ -426,31 +622,33 @@ impl AnimSession {
     /// Throws away the unsaved edits.
     pub fn revert(&mut self, cx: &mut Context<Self>) {
         super::asset_document::discard_draft(&self.path);
-        self.edited = None;
-        self.forget_history();
+        self.drop_draft(cx);
         Workspace::global(cx).update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
-    /// Edits the definition: the edited copy becomes the draft of the
-    /// document (● on the tab, Save/Revert, confirmation on close).
-    pub fn edit(&mut self, change: impl FnOnce(&mut AnimGraphDef), cx: &mut Context<Self>) {
-        self.try_edit(|def| { change(def); Ok(()) }, cx);
+    fn drop_draft(&mut self, cx: &mut Context<Self>) {
+        self.edited = None;
+        self.stop_trying(cx);
+        self.forget_history();
+        if let Some(def) = self.def() {
+            self.place = self.place.nearest(def);
+        }
     }
 
-    /// Like `edit`, but the edit may be refused: then nothing changes.
+    /// Edits the definition: the edited copy becomes the draft of the document (● on
+    /// the tab, Save/Revert, confirmation on close). An edit may be refused: then
+    /// nothing changes. A name that changes takes the open place and the selection along.
     pub fn try_edit<R>(&mut self, change: impl FnOnce(&mut AnimGraphDef) -> Result<R, String>, cx: &mut Context<Self>) -> Option<R> {
-        let before = self.def()?.clone();
-        let mut def = before.clone();
+        let now = self.def()?.clone();
+        let mut def = now.clone();
         let result = match change(&mut def) {
             Ok(result) => {
                 self.refused = None;
+                let before = self.hold.take().unwrap_or(now);
                 if def != before {
-                    self.undo.push(before);
-                    if self.undo.len() > MAX_UNDO {
-                        self.undo.remove(0);
-                    }
-                    self.redo.clear();
+                    self.follow_names(&before, &def);
+                    self.remember(before);
                     self.put_draft(def, cx);
                 }
                 Some(result)
@@ -464,10 +662,128 @@ impl AnimSession {
         result
     }
 
+    /// An edit during a drag: seen at once, a single step to undo when it ends ([`Self::settle`]).
+    pub fn drag_edit(&mut self, change: impl FnOnce(&mut AnimGraphDef), cx: &mut Context<Self>) {
+        let Some(now) = self.def().cloned() else { return };
+        let mut def = now.clone();
+        change(&mut def);
+        self.hold.get_or_insert(now);
+        self.edited = Some(def);
+        cx.notify();
+    }
+
+    /// The drag ended.
+    pub fn settle(&mut self, cx: &mut Context<Self>) {
+        let Some(before) = self.hold.take() else { return };
+        let Some(def) = self.edited.take() else { return };
+        if def != before {
+            self.remember(before);
+            self.put_draft(def, cx);
+        } else if super::asset_document::is_dirty(&self.path) {
+            self.edited = Some(def);
+        }
+        cx.notify();
+    }
+
+    fn remember(&mut self, before: AnimGraphDef) {
+        self.undo.push(before);
+        if self.undo.len() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    /// The open place and the selection go by name: after an edit the ones that are gone
+    /// are given up, a node or a state that only changed its name is followed.
+    fn follow_names(&mut self, before: &AnimGraphDef, after: &AnimGraphDef) {
+        let names = |place: &Place, def: &AnimGraphDef| -> Vec<String> {
+            match &place.inside {
+                Inside::Machine(_) => place.states(def).map(|m| m.states.iter().map(|s| s.name.clone()).collect()).unwrap_or_default(),
+                _ => place.graph(def).map(|g| g.nodes.iter().map(|n| n.name.clone()).collect()).unwrap_or_default(),
+            }
+        };
+        for (_, place) in self.place.clone().trail() {
+            let (old, new) = (names(&place, before), names(&place, after));
+            if old.len() != new.len() {
+                continue;
+            }
+            let changed: Vec<(&String, &String)> = old.iter().zip(&new).filter(|(old, new)| old != new).collect();
+            if let [(old, new)] = changed[..] {
+                self.place = self.place.renamed(&place, old, new);
+                if let Selection::Nodes(chosen) | Selection::States(chosen) = &mut self.selection {
+                    chosen.iter_mut().filter(|name| *name == old).for_each(|name| name.clone_from(new));
+                }
+            }
+        }
+        self.keep_valid(after);
+    }
+
+    /// Lets go of what is not in the definition any more.
+    fn keep_valid(&mut self, def: &AnimGraphDef) {
+        let place = self.place.nearest(def);
+        if place != self.place {
+            self.place = place;
+            self.selection = Selection::Nothing;
+        }
+        let graph = self.place.graph(def);
+        let machine = self.place.states(def);
+        let holds = match &self.selection {
+            Selection::Nothing => true,
+            Selection::Nodes(names) => names.iter().all(|name| graph.is_some_and(|g| g.node(name).is_some())),
+            Selection::States(names) => names.iter().all(|name| machine.is_some_and(|m| m.state(name).is_some())),
+            Selection::Transition(index) => machine.is_some_and(|m| *index < m.transitions.len()),
+            Selection::Point(index) => match self.place.motion(def) {
+                Some(Motion::BlendSpace1D { points, .. }) => *index < points.len(),
+                Some(Motion::BlendSpace2D { points, .. }) => *index < points.len(),
+                _ => false,
+            },
+            Selection::Comment(index) => graph.is_some_and(|g| *index < g.comments.len()),
+            Selection::Param(index) => *index < def.parameters.len(),
+            Selection::Clip(index) => *index < def.clips.len(),
+        };
+        if !holds {
+            self.selection = Selection::Nothing;
+        }
+    }
+
+    /// Deletes what is chosen.
+    pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let (place, selection) = (self.place.clone(), self.selection.clone());
+        let gone = || "This graph is not there any more.".to_owned();
+        let done = self.try_edit(
+            |def| match &selection {
+                Selection::Nothing | Selection::Clip(_) => Ok(()),
+                Selection::Nodes(names) => anim_edit::remove_nodes(def, &place, names),
+                Selection::States(names) => anim_edit::remove_states(place.states_mut(def).ok_or_else(gone)?, names),
+                Selection::Transition(index) => {
+                    let machine = place.states_mut(def).ok_or_else(gone)?;
+                    if *index < machine.transitions.len() {
+                        machine.transitions.remove(*index);
+                    }
+                    Ok(())
+                }
+                Selection::Point(index) => super::anim_canvas::remove_point(place.motion_mut(def).ok_or_else(gone)?, *index),
+                Selection::Comment(index) => {
+                    let graph = place.graph_mut(def).ok_or_else(gone)?;
+                    if *index < graph.comments.len() {
+                        graph.comments.remove(*index);
+                    }
+                    Ok(())
+                }
+                Selection::Param(index) => anim_edit::remove_param(def, *index),
+            },
+            cx,
+        );
+        if done.is_some() && !matches!(selection, Selection::Clip(_)) {
+            self.select(Selection::Nothing, cx);
+        }
+    }
+
     fn forget_history(&mut self) {
         self.undo.clear();
         self.redo.clear();
-        self.selection = None;
+        self.hold = None;
+        self.selection = Selection::Nothing;
         self.refused = None;
     }
 
@@ -484,14 +800,14 @@ impl AnimSession {
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(def) = from.pop() else { return };
         to.push(now);
-        // The selection indices may no longer exist.
-        self.selection = None;
+        self.keep_valid(&def);
         self.refused = None;
         self.put_draft(def, cx);
     }
 
     fn put_draft(&mut self, def: AnimGraphDef, cx: &mut Context<Self>) {
-        match to_ron(&def) {
+        self.try_out(&def, cx);
+        match def.to_ron() {
             Ok(text) => super::asset_document::set_draft(&self.path, text),
             Err(err) => self.error = Some(err),
         }
@@ -501,6 +817,7 @@ impl AnimSession {
     }
 }
 
+/// What every panel of the animation editor has: a name, a title, no close button.
 macro_rules! anim_panel {
     ($ty:ty, $name:expr, $title:expr) => {
         impl EventEmitter<PanelEvent> for $ty {}
@@ -536,6 +853,8 @@ macro_rules! anim_panel {
         }
     };
 }
+
+pub(super) use anim_panel;
 
 // ---------------------------------------------------------------------------
 // Preview
@@ -599,7 +918,7 @@ impl Render for AnimPreviewPanel {
         let state_label = frame
             .as_ref()
             .and_then(|f| f.state.as_ref())
-            .map(|s| s.layers.iter().map(|l| format!("{}: {}", l.name, l.state)).collect::<Vec<_>>().join(" · "))
+            .map(|s| s.machines.iter().filter(|m| m.weight > 0.01).map(|m| format!("{}: {}", m.path, m.state)).collect::<Vec<_>>().join(" · "))
             .unwrap_or_default();
         let picture: AnyElement = match image {
             Some(image) => img(image).size_full().object_fit(ObjectFit::Contain).into_any_element(),
@@ -685,6 +1004,7 @@ impl Render for AnimPreviewPanel {
         };
         let toolbar = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px_2()
@@ -695,12 +1015,12 @@ impl Render for AnimPreviewPanel {
             .child(looping_button)
             .child(preview_show_menu(session))
             .child(div().w(px(110.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{time:.2} / {duration:.2} s")))
-            .child(div().flex_1().child(Slider::new(&slider)))
+            .child(div().flex_1().min_w(px(120.)).child(Slider::new(&slider)))
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(0x4fc3a1))
-                    .child(clip.map(|c| SharedString::from(trf("Clip: {clip}", &[("clip", &c)]))).unwrap_or_else(|| tr("State machine"))),
+                    .child(clip.map(|c| SharedString::from(trf("Clip: {clip}", &[("clip", &c)]))).unwrap_or_else(|| tr("Whole graph"))),
             );
         div()
             .track_focus(&self.focus)
@@ -849,17 +1169,14 @@ impl Render for AnimSkeletonPanel {
     }
 }
 
-/// A starting state machine for a glTF: one clip per state.
+/// A starting graph for a glTF: a state machine with one clip per state.
 fn starter_graph(model: &str, info: &GraphInfo) -> AnimGraphDef {
     let clips: Vec<ClipDef> = info.clips.iter().map(|c| ClipDef { name: c.name.clone(), source: c.source.clone(), ..Default::default() }).collect();
     let states: Vec<StateDef> = clips.iter().map(|c| StateDef { name: c.name.clone(), motion: Motion::Clip(c.name.clone()), ..Default::default() }).collect();
-    AnimGraphDef {
-        model: model.to_owned(),
-        root_bone: String::new(),
-        parameters: Vec::new(),
-        layers: vec![LayerDef { name: "Base".into(), default_state: states.first().map(|s| s.name.clone()).unwrap_or_default(), states, ..Default::default() }],
-        clips,
-    }
+    let machine = StateMachineDef { default_state: states.first().map(|s| s.name.clone()).unwrap_or_default(), states, transitions: Vec::new() };
+    let node = oxide_protocol::animation::PoseNode { name: "Body".into(), at: None, node: oxide_protocol::animation::NodeKind::StateMachine(machine) };
+    let graph = oxide_protocol::animation::PoseGraph { nodes: vec![node], output: "Body".into(), comments: Vec::new() };
+    AnimGraphDef { model: model.to_owned(), clips, graph, ..Default::default() }
 }
 
 impl Render for AnimClipsPanel {
@@ -886,7 +1203,7 @@ impl Render for AnimClipsPanel {
                     .when(active, |d| d.bg(rgb(0x1d3d5e)))
                     .hover(|d| d.bg(rgb(ui::ROW_HOVER)))
                     .child(crate::icons::icon("animation", 0x4fc3a1, 13.))
-                    .child(div().text_sm().child(tr("State Machine")))
+                    .child(div().text_sm().child(tr("Whole Graph")))
                     .on_click(move |_, _, cx| s.update(cx, |s, cx| s.set(json!({ "clip": "", "playing": true }), cx))),
             );
         }
@@ -935,7 +1252,15 @@ impl Render for AnimClipsPanel {
                                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{:.2} s", clip.duration))),
                             )
                             .when(!flags.is_empty(), |d| d.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(flags.join(" · "))))
-                            .on_click(move |_, _, cx| s.update(cx, |s, cx| s.set(json!({ "clip": name, "playing": true, "time": serde_json::Value::Null }), cx))),
+                            .on_click(move |_, _, cx| {
+                                s.update(cx, |s, cx| {
+                                    s.set(json!({ "clip": name, "playing": true, "time": serde_json::Value::Null }), cx);
+                                    let index = s.def().filter(|_| s.is_graph).and_then(|def| def.clips.iter().position(|clip| clip.name == name));
+                                    if let Some(index) = index {
+                                        s.select(Selection::Clip(index), cx);
+                                    }
+                                })
+                            }),
                     );
                 }
                 for err in &info.errors {
@@ -944,7 +1269,7 @@ impl Render for AnimClipsPanel {
                 if !is_graph && info.ready {
                     let info = info.clone();
                     let model = path.clone();
-                    list = list.child(div().p_2().child(ui::tool_button("anim-create-graph", tr("+ Create State Machine"), false, move |_, _, cx| {
+                    list = list.child(div().p_2().child(ui::tool_button("anim-create-graph", tr("+ Create Animation Graph"), false, move |_, _, cx| {
                         let target = format!("{}.oxanim", model.rsplit_once('.').map_or(model.as_str(), |(stem, _)| stem));
                         let def = starter_graph(&model, &info);
                         let Some(client) = Session::global(cx).read(cx).client() else { return };
@@ -978,12 +1303,11 @@ impl Render for AnimClipsPanel {
 // ---------------------------------------------------------------------------
 // State Machine
 
+/// The state machines as tables: the same file as the drawn graph.
 pub struct AnimGraphPanel {
     focus: FocusHandle,
     session: Entity<AnimSession>,
     sliders: ParamSliders,
-    /// The name field of the chosen element.
-    name: Option<(Selection, String, Entity<InputState>, Subscription)>,
     _observe: Subscription,
 }
 
@@ -995,7 +1319,11 @@ impl ParamTarget for AnimGraphPanel {
     fn send_param(&mut self, name: &str, value: Value, cx: &mut Context<Self>) {
         let mut params = serde_json::Map::new();
         params.insert(name.to_owned(), value);
-        self.session.update(cx, |s, cx| s.set(json!({ "params": params }), cx));
+        self.session.update(cx, |s, cx| s.set_params(params, cx));
+    }
+
+    fn points_from_character(&self, cx: &App) -> bool {
+        self.session.read(cx).watch.is_none()
     }
 }
 
@@ -1003,152 +1331,21 @@ impl AnimGraphPanel {
     fn new(path: String, cx: &mut Context<Self>) -> Self {
         let session = AnimSession::get(&path, cx);
         let observe = cx.observe(&session, |_, _, cx| cx.notify());
-        Self { focus: cx.focus_handle(), session, sliders: ParamSliders::default(), name: None, _observe: observe }
-    }
-
-    fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut AnimGraphDef)) {
-        self.session.update(cx, |s, cx| s.edit(change, cx));
-    }
-
-    /// The name of the chosen element, editable: Enter or leaving the field
-    /// applies it to all the references.
-    fn name_field(&mut self, selection: Selection, current: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.name.as_ref().is_none_or(|(of, name, ..)| *of != selection || name != current) {
-            let input = cx.new(|cx| {
-                let mut input = InputState::new(window, cx);
-                input.set_value(current.to_owned(), window, cx);
-                input
-            });
-            let before = current.to_owned();
-            let subscription = cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
-                if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    return;
-                }
-                let name = input.read(cx).value().trim().to_owned();
-                if name == before {
-                    return;
-                }
-                let done = this.session.update(cx, |s, cx| {
-                    s.try_edit(
-                        |def| match selection {
-                            Selection::State(layer, state) => anim_edit::rename_state(def, layer, state, &name),
-                            Selection::Param(param) => anim_edit::rename_param(def, param, &name),
-                            Selection::Transition(..) => Ok(()),
-                        },
-                        cx,
-                    )
-                });
-                if done.is_none() {
-                    // Name refused: the field goes back to the real one.
-                    this.name = None;
-                }
-            });
-            self.name = Some((selection, current.to_owned(), input, subscription));
-        }
-        let input = &self.name.as_ref().expect("created above").2;
-        field_row(tr("Name"), div().flex_1().child(Input::new(input).small())).into_any_element()
-    }
-
-    /// Deletes the chosen element (Delete button or Del key).
-    fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        self.session.update(cx, |s, cx| {
-            let Some(selection) = s.selection else { return };
-            let done = s.try_edit(
-                |def| match selection {
-                    Selection::State(layer, state) => anim_edit::remove_state(def, layer, state),
-                    Selection::Transition(layer, transition) => {
-                        def.layers[layer].transitions.remove(transition);
-                        Ok(())
-                    }
-                    Selection::Param(param) => anim_edit::remove_param(def, param),
-                },
-                cx,
-            );
-            if done.is_some() {
-                s.selection = None;
-            }
-        });
-    }
-
-    fn delete_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div().px_2().py_1().child(ui::tool_button("anim-delete", tr("Delete"), false, cx.listener(|this, _, _, cx| this.delete_selected(cx))))
+        Self { focus: cx.focus_handle(), session, sliders: ParamSliders::default(), _observe: observe }
     }
 }
 
 anim_panel!(AnimGraphPanel, GRAPH_NAME, "State Machine");
 
-fn motion_label(motion: &Motion) -> String {
-    match motion {
-        Motion::Clip(c) => c.clone(),
-        Motion::BlendSpace1D { param, points } => format!("Blend by {param}: {}", points.iter().map(|(_, clip)| clip.as_str()).collect::<Vec<_>>().join(", ")),
-        Motion::BlendSpace2D { x, y, points } => format!("Blend by {x} and {y}: {} clips", points.len()),
-    }
-}
-
-fn transition_label(t: &TransitionDef) -> String {
-    let mut parts: Vec<String> = t
-        .when
-        .iter()
-        .map(|c| match c.test {
-            Test::Greater(value) | Test::Less(value) => format!("{} {} {value}", c.param, test_label(c.test)),
-            test => format!("{} {}", c.param, test_label(test)),
-        })
-        .collect();
-    if let Some(e) = t.exit_time {
-        parts.push(format!("after {:.0}%", e * 100.0));
-    }
-    parts.join(" and ")
-}
-
-fn field_row(label: SharedString, control: impl IntoElement) -> gpui::Div {
-    div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).flex_none().text_xs().child(label)).child(control)
-}
-
-/// A dropdown menu: current label and items with their value.
-fn choice<T: Clone + PartialEq + 'static>(
-    id: impl Into<gpui::ElementId>,
-    label: String,
-    current: Option<T>,
-    items: Vec<(String, T)>,
-    on_pick: impl Fn(T, &mut App) + Clone + 'static,
-) -> impl IntoElement {
+/// A dropdown menu: its label and the items with their value.
+fn choice<T: Clone + 'static>(id: impl Into<gpui::ElementId>, label: String, items: Vec<(SharedString, T)>, on_pick: impl Fn(T, &mut App) + Clone + 'static) -> impl IntoElement {
     Button::new(id).label(SharedString::from(format!("{label} ▾"))).xsmall().dropdown_menu(move |mut menu, _, _| {
         for (label, value) in &items {
             let (value, pick) = (value.clone(), on_pick.clone());
-            menu = menu.item(
-                PopupMenuItem::new(SharedString::from(label.clone()))
-                    .checked(current.as_ref() == Some(&value))
-                    .on_click(move |_, _, cx| pick(value.clone(), cx)),
-            );
+            menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| pick(value.clone(), cx)));
         }
         menu.scrollable(true)
     })
-}
-
-fn test_label(test: Test) -> &'static str {
-    match test {
-        Test::IsTrue => "is true",
-        Test::IsFalse => "is false",
-        Test::Greater(_) => ">",
-        Test::Less(_) => "<",
-        Test::Triggered => "triggered",
-    }
-}
-
-/// A numeric field with − and +, never below zero.
-fn stepper(id: &'static str, value: f32, step: f32, on_change: impl Fn(f32, &mut App) + Clone + 'static) -> impl IntoElement {
-    signed_stepper(id, value, step, move |v, cx| on_change(v.max(0.0), cx))
-}
-
-fn signed_stepper(id: &'static str, value: f32, step: f32, on_change: impl Fn(f32, &mut App) + Clone + 'static) -> impl IntoElement {
-    let minus = on_change.clone();
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(ui::tool_button((id, 0usize), "−", false, move |_, _, cx| minus(value - step, cx)))
-        .child(div().w(px(56.)).text_xs().text_center().child(format!("{value:.2}")))
-        .child(ui::tool_button((id, 1usize), "+", false, move |_, _, cx| on_change(value + step, cx)))
 }
 
 impl Render for AnimGraphPanel {
@@ -1157,13 +1354,12 @@ impl Render for AnimGraphPanel {
         let session = self.session.read(cx);
         let def = session.def().cloned();
         let info = session.info.clone();
-        let state = session.frame.as_ref().and_then(|f| f.state.clone());
+        let state = session.state().cloned();
         let dirty = super::asset_document::is_dirty(&session.path);
-        let selection = session.selection;
-        let selected_layer = session.selected_layer;
+        let (place, selection) = (session.place.clone(), session.selection.clone());
         let is_graph = session.is_graph;
-        let refused = session.refused.clone();
-        let (can_undo, can_redo) = (!session.undo.is_empty(), !session.redo.is_empty());
+        let refused = session.refused.clone().filter(|text| !text.is_empty());
+        let (can_undo, can_redo) = (session.can_undo(), session.can_redo());
         let mut body = div().flex().flex_col();
         let Some(def) = def else {
             return div().track_focus(&self.focus).size_full().bg(rgb(ui::PANEL_BG)).child(dim(tr("Loading…"))).into_any_element();
@@ -1195,25 +1391,22 @@ impl Render for AnimGraphPanel {
         if let Some(reason) = refused {
             body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::WARN)).child(reason));
         }
-        // Parameters of the machine: a click opens them in the inspector.
+        // Parameters: a click opens them in the Inspector.
         if is_graph {
             let add = self.session.clone();
             let mut chips = div().flex().flex_wrap().gap_1().px_2();
             for (index, param) in def.parameters.iter().enumerate() {
                 let s = self.session.clone();
-                let selected = selection == Some(Selection::Param(index));
+                let selected = selection == Selection::Param(index);
                 chips = chips.child(ui::tool_button(("anim-param", index), format!("{} · {}", param.name, param.default.kind()), selected, move |_, _, cx| {
-                    s.update(cx, |s, cx| {
-                        s.selection = Some(Selection::Param(index));
-                        cx.notify();
-                    })
+                    s.update(cx, |s, cx| s.select(Selection::Param(index), cx))
                 }));
             }
-            let kinds = [("Float", ParamValue::Float(0.0)), ("Bool", ParamValue::Bool(false)), ("Trigger", ParamValue::Trigger)];
-            chips = chips.child(choice("anim-add-param", tr("+ Parameter").to_string(), None, kinds.map(|(l, v)| (l.to_owned(), v)).to_vec(), move |value, cx| {
+            let kinds = vec![(tr("Number"), ParamValue::Float(0.0)), (tr("On or off"), ParamValue::Bool(false)), (tr("Trigger"), ParamValue::Trigger), (tr("Target"), ParamValue::Target)];
+            chips = chips.child(choice("anim-add-param", tr("+ Parameter").to_string(), kinds, move |value, cx| {
                 add.update(cx, |s, cx| {
                     if let Some(index) = s.try_edit(|def| Ok(anim_edit::add_param(def, value)), cx) {
-                        s.selection = Some(Selection::Param(index));
+                        s.select(Selection::Param(index), cx);
                     }
                 })
             }));
@@ -1223,47 +1416,51 @@ impl Render for AnimGraphPanel {
         if let Some(state) = &state {
             body = body.child(section(tr("Parameters (live)"))).child(div().px_2().child(params_view(self, &state.params, info.as_ref(), window, cx)));
         }
-        // Layers.
-        let mut tabs = div().flex().gap_1().px_2().pt_2();
-        for (li, layer) in def.layers.iter().enumerate() {
+        // The state machines, wherever they are.
+        let machines: Vec<Place> = def.machines().into_iter().map(|(path, name, _)| Place::machine(path, name)).collect();
+        // The one that is open in the graph, or that holds what is open; otherwise the first.
+        let open = place.trail().into_iter().rev().map(|(_, place)| place).find(|place| matches!(place.inside, Inside::Machine(_)) && place.exists(&def));
+        let Some(open) = open.or_else(|| machines.first().cloned()) else {
+            body = body.child(dim(tr("This graph has no state machine. Add one in the Graph tab.")));
+            return div().track_focus(&self.focus).size_full().bg(rgb(ui::PANEL_BG)).text_color(rgb(ui::TEXT)).child(body).into_any_element();
+        };
+        let live_of = |place: &Place| state.as_ref().and_then(|st| st.machines.iter().find(|m| m.path == place.text())).cloned();
+        let mut tabs = div().flex().flex_wrap().gap_1().px_2().pt_2();
+        for (index, machine) in machines.iter().enumerate() {
             let s = self.session.clone();
-            let weight = state.as_ref().and_then(|st| st.layers.get(li)).map_or(0.0, |l| l.weight);
-            tabs = tabs.child(
-                ui::tool_button(("anim-layer", li), format!("{} {:.0}%", layer.name, weight * 100.0), li == selected_layer, move |_, _, cx| {
-                    s.update(cx, |s, cx| {
-                        s.selected_layer = li;
-                        s.selection = None;
-                        cx.notify();
-                    })
-                }),
-            );
+            let label = match live_of(machine) {
+                Some(live) => format!("{} {:.0}%", machine.text(), live.weight * 100.0),
+                None => machine.text(),
+            };
+            let to = machine.clone();
+            tabs = tabs.child(ui::tool_button(("anim-machine", index), label, *machine == open, move |_, _, cx| s.update(cx, |s, cx| s.go(to.clone(), cx))));
         }
-        body = body.child(section(tr("Layers"))).child(tabs);
-        let Some(layer) = def.layers.get(selected_layer).cloned() else {
+        body = body.child(section(tr("State Machines"))).child(tabs);
+        let Some(machine) = open.states(&def).cloned() else {
             return div().track_focus(&self.focus).size_full().bg(rgb(ui::PANEL_BG)).child(body).into_any_element();
         };
-        let live = state.as_ref().and_then(|st| st.layers.get(selected_layer)).cloned();
+        let live = live_of(&open);
         if let Some(live) = &live {
-            body = body.child(layer_view(live));
+            body = body.child(machine_view(live));
         }
-        body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!(
-            "{} · weight {:.2}{}{}",
-            match layer.mode {
-                oxide_protocol::animation::LayerMode::Override => "Override",
-                oxide_protocol::animation::LayerMode::Additive => "Additive",
-            },
-            layer.weight,
-            if layer.weight_param.is_empty() { String::new() } else { format!(" × {}", layer.weight_param) },
-            if layer.mask.is_empty() { String::new() } else { format!(" · mask: {}", layer.mask.join(", ")) },
-        )));
+        let here = place == open;
+        // What is chosen here opens the machine in the graph too.
+        let choose = {
+            let (session, open) = (self.session.clone(), open.clone());
+            move |selection: Selection, cx: &mut App| {
+                session.update(cx, |s, cx| {
+                    s.go(open.clone(), cx);
+                    s.select(selection, cx);
+                })
+            }
+        };
         // States.
         body = body.child(section(tr("States")));
-        for (si, st) in layer.states.iter().enumerate() {
+        for (si, st) in machine.states.iter().enumerate() {
             let current = live.as_ref().is_some_and(|l| l.state == st.name);
             let fading = live.as_ref().and_then(|l| l.fading.iter().find(|(n, _)| *n == st.name).map(|(_, w)| *w));
-            let selected = selection == Some(Selection::State(selected_layer, si));
-            let s = self.session.clone();
-            let layer_index = selected_layer;
+            let selected = here && matches!(&selection, Selection::States(names) if names.contains(&st.name));
+            let (choose, name) = (choose.clone(), st.name.clone());
             body = body.child(
                 div()
                     .id(("anim-state", si))
@@ -1279,33 +1476,32 @@ impl Render for AnimGraphPanel {
                     .border_color(rgb(if selected { 0xffffff } else if current { ui::ACCENT } else { 0x2c2c2c }))
                     .bg(rgb(if current { 0x1d3d5e } else { 0x2a2a2a }))
                     .hover(|d| d.bg(rgb(ui::ROW_HOVER)))
-                    .child(div().w(px(12.)).text_color(rgb(if current { ui::OK } else { ui::TEXT_DIM })).child(if current { "●" } else if st.name == layer.default_state { "◦" } else { "" }))
+                    .child(div().w(px(12.)).text_color(rgb(if current { ui::OK } else { ui::TEXT_DIM })).child(if current { "●" } else if st.name == machine.default_state { "◦" } else { "" }))
                     .child(div().w(px(110.)).text_sm().overflow_hidden().text_ellipsis().child(st.name.clone()))
                     .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().text_ellipsis().child(motion_label(&st.motion)))
                     .when_some(fading, |d, w| d.child(div().text_xs().text_color(rgb(ui::WARN)).child(format!("↘ {:.0}%", w * 100.0))))
-                    .on_click(move |_, _, cx| {
-                        s.update(cx, |s, cx| {
-                            s.selection = Some(Selection::State(layer_index, si));
-                            cx.notify();
-                        })
-                    }),
+                    .on_click(move |_, _, cx| choose(Selection::States(vec![name.clone()]), cx)),
             );
         }
         if is_graph {
-            body = body.child(div().px_2().pt_1().flex().child(ui::tool_button("anim-add-state", tr("+ State"), false, cx.listener(move |this, _, _, cx| {
-                this.session.update(cx, |s, cx| {
-                    if let Some(index) = s.try_edit(|def| Ok(anim_edit::add_state(def, selected_layer)), cx) {
-                        s.selection = Some(Selection::State(selected_layer, index));
-                    }
-                })
-            }))));
+            let (session, open, choose) = (self.session.clone(), open.clone(), choose.clone());
+            let clip = def.clips.first().map(|clip| clip.name.clone()).unwrap_or_default();
+            body = body.child(div().px_2().pt_1().flex().child(ui::tool_button("anim-add-state", tr("+ State"), false, move |_, _, cx| {
+                let edit = |def: &mut AnimGraphDef| {
+                    let machine = open.states_mut(def).ok_or_else(String::new)?;
+                    Ok(anim_edit::add_state(machine, "New State", Motion::Clip(clip.clone()), None))
+                };
+                if let Some(name) = session.update(cx, |s, cx| s.try_edit(edit, cx)) {
+                    choose(Selection::States(vec![name]), cx);
+                }
+            })));
         }
         // Transitions.
         body = body.child(section(tr("Transitions")));
-        for (ti, t) in layer.transitions.iter().enumerate() {
-            let selected = selection == Some(Selection::Transition(selected_layer, ti));
-            let s = self.session.clone();
-            let layer_index = selected_layer;
+        for (ti, t) in machine.transitions.iter().enumerate() {
+            let selected = here && selection == Selection::Transition(ti);
+            let fired = live.as_ref().and_then(|l| l.transition).is_some_and(|(index, ago)| index == ti && ago < 1.0);
+            let choose = choose.clone();
             body = body.child(
                 div()
                     .id(("anim-transition", ti))
@@ -1318,245 +1514,36 @@ impl Render for AnimGraphPanel {
                     .rounded(px(3.))
                     .cursor_pointer()
                     .border_1()
-                    .border_color(rgb(if selected { 0xffffff } else { 0x2c2c2c }))
+                    .border_color(rgb(if selected { 0xffffff } else if fired { ui::OK } else { 0x2c2c2c }))
                     .hover(|d| d.bg(rgb(ui::ROW_HOVER)))
                     .child(div().w(px(170.)).text_xs().overflow_hidden().text_ellipsis().child(format!("{} → {}", if t.from == ANY_STATE { tr("Any state").to_string() } else { t.from.clone() }, t.to)))
                     .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().text_ellipsis().child(transition_label(t)))
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{:.2} s", t.duration)))
-                    .on_click(move |_, _, cx| {
-                        s.update(cx, |s, cx| {
-                            s.selection = Some(Selection::Transition(layer_index, ti));
-                            cx.notify();
-                        })
-                    }),
+                    .on_click(move |_, _, cx| choose(Selection::Transition(ti), cx)),
             );
         }
-        if is_graph {
-            let from = match selection {
-                Some(Selection::State(layer, state)) if layer == selected_layer => Some(state),
-                _ => None,
+        if is_graph && machine.states.len() > 1 {
+            let from = match &selection {
+                Selection::States(names) if here && names.len() == 1 => machine.states.iter().position(|s| s.name == names[0]).unwrap_or(0),
+                _ => 0,
             };
-            body = body.child(div().px_2().pt_1().flex().child(ui::tool_button("anim-add-transition", tr("+ Transition"), false, cx.listener(move |this, _, _, cx| {
-                this.session.update(cx, |s, cx| {
-                    if let Some(index) = s.try_edit(|def| anim_edit::add_transition(def, selected_layer, from), cx) {
-                        s.selection = Some(Selection::Transition(selected_layer, index));
-                    }
-                })
-            }))));
+            let to = machine.states[(from + 1) % machine.states.len()].name.clone();
+            let from = machine.states[from].name.clone();
+            let (session, open) = (self.session.clone(), open.clone());
+            body = body.child(div().px_2().pt_1().flex().child(ui::tool_button("anim-add-transition", tr("+ Transition"), false, move |_, _, cx| {
+                let edit = |def: &mut AnimGraphDef| anim_edit::add_transition(open.states_mut(def).ok_or_else(String::new)?, &from, &to);
+                if let Some(index) = session.update(cx, |s, cx| s.try_edit(edit, cx)) {
+                    choose(Selection::Transition(index), cx);
+                }
+            })));
         }
-        // Inspector.
-        body = body.child(section(tr("Inspector")));
-        let entity = cx.entity();
-        match selection {
-            Some(Selection::State(li, si)) if li == selected_layer => {
-                if let Some(st) = layer.states.get(si) {
-                    let e = entity.clone();
-                    let pick_clip = entity.clone();
-                    let make_default = entity.clone();
-                    let is_default = st.name == layer.default_state;
-                    let state_name = st.name.clone();
-                    let clip = match &st.motion {
-                        Motion::Clip(clip) => Some(clip.clone()),
-                        _ => None,
-                    };
-                    let clips = def.clips.iter().map(|clip| (clip.name.clone(), clip.name.clone())).collect();
-                    body = body
-                        .child(self.name_field(Selection::State(li, si), &st.name, window, cx))
-                        .child(field_row(
-                            tr("Clip"),
-                            choice("anim-state-clip", clip.clone().unwrap_or_else(|| tr("Blend space").to_string()), clip, clips, move |clip, cx| {
-                                pick_clip.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].states[si].motion = Motion::Clip(clip)))
-                            }),
-                        ))
-                        .child(field_row(
-                            tr("Starting state"),
-                            ui::tool_button("anim-state-default", if is_default { tr("Yes") } else { tr("Make default") }, is_default, move |_, _, cx| {
-                                let name = state_name.clone();
-                                make_default.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].default_state = name))
-                            }),
-                        ))
-                        .child(div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).text_xs().child(tr("Speed"))).child(stepper(
-                            "anim-state-speed",
-                            st.speed,
-                            0.05,
-                            move |v, cx| e.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].states[si].speed = v)),
-                        )));
-                    body = body.child(section(tr("Clips of this state")));
-                    for clip_name in st.motion.clips() {
-                        if let Some(ci) = def.clips.iter().position(|c| c.name == clip_name) {
-                            let clip = &def.clips[ci];
-                            let (e1, e2, e3) = (entity.clone(), entity.clone(), entity.clone());
-                            let looping = clip.looping;
-                            let root_motion = clip.root_motion;
-                            body = body.child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_1()
-                                    .border_t_1()
-                                    .border_color(rgb(ui::BORDER))
-                                    .child(div().w(px(110.)).text_xs().overflow_hidden().text_ellipsis().child(clip.name.clone()))
-                                    .child(ui::tool_button(("anim-clip-loop", ci), tr("Loop"), looping, move |_, _, cx| {
-                                        e1.update(cx, |this, cx| this.edit(cx, |def| def.clips[ci].looping = !looping))
-                                    }))
-                                    .child(ui::tool_button(("anim-clip-rm", ci), tr("Root motion"), root_motion, move |_, _, cx| {
-                                        e2.update(cx, |this, cx| this.edit(cx, |def| def.clips[ci].root_motion = !root_motion))
-                                    }))
-                                    .child(stepper("anim-clip-speed", clip.speed, 0.05, move |v, cx| {
-                                        e3.update(cx, |this, cx| this.edit(cx, |def| def.clips[ci].speed = v.max(0.05)))
-                                    })),
-                            );
-                        }
-                    }
-                    body = body.child(self.delete_button(cx));
-                }
-            }
-            Some(Selection::Transition(li, ti)) if li == selected_layer => {
-                if let Some(t) = layer.transitions.get(ti) {
-                    let (e1, e2, e3) = (entity.clone(), entity.clone(), entity.clone());
-                    let exit = t.exit_time;
-                    let states: Vec<(String, String)> = layer.states.iter().map(|state| (state.name.clone(), state.name.clone())).collect();
-                    let mut sources = vec![(tr("Any state").to_string(), ANY_STATE.to_owned())];
-                    sources.extend(states.clone());
-                    let (pick_from, pick_to) = (entity.clone(), entity.clone());
-                    body = body
-                        .child(field_row(tr("From"), choice("anim-tr-from", t.from.clone(), Some(t.from.clone()), sources, move |name, cx| {
-                            pick_from.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].from = name))
-                        })))
-                        .child(field_row(tr("To"), choice("anim-tr-to", t.to.clone(), Some(t.to.clone()), states, move |name, cx| {
-                            pick_to.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].to = name))
-                        })));
-                    for (index, condition) in t.when.iter().enumerate() {
-                        let params: Vec<_> = def.parameters.iter().map(|p| (p.name.clone(), p.name.clone())).collect();
-                        let kind = def.param(&condition.param).map(|p| p.default);
-                        let tests = kind.map(anim_edit::tests_for).unwrap_or_default();
-                        let value = match condition.test {
-                            Test::Greater(value) | Test::Less(value) => Some(value),
-                            _ => None,
-                        };
-                        let (pick_param, pick_test, pick_value, remove) = (entity.clone(), entity.clone(), entity.clone(), entity.clone());
-                        body = body.child(field_row(
-                            if index == 0 { tr("When") } else { tr("and") },
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_1()
-                                .child(choice(("anim-cond-param", index), condition.param.clone(), Some(condition.param.clone()), params, move |name, cx| {
-                                    pick_param.update(cx, |this, cx| {
-                                        this.edit(cx, |def| {
-                                            if let Some(param) = def.param(&name) {
-                                                def.layers[li].transitions[ti].when[index] = anim_edit::condition_for(&param.clone());
-                                            }
-                                        })
-                                    })
-                                }))
-                                .child(choice(
-                                    ("anim-cond-test", index),
-                                    test_label(condition.test).to_owned(),
-                                    None,
-                                    tests.into_iter().map(|test| (test_label(test).to_owned(), test)).collect(),
-                                    move |test, cx| {
-                                        // When switching to a numeric test, the number is kept.
-                                        let test = match (test, value) {
-                                            (Test::Greater(_), Some(value)) => Test::Greater(value),
-                                            (Test::Less(_), Some(value)) => Test::Less(value),
-                                            (test, _) => test,
-                                        };
-                                        pick_test.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].when[index].test = test))
-                                    },
-                                ))
-                                .when_some(value, |d, value| {
-                                    d.child(div().id(("anim-cond-value", index)).child(signed_stepper("anim-cond-step", value, 0.1, move |v, cx| {
-                                        pick_value.update(cx, |this, cx| {
-                                            this.edit(cx, |def| {
-                                                if let Test::Greater(value) | Test::Less(value) = &mut def.layers[li].transitions[ti].when[index].test {
-                                                    *value = v;
-                                                }
-                                            })
-                                        })
-                                    })))
-                                })
-                                .child(ui::tool_button(("anim-cond-remove", index), "×", false, move |_, _, cx| {
-                                    remove.update(cx, |this, cx| this.edit(cx, |def| anim_edit::remove_condition(&mut def.layers[li].transitions[ti], index)))
-                                })),
-                        ));
-                    }
-                    if !def.parameters.is_empty() {
-                        let add = entity.clone();
-                        let params = def.parameters.iter().map(|p| (p.name.clone(), p.name.clone())).collect();
-                        body = body.child(field_row("".into(), choice("anim-cond-add", tr("+ Condition").to_string(), None, params, move |name: String, cx| {
-                            add.update(cx, |this, cx| {
-                                this.edit(cx, |def| {
-                                    if let Some(param) = def.param(&name).cloned() {
-                                        def.layers[li].transitions[ti].when.push(anim_edit::condition_for(&param));
-                                    }
-                                })
-                            })
-                        })));
-                    }
-                    body = body
-                        .child(div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).text_xs().child(tr("Blend time (s)"))).child(stepper(
-                            "anim-tr-duration",
-                            t.duration,
-                            0.05,
-                            move |v, cx| e1.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].duration = v)),
-                        )))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_2()
-                                .py_1()
-                                .child(div().w(px(110.)).text_xs().child(tr("Exit time")))
-                                .child(ui::tool_button("anim-tr-exit", if exit.is_some() { tr("On") } else { tr("Off") }, exit.is_some(), move |_, _, cx| {
-                                    e2.update(cx, |this, cx| this.edit(cx, |def| {
-                                        let transition = &mut def.layers[li].transitions[ti];
-                                        transition.exit_time = if exit.is_some() { None } else { Some(0.9) };
-                                        anim_edit::ensure_fires(transition);
-                                    }))
-                                }))
-                                .when_some(exit, |d, value| {
-                                    d.child(stepper("anim-tr-exit-value", value, 0.05, move |v, cx| {
-                                        e3.update(cx, |this, cx| this.edit(cx, |def| def.layers[li].transitions[ti].exit_time = Some(v.min(1.0))))
-                                    }))
-                                }),
-                        )
-                        .child(self.delete_button(cx));
-                }
-            }
-            Some(Selection::Param(index)) => {
-                if let Some(param) = def.parameters.get(index) {
-                    let e = entity.clone();
-                    body = body.child(self.name_field(Selection::Param(index), &param.name, window, cx));
-                    match param.default {
-                        ParamValue::Float(value) => {
-                            body = body.child(field_row(tr("Default"), signed_stepper("anim-param-default", value, 0.1, move |v, cx| {
-                                e.update(cx, |this, cx| this.edit(cx, |def| def.parameters[index].default = ParamValue::Float(v)))
-                            })));
-                        }
-                        ParamValue::Bool(on) => {
-                            body = body.child(field_row(tr("Default"), ui::tool_button("anim-param-default", if on { tr("On") } else { tr("Off") }, on, move |_, _, cx| {
-                                e.update(cx, |this, cx| this.edit(cx, |def| def.parameters[index].default = ParamValue::Bool(!on)))
-                            })));
-                        }
-                        ParamValue::Trigger => {}
-                    }
-                    body = body.child(self.delete_button(cx));
-                }
-            }
-            _ => body = body.child(dim(tr("Select a state or a transition to edit it."))),
-        }
+        body = body.child(dim(tr("What is chosen is edited in the Inspector.")));
         div()
             .track_focus(&self.focus)
             .key_context("AnimGraph")
             .on_action(cx.listener(|this, _: &crate::actions::Undo, _, cx| this.session.update(cx, |s, cx| s.undo(cx))))
             .on_action(cx.listener(|this, _: &crate::actions::Redo, _, cx| this.session.update(cx, |s, cx| s.redo(cx))))
-            .on_action(cx.listener(|this, _: &crate::actions::Delete, _, cx| this.delete_selected(cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::Delete, _, cx| this.session.update(cx, |s, cx| s.delete_selected(cx))))
             .on_action(cx.listener(|this, _: &crate::actions::SaveScene, _, cx| this.session.update(cx, |s, cx| s.save(cx))))
             .id("anim-graph")
             .size_full()

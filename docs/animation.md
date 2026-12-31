@@ -83,103 +83,166 @@ walk 0.033 and 0.70 s out of 1.333; jog 0.1 and 0.533 out of 0.933; sprint 0.1
 and 0.433 out of 0.667. Root motion speed: walk 0.975 m/s, jog 5.26 m/s,
 sprint 8.25 m/s. Used as blend space positions, the feet do not slide.
 
-## The choice: on top of Bevy 0.20 animation
+## The choice: poses of our own
 
-Bevy 0.20 already has:
+Bevy 0.20 has clips from glTFs, an `AnimationGraph` with weights and masks, and
+an evaluation parallel per bone. Until 2026-12-31 Oxide used it, and kept for
+itself the control: state machines, blend spaces, layers, root motion, with the
+weights and times written in Bevy's `AnimationPlayer`s every frame.
 
-- `AnimationClip` loaded from glTFs, with curves addressed by
-  `AnimationTargetId` (the path of names from the scene root): a clip works
-  on every skeleton with the same names;
-- `AnimationGraph` (asset) with Clip, Blend and Add nodes, weights and masks
-  per bone group (64 groups);
-- `AnimationPlayer` with the active animations (weight, time, speed);
-- the evaluation: it samples the curves and blends **in parallel per bone**
-  (`animate_targets` with `par_iter_mut`), with evaluators per property;
-- `AnimationTransitions` (one fade between two animations) and events on
-  clips, but with functions in code.
+That left no place for a step *between* two poses: an IK before a layer, a pose
+kept and blended later, inertialization, a pose found by a search. So the poses
+became ours, once the numbers said it costs less, not more. The same scene, the
+Mannequin of the Gameplay Demo (67 bones, 10 clips) with its state machine, two
+layers and an additive one, in a program without a window
+(`crates/oxide_animation/examples/anim_bench.rs`, optimized, 32 threads, transform
+propagation included):
 
-It does not have: state machines, blend spaces, layers with per-entity
-weight, root motion, IK, look-at, retarget, events as data, hot reload of a
-definition.
+| characters | Bevy's evaluation | poses of our own |
+|---|---|---|
+| 1 | 0.26 ms | 0.13 ms |
+| 100 | 2.7 ms | 1.4 ms |
+| 1000 | 17.0 ms | 3.7 ms |
+| each one, on one thread | 161 µs | 13 µs |
 
-**Choice: keep Bevy's evaluation and build the rest on top.** Rewriting
-sampling and per-bone blending would gain nothing: it is the most expensive
-part and it is already parallel and tested. What is missing is control (who
-weighs how much and at what time), and we do it ourselves:
+Most of the gain is that a character is one task that goes through its bones in
+order, where Bevy looks up player, graph and curves again for every bone. The
+poses are the same as before: over a scene with walk, run, jump, wave and hit
+the bones are on average 0.4 mm from where Bevy put them. The largest distance,
+25 mm on the fingers, is in the middle of fades between poses that are far
+apart, where a normalized linear blend and Bevy's `slerp` take a slightly
+different way (with `slerp` in its place it goes down to 5 mm).
 
-- the time of each clip is kept by our state machine. Bevy receives weights
-  and times already computed (`ActiveAnimation` paused with `seek_to`), so
-  the clips of blend spaces stay in phase and the fades are ours;
-- an `.oxanim` becomes **one** `AnimationGraph` shared by all the entities
-  that use it. What changes per entity is in the weights of the
-  `ActiveAnimation`s;
-- root motion, IK and look-at work on the bones' `Transform`s after Bevy and
-  before transform propagation;
-- curves are read with `AnimationCurve::sample_clamped` (root motion,
-  retarget, additive versions) and new clips are written with
-  `AnimatableCurve` + `UnevenSampleAutoCurve`.
+What still comes from Bevy: the glTF loader, its `AnimationClip`s (read once, when
+the graph is compiled) and the `AnimationPlayer` it puts on the models, which
+tells where a skeleton is. It has no graph, so Bevy's `animate_targets` has
+nothing to do on them.
 
-### The compiled graph
+### Clips in memory
 
-```text
-root (Add)
-├── pose (Blend)                    created first: Bevy adds children in order
-│   ├── clips of Override layers    one node per (layer, state, clip), layer mask
-│   └── one "preview" node per clip
-└── clips of Additive layers        additive version of the clip, layer mask
-```
+`clip.rs`. A clip is sampled 60 times per second and then compressed:
 
-- **Override layers with per-entity weight.** The weight of a Bevy Blend node
-  belongs to the graph (shared), not to the entity. So all the Override
-  layers sit under a single Blend, which takes the normalized weighted
-  average, and the weight of each clip is `weight in the layer × layer weight
-  × Π(1 − weight of the Override layers above)`. On bones outside a layer's
-  mask, its nodes do not contribute and the normalization leaves the pose
-  below intact. It is exact with nested masks (body, upper body, arm: the
-  normal case); with masks that cross, it is an approximation. The first
-  layer never drops to zero weight (1e-4): Bevy skips nodes with zero weight
-  and the bones outside the masks would stay still.
-- **Additive.** The clip is converted at load time into a difference from the
-  reference pose (`q · q_ref⁻¹`, `p − p_ref`; reference: the first frame, or
-  `reference: Some((clip, second))`) and Bevy adds it with
-  `slerp(I, Δ, weight) · base`.
-- **Masks.** Every layer with a mask has a bit. Bones outside the mask enter
-  the group of that bit and the layer's node excludes it.
+- a channel that does not move is one value, and nothing if it is the rest pose;
+- of the others one sample every 2, 4, 8, 16 or 32 is kept, as long as the ones left
+  out come back from their neighbours within 0.1 mm. The error of a rotation is
+  measured at the farthest bone it carries, so a shoulder keeps more samples than
+  a finger;
+- a rotation takes 6 bytes (its three smallest components, 15 bits each), a
+  translation or a scale 6 bytes inside the range of its channel.
+
+The samples are evenly spaced: any time of a clip costs the same, which is what
+motion matching needs. The idle of the Mannequin (2.5 s) goes from 383 KB of samples
+to 8 KB, its death (2.4 s) from 368 to 22 KB. `animation.graph` says how much each clip takes. In a packaged game the
+glTFs with only animations are let go once their clips are compiled.
+
+### The graph while it runs
+
+`program.rs` turns the definition into nodes with indices, leaving out those that
+give nothing to the output; characters that use the same file share it. What
+changes per character is a `ProgramState`. A frame has three steps (`graph.rs`):
+
+1. **prepare**, from the output towards the clips: transitions fire, fades advance,
+   and every node learns how much it counts in the final pose, and in the root
+   motion;
+2. **advance**: the clips move in time. The ones of a group of synchronization
+   share one phase, which goes at the average of their speeds;
+3. **evaluate**, from the clips towards the output, after root motion has moved the
+   character: only the nodes that count are sampled, blended and corrected. A pose
+   that more than one node takes is made once.
+
+A layer is `pose` over `base` on the bones of its mask, exact also when masks cross.
+An additive node adds what its pose changes from a reference (`q · q_ref⁻¹`,
+`p − p_ref`): the clips under it are sampled as differences.
+
+### Inertialization
+
+`inertia.rs`. A transition can be a **cross-fade** (both states play, one into the
+other) or **inertial**: the old state stops at once, the difference between the pose
+on screen and the new one is measured together with its speed, and dies out along
+a quintic (D. Bollo, GDC 2018). It costs one animation instead of two, and the feet
+of the old one do not slide under the new one. The speed of the root motion goes from
+one to the other in the same time. The **Inertialization** node does the same for the
+jumps of what comes before it: transitions of 0 seconds, blends without a fade.
 
 ## The `.oxanim` file
 
-RON, types in `oxide_protocol::animation` (the editor and the asset database
-read them too). Full example:
-`games/gameplay_demo/Content/characters/mannequin/player.oxanim`.
+RON, types in `oxide_protocol::animation` (`animation/format.rs`; the editor and the
+asset database read them too). Full example:
+`games/gameplay_demo/Content/characters/mannequin/player.oxanim`. It is read with
+`unwrap_variant_newtypes`: what is inside `Blend(…)` or `Some(…)` has no second pair
+of brackets. From code: `AnimGraphDef::from_ron` and `to_ron`.
 
 | field | what |
 |---|---|
 | `model` | glTF in Content: reference skeleton (masks, retarget) and preview model |
 | `root_bone` | root motion bone (empty: none) |
-| `parameters` | `(name, default: Float(x) \| Bool(b) \| Trigger)` |
-| `clips` | `(name, source: "file.glb#Animation", looping, speed, root_motion, retarget, events: [(time, name, sound)])` |
-| `layers` | `(name, mode: Override \| Additive, weight, weight_param, fade, mask, mask_exclude, reference, default_state, states, transitions)` |
-| state | `(name, motion: Clip("c") \| BlendSpace1D(param, points: [(x, "c")]) \| BlendSpace2D(x, y, points: [((x, y), "c")]), speed, speed_param)` |
-| transition | `(from: "State" \| "*", to, when: [(param, test: IsTrue \| IsFalse \| Greater(x) \| Less(x) \| Triggered)], exit_time: Some(0.9), duration)` |
+| `parameters` | `(name, default: Float(x) \| Bool(b) \| Trigger \| Target)` |
+| `clips` | `(name, source: "file.glb#Animation", looping, speed, root_motion, retarget, events: [(time, name, sound)], curves: [(name, keys: [(second, value)])])` |
+| `graph` | `(nodes: [(name, at, node)], output: "name", comments)` |
+
+```ron
+graph: (
+    nodes: [
+        (name: "Body", node: StateMachine(default_state: "Locomotion", states: [...], transitions: [...])),
+        (name: "Waving", node: Play(motion: Clip("wave"))),
+        (name: "Right Arm", node: Blend(base: "Body", pose: "Waving", weight_by: "wave", fade: 0.4, mask: ["clavicle_r"])),
+        (name: "Feet", node: FootIk(pose: "Right Arm")),
+        (name: "Head", node: LookAt(pose: "Feet", target: "threat", bones: [("neck_01", 0.4), ("Head", 0.6)])),
+    ],
+    output: "Head",
+),
+```
+
+A node takes poses from others **by name**, and several can take the same one. The
+order is the one of the wires. `at` is where the editor draws it: without it the
+editor finds a place.
+
+| node | fields |
+|---|---|
+| `RestPose` | the model as it is in its file |
+| `Play` | `motion: Clip("c") \| BlendSpace1D(param, points: [(x, "c")]) \| BlendSpace2D(x, y, points: [((x, y), "c")])`, `speed`, `speed_param`, `sync` |
+| `StateMachine` | `default_state`, `states`, `transitions` |
+| `Blend` | `base`, `pose`, `weight`, `weight_by`, `fade`, `mask`, `mask_exclude`, `mask_steps` |
+| `Additive` | as `Blend`, and `reference: Some("clip", second)` (without: the first frame of each clip) |
+| `Inertialization` | `pose`, `duration` |
+| `SavedPose` | `node`: inside a state, the pose of a node of the main graph |
+| `TwoBoneIk` | `pose`, `root`, `mid`, `tip`, `target: Param("p") \| Bone(bone, offset)`, `pole`, `tip_rotation: Follow \| Keep \| Target`, `weight`, `weight_by`, `fade` |
+| `LookAt` | `pose`, `target`, `offset`, `bones: [("bone", part)]`, `max_angle`, `forward`, `smoothing`, `weight`, `weight_by` |
+| `FootIk` | `pose`, `pelvis`, `legs: [(thigh, calf, foot)]`, `ray_above`, `ray_below`, `max_pelvis_drop`, `max_foot_raise`, `max_foot_angle`, `smoothing`, `ground_layers`, `weight`, `weight_by` |
+
+| in a state machine | |
+|---|---|
+| state | `(name, motion: as in Play \| Graph(nodes, output), speed, speed_param, sync, at)` |
+| transition | `(from: "State" \| "*", to, when: [(param, test: IsTrue \| IsFalse \| Greater(x) \| Less(x) \| Triggered)], exit_time: Some(0.9), duration, blend: CrossFade \| Inertial)` |
 
 Rules:
 
+- `weight_by` is a `Float` or `Bool` parameter, or a **curve** of the clips (its value
+  at the frame before): what multiplies the weight;
+- `mask`: those bones and all below them. With `mask_steps: 3` it grows to full over
+  three bones, for a softer back;
 - transitions are evaluated at the start of each update, in order: the first
   one fires that has all conditions true and, if set, its exit time (a
   fraction of the state's cycle) reached. `"*"` applies from every other
   state, not during a fade;
 - a `Trigger` lasts one update: the transition that uses it consumes it,
   otherwise it turns off by itself;
+- a `Target` is a point in the world or an object to follow, given by the game. Until
+  then, and when it is taken away, the nodes that use it let go of the pose, gently;
 - interruptible fades: when a transition starts, the current weights of the
   active states go down together (`base × (1 − α)`) and the new one goes up
   (`α`): an interruption starts from the pose you see;
 - 1D blend space: the two nearest points, linear. 2D: Delaunay triangulation
   and barycentric weights, outside the hull the nearest point on the edge.
-  Looping clips of the same state share the phase (steps land together even
+  Clips of the same blend space share the phase (steps land together even
   with different durations);
-- validation (clip, state and parameter names, test types) happens at load
+- `sync`: everything with the same group shares the phase, also in other layers and
+  states. A state enters where its group is: from a walk to a crouched walk the foot
+  that was in front stays in front;
+- validation (names, test types, circles, what is not connected) happens at load
   time: with errors the previous version stays, and the errors reach the
-  editor (Output Log, Animation panel, graph editor).
+  editor (Output Log, Animation panel, graph editor). A node that gives nothing to the
+  output can be half done.
 
 The asset database recognizes `.oxanim` files (type `AnimGraph`, "Animation"
 filter of the Content Browser), copies them at import like the other text
@@ -204,6 +267,8 @@ Animator {
 animator.set_float("speed", 3.0);
 animator.set_bool("grounded", true);
 animator.trigger("jump");
+animator.set_entity("threat", Some(guard)); // or set_point("threat", place), or None
+runtime.curve("left_foot");                 // AnimatorRuntime: a curve of the clips that play
 ```
 
 - `Animator` goes on the character entity. The glTF model (with the
@@ -211,8 +276,8 @@ animator.trigger("jump");
   itself or a descendant. The graph is compiled once and shared.
 - **Root motion.** The `root_bone` loses the horizontal displacement and the
   rotation around Z in the pose (always: clips stay in place). Clips with
-  `root_motion: true` in the first layer give a displacement (from the bone
-  track sampled at 60 Hz, with the full turns of loops) that, with
+  `root_motion: true` give a displacement, as much as they count on that bone (from
+  the bone track sampled at 60 Hz, with the full turns of loops) that, with
   `RootMotionMode::Apply`, goes:
   - to the `CharacterInput` of the first character controller from the
     entity upwards, as a velocity mixed with the one the game wants,
@@ -223,34 +288,29 @@ animator.trigger("jump");
 
   `AnimatorRuntime::root_velocity` gives the applied velocity.
 - **Events.** The `events` of clips fire when the time crosses them, from the
-  heaviest clip of each state (in blend spaces just one: no double steps) if
+  heaviest clip of each state or node (in blend spaces just one: no double steps) if
   the state is the current one or weighs at least half. They arrive as an
   `AnimNotify { entity, name, clip, sound, position }` message and as an
   event on the entity (observer). With `sound`, the runtime plays the audio
   clip from Content at the character's position (SFX bus).
-- **Look-at** (`LookAt`): bones with their share of rotation (for example
-  `spine_03` 0.2, `neck_01` 0.3, `Head` 0.5), an entity or point as target,
-  maximum angle from the body's front, soft weight and tracking.
-- **Two-bone IK** (`TwoBoneIk`): root-mid-tip chains towards an entity or a
-  point, with a pole (direction of the elbow or knee) and weight. Analytic
-  solution (law of cosines), lengths preserved, targets out of reach are
-  reached in a straight line.
-- **Feet on the ground** (`FootIk`): feet rest on slopes and steps using
-  physics raycasts, and the pelvis drops for the lowest foot. See below.
+- **Look-at, two-bone IK, feet on the ground** are nodes of the graph (`correct.rs`):
+  they work on the pose, in the order of the wires, before it is written on the bones. A
+  layer that comes after an IK covers it, one that comes before is corrected. The chain of
+  the IK is solved with the law of cosines: lengths preserved, a target out of reach is
+  reached in a straight line. For the feet see below.
 - **Retarget** (`retarget: true` on the clip): bones recognized by name
   (another engine, Mixamo, Rigify, Unity), chains of different length matched in
   proportion, body axes aligned, rest directions of limbs corrected (A-pose
   versus T-pose), pelvis scaled with the heights and horizontal displacement
   passed to the root bone (root motion also for clips that do not have it).
-  It is computed at load time, at 30 samples per second.
+  It is computed at load time, at 60 samples per second.
 - **Hot reload.** The `.oxanim` is an `AssetServer` asset: saved by the
   editor (or by another program, through the editor's watcher), the game
   rereads it, recompiles and reconnects the entities, restarting from the
   states with the same name. Parameters stay. A reimported glTF also
   recompiles the graphs that use it.
-- **Scenes and hot-restart.** `Animator`, `LookAt`, `TwoBoneIk` and `FootIk`
-  are `Reflect`: they are in scenes, in the inspector and in hot-restart
-  snapshots. The internal state (`AnimatorRuntime`) is rebuilt.
+- **Scenes and hot-restart.** `Animator` is `Reflect`: it is in scenes, in the
+  inspector and in hot-restart snapshots, with its parameters. The internal state (`AnimatorRuntime`) is rebuilt.
 
 ### Characters that animate themselves
 
@@ -259,7 +319,7 @@ animator.trigger("jump");
 ### Feet on the ground
 
 Clips are made on a flat floor: the plane of the model origin (the parent of
-the root bone). `FootIk` measures, under each animated foot, how far the real
+the root bone). The `FootIk` node measures, under each animated foot, how far the real
 ground is above or below that plane, with a vertical physics ray that starts
 `ray_above` above the foot and goes down to `ray_below` below the plane.
 Then:
@@ -280,14 +340,9 @@ Then:
 
 Rays ignore the animated entity, its ancestors (the capsule) and sensors;
 `ground_layers` limits the ground to certain layers. The default bones are
-those of the mannequin (`pelvis`, `thigh_l`/`calf_l`/`foot_l`, `_r`);
-`FootIk::mixamo()` has those of Mixamo. The system runs after root motion and
-before `TwoBoneIk`, so the hands start from the pose with the feet already
-planted. It is in the crate only with the `physics` feature (on by default).
-
-```rust
-commands.spawn((Animator::new("characters/mannequin/player.oxanim"), FootIk { max_pelvis_drop: 0.3, ..default() }, /* capsule, controller */));
-```
+those of the mannequin (`pelvis`, `thigh_l`/`calf_l`/`foot_l`, `_r`); the editor finds
+those of Mixamo by itself when it adds the node. Without the `physics` feature of the
+crate there is no ground, and the feet stay as they are animated.
 
 ### Frame order and threads
 
@@ -295,27 +350,24 @@ In `PostUpdate`:
 
 | set | systems | thread |
 |---|---|---|
-| `AnimationControlSystems::Drive` (before `AnimationSystems`) | graph requests, loading and compilation, connection to models | main |
-| | state machines, blend spaces, times, events, root motion | `par_iter_mut`, one entity per task |
-| | weights and times in the `AnimationPlayer`s | `par_iter_mut` |
-| Bevy's `AnimationSystems` | sampling and blending | parallel per bone |
-| `AnimationControlSystems::Post` (before propagation) | root motion removed from bones | `par_iter_mut` |
-| | root motion applied | main (writes controller and transform) |
-| | feet on the ground (raycasts included) | `par_iter_mut` |
-| | IK and look-at | `par_iter_mut` (each skeleton belongs to one entity only) |
+| `AnimationControlSystems::Drive` | graph requests, loading and compilation, connection to models | main (clips in parallel) |
+| | transitions, weights, times, events, root motion | `par_iter_mut`, one entity per task |
+| `AnimationControlSystems::Post` (before propagation) | root motion applied | main (writes controller and transform) |
+| | poses: sampling, blending, IK, look-at, feet (raycasts included), written on the bones | `par_iter_mut`, one entity per task (each skeleton belongs to one entity only) |
 | | events | main |
 
 ## BRP
 
-Constants and types in `oxide_protocol::animation` (`PROTOCOL_VERSION` 10, control API 10).
+Constants and types in `oxide_protocol::animation`.
 
 | method | parameters | response |
 |---|---|---|
-| `oxide.animation.list` | — | animated entities: name, graph, current state per layer, error |
-| `oxide.animation.inspect` | `{entity}` | `AnimatorState`: parameters, layers (state, time, weight, outgoing states, clips with weight and time), latest events, root motion velocity |
+| `oxide.animation.list` | — | animated entities: name, graph, current state per state machine, error |
+| `oxide.animation.inspect` | `{entity}` | `AnimatorState`: parameters, state machines (state, time, weight, outgoing states, last transition, clips), how much each node counts, curves, latest events, root motion velocity |
 | `oxide.animation.set_param` | `{entity, name, value}` | |
-| `oxide.animation.graph` | `{path}` (`.oxanim` or glTF) | definition, errors, clips (duration, loop, root motion and distance, retarget, events), model bones |
+| `oxide.animation.graph` | `{path}` (`.oxanim` or glTF) | definition, errors, clips (duration, loop, root motion and distance, retarget, events, memory), model bones |
 | `oxide.animation.save_graph` | `{path, graph}` | writes the RON in Content and reloads it right away |
+| `oxide.animation.try_graph` | `{path, graph}` | plays a definition without writing it (the draft of the editor); `graph: null` goes back to the file |
 | `oxide.animation.preview.open` | `{graph}` or `{model}`, `size?` | opens the preview studio (`size` in pixels) |
 | `oxide.animation.preview.set` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?, size?, show?, bone?` | `show`: `mesh`, `skeleton`, `bone_names`, `root_motion`; `bone`: the highlighted bone |
 | `oxide.animation.preview.frame` | — | where to read the latest image, time and duration, state |
@@ -338,33 +390,46 @@ sky and GI.
 
 **Animation editor.** Double-click on an `.oxanim`, or on a glTF that
 contains clips, in the Content Browser: a document opens (a tab at the top,
-like the other asset editors) with four panels of its own plus Details.
+like the other asset editors).
 
+- **Graph** (`anim_canvas.rs`), on the node canvas shared with the Materia Editor and
+  the procedural graphs. Right-click adds a node, a wire dropped on nothing offers the
+  nodes that fit, a double click goes into a state machine, a state or a blend space;
+  the trail above (and Backspace) goes back. In a **state machine** the states are
+  boxes and the transitions arrows, green when they have just fired, violet if they are
+  inertial; a transition is drawn from the dot of a state to another. In a
+  **blend space** the clips are points to drag, and dragging elsewhere moves the
+  parameters to try the blend.
+  While the animation plays the graph shows how much each node counts, the current
+  state, the ones that go away and the clips of the blend. The menu above chooses whose
+  values they are: the preview's, or those of a character of the level during Play.
+- **Inspector** (`anim_inspector.rs`): the properties of what is chosen, in the graph or
+  in the tables; events and curves of a clip chosen in Clips. Nothing chosen: the
+  parameters.
+- **State Machine** (tab next to Graph): the same file as tables. The
+  parameters with their live controls (a slider for `Float`s, with the scale
+  taken from the blend spaces; a switch for `Bool`s; "Fire" for `Trigger`s; a few
+  places around the character for `Target`s), the state machines with their weight, the
+  states, the transitions in the order they are tried.
 - **Preview**: the animated model, rendered by the game in the preview studio
   and shown as an image. Dragging with the left button orbits around the
   character, the wheel moves closer. Below, the timeline: Play/Pause,
   Restart, Loop, the time bar (dragging it goes to a moment and the preview
-  stops), the time and the current clip. Further below, the current state of
-  each layer. The **Show** menu turns on mesh, skeleton (always above the
-  mesh), bone names and the root motion path.
+  stops), the time and the current clip. The **Show** menu turns on mesh, skeleton
+  (always above the mesh), bone names and the root motion path.
 - **Skeleton** (tab next to Clips): the bone tree. The chosen bone is
   highlighted in the preview. For entities in the scene there is
   **Show › Skeletons** in the viewport.
 - **Clips**: the clips with duration and notes (loop, root motion with the
   meters covered in one cycle, retarget, number of events). One click plays
-  a clip alone. "State Machine" goes back to the state machine. For a glTF,
-  "+ Create State Machine" writes next to it an `.oxanim` with one clip per
+  a clip alone. "Whole Graph" goes back to the graph. For a glTF,
+  "+ Create Animation Graph" writes next to it an `.oxanim` with one clip per
   state.
-- **State Machine**: no node editor (the user's decision). Instead: the
-  parameters with their live controls (a slider for `Float`s, with the scale
-  taken from the blend spaces; a switch for `Bool`s; "Fire" for `Trigger`s),
-  the layers with weight, the current state highlighted and those going out,
-  the table of states and the one of transitions, and the inspector of the
-  chosen element: state speed; loop, root motion and speed of its clips;
-  fade duration and exit time of transitions. Changes are the document's
-  draft, as for shaders and effects: ● on the tab, Save / Revert, a question
-  on close. Save writes the RON in Content (the file's comments are not
-  kept), Content reimports it and the game reloads it right away.
+
+Changes are the document's draft, as for shaders and effects: ● on the tab, Save /
+Revert, a question on close. The game plays the draft at once, in the preview and in the
+level, as long as it has no errors (`oxide.animation.try_graph`); Revert goes back to the
+file. Save writes the RON in Content (the file's comments are not kept).
 
 The layout of these documents stays the default one (it is not remembered per
 type, so as not to carry the animation panels over to glTFs without clips).
@@ -372,25 +437,30 @@ type, so as not to carry the animation panels over to glTFs without clips).
 **Animation panel** (tab next to Details, Window › Animation): the selected
 entity if it has an `Animator`, otherwise the list of animated entities (one
 click selects it). It shows the graph (Open opens the editor), state, root
-motion, parameters editable live, layers with the current state, outgoing
-states and clips with weight and time, and the latest events. The Outliner
+motion, parameters editable live, state machines with the current state, outgoing
+states and clips with weight and time, curves, and the latest events. The Outliner
 has an icon for animated entities.
 
-**Control API** (`CONTROL_VERSION` 10), for the CLI and agents:
+**Control API**, for the CLI and agents:
 
 | method | parameters |
 |---|---|
 | `animation.list` | — |
 | `animation.inspect` | `{entity}` |
-| `animation.set_param` | `{entity, name, value}` |
+| `animation.set_param` | `{entity, name, value}`; a `Target` takes `[x, y, z]`, `{"entity": id}` or `null` |
 | `animation.graph` | `{path}` |
-| `animation.save_graph` | `{path, graph}` |
-| `animation.open` | `{path}`: opens the animation editor |
+| `animation.save_graph` | `{path, graph}`: the whole definition |
+| `animation.edit` | `{path, edits: [{op, place, …}], then?}`: single edits, as the editor makes them |
+| `animation.open` | `{path, place?, select?, watch?}`: opens the animation editor, on a state machine, the graph of a state or a blend space |
 | `animation.preview` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?`: drives the preview and answers with its state (no image) |
 | `panel.show` | `"animation"` |
 
 ```powershell
-oxide editor animation.open path=characters/mannequin/player.oxanim --port 17831
+oxide editor animation.open path=characters/mannequin/player.oxanim place=Body --port 17831
+```
+
+```powershell
+oxide editor animation.edit '{"path": "characters/mannequin/player.oxanim", "edits": [{"op": "set", "place": "Body", "transition": 2, "value": {"blend": "Inertial"}}], "then": "save"}' --port 17831
 ```
 
 ```powershell

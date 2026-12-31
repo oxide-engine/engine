@@ -34,6 +34,10 @@ pub const PIN_GRAB: f32 = 10.;
 pub const PIN_RADIUS: f32 = 5.;
 pub const COMMENT_TITLE: f32 = 26.;
 pub const COMMENT_HANDLE: f32 = 16.;
+/// Between the arrows that join the same two nodes.
+const ARROW_GAP: f32 = 18.;
+/// Radius of the mark in the middle of an arrow.
+const ARROW_MARK: f32 = 7.;
 /// Distance within which a wire takes the mouse.
 pub const LINK_GRAB: f32 = 6.;
 pub const MIN_ZOOM: f32 = 0.15;
@@ -180,6 +184,18 @@ pub struct SceneWire {
     pub scope: Option<Vec<f32>>,
 }
 
+/// An arrow from the border of a node to the border of another: a transition
+/// between two states. Those between the same two nodes are drawn side by side.
+#[derive(Clone, Debug, Default)]
+pub struct SceneArrow {
+    pub from: u64,
+    pub to: u64,
+    pub color: u32,
+    pub selected: bool,
+    /// Thicker for a moment: it has just happened (0–1).
+    pub glow: f32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SceneComment {
     pub id: u64,
@@ -194,6 +210,7 @@ pub struct SceneComment {
 pub struct Scene {
     pub nodes: Vec<SceneNode>,
     pub wires: Vec<SceneWire>,
+    pub arrows: Vec<SceneArrow>,
     pub comments: Vec<SceneComment>,
 }
 
@@ -208,6 +225,8 @@ pub enum Hit {
     CommentResize(u64),
     /// Index in [`Scene::wires`].
     Wire(usize),
+    /// Index in [`Scene::arrows`].
+    Arrow(usize),
     Empty,
 }
 
@@ -222,6 +241,38 @@ impl Scene {
         let start = self.node(wire.from.0)?.pin_position(&wire.from.1, true)?;
         let end = self.node(wire.to.0)?.pin_position(&wire.to.1, false)?;
         Some(link_curve(start, end))
+    }
+
+    /// The two ends of arrow `index`, on the borders of its nodes.
+    pub fn arrow_line(&self, index: usize) -> Option<(Point, Point)> {
+        let arrow = self.arrows.get(index)?;
+        let (from, to) = (self.node(arrow.from)?, self.node(arrow.to)?);
+        let center = |node: &SceneNode| [node.pos[0] + node.size[0] / 2., node.pos[1] + node.size[1] / 2.];
+        let (a, b) = (center(from), center(to));
+        if arrow.from == arrow.to {
+            // Back to itself: above the node.
+            let y = from.pos[1] - ARROW_GAP;
+            return Some(([a[0] - 24., y], [a[0] + 24., y]));
+        }
+        let same = |other: &&SceneArrow| other.from == arrow.from && other.to == arrow.to;
+        let lane = self.arrows[..index].iter().filter(same).count() as f32;
+        let count = self.arrows.iter().filter(same).count() as f32;
+        let back = self.arrows.iter().any(|other| other.from == arrow.to && other.to == arrow.from);
+        // On the right of its direction, so that those that go back are on the other side.
+        let lane = if back { lane + 0.5 } else { lane - (count - 1.) / 2. };
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = (dx * dx + dy * dy).sqrt().max(1e-3);
+        let (dx, dy) = (dx / length, dy / length);
+        let side = [-dy * lane * ARROW_GAP, dx * lane * ARROW_GAP];
+        // From a point inside the box, how far the border is.
+        let leave = |node: &SceneNode, p: Point, dx: f32, dy: f32| {
+            let axis = |p: f32, d: f32, low: f32, high: f32| if d.abs() < 1e-6 { f32::MAX } else { ((if d > 0. { high } else { low }) - p) / d };
+            let x = axis(p[0], dx, node.pos[0], node.pos[0] + node.size[0]);
+            x.min(axis(p[1], dy, node.pos[1], node.pos[1] + node.size[1])).max(0.)
+        };
+        let (a, b) = ([a[0] + side[0], a[1] + side[1]], [b[0] + side[0], b[1] + side[1]]);
+        let (out, back_in) = (leave(from, a, dx, dy), leave(to, b, -dx, -dy));
+        Some(([a[0] + dx * out, a[1] + dy * out], [b[0] - dx * back_in, b[1] - dy * back_in]))
     }
 
     /// What is under `p`: pins first, then nodes (the one drawn on top
@@ -258,6 +309,15 @@ impl Scene {
                     return Hit::Hot(node.id);
                 }
                 return Hit::Node(node.id);
+            }
+        }
+        for index in (0..self.arrows.len()).rev() {
+            if let Some((a, b)) = self.arrow_line(index) {
+                let middle = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+                let on_mark = (p[0] - middle[0]).hypot(p[1] - middle[1]) <= ARROW_MARK + 2.;
+                if on_mark || distance_to_curve(p, &[a, a, b, b]) <= LINK_GRAB {
+                    return Hit::Arrow(index);
+                }
             }
         }
         for index in (0..self.wires.len()).rev() {
@@ -412,6 +472,14 @@ pub fn render(scene: &Scene, camera: &Camera, overlay: &Overlay) -> AnyElement {
             }
         }
     }
+    // ----- arrows between states
+    let arrows: Vec<_> = (0..scene.arrows.len())
+        .filter_map(|index| {
+            let (a, b) = scene.arrow_line(index)?;
+            let arrow = &scene.arrows[index];
+            Some((camera.to_screen(a), camera.to_screen(b), if arrow.selected { SELECTED } else { arrow.color }, if arrow.selected { 3. } else { 2. + 3. * arrow.glow }))
+        })
+        .collect();
     let bounds_cell = camera.bounds.clone();
     let background = canvas(
         move |bounds, _, _| bounds_cell.set(bounds),
@@ -440,6 +508,38 @@ pub fn render(scene: &Scene, camera: &Camera, overlay: &Overlay) -> AnyElement {
                 builder.move_to(at(curve[0]));
                 builder.cubic_bezier_to(at(curve[3]), at(curve[1]), at(curve[2]));
                 if let Ok(path) = builder.build() {
+                    window.paint_path(path, rgb(*color));
+                }
+            }
+            for (a, b, color, width) in &arrows {
+                let scale = zoom.clamp(0.6, 1.4);
+                let (a, b) = (at(*a), at(*b));
+                let (dx, dy) = (f32::from(b.x - a.x), f32::from(b.y - a.y));
+                let length = dx.hypot(dy).max(1.);
+                let (dx, dy) = (dx / length, dy / length);
+                let on = |along: f32, side: f32| point(b.x - px(dx * along * scale + dy * side * scale), b.y - px(dy * along * scale - dx * side * scale));
+                let mut line = PathBuilder::stroke(px(width * scale));
+                line.move_to(a);
+                line.line_to(on(9., 0.));
+                let mut head = PathBuilder::fill();
+                head.move_to(b);
+                head.line_to(on(11., 5.5));
+                head.line_to(on(11., -5.5));
+                head.close();
+                for path in [line.build(), head.build()].into_iter().flatten() {
+                    window.paint_path(path, rgb(*color));
+                }
+                // The mark in the middle: what a click takes.
+                let radius = px(ARROW_MARK * zoom);
+                let middle = point((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+                let mark = Bounds::new(point(middle.x - radius, middle.y - radius), size(radius * 2., radius * 2.));
+                window.paint_quad(gpui::quad(mark, radius, rgb(NODE_BG), px(1.5 * scale), rgb(*color), gpui::BorderStyle::default()));
+                let sign = |along: f32, side: f32| point(middle.x + px((dx * along - dy * side) * zoom), middle.y + px((dy * along + dx * side) * zoom));
+                let mut chevron = PathBuilder::stroke(px(1.5 * scale));
+                chevron.move_to(sign(-2., -3.));
+                chevron.line_to(sign(2., 0.));
+                chevron.line_to(sign(-2., 3.));
+                if let Ok(path) = chevron.build() {
                     window.paint_path(path, rgb(*color));
                 }
             }
@@ -972,6 +1072,26 @@ pub fn empty_hint(text: SharedString) -> AnyElement {
 mod tests {
     use super::*;
 
+    #[test]
+    fn arrows_go_from_border_to_border_side_by_side() {
+        let node = |id: u64, x: f32| SceneNode { id, pos: [x, 0.], size: [100., 40.], ..Default::default() };
+        let arrow = |from, to| SceneArrow { from, to, ..Default::default() };
+        let mut scene = Scene { nodes: vec![node(1, 0.), node(2, 300.)], arrows: vec![arrow(1, 2)], ..Default::default() };
+        assert_eq!(scene.arrow_line(0), Some(([100., 20.], [300., 20.])));
+        assert_eq!(scene.hit_test([200., 22.]), Hit::Arrow(0));
+        assert_eq!(scene.hit_test([200., 60.]), Hit::Empty);
+        // One that goes back is on the other side.
+        scene.arrows.push(arrow(2, 1));
+        let ((_, first), (_, second)) = (scene.arrow_line(0).unwrap(), scene.arrow_line(1).unwrap());
+        assert!(first[1] > 20. && second[1] < 20., "{first:?} {second:?}");
+        assert_eq!((first[0], second[0]), (300., 100.));
+        assert_eq!(scene.hit_test([200., second[1]]), Hit::Arrow(1));
+        // Two in the same direction do not cover each other, and one to itself is above.
+        scene.arrows = vec![arrow(1, 2), arrow(1, 2), arrow(1, 1)];
+        assert!((scene.arrow_line(0).unwrap().0[1] - scene.arrow_line(1).unwrap().0[1]).abs() >= ARROW_GAP - 1.);
+        assert!(scene.arrow_line(2).unwrap().0[1] < 0.);
+    }
+
     fn pin(name: &str, row: usize) -> ScenePin {
         ScenePin { name: name.into(), row, ..Default::default() }
     }
@@ -984,6 +1104,7 @@ mod tests {
                 SceneNode { id: 3, pos: [100., 300.], size: [REROUTE, REROUTE], shape: Shape::Reroute, inputs: vec![pin("in", 0)], outputs: vec![pin("out", 0)], ..Default::default() },
             ],
             wires: vec![SceneWire { from: (1, "out".into()), to: (2, "x".into()), ..Default::default() }],
+            arrows: vec![],
             comments: vec![SceneComment { id: 9, pos: [-200., -200.], size: [150., 120.], ..Default::default() }],
         }
     }
