@@ -29,7 +29,9 @@ impl Default for Crouch {
 pub fn plugin(app: &mut App) {
     app.add_input_action(ActionDef::new("crouch", ActionKind::Button, "gameplay").bind(KeyCode::KeyC).bind(GamepadButton::East))
         .add_input_context("gameplay", 0, true)
-        .add_systems(Update, crouch.in_set(GameplaySystems));
+        // At the fixed step, as the controllers: `PlayerInput` is what a player does in one step,
+        // and a system that runs at every frame would see the same press more than once.
+        .add_systems(FixedUpdate, crouch.in_set(CharacterControlSystems));
 }
 
 fn crouch(players: Query<&PlayerInput>, mut pawns: Query<(&mut Crouch, &ControlledBy, &mut ThirdPersonController, &mut Animator)>) {
