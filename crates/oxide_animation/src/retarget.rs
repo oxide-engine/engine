@@ -319,6 +319,11 @@ impl Retargeter {
         Ok(Self { pairs, fix, align, source_rest, target_rest, scale, source_hips, target_hips, target_root })
     }
 
+    /// Height of the pelvis of the target over that of the source.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
     pub fn pairs(&self) -> &[(usize, usize)] {
         &self.pairs
     }

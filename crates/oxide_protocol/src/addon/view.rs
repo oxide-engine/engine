@@ -565,7 +565,8 @@ pub struct PreviewClip {
     pub name: String,
 }
 
-/// Lines and handles over the image: metres, Z up, X forward, from where the character starts.
+/// Lines and handles over the image: metres of the clip, Z up, X forward, from where the
+/// character starts. On a character of another size they follow its steps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Overlay {

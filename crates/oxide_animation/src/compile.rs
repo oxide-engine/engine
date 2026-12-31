@@ -23,6 +23,8 @@ pub struct CompiledClip {
     pub duration: f32,
     pub root: Option<RootTrack>,
     pub retargeted: bool,
+    /// How much larger the character is than the one the clip was made for.
+    pub scale: f32,
     /// Memory of the clip, and of its samples before the compression.
     pub bytes: usize,
     pub raw_bytes: usize,
@@ -197,6 +199,10 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
             duration: raw.duration,
             root,
             retargeted: clip.retarget,
+            scale: match clip.source_parts().filter(|_| clip.retarget).and_then(|(file, _)| retargeters.get(file)) {
+                Some(Ok((_, retargeter))) => retargeter.scale(),
+                _ => 1.0,
+            },
             bytes: data.bytes(),
             raw_bytes,
         })

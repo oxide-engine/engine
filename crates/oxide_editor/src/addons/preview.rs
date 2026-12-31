@@ -123,7 +123,15 @@ impl PreviewView {
                 clock.moved += 1;
             });
         }
-        self.held = None;
+        // The handle in the hand follows the hand; one just left waits for the view that has it.
+        let in_hand = matches!(self.hand, Some(Hand::Marker { .. }));
+        let arrived = self.held.as_ref().is_none_or(|(held, since)| {
+            let there = preview.overlays.iter().any(|overlay| matches!(overlay, Overlay::Marker(marker) if marker.id == held.id && marker.at == held.at && marker.yaw == held.yaw));
+            there || since.elapsed() > SETTLE * 2
+        });
+        if !in_hand && arrived {
+            self.held = None;
+        }
         self.model = preview.clone();
         cx.notify();
     }
@@ -327,8 +335,8 @@ impl PreviewView {
     // ---- The hand --------------------------------------------------------------------
 
     fn lens(&self) -> Option<Lens> {
-        let camera = self.frame.as_ref()?.camera?;
-        Some(Lens::new(camera, self.area.get()))
+        let frame = self.frame.as_ref()?;
+        Some(Lens::new(frame.camera?, self.area.get(), frame.scale))
     }
 
     fn markers(&self) -> impl Iterator<Item = OverlayMarker> {
@@ -426,10 +434,10 @@ impl PreviewView {
     fn paint(&self) -> impl Fn(Bounds<Pixels>, &mut Window) + 'static {
         let overlays: Vec<Overlay> = self.model.overlays.iter().filter(|overlay| matches!(overlay, Overlay::Path(_))).cloned().collect();
         let markers: Vec<OverlayMarker> = self.markers().collect();
-        let camera = self.frame.as_ref().and_then(|frame| frame.camera);
+        let camera = self.frame.as_ref().and_then(|frame| Some((frame.camera?, frame.scale)));
         move |bounds, window| {
-            let Some(camera) = camera else { return };
-            let lens = Lens::new(camera, bounds);
+            let Some((camera, scale)) = camera else { return };
+            let lens = Lens::new(camera, bounds, scale);
             for overlay in &overlays {
                 let Overlay::Path(path) = overlay else { continue };
                 let color = oxide_protocol::addon::color(&path.color).unwrap_or(0x5b8def);
@@ -531,6 +539,8 @@ fn paint_marker(lens: &Lens, marker: &OverlayMarker, window: &mut Window) {
 /// From the space of the studio to the pixels of the panel, and back. The cameras of the
 /// engine mirror the picture (docs/axes.md): x goes the other way.
 struct Lens {
+    /// The overlays are in the metres of the clip; a larger character takes longer steps.
+    unit: f32,
     position: Vec3,
     turn: Quat,
     /// Pixels per unit at a distance of one.
@@ -539,10 +549,11 @@ struct Lens {
 }
 
 impl Lens {
-    fn new(camera: PreviewCamera, area: Bounds<Pixels>) -> Self {
+    fn new(camera: PreviewCamera, area: Bounds<Pixels>, unit: f32) -> Self {
         let height = f32::from(area.size.height);
         let center = area.center();
         Self {
+            unit: if unit > 0. { unit } else { 1. },
             position: Vec3::from_array(camera.position),
             turn: Quat::from_array(camera.rotation),
             scale: height / 2. / (camera.fov / 2.).tan().max(1e-4),
@@ -552,7 +563,7 @@ impl Lens {
 
     /// `None`: behind the camera.
     fn project(&self, place: Vec3) -> Option<Point<Pixels>> {
-        let seen = self.turn.inverse() * (place - self.position);
+        let seen = self.turn.inverse() * (place * self.unit - self.position);
         (seen.z < -0.05).then(|| point(px(self.center.x - seen.x / -seen.z * self.scale), px(self.center.y - seen.y / -seen.z * self.scale)))
     }
 
@@ -561,7 +572,7 @@ impl Lens {
         let seen = Vec3::new((self.center.x - f32::from(at.x)) / self.scale, (self.center.y - f32::from(at.y)) / self.scale, -1.);
         let ray = self.turn * seen;
         let far = -self.position.z / ray.z;
-        (ray.z.abs() > 1e-4 && far > 0. && far < 200.).then(|| self.position + ray * far)
+        (ray.z.abs() > 1e-4 && far > 0. && far < 200.).then(|| (self.position + ray * far) / self.unit)
     }
 
     fn line(&self, places: &[Vec3], width: f32, color: u32, dashed: bool, window: &mut Window) {
@@ -693,7 +704,7 @@ mod tests {
     fn lens() -> Lens {
         let turn = Quat::from_mat3(&oxide_axes::glam::Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::X));
         let camera = PreviewCamera { position: [3., 0., 1.], rotation: turn.to_array(), fov: 0.8 };
-        Lens::new(camera, Bounds::new(point(px(100.), px(50.)), size(px(400.), px(300.))))
+        Lens::new(camera, Bounds::new(point(px(100.), px(50.)), size(px(400.), px(300.))), 1.)
     }
 
     #[test]
@@ -711,6 +722,9 @@ mod tests {
     #[test]
     fn the_ground_under_the_pointer_comes_back() {
         let lens = lens();
+        let large = Lens { unit: 1.3, ..self::lens() };
+        let place = Vec3::new(0.5, 0.4, 0.);
+        assert!(large.ground(large.project(place).unwrap()).unwrap().distance(place) < 0.01);
         for place in [Vec3::new(1., 0.4, 0.), Vec3::new(-2., -1., 0.)] {
             let found = lens.ground(lens.project(place).unwrap()).unwrap();
             assert!(found.distance(place) < 0.01, "{found} {place}");

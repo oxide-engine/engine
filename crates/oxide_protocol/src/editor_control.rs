@@ -645,7 +645,7 @@ pub mod methods {
     /// (`kind`, `name`?, `inputs`?, `at`?), `connect` (`from`, `to`: "" = the output,
     /// `pin`?), `disconnect` (`to`, `pin`), `rename` (`old`, `new`), `remove`
     /// (`nodes` | `states` | `transition`), `add_state` (`name`, `clip` | `motion`),
-    /// `add_transition` (`from`, `to`), `add_param` (`name`, `default`),
+    /// `add_transition` (`from`, `to`), `add_clip` (`value`: name, source, retarget…), `add_param` (`name`, `default`),
     /// `remove_param` (`name`), `set` (`node` | `state` | `transition` | `clip`,
     /// `value`: the fields to change). All of them, or none.
     pub const ANIMATION_EDIT: &str = "animation.edit";
@@ -1646,7 +1646,7 @@ pub mod methods {
         (ANIMATION_GRAPH, r#"{ "path": <.oxanim or glTF> }"#),
         (ANIMATION_SAVE, r#"{ "path": <.oxanim>, "graph": <definition> }"#),
         (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips>, "place"?: <"Body/Combat">, "select"?: [names] | {"transition": n}, "watch"?: <entity> | null }"#),
-        (ANIMATION_EDIT, r#"{ "path": <.oxanim>, "edits": [{ "op": "add_node" | "connect" | "disconnect" | "rename" | "remove" | "add_state" | "add_transition" | "add_param" | "remove_param" | "set", "place"?: <"Body">, .. }], "then"?: "save" | "revert" | "undo" | "redo" }"#),
+        (ANIMATION_EDIT, r#"{ "path": <.oxanim>, "edits": [{ "op": "add_node" | "connect" | "disconnect" | "rename" | "remove" | "add_state" | "add_transition" | "add_clip" | "add_param" | "remove_param" | "set", "place"?: <"Body">, .. }], "then"?: "save" | "revert" | "undo" | "redo" }"#),
         (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = whole graph>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (ACTOR_LIST, "{}"),

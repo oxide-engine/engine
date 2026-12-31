@@ -517,6 +517,7 @@ fn preview_frame(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
             if let Some(shown) = shown {
                 frame.time = shown.cursor.time;
                 frame.duration = compiled.program.clips[shown.clip].duration;
+                frame.scale = compiled.clips[shown.clip].scale;
             }
         }
         frame.state = animator_state(world, model);

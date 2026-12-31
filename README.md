@@ -56,6 +56,7 @@ OxideEngine pairs a Bevy runtime with an editor laid out: dockable panels, a lev
 | **Procedural graphs** | Nodes that say where things go: woods, orchards, avenues along a road, over kilometres | [docs/procedural.md](docs/procedural.md) |
 | **Live** | Visuals for music and stage: audio analysis and beat grids, MIDI and OSC, DMX, lasers, outputs | [docs/live.md](docs/live.md) |
 | **Asset pipeline** | Asset database with GUIDs and dependencies, KTX2 textures, glTF import, hot reload, `.oxpak` archives, a Blender add-on that sends models to the open project | [docs/asset-pipeline.md](docs/asset-pipeline.md), [docs/blender.md](docs/blender.md) |
+| **Editor add-ons** | Programs apart that bring panels, commands and documents into the editor, in any language, with a Rust crate and a sample to start from | [docs/addons.md](docs/addons.md) |
 | **Tooling** | The `oxide` command, Windows packaging, profiler, console variables | [docs/profiler.md](docs/profiler.md), [docs/console-variables.md](docs/console-variables.md) |
 
 <table>

@@ -19,6 +19,7 @@ also = [
     "Animations take about a tenth of the memory, and a crowd of 1000 characters costs a quarter of the time.",
     "The Characters of the engine and of the templates rest their feet on slopes and steps, and turn their head to what the game says.",
     "LookAt, TwoBoneIk and FootIk are no longer components: they are nodes of the graph, and the game gives their target with set_entity or set_point.",
+    "Retarget knows skeletons that call the thigh Leg and the calf Shin.",
     "The .oxanim format changed: files of the previous version have to be converted.",
     "Rooms far from a window get darker than before. Render Settings > Global Illumination > Sky Leaking lets some light in: try 0.05.",
     "r.patina.crown_openness, how much sky gets through a tree, takes the place of r.patina.sky_occlusion.",
@@ -32,6 +33,10 @@ fixed = [
 title = "The animation graph"
 text = "Double-click a .oxanim: state machines, layers, IK, look-at and feet are nodes, in the order you draw them. States and transitions are drawn too, and a double click goes inside. The game plays your changes at once, before you save."
 docs = "gameplay/animation"
+
+[[release.highlight]]
+title = "Add-ons"
+text = "Edit > Add-ons installs programs that bring panels, commands and documents of their own into the editor, docked like the others, with Undo and Save. To write one: oxide addon new."
 
 [[release.highlight]]
 title = "Watch it live"

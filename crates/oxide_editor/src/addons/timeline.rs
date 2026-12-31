@@ -138,6 +138,8 @@ pub struct TimelineView {
     spot: Spot,
     id: String,
     model: Timeline,
+    /// The last one that came: during a drag the model stays the one of its beginning.
+    latest: Timeline,
     clock: Entity<Clock>,
     focus: FocusHandle,
     /// Pixels per second; `None`: all of it is in view.
@@ -148,7 +150,6 @@ pub struct TimelineView {
     drag: Option<Drag>,
     /// The end of the last drag, until the view of the add-on has it.
     held: Option<(Timeline, Instant)>,
-    /// The model that came while something was held.
     menu: Option<ContextMenu>,
     selected: Vec<String>,
     _clock: Subscription,
@@ -162,6 +163,7 @@ impl TimelineView {
             spot,
             id,
             model: Timeline::default(),
+            latest: Timeline::default(),
             clock,
             focus: cx.focus_handle(),
             zoom: None,
@@ -177,7 +179,13 @@ impl TimelineView {
 
     /// The view has this timeline now.
     pub fn show(&mut self, timeline: &Timeline, cx: &mut Context<Self>) {
-        if self.model == *timeline {
+        let new = self.latest != *timeline;
+        if new {
+            self.latest = timeline.clone();
+        }
+        let dragging = self.drag.as_ref().is_some_and(|drag| drag.moved && !matches!(drag.what, What::Playhead | What::Pan));
+        let held = !new && self.held.as_ref().is_some_and(|(_, since)| since.elapsed() < HOLD);
+        if dragging || held || self.model == *timeline {
             return;
         }
         if self.model.clock != timeline.clock {

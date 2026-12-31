@@ -742,7 +742,7 @@ mod tests {
         use oxide_protocol::animation::AnimGraphDef;
         let def = AnimGraphDef::from_ron(&NewAsset::Animation.text("Hero", Some("hero.glb"), &["Idle".into(), "Run".into()]).unwrap()).unwrap();
         assert_eq!(def.validate(), Vec::<String>::new());
-        for what in NewAsset::ALL {
+        for what in NewAsset::OWN {
             assert_eq!(AssetKind::from_path(&format!("x.{}", what.extension())), Some(what.kind()));
             assert!(!what.text("Rock", Some("a.oxmat"), &["Idle".into()]).unwrap().is_empty());
         }

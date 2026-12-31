@@ -164,7 +164,7 @@ fn app_with(def: &AnimGraphDef) -> (App, Entity, Vec<Entity>) {
     };
     world.resource_mut::<AnimGraphLibrary>().entries.insert(
         "test.oxanim".into(),
-        GraphEntry { asset: None, gltfs: Vec::new(), status: GraphStatus::Ready, compiled: Some(Arc::new(compiled)), dirty: false, last_used: 0 },
+        GraphEntry { asset: None, gltfs: Vec::new(), given: None, status: GraphStatus::Ready, compiled: Some(Arc::new(compiled)), dirty: false, last_used: 0 },
     );
 
     // Entities: the character with the Animator and the skeleton below it.

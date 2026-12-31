@@ -287,4 +287,8 @@ pub struct PreviewFrame {
     pub error: Option<String>,
     #[serde(default)]
     pub camera: Option<PreviewCamera>,
+    /// How much larger the character is than the one of the clip: its movement is this many
+    /// times that of the file. 0: not known.
+    #[serde(default)]
+    pub scale: f32,
 }

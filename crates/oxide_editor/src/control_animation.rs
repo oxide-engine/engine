@@ -6,7 +6,7 @@ use crate::panels::anim_document::{AnimSession, Selection};
 use crate::panels::anim_edit::{self, Inside, NewNode, Place};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::App;
-use oxide_protocol::animation::{AnimGraphDef, Motion, ParamValue};
+use oxide_protocol::animation::{AnimGraphDef, ClipDef, Motion, ParamValue};
 use serde_json::{Value, json};
 
 /// What is open in the editor of `path`: the place, the choice, the state of the draft.
@@ -174,6 +174,18 @@ fn apply(def: &mut AnimGraphDef, edit: &Value, bones: &[String]) -> Result<Value
             Ok(json!(anim_edit::add_state(place.states_mut(def).ok_or_else(no_machine)?, &name, motion, at)))
         }
         "add_transition" => anim_edit::add_transition(place.states_mut(def).ok_or_else(no_machine)?, &need("from")?, &need("to")?).map(|index| json!(index)),
+        "add_clip" => {
+            let clip: ClipDef = serde_json::from_value(edit.get("value").cloned().ok_or("add_clip: \"value\" required")?).map_err(|err| err.to_string())?;
+            if clip.name.is_empty() || clip.source.is_empty() {
+                return Err("add_clip: \"name\" and \"source\" (<glb>#<animation>) required".into());
+            }
+            // The same name again: the clip was made again.
+            match def.clips.iter_mut().find(|known| known.name == clip.name) {
+                Some(known) => *known = clip,
+                None => def.clips.push(clip),
+            }
+            Ok(Value::Null)
+        }
         "add_param" => {
             let value = serde_json::from_value::<ParamValue>(edit.get("default").cloned().unwrap_or(json!({ "Float": 0.0 }))).map_err(|err| err.to_string())?;
             let index = anim_edit::add_param(def, value);
@@ -291,6 +303,7 @@ mod tests {
         let mut def = def();
         let bones = ["neck_01".to_owned(), "Head".to_owned()];
         let edits = json!([
+            { "op": "add_clip", "value": { "name": "Wave", "source": "clips/wave.glb#wave", "retarget": true } },
             { "op": "add_state", "place": "Body", "name": "Run", "clip": "Run" },
             { "op": "add_param", "name": "speed" },
             { "op": "add_transition", "place": "Body", "from": "Idle", "to": "Run" },
@@ -311,6 +324,7 @@ mod tests {
         let look = serde_json::to_value(&def.graph.node("Eyes").unwrap().node).unwrap();
         assert_eq!((look["LookAt"]["max_angle"].as_f64(), look["LookAt"]["pose"].as_str()), (Some(60.0), Some("Body")));
         assert!(def.clip("Run").unwrap().root_motion);
+        assert!(def.clip("Wave").is_some_and(|clip| clip.retarget && clip.looping));
     }
 
     #[test]
