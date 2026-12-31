@@ -63,6 +63,19 @@ impl FacetSupport {
         }
     }
 
+    /// A card that lacks some features, for the tests.
+    #[cfg(test)]
+    pub(crate) fn lacking(missing: WgpuFeatures) -> Self {
+        Self {
+            adapter: String::new(),
+            missing,
+            max_buffer_size: 0,
+            max_storage_buffer_binding_size: 0,
+            max_compute_workgroups_per_dimension: 0,
+            max_binding_array_elements: material::MAX_ALPHA_TEXTURES,
+        }
+    }
+
     fn tell(&self) {
         if self.supported() {
             info!(
@@ -228,6 +241,10 @@ impl Plugin for FacetPlugin {
             .init_resource::<render::FacetViewBufferCache>()
             .init_resource::<render::PixelError>()
             .init_resource::<super::far_shadows::FarShadowMaps>()
+            // Of `virtual_shadows`, which Facet asks and tells: off where its plugin is not.
+            .init_resource::<crate::virtual_shadows::VirtualShadowSettings>()
+            .init_resource::<crate::virtual_shadows::VirtualShadows>()
+            .init_resource::<crate::virtual_shadows::ShadowChanges>()
             .init_resource::<render::FacetReadbacks>()
             .init_resource::<render::StreamingFeedback>()
             .init_resource::<super::texture_feedback::TextureFeedback>()
@@ -287,6 +304,7 @@ impl Plugin for FacetPlugin {
                     render::prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     material::prepare_material_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     render::prepare_shadow_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                    render::prepare_virtual_shadow_groups.in_set(RenderSystems::PrepareBindGroups).after(render::prepare_shadow_bind_groups),
                     render::prepare_readbacks.in_set(RenderSystems::PrepareResources),
                     render::read_counters.in_set(RenderSystems::Cleanup),
                     super::texture_feedback::prepare.in_set(RenderSystems::PrepareBindGroups),

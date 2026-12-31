@@ -101,8 +101,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let receives_shadows = (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
     let view_z = dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), pbr.world_position);
-    var shadow = 1.0;
-    if receives_shadows
+    // What is turned away from the sun has none of its light to lose, and no shadow worth
+    // looking up.
+    let faces = dot(N, (*light).direction_to_light.xyz) > 0.0;
+    var shadow = select(0.0, 1.0, faces);
+    if faces && receives_shadows
         && ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
         shadow = fetch_directional_shadow(sun_index(), pbr.world_position, pbr.world_normal, view_z, in.position.xy);
     }

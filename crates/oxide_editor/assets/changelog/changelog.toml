@@ -10,10 +10,14 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
-date = "2026-12-30"
-title = "Sharper leaves, and grass with shadows"
-summary = "Leaves and grass keep their fine detail, also while you walk, and grass casts shadows and is seen farther."
+date = "2026-12-31"
+title = "Shadows as fine as the screen"
+summary = "Virtual shadow maps for the sun, grass that casts shadows, and leaves that keep their fine detail while you walk."
 also = [
+    "Virtual shadow maps are on from the Medium level up. At Low, and on cards without Virtual Geometry, the sun keeps its cascades. r.shadows.virtual 0 gives them back.",
+    "Virtual shadow maps take 130 to 180 MB more of video memory at High.",
+    "Beyond 50 to 70 metres the shadow of a plant in the wind stands still.",
+    "Raising the shadows from Low while a game runs compiles its shaders again: parts of the scene are missing for a few seconds.",
     "r.temporal_sharpness says how sharp TSR and TAA are: 6 by default, 2.3 for the softer picture of before.",
     "r.shadows.plant_reach says how far a plant casts a shadow, in times its height. The quality levels set it.",
     "Models with Virtual Geometry are converted again the first time a project is opened: it takes a minute or two.",
@@ -22,7 +26,14 @@ fixed = [
     "Plants in the wind had a motion that was not there, and TSR and TAA blurred them.",
     "Some blades of grass of the Landscape template were wide triangles.",
     "Roofs of thick stone slabs lost pieces from 60 metres away.",
+    "What global illumination saves on the disk only grew. It now stays under 2 GB, for all games together (r.patina.saved_fields_mib).",
 ]
+
+[[release.highlight]]
+title = "Virtual shadow maps"
+text = "Every pixel gets a shadow of the sun about as fine as itself, near and far, and only what the screen looks at is drawn. Single stems and leaves have a shadow of their own on the ground. In the samples, with upscaling, the graphics card spends up to a third less time on a frame."
+media = "virtual-shadows.webp"
+docs = "rendering/virtual-shadows"
 
 [[release.highlight]]
 title = "Grass with depth"
@@ -34,6 +45,12 @@ docs = "rendering/overview"
 title = "Sharp while you move"
 text = "Temporal anti-aliasing (TSR and TAA) blurred leaves as soon as the camera moved. Walking or looking around, a wood now keeps three to six times the fine detail it had."
 docs = "rendering/overview"
+
+[[release.highlight]]
+title = "See what the shadows do"
+text = "Visualize > Virtual Shadow Map shows the shadow of the sun by itself, how fine it is at each point, and which parts are kept from one frame to the next and which are drawn again."
+media = "shadow-views.webp"
+docs = "rendering/virtual-shadows"
 
 [[release]]
 date = "2026-12-30"

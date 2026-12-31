@@ -101,8 +101,8 @@ mod tests {
     /// The clock of the standard library panics in a browser, and the compiler does not say so.
     #[test]
     fn the_runtime_asks_this_clock() {
-        /// Only on Windows.
-        const NOT_IN_A_BROWSER: [&str; 1] = ["spout.rs"];
+        /// One is only on Windows, the others are tests.
+        const NOT_IN_A_BROWSER: [&str; 2] = ["spout.rs", "tests.rs"];
         fn look(folder: &std::path::Path, wrong: &mut Vec<String>) {
             for entry in std::fs::read_dir(folder).unwrap().flatten() {
                 let path = entry.path();

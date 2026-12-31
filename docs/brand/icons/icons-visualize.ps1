@@ -15,4 +15,15 @@ function Icon-shader-complexity {
     Unite (Shapes @((Box 6 38 14 20 3), (Box 25 24 14 34 3), (Box 44 6 14 52 3))) | Out-Null
 }
 
-$script:VisualizeIcons = 'overview-final', 'shader-complexity'
+# Virtual Shadow Map: an object, and behind it its shadow made of pages.
+function Icon-virtual-shadow {
+    $parts = @((Box 4 4 32 32 5))
+    foreach ($x in 18, 29, 40, 51) {
+        foreach ($y in 18, 29, 40, 51) {
+            if ($x -ge 40 -or $y -ge 40) { $parts += Box $x $y 9 9 1.5 }
+        }
+    }
+    Unite (Shapes $parts) | Out-Null
+}
+
+$script:VisualizeIcons = 'overview-final', 'shader-complexity', 'virtual-shadow'

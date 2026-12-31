@@ -41,6 +41,7 @@ use oxide_render::material_graph::{GraphParams, LayerMaterial, LayerMaterials, L
 use oxide_render::materials::{shader_by_index, shader_index};
 use oxide_render::patina::surface_cache::PatinaInternal;
 use oxide_render::settings::RenderInternal;
+use oxide_render::virtual_shadows::StillShadowChanged;
 use std::sync::{Arc, Mutex};
 
 /// Mip levels of the normals and weights.
@@ -395,6 +396,9 @@ struct View {
     chunks: Vec<Entity>,
     lods: Vec<u8>,
     near: Near,
+    /// Where the ground is and the box of the world it fills, while it casts a shadow: what the
+    /// virtual shadow map of the sun is told when that changes.
+    casts: Option<(GlobalTransform, (Vec3, Vec3))>,
 }
 
 /// The patches of a terrain: entity `i` draws the patch in slot `i`.
@@ -1102,6 +1106,23 @@ pub(crate) fn tallest_canopy(def: &TerrainDef) -> f32 {
     def.layers.iter().map(|layer| canopy_rise(def, layer).x).fold(0.0, f32::max)
 }
 
+/// The box of the world over a piece of ground, from one corner of it to the other and from its
+/// lowest to its highest point.
+fn box_of_ground(transform: &GlobalTransform, corners: [Vec2; 2], range: (f32, f32)) -> (Vec3, Vec3) {
+    let world = |x: usize, y: usize, z: f32| transform.transform_point(over_ground(Vec2::new(corners[x].x, corners[y].y), z));
+    let points = [range.0, range.1].map(|z| [world(0, 0, z), world(1, 0, z), world(0, 1, z), world(1, 1, z)]);
+    let points = points.as_flattened().iter().copied();
+    (points.clone().fold(Vec3::INFINITY, Vec3::min), points.fold(Vec3::NEG_INFINITY, Vec3::max))
+}
+
+/// The same over all of it, with its woods.
+fn whole_ground(state: &TerrainState, transform: &GlobalTransform) -> (Vec3, Vec3) {
+    let (low, high) = state.infos().iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), chunk| (low.min(chunk.min), high.max(chunk.max)));
+    let grid = state.data().chunks();
+    let corners = [UVec2::ZERO, grid * CHUNK_QUADS].map(|corner| state.scale().to_local(corner.as_vec2()));
+    box_of_ground(transform, corners, (low, high + tallest_canopy(state.def())))
+}
+
 /// Lowest and highest point of the ground of a patch, as far as its relief goes.
 fn patch_bounds(state: &TerrainState, patch: &near::Patch) -> Aabb {
     let (data, scale) = (state.data(), state.scale());
@@ -1131,6 +1152,7 @@ fn update_chunks(
     near_pipelines: Res<NearPipelines>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut views: ResMut<Views>,
+    mut shadows: Option<ResMut<Messages<StillShadowChanged>>>,
     scene: Query<(Entity, &Terrain, &GlobalTransform, &InheritedVisibility)>,
     cameras: Query<(&Camera, &Projection, &GlobalTransform), SceneCamera>,
     mut chunks: Query<
@@ -1139,6 +1161,11 @@ fn update_chunks(
     >,
     mut globals: Query<&mut GlobalTransform, (Or<(With<TerrainChunk>, With<TerrainPatch>)>, Without<Terrain>, Without<Camera3d>)>,
 ) {
+    let mut tell = |low: Vec3, high: Vec3| {
+        if let Some(shadows) = &mut shadows {
+            shadows.write(StillShadowChanged { low, high });
+        }
+    };
     // Chunks of terrains that disappeared or changed grid.
     views.0.retain(|entity, view| {
         let keep = scene.get(*entity).is_ok_and(|(_, terrain, _, _)| {
@@ -1150,6 +1177,9 @@ fn update_chunks(
         if !keep {
             for &chunk in view.chunks.iter().chain(&view.near.entities) {
                 commands.entity(chunk).try_despawn();
+            }
+            if let Some((_, (low, high))) = view.casts {
+                tell(low, high);
             }
         }
         keep
@@ -1244,7 +1274,9 @@ fn update_chunks(
                     let i = (chunk.y * grid.x + chunk.x) as usize;
                     let mut spawned = commands.spawn((
                         TerrainChunk { terrain: entity, coord: chunk },
-                        (EditorOnly, oxide_remote::FramedWith(entity)),
+                        // The ground stands still whatever mesh draws it: the virtual shadow
+                        // map of the sun draws its shadow once.
+                        (EditorOnly, oxide_remote::FramedWith(entity), oxide_render::virtual_shadows::ShadowStandsStill),
                         Mesh3d(gpus.grids[level(lods[i])].clone()),
                         MeshMaterial3d(gpu.material.clone()),
                         MeshTag::new(tag(chunk)),
@@ -1267,8 +1299,21 @@ fn update_chunks(
                 chunks: spawned,
                 lods: lods.clone(),
                 near: Near::default(),
+                casts: None,
             }
         });
+        // All the ground has another shadow, or none, where it appears, is hidden or shown, or is
+        // moved. (`ShadowStandsStill`: its patches say nothing by themselves.)
+        let casts = (visible && terrain.cast_shadows).then_some(*transform);
+        if view.casts.map(|(at, _)| at) != casts {
+            let now = casts.map(|at| (at, whole_ground(state, &at)));
+            for (_, (low, high)) in [view.casts, now].into_iter().flatten() {
+                tell(low, high);
+            }
+            view.casts = now;
+        }
+        // Where the ground is another one, from its lowest to its highest point, before and now.
+        let mut range = (f32::INFINITY, f32::NEG_INFINITY);
         for (i, chunk) in coords.enumerate() {
             // Those just born are not here yet: they were born as they must be.
             let Ok((mut mesh, mut current, mut bounds, mut place, mut visibility, mut inherited)) = chunks.get_mut(view.chunks[i]) else { continue };
@@ -1279,8 +1324,12 @@ fn update_chunks(
             let now = shown_as(lods[i]);
             visibility.set_if_neq(now.0);
             inherited.set_if_neq(now.1);
-            if state.current.heights.is_some() {
-                bounds.set_if_neq(aabb(chunk));
+            if let Some(rect) = &state.current.heights {
+                let now = aabb(chunk);
+                if rect.min.cmple((chunk + UVec2::ONE) * CHUNK_QUADS).all() && rect.max.cmpge(chunk * CHUNK_QUADS).all() {
+                    range = (range.0.min(bounds.min().z).min(now.min().z), range.1.max(bounds.max().z).max(now.max().z));
+                }
+                bounds.set_if_neq(now);
             }
             if place.set_if_neq(local)
                 && let Ok(mut global) = globals.get_mut(view.chunks[i])
@@ -1289,6 +1338,16 @@ fn update_chunks(
             }
         }
         view.lods = lods;
+        if let Some(rect) = &state.current.heights
+            && range.0 <= range.1
+        {
+            let (low, high) = box_of_ground(transform, [rect.min, rect.max].map(|corner| state.scale().to_local(corner.as_vec2())), range);
+            tell(low, high);
+            // Where it will have been when it goes.
+            if let Some((at, whole)) = &mut view.casts {
+                *whole = whole_ground(state, at);
+            }
+        }
 
         let near = &mut view.near;
         let changed = near.assign(patches);
@@ -1297,7 +1356,9 @@ fn update_chunks(
             let slot = &near.slots[near.entities.len()];
             let mut spawned = commands.spawn((
                 TerrainPatch,
-                (EditorOnly, oxide_remote::FramedWith(entity)),
+                // These are handed from place to place as the camera goes, and the ground under
+                // them stands still.
+                (EditorOnly, oxide_remote::FramedWith(entity), oxide_render::virtual_shadows::ShadowStandsStill),
                 Mesh3d(gpus.grids[0].clone()),
                 MeshMaterial3d(gpu.near_material.clone()),
                 MeshTag::new(near.entities.len() as u32),
@@ -1353,6 +1414,16 @@ fn patch_buffer<'a>(all: impl Iterator<Item = &'a Near>) -> Vec<UVec4> {
 mod tests {
     use super::*;
     use oxide_protocol::terrain::FoliageType;
+
+    #[test]
+    fn the_box_of_a_piece_of_ground_holds_it_wherever_it_is() {
+        let corners = [Vec2::new(-10.0, -20.0), Vec2::new(30.0, 40.0)];
+        assert_eq!(box_of_ground(&GlobalTransform::IDENTITY, corners, (-1.0, 5.0)), (Vec3::new(-10.0, -20.0, -1.0), Vec3::new(30.0, 40.0, 5.0)));
+        // Turned a quarter about the vertical and moved.
+        let turned = GlobalTransform::from(Transform::from_xyz(100.0, 0.0, 7.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)));
+        let (low, high) = box_of_ground(&turned, corners, (-1.0, 5.0));
+        assert!((low - Vec3::new(60.0, -10.0, 6.0)).length() < 1e-3 && (high - Vec3::new(120.0, 30.0, 12.0)).length() < 1e-3, "{low} {high}");
+    }
 
     #[test]
     fn the_systems_have_compatible_access() {

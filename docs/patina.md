@@ -295,8 +295,20 @@ What exists:
   - up to 128 voxels per axis, density of 10 voxels/m;
   - test against the analytic SDF of a cube.
 - **`patina::sdf`**: background bake (`AsyncComputeTaskPool`, rayon inside)
-  the first time a mesh appears with at least one Patina camera. Disk cache
-  in `%LOCALAPPDATA%\OxideEngine\patina-cache`, with an FNV key of the content.
+  the first time a mesh appears with at least one Patina camera.
+- **`patina::saved`**, the fields kept from one run to the next, in
+  `%LOCALAPPDATA%\OxideEngine\patina-cache` (`OXIDE_CACHE_DIR` says another folder instead of
+  `OxideEngine`), shared by all the games of the user:
+  - one compressed file for each mesh, with the fields and the cards of all its pieces, named after their
+    content. The same mesh with another material adds its cards to it;
+  - a field is saved when its mesh has been in the world for 10 seconds, so that one that a script or a brush makes
+    again and again leaves nothing. One that is made in a few milliseconds (fewer than 1000 triangles and 64 bricks)
+    is never saved: opening a file that was not read for a while takes longer;
+  - the folder has a ceiling, `r.patina.saved_fields_mib` (2048; 0 keeps nothing). 20 seconds after the start, and
+    again when an eighth of it was written, a thread takes away the files that nobody read for longest, whatever their
+    format. Reading a file moves its date, at most once a day;
+  - packaging a game reads the folder and writes only in the project (`oxide_import::fields`), and a world without
+    `PatinaPlugin`, as in the tests, has no folder.
 - **`patina::sdf_gpu`**:
   - 3D R8 atlas of 512×512 texels and as many layers as `r.patina.distance_field_mib` pays for (64 MiB: 131,072
     bricks; 32 at Low, 128 at Ultra). It follows the quality and not the memory of the GPU, so that a level looks the

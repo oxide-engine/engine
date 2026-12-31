@@ -225,7 +225,7 @@ fn ball_of_copies(bulk: &FacetInstances, facets: Option<&Assets<FacetAsset>>) ->
 
 /// The layers of a caster, without those that Patina adds for a moment to capture its cards:
 /// no light has them.
-fn layers_of(layers: Option<&RenderLayers>) -> RenderLayers {
+pub(crate) fn layers_of(layers: Option<&RenderLayers>) -> RenderLayers {
     let Some(layers) = layers else { return RenderLayers::default() };
     if layers.bits().len() * 64 <= CAPTURE_LAYER_BASE {
         return layers.clone();

@@ -22,6 +22,8 @@ mod lists;
 #[cfg(feature = "bevy")]
 pub mod radiance_cache;
 #[cfg(feature = "bevy")]
+mod saved;
+#[cfg(feature = "bevy")]
 pub mod scene;
 #[cfg(feature = "bevy")]
 pub mod sdf;

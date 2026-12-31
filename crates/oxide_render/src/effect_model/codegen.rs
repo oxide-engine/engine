@@ -1019,7 +1019,7 @@ fn ribbon_fragment(in: VertexOutput, textured: bool, soft: f32) -> vec4<f32> {
 const LIT_IMPORTS: &str = "import bevy_pbr::render::mesh_view_bindings::{view, lights, clustered_lights};
 import bevy_pbr::render::mesh_view_types::{DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE};
 import bevy_pbr::render::shadow_sampling::sample_shadow_map_hardware;
-import bevy_pbr::render::shadows::{get_cascade_index, world_to_directional_light_local};
+import bevy_pbr::render::shadows::{get_cascade_index, world_to_directional_light_local, vsm_is_virtual, vsm_point_shadow};
 import bevy_pbr::render::clustered_forward as clustering;
 import bevy_pbr::render::pbr_lighting::getDistanceAttenuation;
 ";
@@ -1045,6 +1045,10 @@ fn sun_visibility(index: u32, world: vec3<f32>, view_z: f32) -> f32 {
     let light = &lights.directional_lights[index];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
         return 1.0;
+    }
+    // A sun with a virtual shadow map (`virtual_shadows`) has no cascades to look in.
+    if vsm_is_virtual((*light).shadow_depth_bias) {
+        return vsm_point_shadow(world);
     }
     let cascade = get_cascade_index(index, view_z);
     if cascade >= (*light).num_cascades {

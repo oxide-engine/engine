@@ -56,6 +56,10 @@ use crate::ground::GroundBindings;
 use crate::virtual_texture::stream::{FIRST_FACET_BINDING, VirtualTextureBindings};
 use crate::view_style::ViewStyle;
 
+mod virtual_shadows;
+
+pub(crate) use virtual_shadows::{VirtualCasters, VirtualPipelines, prepare_virtual_shadow_groups};
+
 /// `MODE_WIREFRAME` of `facet.wesl`: not a debug view, the camera chooses it.
 const MODE_WIREFRAME: u32 = 11;
 
@@ -184,6 +188,9 @@ pub(crate) struct FacetPipelines {
     resolve_material: CachedRenderPipelineId,
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
+    cull_shader: Handle<Shader>,
+    /// The pipelines that draw into the pages of a virtual shadow map, from the first one on.
+    virtual_shadows: OnceLock<VirtualPipelines>,
     fullscreen: VertexState,
 }
 
@@ -542,6 +549,8 @@ pub(crate) fn init_pipelines(
         hzb_next_layout,
         resolve: HashMap::new(),
         shader,
+        cull_shader,
+        virtual_shadows: OnceLock::new(),
         fullscreen: fullscreen.to_vertex_state(),
     });
 }
@@ -691,6 +700,10 @@ struct ExtractedInstance {
     /// It moves, or did a moment ago: the shadow maps that stay do not hold it
     /// (`far_shadows.rs`).
     moving: bool,
+    /// It has moved since it appeared, with the virtual shadow maps on: their pages that
+    /// stand still do not hold it, ever again, and it is drawn at every frame into those of
+    /// what moves (`docs/virtual-shadow-maps.md`). It stays among those written at every frame.
+    moved: bool,
     material: super::material::InstanceMaterial,
     /// Views draw only the instances with a layer in common (like Bevy).
     layers: RenderLayers,
@@ -714,18 +727,57 @@ struct Live {
 pub(crate) struct ExtractedInstances {
     live: EntityHashMap<Live>,
     frame: u32,
+    /// The virtual shadow maps are on: what moves once is told apart for good.
+    keeps_moved: bool,
+    /// Instances that stand still and appeared, and those that stood still and went away,
+    /// changed or began to move, as they were: what the virtual shadow maps hold is not that.
+    changes: Vec<StillChange>,
 }
+
+/// An instance that stands still and is not as the virtual shadow maps have it.
+struct StillChange {
+    asset: AssetId<FacetAsset>,
+    mesh: u32,
+    world_from_local: Affine3A,
+    material: super::material::InstanceMaterial,
+    /// It is there from now on; if not, it was there until now.
+    appeared: bool,
+}
+
+/// More instances than this that change at a time are not followed one by one.
+const MOST_STILL_CHANGES: usize = 4096;
 
 impl ExtractedInstances {
     pub(crate) fn materials(&self) -> impl Iterator<Item = super::material::InstanceMaterial> + '_ {
         self.live.values().map(|live| live.instance.material)
     }
 
-    /// In every view the moving ones come last, as a range of their own.
+    /// In every view those that have moved come last, and the moving ones last among them:
+    /// each a range of its own.
     fn in_order(&self) -> Vec<&ExtractedInstance> {
         let mut all: Vec<&ExtractedInstance> = self.live.values().map(|live| &live.instance).collect();
-        all.sort_unstable_by_key(|instance| (instance.moving, instance.entity));
+        all.sort_unstable_by_key(|instance| (instance.moved, instance.moving, instance.entity));
         all
+    }
+
+    /// An instance that stands still is not as the shadow maps that stay have it.
+    fn changes(&mut self, asset: AssetId<FacetAsset>, mesh: u32, world_from_local: Affine3A, material: super::material::InstanceMaterial, appeared: bool) {
+        // With the virtual shadow maps off nobody asks, and what moves would say it at every
+        // frame. (On, more than so many is a level that loads: nobody follows them one by one.)
+        if self.keeps_moved && self.changes.len() < MOST_STILL_CHANGES {
+            self.changes.push(StillChange { asset, mesh, world_from_local, material, appeared });
+        }
+    }
+
+    /// An instance is gone.
+    fn forget(&mut self, entity: Entity, bulk: &mut super::bulk::BulkInstances) {
+        let live = self.live.remove(&entity).map(|live| live.instance);
+        let still = bulk.lift(entity);
+        if let Some(instance) = live.filter(|instance| !instance.moved) {
+            self.changes(instance.asset, instance.mesh, instance.world_from_local, instance.material, false);
+        } else if let Some(still) = still {
+            self.changes(still.asset, still.mesh, still.world_from_local, still.material, false);
+        }
     }
 }
 
@@ -767,16 +819,17 @@ pub(crate) fn extract_instances(
     mut losses: InstanceLosses,
     debug: Extract<Option<Res<FacetDebugView>>>,
     cpu_cut: Res<CpuCut>,
+    virtual_shadows: Option<Res<crate::virtual_shadows::VirtualShadowSettings>>,
     mut instances: ResMut<ExtractedInstances>,
     mut bulk: ResMut<super::bulk::BulkInstances>,
     mut commands: Commands,
 ) {
     let (instances, bulk) = (&mut *instances, &mut *bulk);
     instances.frame = instances.frame.wrapping_add(1);
+    instances.keeps_moved = virtual_shadows.is_some_and(|settings| settings.enabled);
     let look = |entity: Entity, (mesh, transform, visibility, material, graph_material, layers, paint): <InstanceParts as bevy::ecs::query::QueryData>::Item<'_, '_>, instances: &mut ExtractedInstances, bulk: &mut super::bulk::BulkInstances| {
         if !visibility.get() {
-            instances.live.remove(&entity);
-            bulk.lift(entity);
+            instances.forget(entity, bulk);
             return;
         }
         let world_from_local = transform.affine();
@@ -787,6 +840,7 @@ pub(crate) fn extract_instances(
             world_from_local,
             previous_world_from_local: world_from_local,
             moving: false,
+            moved: false,
             material: super::material::instance_material(material, graph_material),
             layers: layers.cloned().unwrap_or_default(),
             paint: paint.map(|paint| paint.0.clone()),
@@ -802,10 +856,7 @@ pub(crate) fn extract_instances(
     for entity in lost.into_iter().chain(watched) {
         match all.get(entity) {
             Ok(parts) => look(entity, parts, instances, bulk),
-            Err(_) => {
-                instances.live.remove(&entity);
-                bulk.lift(entity);
-            }
+            Err(_) => instances.forget(entity, bulk),
         }
     }
     instances.rest(bulk, !cpu_cut.0);
@@ -817,12 +868,13 @@ impl ExtractedInstances {
     /// if it stands still.
     fn look_at(&mut self, mut instance: ExtractedInstance, bulk: &mut super::bulk::BulkInstances, settle: bool) {
         let entity = instance.entity;
+        // As it was: where, for how long, whether it had moved, and what.
         let before = match self.live.get(&entity) {
-            Some(live) => Some((live.instance.world_from_local, live.still.saturating_add(1))),
-            None => bulk.settled.get(entity).map(|still| (still.world_from_local, far_shadows::MEMORY)),
+            Some(live) => Some((live.instance.world_from_local, live.still.saturating_add(1), live.instance.moved, (live.instance.asset, live.instance.mesh, live.instance.material))),
+            None => bulk.settled.get(entity).map(|still| (still.world_from_local, far_shadows::MEMORY, false, (still.asset, still.mesh, still.material))),
         };
         let still = match before {
-            Some((before, still)) => {
+            Some((before, still, ..)) => {
                 instance.previous_world_from_local = before;
                 if before == instance.world_from_local { still } else { 0 }
             }
@@ -830,6 +882,19 @@ impl ExtractedInstances {
             None => far_shadows::MEMORY,
         };
         instance.moving = still < far_shadows::MEMORY;
+        instance.moved = self.keeps_moved && (still == 0 || before.is_some_and(|(_, _, moved, ..)| moved));
+        // What stood still and is not as it was, and what stands still and is new.
+        let as_before = before.is_some_and(|(world_from_local, _, moved, what)| {
+            moved == instance.moved && world_from_local == instance.world_from_local && what == (instance.asset, instance.mesh, instance.material)
+        });
+        if !as_before {
+            if let Some((world_from_local, _, false, (asset, mesh, material))) = before {
+                self.changes(asset, mesh, world_from_local, material, false);
+            }
+            if !instance.moved {
+                self.changes(instance.asset, instance.mesh, instance.world_from_local, instance.material, true);
+            }
+        }
         if settle && instance.can_settle() && bulk.settle(instance.settled()) {
             self.live.remove(&entity);
             return;
@@ -848,6 +913,8 @@ impl ExtractedInstances {
                 live.still = live.still.saturating_add(1);
                 live.instance.moving = live.still < far_shadows::MEMORY;
             }
+            // With the virtual shadow maps off nothing is told apart for having moved.
+            live.instance.moved &= self.keeps_moved;
             !(settle && live.instance.can_settle() && bulk.settle(live.instance.settled()))
         });
     }
@@ -856,7 +923,7 @@ impl ExtractedInstances {
 impl ExtractedInstance {
     /// Every view sees it, and it is what it is written as.
     fn can_settle(&self) -> bool {
-        !self.moving && self.paint.is_none() && self.layers == RenderLayers::default()
+        !self.moving && !self.moved && self.paint.is_none() && self.layers == RenderLayers::default()
     }
 
     fn settled(&self) -> super::settled::Still {
@@ -1005,6 +1072,7 @@ pub(crate) struct SyncStreaming(pub bool);
 pub(crate) fn update_streaming(
     mut gpu: ResMut<FacetGpuMeshes>,
     mut feedback: ResMut<StreamingFeedback>,
+    mut shadow_changes: ResMut<crate::virtual_shadows::ShadowChanges>,
     queue: Res<RenderQueue>,
 ) {
     let start = Instant::now();
@@ -1030,6 +1098,8 @@ pub(crate) fn update_streaming(
     }
     for (word, data) in streaming.take_uploads() {
         queue.write_buffer(&buffers.pages, word as u64 * 4, bytemuck::cast_slice(&data));
+        // What the virtual shadow maps drew without this detail has the shape of a coarser one.
+        shadow_changes.everywhere();
     }
     if streaming.take_changed() {
         queue.write_buffer(&buffers.page_table, 0, bytemuck::cast_slice(&streaming.page_table));
@@ -1074,7 +1144,11 @@ struct GpuOcclusion {
     camera: [f32; 4],
     /// See [`ShadowOptions::plant_reach`]; only the shadow views read it.
     plant_reach: f32,
-    _pad: [f32; 3],
+    /// In a virtual shadow map (`render/virtual_shadows.rs`): the instances that move by
+    /// themselves, the first and how many. They are drawn at every frame.
+    moving_first: u32,
+    moving_count: u32,
+    _pad: f32,
 }
 
 /// Depth pyramid of a view: two textures that alternate (the one
@@ -1213,6 +1287,9 @@ pub(crate) struct FacetViewResources {
     dynamic_range: (u32, u32),
     /// How many of them move: the last ones.
     moving: u32,
+    /// How many of them have moved (`ExtractedInstance::moved`): the last ones, the
+    /// moving ones among them.
+    moved: u32,
     visbuffer: CachedTexture,
     overdraw: CachedTexture,
     dummy: CachedTexture,
@@ -1302,7 +1379,7 @@ fn initial_args(cpu_count: Option<u32>) -> [u32; ARGS_WORDS] {
 pub(crate) fn prepare_views(
     mut commands: Commands,
     views: Query<(Entity, &ExtractedView, &ViewTarget, Option<&Msaa>, Option<&RenderLayers>)>,
-    instances: Res<ExtractedInstances>,
+    (mut instances, mut shadow_changes): (ResMut<ExtractedInstances>, ResMut<crate::virtual_shadows::ShadowChanges>),
     gpu: Res<FacetGpuMeshes>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
@@ -1329,9 +1406,49 @@ pub(crate) fn prepare_views(
             size.x as u64 * size.y as u64
         })
         .map(|(_, view, ..)| view.world_from_view.translation());
+    // What the virtual shadow maps are told: where what stands still changed, and where what
+    // has moved is now. Nothing when they are off.
+    let told = instances.keeps_moved;
+    if !told {
+        instances.changes.clear();
+    }
+    let box_of = |asset, mesh, world_from_local: &Affine3A, material: &super::material::InstanceMaterial| {
+        let (low, high) = gpu.mesh_aabb(gpu.mesh_index(asset, mesh)?)?;
+        let (low, high) = super::bulk::world_aabb(world_from_local, low, high);
+        let margin = Vec3::splat(extracted_materials.motion(material).margin);
+        Some((low - margin, high + margin))
+    };
+    if instances.changes.len() >= MOST_STILL_CHANGES {
+        instances.changes.clear();
+        shadow_changes.everywhere();
+    }
+    instances.changes.retain(|change| match box_of(change.asset, change.mesh, &change.world_from_local, &change.material) {
+        Some((low, high)) => {
+            if change.appeared {
+                shadow_changes.appeared(low, high);
+            } else {
+                shadow_changes.gone(low, high);
+            }
+            false
+        }
+        // It shows up when its mesh does. What went away before that was never seen.
+        None => change.appeared,
+    });
+    shadow_changes.moving.clear();
+    let instances = &*instances;
+    for instance in instances.live.values().map(|live| &live.instance).filter(|instance| told && instance.moved) {
+        shadow_changes.moving.extend(box_of(instance.asset, instance.mesh, &instance.world_from_local, &instance.material));
+    }
     let instances = instances.in_order();
     let dynamic = instances.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
+    shadow_changes.sways = told && (bulk.sways() || instances.iter().any(|instance| extracted_materials.motion(&instance.material).by_itself));
+    // (The batches of foliage say nothing here: they are made again all the time while the
+    // camera moves, and the virtual shadow maps draw the pages on screen again in turn while
+    // they do. `windows.rs`.) Meshes that have just loaded may be those of a batch.
+    if bulk.take_renumbered() {
+        shadow_changes.everywhere();
+    }
     let mut base = bulk.len();
     // One for each instance written after the bulk ones, view after view.
     let mut painted = Vec::new();
@@ -1342,7 +1459,7 @@ pub(crate) fn prepare_views(
         if mesh as usize >= gpu.meshes.len() {
             continue;
         }
-        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers, instance.entity, instance.moving, &instance.paint));
+        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers, instance.entity, (instance.moving, instance.moved), &instance.paint));
         previous_world.push(Mat4::from(instance.previous_world_from_local));
         gpu_instances.push(GpuInstance {
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
@@ -1350,7 +1467,7 @@ pub(crate) fn prepare_views(
             mesh,
             // The first filler carries the material index (`_pad0` in the
             // shaders), the last (`flags`) the World Position Offset margin.
-            _pad: [materials.slot(instance.material), 0, super::bulk::margin_flags(extracted_materials.margin(&instance.material))],
+            _pad: [materials.slot(instance.material), 0, super::bulk::motion_flags(extracted_materials.motion(&instance.material), 0.0)],
         });
     }
     let mut seen = Vec::new();
@@ -1362,10 +1479,11 @@ pub(crate) fn prepare_views(
         let mut view_previous = Vec::new();
         let mut view_entities = Vec::new();
         let mut view_paint = Vec::new();
-        let mut moving = 0;
-        for &(index, mesh, world_from_local, layers, main_entity, moves, paint) in &resolved {
+        let (mut moving, mut moved) = (0, 0);
+        for &(index, mesh, world_from_local, layers, main_entity, (moves, has_moved), paint) in &resolved {
             if layers.intersects(&view_layers) {
                 moving += moves as u32;
+                moved += has_moved as u32;
                 view_resolved.push((base + view_instances.len() as u32, mesh, world_from_local));
                 view_instances.push(gpu_instances[index as usize]);
                 view_previous.push(previous_world[index as usize]);
@@ -1445,7 +1563,9 @@ pub(crate) fn prepare_views(
             lod_camera,
             camera: lod_camera,
             plant_reach: 0.0,
-            _pad: [0.0; 3],
+            moving_first: 0,
+            moving_count: 0,
+            _pad: 0.0,
         };
         let enabled = !no_occlusion.0 && !cpu_cut.0;
         let first = match buffers.previous_clip_from_world {
@@ -1516,6 +1636,7 @@ pub(crate) fn prepare_views(
             uses_bulk,
             dynamic_range,
             moving,
+            moved,
             visbuffer,
             overdraw,
             dummy,
@@ -3067,7 +3188,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     shadow: Option<ResMut<FacetShadowBuffers>>,
     far_cascades: Res<FarCascades>,
     mut far_maps: ResMut<FarShadowMaps>,
-    (options, pixel_error): (Res<ShadowOptions>, Res<PixelError>),
+    (options, pixel_error, virtual_shadows): (Res<ShadowOptions>, Res<PixelError>, Res<crate::virtual_shadows::VirtualShadows>),
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     (view_uniforms, ground, tiles): (Res<ViewUniforms>, Option<Res<GroundBindings>>, Option<Res<VirtualTextureBindings>>),
@@ -3095,14 +3216,30 @@ pub(crate) fn prepare_shadow_bind_groups(
         .filter(|(_, _, light)| !matches!(light, bevy::pbr::LightEntity::Directional { .. }))
         .map(|(entity, view, _)| (entity, view))
         .collect();
-    let mut cameras: Vec<_> = views.iter().collect();
+    // With a virtual shadow map the cascades of the sun are squares of pages that Bevy draws
+    // its meshes into (`virtual_shadows::windows`): Facet draws into the pages themselves.
+    let mut cameras: Vec<_> = views
+        .iter()
+        .map(|(entity, view, res, lights_of)| {
+            let mut light_views = shadow_light_views(&lights, lights_of);
+            light_views.retain(|(light_view, _)| !virtual_shadows.is_square(*light_view));
+            // What the camera had for its cascades goes at once: when nothing else has a
+            // shadow map this returns before it gets to it, and Facet went on drawing the
+            // trees of the cascades of before into the squares.
+            if light_views.is_empty() {
+                commands.entity(entity).try_remove::<FacetShadowBindGroups>();
+            }
+            (entity, view, res, light_views)
+        })
+        .collect();
     cameras.sort_by_key(|(entity, ..)| *entity);
     let largest = cameras
         .iter()
-        .flat_map(|(_, _, _, lights_of)| shadow_light_views(&lights, *lights_of))
+        .flat_map(|(.., light_views)| light_views.iter().copied())
         .chain(shared.iter().copied())
         .fold(UVec2::ZERO, |size, (_, light)| size.max(light.viewport.zw()));
     if largest == UVec2::ZERO {
+        far_maps.clear();
         return;
     }
     // Without the software raster the texture is only bound, never written.
@@ -3133,7 +3270,9 @@ pub(crate) fn prepare_shadow_bind_groups(
                 lod_camera: if options.camera_lod { camera } else { lod_light(light_view, options.texel_error) },
                 camera,
                 plant_reach: options.plant_reach,
-                _pad: [0.0; 3],
+                moving_first: 0,
+                moving_count: 0,
+                _pad: 0.0,
             }),
             usage: BufferUsages::STORAGE,
         });
@@ -3242,9 +3381,9 @@ pub(crate) fn prepare_shadow_bind_groups(
     // of the shadow map while the next map is being made.
     far_views.clear();
     let mut far_pieces = HashMap::new();
-    for (_, view, _, lights_of) in &cameras {
+    for (_, view, _, light_views) in &cameras {
         let camera_pos = view.world_from_view.translation();
-        for (light, light_view) in shadow_light_views(&lights, *lights_of) {
+        for &(light, light_view) in light_views {
             let size = light_view.viewport.zw();
             let Some(piece) = far_maps.prepare(light_view.retained_view_entity, size, &far_cascades, &device, &far_layout) else { continue };
             let piece = piece.map(|(piece, of)| {
@@ -3260,11 +3399,11 @@ pub(crate) fn prepare_shadow_bind_groups(
     let far_binding = far_views.binding();
     // Counter slots: the cascades of the first camera, then the shared views.
     let mut next_slot = 0u32;
-    for (index, (entity, view, res, lights_of)) in cameras.iter().enumerate() {
+    for (index, (entity, view, res, light_views)) in cameras.iter().enumerate() {
         let camera = lod_camera(view, pixel_error.0);
         let camera_pos = view.world_from_view.translation();
         let (mut cull, mut far) = (HashMap::new(), HashMap::new());
-        for (light, light_view) in shadow_light_views(&lights, *lights_of) {
+        for &(light, light_view) in light_views {
             let slot = if index == 0 { next_slot } else { u32::MAX };
             next_slot += (index == 0) as u32;
             let blocks = match far_pieces.remove(&light) {
@@ -3287,8 +3426,7 @@ pub(crate) fn prepare_shadow_bind_groups(
         }
         // The first camera keeps its groups with shared lights alone: its
         // shadow pass copies the counters of all the light views.
-        let any = lights_of.is_some_and(|lights| !lights.lights.is_empty());
-        if !any && cull.is_empty() && far.is_empty() && (index > 0 || shared.is_empty()) {
+        if light_views.is_empty() && cull.is_empty() && far.is_empty() && (index > 0 || shared.is_empty()) {
             commands.entity(*entity).remove::<FacetShadowBindGroups>();
         } else {
             commands.entity(*entity).insert(groups(res, cull, far, far_binding.as_ref()));

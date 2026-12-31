@@ -461,14 +461,7 @@ mod tests {
             .add_systems(Update, replace_gltf_meshes);
         let mesh: Handle<Mesh> = app.world().resource::<AssetServer>().load("models/rock.glb#Mesh0/Primitive0");
         let other: Handle<Mesh> = app.world().resource::<AssetServer>().load("models/tree.glb#Mesh0/Primitive0");
-        let card = |missing| FacetSupport {
-            adapter: String::new(),
-            missing,
-            max_buffer_size: 0,
-            max_storage_buffer_binding_size: 0,
-            max_compute_workgroups_per_dimension: 0,
-            max_binding_array_elements: super::super::material::MAX_ALPHA_TEXTURES,
-        };
+        let card = FacetSupport::lacking;
         // Its asset is on its way for the whole test: the files are not there, and one that cannot
         // be read is not waited for.
         let coming = app.world().resource::<Assets<FacetAsset>>().reserve_handle();

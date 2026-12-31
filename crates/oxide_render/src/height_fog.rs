@@ -166,7 +166,7 @@ pub(crate) struct HeightFogShader {
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct HeightFogPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat), CachedRenderPipelineId>);
+pub(crate) struct HeightFogPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat, bool), CachedRenderPipelineId>);
 
 fn init_height_fog(
     mut commands: Commands,
@@ -222,16 +222,21 @@ pub(crate) fn height_fog(
     mut pipelines: ResMut<HeightFogPipelines>,
     pipeline_cache: Res<PipelineCache>,
     view_keys: Res<ViewKeyCache>,
+    virtual_shadows: Option<Res<crate::virtual_shadows::VirtualShadows>>,
     mut ctx: RenderContext,
 ) {
+    let virtual_sun = virtual_shadows.is_some_and(|shadows| shadows.has_the_sun_of(view.entity()));
     let (target, depth, extracted, view_bind_group, msaa, fog, clouds, cloud_map) = view.into_inner();
     let Some(shader) = shader else { return };
     let Some(mesh_key) = view_keys.get(&extracted.retained_view_entity) else { return };
     let view_key = MeshPipelineViewLayoutKey::from(*mesh_key);
     let multisampled = *msaa != Msaa::Off;
     let format = target.main_texture_format();
-    let id = *pipelines.0.entry((view_key, format)).or_insert_with(|| {
+    let id = *pipelines.0.entry((view_key, format, virtual_sun)).or_insert_with(|| {
         let mut defs: Vec<ShaderDefVal> = vec!["SHADOW_FILTER_METHOD_HARDWARE_2X2".into()];
+        if virtual_sun {
+            defs.push("VIRTUAL_SUN".into());
+        }
         if multisampled {
             defs.push("MULTISAMPLED".into());
         }

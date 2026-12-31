@@ -275,6 +275,8 @@ A plant of the terrain casts a shadow up to a distance that goes with its height
 the cascades that have texels for it, and a wood as far as it is seen. In the meadow of the Landscape template the grass casts at the price
 its shadows had without it: the far shadows of shrubs and saplings, that nobody saw, cost as much.
 
+All of this is for a sun that keeps its cascades: with `r.shadows.virtual` off (at the Low level of the shadows it is), on a card that does not run Facet, for a camera with MSAA or without a depth prepass, and for a second sun. Otherwise the brightest sun has a virtual shadow map in their place: a shadow texel of about a pixel at any distance, drawn only where the screen looks and kept until something changes ([virtual-shadow-maps.md](virtual-shadow-maps.md)).
+
 Both read `oxide.render.state` at intervals. The "pinned" inspector is the `DetailsPanel` in `pinned` mode: one entity and a component filter, read by itself via BRP.
 
 **Add** menu and `entity.create`: also `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.

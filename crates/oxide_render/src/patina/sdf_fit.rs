@@ -14,6 +14,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use super::scene::SdfSceneSnapshot;
+use super::saved::SavedFields;
 use super::sdf::{MeshData, MeshSdfLibrary, bake_again};
 use crate::facet::FacetMesh3d;
 use crate::scalability::RenderScalability;
@@ -74,6 +75,7 @@ fn levels(meshes: &[Bricks], capacity: u32) -> Vec<u8> {
 #[allow(clippy::type_complexity)]
 pub(super) fn fit(
     mut library: ResMut<MeshSdfLibrary>,
+    saved: Res<SavedFields>,
     snapshot: Res<SdfSceneSnapshot>,
     scalability: Option<Res<RenderScalability>>,
     meshes: Res<Assets<Mesh>>,
@@ -94,7 +96,7 @@ pub(super) fn fit(
     let levels = levels(&bricks, capacity);
     let mut waiting = false;
     for (id, level) in ids.iter().zip(&levels) {
-        waiting |= bake_again(&mut library, *id, *level, &meshes);
+        waiting |= bake_again(&mut library, &saved, *id, *level, &meshes);
     }
     // While meshes come and are made again there is nothing certain to say.
     if waiting || library.pending() > 0 {

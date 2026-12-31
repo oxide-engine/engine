@@ -24,7 +24,7 @@ use crate::patina::PatinaQuality;
 use crate::settings::{AmbientOcclusionQuality, CloudsSettings, HeightFogSettings, RenderSettings};
 use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
 use bevy::prelude::*;
-use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
+use oxide_cvar::{CvarAppExt, CvarHelp, CvarName, CvarRange};
 
 /// The rendering quality limits, registered as `r.*`.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
@@ -242,6 +242,28 @@ pub struct ShadowsScalability {
     pub sun_distance: f32,
     #[reflect(@CvarRange::new(0.0, 2000.0), @CvarHelp("How far from the camera a plant casts a shadow, in times its height: grass near, trees far. 0: as far as it is seen."))]
     pub plant_reach: f32,
+    #[reflect(@CvarName("virtual"), @CvarHelp("Virtual shadow maps for the sun: every pixel gets a shadow texel of about its own size, near and far, and only what the screen looks at is drawn. Off: the cascades. Needs a graphics card that runs Facet."))]
+    pub virtual_maps: bool,
+    #[reflect(@CvarRange::new(-2.0, 4.0), @CvarHelp("Virtual shadow maps: 0 is a shadow texel of about a screen pixel; each step up halves the resolution and takes a quarter of the pages."))]
+    pub virtual_resolution_bias: f32,
+    #[reflect(@CvarRange::new(256.0, 8190.0), @CvarHelp("Virtual shadow maps: pages of 128 texels in the pool, 64 kB each."))]
+    pub virtual_pool_pages: u32,
+    #[reflect(@CvarRange::new(64.0, 4096.0), @CvarHelp("Virtual shadow maps: the most pages drawn in one frame. The others wait, and show a coarser level meanwhile."))]
+    pub virtual_pages_per_frame: u32,
+    #[reflect(@CvarHelp("Virtual shadow maps: writes how many pages are asked for, kept and drawn in the log, every two seconds."))]
+    pub virtual_stats: bool,
+    #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, along its normal, in shadow texels. Less shows stripes on surfaces the sun grazes, more detaches the shadow from what casts it."))]
+    pub virtual_normal_offset: f32,
+    #[reflect(@CvarRange::new(0.0, 64.0), @CvarHelp("Virtual shadow maps: how far off a surface its shadow is read, towards the sun, in shadow texels."))]
+    pub virtual_depth_offset: f32,
+    #[reflect(@CvarRange::new(0.0, 1000.0), @CvarHelp("Virtual shadow maps: where a shadow texel is up to this many millimetres wide, what moves (leaves in the wind, objects) is drawn again at every frame and its shadow moves with it. Farther away the shadow of what sways stands still. 0: nothing is drawn again."))]
+    pub virtual_moving_texel: f32,
+    #[reflect(@CvarRange::new(0.0, 2048.0), @CvarHelp("Virtual shadow maps: the most pages drawn again at every frame for what moves."))]
+    pub virtual_moving_pages: u32,
+    #[reflect(@CvarRange::new(0.0, 100.0), @CvarHelp("Virtual shadow maps: what moves is not drawn with shadow texels finer than this many millimetres, however near the camera is. Finer costs more at every frame; what stands still is as fine as the screen either way."))]
+    pub virtual_moving_finest_texel: f32,
+    #[reflect(@CvarRange::new(1.0, 8.0), @CvarHelp("Virtual shadow maps: shadow texels the shape of what moves may be off by. What stands still is drawn once, to a texel; what moves is drawn at every frame, and its shadow goes through a penumbra and moves. With more than 2 one of the levels near the camera is not drawn, but filled from the next."))]
+    pub virtual_moving_error: f32,
 }
 
 impl Default for ShadowsScalability {
@@ -254,14 +276,29 @@ impl Default for ShadowsScalability {
             sun_cascades: 6,
             sun_distance: 1.0,
             plant_reach: 150.0,
+            virtual_maps: true,
+            virtual_resolution_bias: 0.0,
+            virtual_pool_pages: 2048,
+            virtual_pages_per_frame: 512,
+            virtual_stats: false,
+            virtual_normal_offset: 1.5,
+            virtual_depth_offset: 1.5,
+            virtual_moving_texel: 50.0,
+            virtual_moving_pages: 1024,
+            virtual_moving_finest_texel: 5.0,
+            virtual_moving_error: 3.0,
         }
     }
 }
 
 impl ShadowsScalability {
-    /// The sizes to give to the shadow maps: powers of two.
-    pub fn sizes(&self) -> (usize, usize) {
-        (power_of_two(self.directional_map_size), power_of_two(self.point_map_size))
+    /// The sizes to give to the shadow maps: powers of two. The pool of the virtual shadow maps
+    /// is made of layers of the size of the sun's, each drawn by a pass of its own: not of
+    /// small ones, whatever the cascades would have. `virtual_sun`:
+    /// [`crate::virtual_shadows::wanted`].
+    pub fn sizes(&self, virtual_sun: bool) -> (usize, usize) {
+        let sun = power_of_two(self.directional_map_size);
+        (if virtual_sun { sun.max(2048) } else { sun }, power_of_two(self.point_map_size))
     }
 }
 
@@ -431,13 +468,14 @@ pub(crate) fn build(app: &mut App) {
 /// (also on the first frame).
 pub fn apply_shadow_maps(
     scalability: Res<RenderScalability>,
+    support: Option<Res<crate::facet::FacetSupport>>,
     directional: Option<ResMut<DirectionalLightShadowMap>>,
     point: Option<ResMut<PointLightShadowMap>>,
 ) {
     if !scalability.is_changed() {
         return;
     }
-    let (sun, lamps) = scalability.shadows.sizes();
+    let (sun, lamps) = scalability.shadows.sizes(crate::virtual_shadows::wanted(&scalability.shadows, support.as_deref()));
     if let Some(mut directional) = directional
         && directional.size != sun
     {
@@ -520,7 +558,8 @@ mod tests {
         assert_eq!(power_of_two(3072), 4096);
         assert_eq!(power_of_two(1), 1);
         let shadows = ShadowsScalability { directional_map_size: 1000, point_map_size: 500, ..default() };
-        assert_eq!(shadows.sizes(), (1024, 512));
+        assert_eq!(shadows.sizes(false), (1024, 512));
+        assert_eq!(shadows.sizes(true), (2048, 512));
     }
 
     #[test]
@@ -542,6 +581,8 @@ mod tests {
             "r.shadows.directional_map_size",
             "r.shadows.soft_sun",
             "r.shadows.still_lights",
+            "r.shadows.virtual",
+            "r.shadows.virtual_resolution_bias",
             "r.shadows.point_map_size",
             "r.ssao.max_quality",
             "r.patina.max_quality",

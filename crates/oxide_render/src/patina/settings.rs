@@ -200,6 +200,14 @@ pub struct PatinaSettings {
         @CvarHelp("How much of the light of the sky gets through the crown of a tree to what is under it (0: the crowns are solid).")
     )]
     pub crown_openness: f32,
+    /// Ceiling of the folder where the distance fields of the meshes are kept from one run to
+    /// the next, in MiB: beyond it, those that no game read for longest go away. All the games
+    /// of the user share it. 0 keeps nothing, and every run makes its fields again.
+    #[reflect(
+        @CvarRange::new(0.0, 65536.0),
+        @CvarHelp("Disk space for the distance fields kept between runs, in MiB (0 keeps nothing).")
+    )]
+    pub saved_fields_mib: u32,
 }
 
 impl Default for PatinaSettings {
@@ -218,6 +226,7 @@ impl Default for PatinaSettings {
             reflections_denoise: 1.0,
             foliage_rt_distance: 70.0,
             foliage_rt_max_instances: 96,
+            saved_fields_mib: 2048,
         }
     }
 }

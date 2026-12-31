@@ -81,10 +81,51 @@ pub(crate) fn view_number(view: Visualization) -> u32 {
 /// condition is on a line of its own, before a declaration of one line.
 #[cfg(test)]
 pub(crate) fn plain(source: &str, in_material: bool) -> String {
+    plain_for(source, in_material, false)
+}
+
+/// [`plain`], with or without what draws into the virtual shadow maps (`VIRTUAL_SHADOWS` in
+/// the shaders of Facet). Those conditions also stand before a whole function, or before
+/// statements in braces that close at the start of a line.
+#[cfg(test)]
+pub(crate) fn plain_for(source: &str, in_material: bool, virtual_shadows: bool) -> String {
     let mut out = String::new();
     let (mut skip, mut importing) = (false, false);
+    // Leaving out what follows a condition on the virtual shadow maps: the next
+    // declaration, or everything up to the brace that closes it.
+    let (mut item, mut block) = (false, false);
     for line in source.lines() {
         importing |= line.starts_with("import ");
+        let condition = |text: &str| match line.strip_suffix(text) {
+            Some("@if(VIRTUAL_SHADOWS)") => Some(virtual_shadows),
+            Some("@if(!VIRTUAL_SHADOWS)") => Some(!virtual_shadows),
+            _ => None,
+        };
+        let left_out = if block {
+            block = line != "}";
+            true
+        } else if item {
+            // An attribute on a line of its own is of the same declaration.
+            item = line.starts_with('@') && !line.ends_with(';') && !line.ends_with('{');
+            block = line.ends_with('{');
+            true
+        } else if let Some(holds) = condition("") {
+            item = !holds;
+            true
+        } else if let Some(holds) = condition(" {") {
+            if holds {
+                out.push('{');
+            }
+            block = !holds;
+            true
+        } else {
+            false
+        };
+        if left_out {
+            out.push('\n');
+            importing &= !line.ends_with(';');
+            continue;
+        }
         match line.trim() {
             "@if(GROUND_IN_MATERIAL)" | "@if(VIRTUAL_TEXTURE_IN_MATERIAL)" => skip = !in_material,
             "@if(!GROUND_IN_MATERIAL)" | "@if(!VIRTUAL_TEXTURE_IN_MATERIAL)" => skip = in_material,
