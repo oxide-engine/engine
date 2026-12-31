@@ -107,7 +107,8 @@ Why this and not the others:
 
 **The other readers** look at a point in the air, without a pixel of their own: the height fog, the particles and Bevy's
 volumetric fog call one function, `vsm_point_shadow`, which reads one texel of a wide level (9 and up, texels of
-16 cm), where the pages around the camera are always there. They used to look in the cascades by themselves. The height
+16 cm), where the pages around the camera are always there, as far as three kilometres in the widest. They used to look
+in the cascades by themselves. The height
 fog asks along a ray (`vsm_ray_shadow`), and has no code of the cascades when the only sun is virtual.
 
 **The code goes in when the option is on.** Behind a branch it slowed down every shader that had it, run or not: the

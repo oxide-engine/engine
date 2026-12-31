@@ -272,14 +272,23 @@ fn mark(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-/// The four pages around the camera of the view in the wide levels: fog, particles, glass and water have
-/// no depth to mark their own with, and find these (`vsm_point_shadow` in `sample.wesl`).
+/// How many pages of the widest level are asked for on each side of the camera: as far as three
+/// kilometres, where the march of the height fog has ended. With one the fog of a valley in the shade
+/// of a mountain was in the light from some 700 m on, with an edge.
+const FAR_PAGES: i32 = 3;
+
+/// The pages around the camera of the view in the wide levels, two by two: fog, particles, glass and
+/// water have no depth to mark their own with, and find these (`vsm_point_shadow` in
+/// `sample.wesl`).
 @compute @workgroup_size(1, 1, 1)
 fn coarse() {
     for (var level = 9u; level < 16u; level++) {
+        let around = select(1, FAR_PAGES, level == 15u);
         let texels = vsm_texels(level, view.world_position);
-        for (var corner = 0u; corner < 4u; corner++) {
-            ask(level, texels + (vec2(f32(corner & 1u), f32(corner >> 1u)) - 0.5) * f32(VSM_PAGE));
+        for (var y = -around; y < around; y++) {
+            for (var x = -around; x < around; x++) {
+                ask(level, texels + (vec2(f32(x), f32(y)) + 0.5) * f32(VSM_PAGE));
+            }
         }
     }
 }
