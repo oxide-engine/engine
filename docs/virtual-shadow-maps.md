@@ -345,64 +345,74 @@ wrong picture:
 
 ## Costs
 
-Milliseconds of GPU for the whole frame and, in parentheses, for the passes that draw the shadows. RTX 4080, development
-build, 2026-12-31, the templates with the grass that casts. Each kind of shadow in games of its own, two of each, in
-turn; in motion the camera is moved by camera rails. **Other programs were using the card** meanwhile, so each number is that of the quietest tenth of the samples, and half a millisecond more or less says
-nothing.
+Milliseconds of GPU for the whole frame and, in parentheses, for the passes that draw the shadows; medians. RTX 4080,
+development build, 2026-12-31, on a machine that did nothing else, the templates with the grass that casts and the models
+as they are converted since #194. Each kind of shadow in games of its own, two of each, in turn: once the option has
+been on, the code that reads the pages is in every shader, and the cascades are slower than they are for who never
+switches it on. In motion the camera is moved by camera rails.
 
 | Landscape | Cascades | Virtual | Virtual, nothing redrawn |
 |---|---|---|---|
-| 1920 x 1080 at 67 %, a slope and the valley (cam1) | 10.6 (4.1) | 6.9 (1.4) | 6.5 (0.6) |
-| 1920 x 1080 at 67 %, in the wood (cam4) | 11.3 (4.9) | 8.4 (2.9) | 6.4 (0.6) |
-| 1920 x 1080 at 67 %, among near trees (cam6) | 12.0 (5.6) | 9.8 (3.9) | 6.1 (0.6) |
-| 1920 x 1080 at 67 %, an open meadow | 11.7 (4.5) | 7.7 (1.4) | 6.7 (0.6) |
-| 2560 x 1440 at 67 %, a slope and the valley (cam1) | 15.3 (4.9) | 10.3 (1.6) |  |
-| 2560 x 1440 at 67 %, in the wood (cam4) | 13.7 (4.9) | 12.8 (3.6) |  |
-| 2560 x 1440 at 67 %, among near trees (cam6) | 15.4 (6.6) | 13.9 (4.0) |  |
-| 2560 x 1440 at 67 %, an open meadow | 13.9 (4.0) | 11.4 (1.6) |  |
-| 2560 x 1440 at 100 %, a slope and the valley (cam1) | 18.9 (4.3) | 18.3 (3.0) |  |
-| 2560 x 1440 at 100 %, in the wood (cam4) | 19.2 (4.9) | 18.8 (4.0) |  |
-| 2560 x 1440 at 100 %, among near trees (cam6) | 21.9 (7.5) | 22.5 (6.5) |  |
-| 2560 x 1440 at 100 %, an open meadow | 21.1 (4.2) | 19.8 (2.1) |  |
-| walking on the trail, 5 m/s | 11.0 (4.3) | 9.3 (2.4) | 8.1 (1.3) |
-| flying low, 40 m/s | 9.5 (4.1) | 6.2 (0.9) | 6.2 (0.8) |
-| the flight of the template | 7.8 (2.9) | 5.7 (0.6) | 5.5 (0.6) |
-
-(The first rows of the cascades are still too high: in a quieter hour, with one game for each, cam1 took 9.5 ms against
-7.4, and cam4 10.0 against 9.0.)
+| 1920 x 1080 at 67 %, a slope and the valley (cam1) | 9.2 (3.9) | 6.3 (1.2) | 5.8 (0.6) |
+| 1920 x 1080 at 67 %, in the wood (cam4) | 9.7 (4.6) | 7.3 (2.3) | 5.8 (0.6) |
+| 1920 x 1080 at 67 %, among near trees (cam6) | 10.6 (5.2) | 8.5 (3.1) | 5.6 (0.5) |
+| 1920 x 1080 at 67 %, an open meadow | 10.1 (4.3) | 8.4 (2.6) | 6.4 (0.6) |
+| 2560 x 1440 at 67 %, a slope and the valley (cam1) | 11.8 (4.2) | 9.2 (1.3) |  |
+| 2560 x 1440 at 67 %, in the wood (cam4) | 12.7 (5.0) | 10.8 (2.9) |  |
+| 2560 x 1440 at 67 %, among near trees (cam6) | 14.4 (6.4) | 11.2 (3.0) |  |
+| 2560 x 1440 at 67 %, an open meadow | 13.5 (4.8) | 12.0 (2.8) |  |
+| 2560 x 1440 at 100 %, a slope and the valley (cam1) | 16.9 (4.4) | 15.9 (2.3) |  |
+| 2560 x 1440 at 100 %, in the wood (cam4) | 17.9 (5.3) | 16.8 (3.3) |  |
+| 2560 x 1440 at 100 %, among near trees (cam6) | 20.7 (7.2) | 18.9 (4.4) |  |
+| 2560 x 1440 at 100 %, an open meadow | 20.0 (4.6) | 19.9 (3.4) |  |
+| walking on the trail, 5 m/s | 10.8 (4.6) | 9.0 (2.8) | 8.7 (2.5) |
+| flying low, 40 m/s | 9.3 (4.2) | 5.8 (0.9) | 5.9 (0.8) |
+| the flight of the template | 7.5 (3.0) | 5.1 (0.6) | 5.2 (0.6) |
 
 | Large World, 1920 x 1080 at 67 % | Cascades | Virtual | Virtual, nothing redrawn |
 |---|---|---|---|
-| standing | 8.8 (3.4) | 7.7 (1.1) | 6.4 (0.6) |
-| walking, 5 m/s | 9.6 (3.6) | 9.7 (1.7) | 7.8 (1.0) |
-| running, 15 m/s | 9.2 (3.5) | 9.2 (2.3) | 9.0 (1.6) |
-| flying low, 40 m/s | 10.3 (3.7) | 8.0 (1.3) | 7.8 (1.3) |
-| flying high, 120 m/s | 8.7 (3.4) | 6.1 (0.9) | 6.4 (1.0) |
+| standing | 8.9 (3.7) | 6.5 (1.4) | 5.7 (0.6) |
+| walking, 5 m/s | 10.1 (4.0) | 9.6 (3.2) | 9.2 (3.0) |
+| running, 15 m/s | 10.1 (4.2) | 9.7 (3.0) | 9.6 (3.6) |
+| flying low, 40 m/s | 9.3 (4.2) | 6.5 (1.4) | 6.1 (1.0) |
+| flying high, 120 m/s | 6.9 (2.8) | 4.8 (0.7) | 4.8 (0.7) |
 
 | Landscape, 1920 x 1080 at 67 % | Cascades | Virtual |
 |---|---|---|
-| Low, a slope and the valley (cam1) | 6.6 (1.2) | 6.4 (0.8) |
-| Low, among near trees (cam6) | 6.9 (1.3) | 7.2 (1.6) |
-| Medium, a slope and the valley (cam1) | 7.6 (2.1) | 6.8 (1.1) |
-| Medium, among near trees (cam6) | 8.3 (2.7) | 7.9 (2.5) |
-| Ultra, a slope and the valley (cam1) | 10.2 (4.4) | 7.3 (1.4) |
-| Ultra, among near trees (cam6) | 11.7 (5.9) | 9.8 (4.0) |
+| Medium, a slope and the valley (cam1) | 6.8 (1.9) | 6.1 (0.9) |
+| Medium, in the wood (cam4) | 7.0 (2.2) | 6.7 (1.3) |
+| Medium, among near trees (cam6) | 7.4 (2.4) | 7.4 (2.1) |
+| Medium, an open meadow | 7.5 (2.1) | 7.1 (1.3) |
+| High, a slope and the valley (cam1) | 8.9 (3.8) | 6.4 (1.2) |
+| High, in the wood (cam4) | 9.6 (4.4) | 7.6 (2.1) |
+| High, among near trees (cam6) | 10.1 (4.9) | 8.6 (3.1) |
+| High, an open meadow | 9.9 (4.1) | 8.7 (2.6) |
+| Ultra, a slope and the valley (cam1) | 9.5 (4.4) | 6.7 (1.6) |
+| Ultra, in the wood (cam4) | 10.5 (5.5) | 8.5 (3.1) |
+| Ultra, among near trees (cam6) | 10.8 (5.5) | 9.4 (3.8) |
+| Ultra, an open meadow | 11.1 (5.2) | 10.2 (4.1) |
 
-"Nothing redrawn" is `r.shadows.virtual_moving_texel 0`: the floor, with the shadows of the plants standing still. What
-reads the shadow is in the whole frame: with the pages the lighting takes 0.1 to 0.2 ms more and the height fog 0.05, and
-at 2560 x 1440 without upscaling 0.5 and 0.2.
+(At Low the sun has its cascades either way.) "Nothing redrawn" is `r.shadows.virtual_moving_texel 0`: the floor, with the
+shadows of the plants standing still. What reads the shadow is in the whole frame: with the pages the lighting takes 0.1
+to 0.2 ms more, the pass of the clouds as much, and at 2560 x 1440 without upscaling half a millisecond in all.
 
-So: less than the cascades in the Landscape at High and Ultra, at rest and in motion, up to 2560 x 1440 with upscaling, and
-in flight over the Large World. The same on foot in the Large World (drawing the shadows saves a millisecond, the lighting
-and the clouds take half of it back), without upscaling at 2560 x 1440, and at Low among near trees.
+So, with upscaling: in the Landscape a tenth to a third less than with the cascades for the whole frame, in the Large World
+half a millisecond less on foot and more than two standing or in flight. Without upscaling at 2560 x 1440 a tenth at
+most: the filter runs on every pixel, and what is saved on the shadow maps goes into it. The least is where the screen
+is all grass that sways.
+
+**Compare with the same models.** Those converted since #194 keep more blades and leaves for the same error; the meadow with
+the cascades takes 1.5 ms more with them. A project opened in the editor after an update is converted again, a copy of
+it is not: for some hours the pages were measured on the new models and the cascades on the old ones.
 
 **Video memory**, at High: the pages take 201 MB, what they are drawn into 105 and their records 6. The cascades have
 some 150 MB of their own, the maps of the far ones among them. In the Landscape the card has 3.3 GB allocated with the
 pages and 3.1 with the cascades. With spot lights that cast there are 67 MB more, for four of them.
 
 What the pages cost where little is on screen: the passes that mark, manage and resolve take 0.35 ms whether there is
-something to draw or not, and the filter 0.1 ms more than that of the cascades. Third Person, a floor and some shapes:
-4.7 ms of GPU against 4.3.
+something to draw or not, 0.45 at 2560 x 1440 without upscaling, and the filter runs on every pixel. Third Person, a floor
+and some shapes: 2.7 ms of GPU against 2.5 with the cascades at 1920 x 1080 with upscaling, 6.2 against 5.5 at 2560 x 1440
+without.
 
 What made a difference among the trees, where the pages used to be no faster than the cascades (the numbers are of when each
 was done, before the grass cast):
@@ -458,8 +468,8 @@ Each next to the cascades, at the same moment:
 - What sways stands still in the shadows from some 50 m on, as it was when its page was drawn.
 - A penumbra is as wide as the average height of what hides the sun makes it: where grass and leaves hide it together
   both have the same edge, as in the cascades.
-- Without upscaling at 2560 x 1440 the pages cost as much as the cascades: what they save on the shadow maps goes into the
-  filter, which runs on every pixel.
+- Without upscaling at 2560 x 1440 they save little (in an open meadow nothing), and a scene with almost nothing in it costs
+  half a millisecond more than with the cascades: the filter runs on every pixel.
 - Switched on in a running game, the shaders with light in them are compiled again: a moment without what they draw.
 - Far from the origin (kilometres) the finest levels of Bevy's meshes lose precision: their vertex shaders work from
   the origin, not from the anchor.

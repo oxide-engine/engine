@@ -230,7 +230,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let normal = octahedral_decode(unpack_24bit_normal(textureLoad(deferred_prepass_texture, at, 0).a));
         @if(!DEFERRED_PREPASS)
         let normal = flat_normal / max(length(flat_normal), 1e-20);
-        return vec4(vec3(0.02 + 0.98 * mask(world, normal, vec2<f32>(at))), 1.0);
+        return vec4(vec3(mask(world, normal, vec2<f32>(at))), 1.0);
     }
     let found = find(world);
     // The scene is seen under the colors.
