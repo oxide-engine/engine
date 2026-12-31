@@ -466,6 +466,7 @@ Each next to the cascades, at the same moment:
 | Editor | the viewport: moving, creating, undoing, Play, low quality, no antialiasing | as with the cascades; a saved level has nothing of the pages in it |
 | Editor | the window of an Actor, with a light of its own | has its shadow (it had none) |
 | All four templates | the option on from the start, then off and on while they run, with the validation of the driver | no message that a build without the pages does not have |
+| Landscape | packaged (`oxide package`), from its archive | runs, with the pages in use |
 | Landscape | the option off, against a build without any of this | the same passes, times and pictures, nothing of the pages allocated |
 
 ## Missing
