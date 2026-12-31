@@ -66,6 +66,11 @@ impl Task {
         self.end(methods::TASK_DONE, json!({ "task": self.id, "result": result.into() }));
     }
 
+    /// The user stopped it from a panel of the add-on.
+    pub fn canceled(&self) {
+        self.failed(oxide_protocol::addon::CANCELED);
+    }
+
     pub fn failed(&self, error: impl Into<String>) {
         self.end(methods::TASK_FAILED, json!({ "task": self.id, "error": error.into() }));
     }

@@ -105,7 +105,7 @@ pub fn role_of(name: &str) -> Option<Role> {
             "upperarm" | "arm" | "uparm" => Role::UpperArm(s),
             "lowerarm" | "forearm" | "elbow" => Role::LowerArm(s),
             "hand" | "wrist" => Role::Hand(s),
-            "thigh" | "upleg" | "upperleg" | "leg_upper" => Role::UpperLeg(s),
+            "thigh" | "upleg" | "upperleg" | "leg_upper" | "hip" => Role::UpperLeg(s),
             "calf" | "leg" | "lowerleg" | "shin" | "knee" => Role::LowerLeg(s),
             "foot" | "ankle" => Role::Foot(s),
             "ball" | "toe" | "toes" | "toebase" => Role::Toes(s),
@@ -128,7 +128,8 @@ pub struct Humanoid {
 impl Humanoid {
     pub fn detect(skeleton: &Skeleton) -> Self {
         let mut out = Self::default();
-        let mut shins = Vec::new();
+        // The second bone of a side with the same name in different conventions.
+        let mut twice = Vec::new();
         let depth = |mut b: usize| {
             let mut d = 0;
             while let Some(p) = skeleton.bones[b].parent {
@@ -146,23 +147,26 @@ impl Humanoid {
                 Some(role) if !matches!(role, Role::Hips | Role::Head) => {
                     if !out.limbs.iter().any(|(r, _)| *r == role) {
                         out.limbs.push((role, i));
-                    } else if matches!(role, Role::LowerLeg(_)) {
-                        shins.push((role, i));
+                    } else if matches!(role, Role::LowerLeg(_) | Role::Shoulder(_)) {
+                        twice.push((role, i));
                     }
                 }
                 _ => {}
             }
         }
         // `Leg` is the calf where the thigh is `UpLeg` or `Thigh`. In a skeleton that calls
-        // the calf `Shin` (SOMA) it is the thigh: the one above of two calves.
+        // the calf `Shin` (SOMA) it is the thigh: the one above of two calves. In the same way
+        // `Shoulder` is the arm where the clavicle is `Collar` (BVH from motion capture).
         for side in [Side::Left, Side::Right] {
-            let (upper, lower) = (Role::UpperLeg(side), Role::LowerLeg(side));
-            let Some(second) = shins.iter().find(|(role, _)| *role == lower).map(|(_, bone)| *bone) else { continue };
-            let Some(first) = out.limb(lower).filter(|_| out.limb(upper).is_none()) else { continue };
-            let (thigh, calf) = if skeleton.is_under(second, first) { (first, second) } else { (second, first) };
-            if skeleton.is_under(calf, thigh) {
-                out.limbs.retain(|(role, _)| *role != lower);
-                out.limbs.extend([(upper, thigh), (lower, calf)]);
+            for (above, below, both) in [(Role::UpperLeg(side), Role::LowerLeg(side), Role::LowerLeg(side)), (Role::Shoulder(side), Role::UpperArm(side), Role::Shoulder(side))] {
+                let missing = if both == above { below } else { above };
+                let Some(second) = twice.iter().find(|(role, _)| *role == both).map(|(_, bone)| *bone) else { continue };
+                let Some(first) = out.limb(both).filter(|_| out.limb(missing).is_none()) else { continue };
+                let (upper, lower) = if skeleton.is_under(second, first) { (first, second) } else { (second, first) };
+                if skeleton.is_under(lower, upper) {
+                    out.limbs.retain(|(role, _)| *role != both);
+                    out.limbs.extend([(above, upper), (below, lower)]);
+                }
             }
         }
         out.spine.sort_by_key(|&b| depth(b));
@@ -415,6 +419,32 @@ mod tests {
         assert_eq!(name(Role::LowerLeg(Side::Left)), Some("LeftShin"));
         assert_eq!(name(Role::UpperLeg(Side::Right)), Some("RightLeg"));
         assert_eq!(name(Role::Foot(Side::Right)), Some("RightFoot"));
+    }
+
+    #[test]
+    fn the_names_of_motion_capture_are_known() {
+        let mut list = vec![("Hips".to_owned(), None, Transform::default())];
+        for side in ["Left", "Right"] {
+            for chain in [["Collar", "Shoulder", "Elbow", "Wrist"], ["Hip", "Knee", "Ankle", "Toe"]] {
+                for (step, bone) in chain.iter().enumerate() {
+                    let above = if step == 0 { 0 } else { list.len() - 1 };
+                    list.push((format!("{side}{bone}"), Some(above), Transform::default()));
+                }
+            }
+        }
+        let skeleton = Skeleton::from_bones(list);
+        let humanoid = Humanoid::detect(&skeleton);
+        let name = |role| humanoid.limb(role).map(|bone| skeleton.bones[bone].name.as_str());
+        for (role, bone) in [
+            (Role::Shoulder(Side::Left), "LeftCollar"),
+            (Role::UpperArm(Side::Left), "LeftShoulder"),
+            (Role::Hand(Side::Right), "RightWrist"),
+            (Role::UpperLeg(Side::Right), "RightHip"),
+            (Role::LowerLeg(Side::Right), "RightKnee"),
+        ] {
+            assert_eq!(name(role), Some(bone));
+        }
+        assert!(humanoid.is_usable());
     }
 
     /// Minimal skeleton: pelvis, spine, head, arms and legs. `arm_down`

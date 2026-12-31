@@ -134,8 +134,12 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         })(),
         methods::CONTENT_CREATE => (|| {
             // A Live Patch is a script too (`.ox`), with a `patch` inside: `kind=patch`.
-            let what = if params.get("kind").and_then(Value::as_str) == Some("patch") {
+            let named = params.get("kind").and_then(Value::as_str).unwrap_or_default();
+            let of_addon = NewAsset::all().find(|what| matches!(what, NewAsset::Addon(document) if document.kind == named));
+            let what = if named == "patch" {
                 NewAsset::Patch
+            } else if let Some(document) = of_addon {
+                document
             } else {
                 let kind = kind_param(params)?;
                 NewAsset::all().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?

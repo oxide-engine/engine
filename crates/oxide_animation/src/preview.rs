@@ -170,6 +170,19 @@ pub fn resize(world: &mut World, size: UVec2) {
     }
 }
 
+/// The ground of the studio.
+#[derive(Component)]
+struct PreviewGround;
+
+/// Who goes somewhere needs more ground than who stays in the middle.
+pub fn set_travels(world: &mut World, travels: bool) {
+    world.resource_mut::<AnimPreview>().travels = travels;
+    let scale = Vec3::splat(if travels { 15.0 } else { 1.0 });
+    for mut ground in world.query_filtered::<&mut Transform, With<PreviewGround>>().iter_mut(world) {
+        ground.scale = scale;
+    }
+}
+
 /// Opens (or reopens) the studio with a graph or a model.
 pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     close(world);
@@ -198,7 +211,7 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
             ChildOf(root),
         ))
         .id();
-    world.spawn((Name::new("Preview Ground"), Mesh3d(ground_mesh), MeshMaterial3d(ground_material), Transform::default(), layer.clone(), EditorOnly, ChildOf(root)));
+    world.spawn((Name::new("Preview Ground"), PreviewGround, Mesh3d(ground_mesh), MeshMaterial3d(ground_material), Transform::default(), layer.clone(), EditorOnly, ChildOf(root)));
     world.spawn((
         Name::new("Preview Key Light"),
         DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: true, ..default() },

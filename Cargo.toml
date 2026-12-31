@@ -73,7 +73,6 @@ oxide_materia = { path = "crates/oxide_materia" }
 oxide_gameplay = { path = "crates/oxide_gameplay" }
 oxide_audio = { path = "crates/oxide_audio" }
 oxide_ui = { path = "crates/oxide_ui" }
-oxide_addon = { path = "crates/oxide_addon" }
 oxide_addon_host = { path = "crates/oxide_addon_host" }
 oxide_animation = { path = "crates/oxide_animation" }
 oxide_tarsia = { path = "crates/oxide_tarsia", default-features = false }

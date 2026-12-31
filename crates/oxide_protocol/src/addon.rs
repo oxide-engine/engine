@@ -22,6 +22,10 @@ pub const DOCUMENT_EXTENSION: &str = "oxdoc";
 /// A line longer than this is an error: large data goes in files.
 pub const MAX_LINE: usize = 8 * 1024 * 1024;
 
+/// The `error` of [`methods::TASK_FAILED`] when it was the user who stopped the work, from a
+/// panel of the add-on: it is no failure to tell.
+pub const CANCELED: &str = "canceled";
+
 pub mod methods {
     // From the editor.
     pub const HELLO: &str = "hello";

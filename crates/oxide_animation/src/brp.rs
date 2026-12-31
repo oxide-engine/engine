@@ -378,9 +378,9 @@ fn preview_file(world: &mut World, clip: &str, graph: Option<&str>, model: Optio
         }
         None => preview::open(world, key.clone(), character.model.clone(), size),
     }
+    preview::set_travels(world, travels);
     let mut preview = world.resource_mut::<AnimPreview>();
     preview.of_file = true;
-    preview.travels = travels;
     preview.in_place = !travels;
     to_json(json!({ "graph": key, "model": character.model }))
 }

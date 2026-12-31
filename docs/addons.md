@@ -1,6 +1,6 @@
 # Add-ons
 
-Status: built (issue #210). The first real add-on is Text to Animation
+Status: built (issue #210). The first real add-on is [Text to Animation](text-to-animation.md)
 (#204); the last section says where what it needs is found here. To write one, start from [Writing one](#writing-one).
 
 An add-on is a **program of its own** that brings panels, commands and asset types into the editor. It describes them as
@@ -175,7 +175,7 @@ The editor opens with `hello`, and waits 20 s for the answer (any will do):
 |---|---|
 | `panel.set { panel, document?, view }` | what the panel shows now |
 | `document.edit { document, text, label, merge? }` | a change to its file |
-| `task.update { task, stage, fraction?, left? }`, `task.done { task, result }`, `task.failed { task, error }` | work that takes time |
+| `task.update { task, stage, fraction?, left? }`, `task.done { task, result }`, `task.failed { task, error }` | work that takes time; the error `canceled` is for work that the user stopped, and is not shown as a failure |
 | `downloads.need { id }` | asks for a download: the editor shows size and licences |
 | `dialog.open { title, view, accept }` | a small window with the same elements as a panel; the answer is the values, or nothing if the user closed it |
 | `log { level, text }` | |
@@ -390,10 +390,10 @@ What the plugin for another engine does today, and where it finds its place here
 | Raw data of every take (about 0.3 MB for 5 s), to go on from it with the next segment | the companion folder of the document |
 | Progress by steps, time left, cancel | `task.update` with `stage`, `fraction`, `left`; `task.cancel` |
 | 9.2 GB of models with two licences, and "Built with Meta Llama 3" in view | `download` with `licenses` and `notice` |
-| One library for NVIDIA, or Vulkan for every card | a `download` of its own; the choice is a `setting` |
-| 8 GB of memory while the model is loaded: *Start* and *Stop* | buttons of the add-on; its program is light, its backend is not |
-| *Create Animation*: name, folder, character, with or without root motion | `dialog.open` with `save_as`, `asset`, `choice` |
-| The clip in Content, at once in an `.oxanim`; the same file updated | write the `.glb`, `content.import`, `animation.edit` |
+| Which device computes what | a `setting`; Vulkan for every card |
+| 8 GB of memory while the model is loaded | the program of the add-on is light and stays; its backend ends when nobody uses it |
+| *Create Animation*: name, folder, character, with or without root motion | `dialog.open` with `save_as` and `toggle` |
+| The clip in Content, at once in an `.oxanim`; the same file updated | write the `.glb`, `content.import`, `animation.edit` with `add_clip` |
 | "A tired walk, looping", asked by an agent; many clips from a list | `command.run` with arguments and `wait` |
 | Code that is not public | a repository of its own; from the engine it uses only `oxide_addon`, which is open |
 

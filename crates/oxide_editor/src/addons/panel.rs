@@ -719,7 +719,7 @@ impl AddonPanel {
                 .tooltip(ui::tooltip(if usable { action.label.clone() } else { action.disabled.clone() }))
             });
             let actions: Vec<_> = actions.collect();
-            let second = (!row.text.is_empty()).then(|| div().text_xs().text_color(rgb(ui::TEXT_DIM)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(SharedString::from(row.text.clone())));
+            let second = (!row.text.is_empty()).then(|| div().text_xs().text_color(rgb(if on { ui::TEXT } else { ui::TEXT_DIM })).whitespace_nowrap().overflow_hidden().text_ellipsis().child(SharedString::from(row.text.clone())));
             column = column.child(
                 div()
                     .id(SharedString::from(format!("{}-{}", list.id, row.id)))
@@ -985,6 +985,13 @@ impl Render for AddonPanel {
             let licenses = addon.and_then(|addon| addon.manifest.as_ref().ok()).into_iter().flat_map(|manifest| &manifest.downloads).flat_map(|download| &download.licenses);
             let mut notices: Vec<String> = licenses.filter_map(|license| license.notice.clone()).collect();
             notices.dedup();
+            // Once in a window, not in each of its panels.
+            let first = self.spot.document.as_deref().and_then(oxide_protocol::addon::document_type).and_then(|kind| {
+                addon.and_then(|addon| addon.manifest.as_ref().ok())?.asset(kind)?.panels.first().map(|panel| panel.id == self.spot.panel)
+            });
+            if !first.unwrap_or(self.dock.is_some()) {
+                notices.clear();
+            }
             (hub.health(&self.spot.addon), hub.view(&self.spot), notices)
         };
         let silent = (health == Health::NotAnswering).then(|| {

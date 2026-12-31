@@ -22,3 +22,7 @@
 	path = web-materia
 	url = ../oxideengine-materia.git
 	update = none
+[submodule "tools/text-to-animation"]
+	path = tools/text-to-animation
+	url = ../oxideengine-text-to-animation.git
+	update = none

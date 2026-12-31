@@ -800,7 +800,8 @@ fn own_method(id: &str, method: &str, params: &Value, cx: &mut App) -> Option<Re
         }),
         methods::TASK_FAILED => own_task(id, params, cx).map(|task| {
             let error = params.get("error").and_then(Value::as_str).unwrap_or_default().to_owned();
-            end_task(task, TaskState::Failed, Err(error), cx);
+            let state = if error == oxide_protocol::addon::CANCELED { TaskState::Canceled } else { TaskState::Failed };
+            end_task(task, state, Err(error), cx);
             Value::Null
         }),
         methods::DOWNLOADS_NEED => {
