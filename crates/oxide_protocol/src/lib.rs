@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod actors;
+pub mod addon;
 pub mod ai;
 pub mod animation;
 pub mod audio;

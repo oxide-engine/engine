@@ -1,6 +1,6 @@
 # Add-ons
 
-Status: **design, not built yet** (issue #210). To be approved before any code. The first real add-on will be Text to
+Status: being built (issue #210). The first real add-on will be Text to
 Animation (#204); the last section checks this design against what it needs.
 
 An add-on is a **program of its own** that brings panels, commands and asset types into the editor. It describes them as
@@ -20,7 +20,8 @@ this way. It also means that an add-on can be written in any language and can ha
    │ ◄── methods of the control API (content.import, …) ─────────┘
 ```
 
-- One folder, one manifest: `addon.toml`. Installed for the user, never carried by a project.
+- One folder, one manifest: `TextToAnimation.oxideplugin`, TOML like the `.oxideprj` of a project. Installed for the user,
+  never carried by a project.
 - The same JSON-RPC 2.0 both ways, over the pipes of the process. No port is opened.
 - What an add-on asks of the editor are the methods of the control API that exist already: no second way to do things.
 - What an add-on offers is in `command.list`, in the palette and in `oxide editor …`, like the editor's own commands.
@@ -30,7 +31,7 @@ this way. It also means that an add-on can be written in any language and can ha
 
 ```text
 text-to-animation/
-  addon.toml
+  TextToAnimation.oxideplugin
   bin/…              the program and its libraries
   icons/*.svg        one colour, drawn in the colour of the editor
   locales/it.json    { "English text": "translation" }, as in the editor
@@ -117,11 +118,11 @@ From **Edit › Add-ons**, or from the CLI:
 
 | | |
 |---|---|
-| `oxide addon install <file.oxaddon \| address>` | a zip with the manifest at its top; an address gives a `release.json` with size and SHA-256, like the updates of the editor |
+| `oxide addon install <file.zip \| address>` | a zip with the manifest at its top; an address gives a `release.json` with size and SHA-256, like the updates of the editor |
 | `oxide addon link <folder>` | uses a folder as it is, for who writes one; `restart` starts the new build |
 | `oxide addon list`, `enable`, `disable`, `remove`, `restart`, `log` | |
 | `oxide addon new <folder>` | a small add-on that works, to start from |
-| `oxide addon pack <folder>` | checks it and makes the `.oxaddon` |
+| `oxide addon pack <folder>` | checks it and makes the `.zip` |
 
 Turning one off stops its program and takes away panels, menus and commands at once, with no restart of the editor.
 Removing asks what to do with the data, and says how much it is: models of 9 GB must not stay forgotten on a disk.
