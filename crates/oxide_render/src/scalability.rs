@@ -280,7 +280,7 @@ impl Default for ShadowsScalability {
             sun_cascades: 6,
             sun_distance: 1.0,
             plant_reach: 150.0,
-            virtual_maps: false,
+            virtual_maps: true,
             virtual_resolution_bias: 0.0,
             virtual_pool_pages: 2048,
             virtual_pages_per_frame: 1024,
@@ -300,10 +300,11 @@ impl Default for ShadowsScalability {
 impl ShadowsScalability {
     /// The sizes to give to the shadow maps: powers of two. The pool of the virtual shadow maps
     /// is made of layers of the size of the sun's, each drawn by a pass of its own: not of
-    /// small ones, whatever the cascades would have.
-    pub fn sizes(&self) -> (usize, usize) {
+    /// small ones, whatever the cascades would have. `virtual_sun`:
+    /// [`crate::virtual_shadows::wanted`].
+    pub fn sizes(&self, virtual_sun: bool) -> (usize, usize) {
         let sun = power_of_two(self.directional_map_size);
-        (if self.virtual_maps { sun.max(2048) } else { sun }, power_of_two(self.point_map_size))
+        (if virtual_sun { sun.max(2048) } else { sun }, power_of_two(self.point_map_size))
     }
 }
 
@@ -473,13 +474,14 @@ pub(crate) fn build(app: &mut App) {
 /// (also on the first frame).
 pub fn apply_shadow_maps(
     scalability: Res<RenderScalability>,
+    support: Option<Res<crate::facet::FacetSupport>>,
     directional: Option<ResMut<DirectionalLightShadowMap>>,
     point: Option<ResMut<PointLightShadowMap>>,
 ) {
     if !scalability.is_changed() {
         return;
     }
-    let (sun, lamps) = scalability.shadows.sizes();
+    let (sun, lamps) = scalability.shadows.sizes(crate::virtual_shadows::wanted(&scalability.shadows, support.as_deref()));
     if let Some(mut directional) = directional
         && directional.size != sun
     {
@@ -562,8 +564,8 @@ mod tests {
         assert_eq!(power_of_two(3072), 4096);
         assert_eq!(power_of_two(1), 1);
         let shadows = ShadowsScalability { directional_map_size: 1000, point_map_size: 500, ..default() };
-        assert_eq!(shadows.sizes(), (1024, 512));
-        assert_eq!(ShadowsScalability { virtual_maps: true, ..shadows }.sizes(), (2048, 512));
+        assert_eq!(shadows.sizes(false), (1024, 512));
+        assert_eq!(shadows.sizes(true), (2048, 512));
     }
 
     #[test]

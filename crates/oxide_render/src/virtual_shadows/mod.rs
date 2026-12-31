@@ -74,6 +74,12 @@ const DEPTH_FORMAT: TextureFormat = bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT;
 /// What the rasters write the depth of a frame into, with `atomicMax`.
 const SCRATCH_FORMAT: TextureFormat = TextureFormat::R32Uint;
 
+/// Whether the sun has a virtual shadow map: `r.shadows.virtual`, on a card that runs Facet. On the
+/// others it keeps its cascades, as they would be without the option.
+pub fn wanted(shadows: &crate::scalability::ShadowsScalability, support: Option<&crate::facet::FacetSupport>) -> bool {
+    shadows.virtual_maps && support.is_some_and(|support| support.supported())
+}
+
 /// What reads the pages, in Bevy's `shadows.wesl` (`axes.rs` puts it there), and what stands there
 /// until the mode is on for the first time.
 const IN_SHADERS: &str = include_str!("sample.wesl");
@@ -355,7 +361,7 @@ fn extract_settings(
     let shadows = &scalability.shadows;
     let now = VirtualShadowSettings {
         // The rasters write the depth with atomics on textures, as Facet does. (`windows::is_on`.)
-        enabled: shadows.virtual_maps && support.is_some_and(|support| support.supported()) && pages.as_ref().is_some_and(|pages| pages.ready),
+        enabled: wanted(shadows, support.as_deref()) && pages.as_ref().is_some_and(|pages| pages.ready),
         bias: shadows.virtual_resolution_bias.clamp(-2.0, 4.0),
         pool_pages: shadows.virtual_pool_pages.clamp(256, MOST_PAGES),
         pages_per_frame: shadows.virtual_pages_per_frame.clamp(64, 4096),
@@ -567,7 +573,8 @@ fn make_pipelines(mut commands: Commands, settings: Res<VirtualShadowSettings>, 
         (
             (2, read()),
             (4, read()),
-            (5, texture_storage_2d(SCRATCH_FORMAT, StorageTextureAccess::ReadWrite)),
+            // (One that the vertex stage may write is a feature that a card may not have.)
+            (5, texture_storage_2d(SCRATCH_FORMAT, StorageTextureAccess::ReadWrite).visibility(ShaderStages::FRAGMENT | ShaderStages::COMPUTE)),
             (6, read()),
             (7, texture_2d_array(TextureSampleType::Depth)),
             (8, read()),

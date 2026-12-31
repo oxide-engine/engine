@@ -327,9 +327,9 @@ fn cascade(levels: &Levels, square: &Square, square_pages: u32) -> Cascade {
     Cascade { world_from_cascade, clip_from_cascade, clip_from_world: clip_from_cascade * world_from_cascade.inverse(), texel_size: texel(square.level as usize) as f32 }
 }
 
-/// `r.shadows.virtual`, on a card that can.
+/// [`super::wanted`], for a system.
 pub(crate) fn wanted(scalability: Option<Res<RenderScalability>>, support: Option<Res<crate::facet::FacetSupport>>) -> bool {
-    scalability.is_some_and(|scalability| scalability.shadows.virtual_maps) && support.is_some_and(|support| support.supported())
+    scalability.is_some_and(|scalability| super::wanted(&scalability.shadows, support.as_deref()))
 }
 
 /// The same, once the shaders can read the pages (`read_pages`).
@@ -363,7 +363,7 @@ pub(crate) fn place_squares(
 ) {
     let scalability = scalability.as_deref().map(|scalability| &scalability.shadows);
     // (As `is_on`.)
-    let enabled = pages.ready && scalability.is_some_and(|shadows| shadows.virtual_maps) && support.is_some_and(|support| support.supported());
+    let enabled = pages.ready && scalability.is_some_and(|shadows| super::wanted(shadows, support.as_deref()));
     let tells = scalability.is_some_and(|shadows| shadows.virtual_stats);
     // The cameras that look, first the one that draws the most pixels: the levels are around
     // it. Its pixels say which pages there have to be, by the depth of a prepass. A camera

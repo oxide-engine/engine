@@ -3,8 +3,9 @@
 Design and state of the work for [issue #195](https://gitlab.altercode.dev/altercode/oxideengine/-/issues/195).
 Related: #184 (the shadows of the sun over distance), #66 (a lighting pass of our own), #173.
 
-Status: **works in every template, behind `r.shadows.virtual` (off)**. What it costs is in [Costs](#costs), what was
-tried in [Checked](#checked), what is missing in [Missing](#missing).
+Status: **on by default** (`r.shadows.virtual`), but at the Low level of the shadows, where the cascades cost no more and
+take far less memory. What it costs is in [Costs](#costs), what was tried in [Checked](#checked), what is missing in
+[Missing](#missing).
 
 ## Why
 
@@ -320,8 +321,8 @@ texels and no search: nobody sees how soft the edge of a shadow is inside a leaf
 
 - **Point and spot lights** keep their shadow maps: they are few texels each and already drawn only when something
   moves (`light_shadows.rs`).
-- **Cards without Facet's features** (64-bit atomics on textures) keep the cascades. So does everything while
-  `r.shadows.virtual` is 0.
+- **Cards without Facet's features** (64-bit atomics on textures) keep the cascades, as they would be without the option.
+  So does everything while `r.shadows.virtual` is 0.
 - **A second sun with shadows** keeps its cascades: the brightest one is virtual.
 
 ## Order of the systems
@@ -341,7 +342,7 @@ wrong picture:
 Milliseconds of GPU for the whole frame and, in parentheses, for the passes that draw the shadows. RTX 4080, development
 build, 2026-12-31, the templates with the grass that casts. Each kind of shadow in games of its own, two of each, in
 turn; in motion the camera is moved by camera rails. **Other programs were using the card** meanwhile, so each number is that of the quietest tenth of the samples, and half a millisecond more or less says
-nothing. To be taken again on a free machine before the option is on by default.
+nothing.
 
 | Landscape | Cascades | Virtual | Virtual, nothing redrawn |
 |---|---|---|---|

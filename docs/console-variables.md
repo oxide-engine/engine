@@ -43,7 +43,7 @@ quality limits, the lowest always applies.
 | `r.shadows.sun_distance` | 1 | how far the shadows of a sun reach, as a share of what its level asks for |
 | `r.shadows.plant_reach` | 150 | how far from the camera a plant of the terrain casts a shadow, in times its height: grass for some tens of metres, trees as far as they are seen; 0: every plant as far as it is seen |
 | `r.shadows.still_lights` | 1 | point and spot lights draw their shadow map again only when something that they reach changes ([the lamps at rest](rendering.md#the-lamps-at-rest)); 0: at every frame |
-| `r.shadows.virtual` | 0 | virtual shadow maps for the sun in place of its cascades: a shadow texel of about a pixel, near and far ([virtual-shadow-maps.md](virtual-shadow-maps.md)). Needs a card that runs Facet |
+| `r.shadows.virtual` | 1 | virtual shadow maps for the sun in place of its cascades: a shadow texel of about a pixel, near and far ([virtual-shadow-maps.md](virtual-shadow-maps.md)). 0: the cascades, which a card that does not run Facet has in any case |
 | `r.shadows.virtual_resolution_bias` | 0 | levels coarser (up to 4) or finer (down to -2) than a texel for a pixel; a level coarser is a quarter of the pages |
 | `r.shadows.virtual_pool_pages` | 2048 | pages of 128 texels kept, 64 kB each; when a picture needs more its shadow texels get coarser |
 | `r.shadows.virtual_moving_pages` | 1024 | pages drawn at every frame for what moves, 64 kB each |
@@ -125,6 +125,7 @@ changes (a test checks it, variable by variable).
 | `r.shadows.sun_distance` | 0.5 | 0.75 | 1 | 1 |
 | `r.shadows.plant_reach` | 20 | 60 | 150 | 300 |
 | `r.facet.shadow_error` | 4 | 4 | 4 | 2.5 |
+| `r.shadows.virtual` | 0 | 1 | 1 | 1 |
 | `r.shadows.virtual_resolution_bias` | 1 | 0.5 | 0 | 0 |
 | `r.shadows.virtual_pool_pages` | 1024 | 1536 | 2048 | 4096 |
 | `r.shadows.virtual_moving_pages` | 512 | 768 | 1024 | 2048 |
