@@ -7,7 +7,7 @@
 // to the light. The pages for what moves come last, in layers of their own: what moved in this
 // frame over what their page holds of what stands still.
 
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_moving_from, vsm_slot, VSM_DEPTH_TEXELS, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_moving_from, vsm_place_code, vsm_place_corner, vsm_slot, VSM_DEPTH_TEXELS, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE};
 
 struct Immediates {
     /// The layer of the pool this pass draws into.
@@ -57,7 +57,8 @@ const VALID: u32 = 0x2000u;
 
 struct PageVertex {
     @builtin(position) position: vec4<f32>,
-    /// The corner of the page in its layer, in texels, and its place (or its number, for the tables).
+    /// The corner of the page in its layer, in texels, and the code of its place (or its number, for
+    /// the tables).
     @location(0) @interpolate(flat) origin: vec2<u32>,
     @location(1) @interpolate(flat) number: u32,
 }
@@ -84,7 +85,7 @@ fn drawn_vertex(@builtin(instance_index) place: u32, @builtin(vertex_index) corn
     if (drawn >> 31u) != immediates.over {
         return PageVertex(vec4(0.0, 0.0, 0.0, 1.0), vec2(0u), 0u);
     }
-    return page_square(drawn & 0x7fffffffu, corner, place);
+    return page_square(drawn & 0x7fffffffu, corner, vsm_place_code(place));
 }
 
 /// The whole page as it was drawn in this frame. The depth test of the pipeline is the
@@ -94,8 +95,7 @@ fn drawn_vertex(@builtin(instance_index) place: u32, @builtin(vertex_index) corn
 @fragment
 fn drawn_fragment(in: PageVertex) -> @builtin(frag_depth) f32 {
     let inside = vec2<u32>(in.position.xy) - in.origin;
-    let place = vec2(in.number % vsm_frame.scratch_pages, in.number / vsm_frame.scratch_pages);
-    let at = place * u32(VSM_PAGE) + inside;
+    let at = vsm_place_corner(in.number) + inside;
     let bits = textureLoad(scratch, at).r;
     textureStore(scratch, at, vec4(0u));
     if lists[THROWN_AWAY] != 0u {
@@ -231,7 +231,7 @@ fn moving_vertex(@builtin(instance_index) page: u32, @builtin(vertex_index) corn
         let physical = (entry & PHYSICAL) - 1u;
         under = vec3<i32>(vec3((physical % side) * u32(VSM_PAGE), ((physical / side) % side) * u32(VSM_PAGE), physical / (side * side)));
     }
-    return MovingVertex(at.position, at.origin, vsm_frame.places + page, index, under);
+    return MovingVertex(at.position, at.origin, vsm_place_code(vsm_frame.places + page), index, under);
 }
 
 /// How far behind itself what moves is put in a level finer than the one it is drawn in, in
@@ -315,8 +315,7 @@ fn moved(in: MovingVertex, inside: vec2<u32>) -> f32 {
 fn moved_facet(in: MovingVertex, level: u32, page: vec2<i32>, inside: vec2<u32>) -> f32 {
     let drawn_in = vsm_moving_from(level);
     if drawn_in == level {
-        let place = vec2(in.place % vsm_frame.scratch_pages, in.place / vsm_frame.scratch_pages);
-        return bitcast<f32>(textureLoad(scratch, place * u32(VSM_PAGE) + inside).r);
+        return bitcast<f32>(textureLoad(scratch, vsm_place_corner(in.place) + inside).r);
     }
     let shift = drawn_in - level;
     let above = page >> vec2(shift);
@@ -325,8 +324,7 @@ fn moved_facet(in: MovingVertex, level: u32, page: vec2<i32>, inside: vec2<u32>)
         return 0.0;
     }
     let texel = (vec2<u32>(page - (above << vec2(shift))) * u32(VSM_PAGE) + inside) >> vec2(shift);
-    let corner = vec2((place - 1u) % vsm_frame.scratch_pages, (place - 1u) / vsm_frame.scratch_pages) * u32(VSM_PAGE);
-    let wide = bitcast<f32>(textureLoad(scratch, corner + texel).r);
+    let wide = bitcast<f32>(textureLoad(scratch, vsm_place_corner(place) + texel).r);
     if wide <= 0.0 {
         return 0.0;
     }
@@ -356,7 +354,5 @@ fn clear_moving(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.z >= min(lists[MOVING_PLACED], vsm_frame.moving_pages) {
         return;
     }
-    let place = vsm_frame.places + id.z;
-    let corner = vec2(place % vsm_frame.scratch_pages, place / vsm_frame.scratch_pages) * u32(VSM_PAGE);
-    textureStore(scratch, corner + id.xy, vec4(0u));
+    textureStore(scratch, vsm_place_corner(vsm_place_code(vsm_frame.places + id.z)) + id.xy, vec4(0u));
 }

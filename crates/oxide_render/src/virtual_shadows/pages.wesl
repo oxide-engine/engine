@@ -18,7 +18,7 @@
 //    are older than what they show, for the main world to read.
 
 import bevy_render::view::View;
-import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_moving_from, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE, VSM_SOFT_LEVEL};
+import oxide_render::virtual_shadows::frame::{vsm_frame, vsm_level_of, vsm_mip_offset, vsm_moving_from, vsm_place_code, vsm_slot, vsm_texels, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_MOVING, VSM_PAGE, VSM_SOFT_LEVEL};
 
 /// A physical page: `GpuPage` in `mod.rs`.
 struct Page {
@@ -409,7 +409,7 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
                 misses_something((entry & PHYSICAL) - 1u);
             }
         } else {
-            places[level * VSM_LEVEL_WORDS + slot] = place + 1u;
+            places[level * VSM_LEVEL_WORDS + slot] = vsm_place_code(place);
             let drawn = LISTS + 3u * vsm_frame.pool_pages + place * 2u;
             atomicStore(&lists[drawn], ((entry & PHYSICAL) - 1u) | select(OVER, 0u, whole));
             atomicStore(&lists[drawn + 1u], index);
@@ -440,7 +440,7 @@ fn allocate_moving(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     moving[index] = vsm_frame.pool_pages + page + 1u;
     if vsm_moving_from(level) == level {
-        places[(level + VSM_MOVING) * VSM_LEVEL_WORDS + slot] = vsm_frame.places + page + 1u;
+        places[(level + VSM_MOVING) * VSM_LEVEL_WORDS + slot] = vsm_place_code(vsm_frame.places + page);
     }
     atomicStore(&lists[LISTS + 3u * vsm_frame.pool_pages + 2u * vsm_frame.places + page], index);
 }

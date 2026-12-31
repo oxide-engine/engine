@@ -12,7 +12,7 @@ import bevy_pbr::deferred::types::{
 import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
 import bevy_render::utils::octahedral_encode;
 import oxide_render::ground::{GroundPlace, ground_place};
-import oxide_render::virtual_shadows::frame::{vsm_depth, vsm_frame, vsm_texels, VSM_BLOCK, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
+import oxide_render::virtual_shadows::frame::{vsm_depth, vsm_frame, vsm_place_corner, vsm_texels, VSM_BLOCK, VSM_LEVEL_PAGES, VSM_LEVEL_WORDS, VSM_PAGE};
 import oxide_render::ground_pages::{ground, ground_surface_at, ground_height_at};
 import oxide_render::virtual_texture::virtual_texture::{
     VirtualPlace, vt_alike, vt_ask, vt_asking, vt_asks, vt_clamped, vt_packed, vt_place, vt_place_at, vt_read, vt_sample,
@@ -568,12 +568,15 @@ fn virtual_fragment(in: RasterOutput) {
         discard;
     }
     let pixel = vec2<u32>(at);
+    let texel = vsm_place(pixel);
+    // What is nearer to the light than the level tells apart flattens onto its beginning.
+    let depth = bitcast<u32>(clamp(in.position.z, 0.0, 1.0));
     // Most texels of a block are of pages nobody draws, and most of the others are behind
     // what is drawn already: the mask is read for what is left.
-    if texel_hidden(pixel, in.position.z) || (in.fade < 1.0 && in.fade <= bayer4(pixel)) || !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
+    if texel.x < 0 || textureLoad(overdraw_atomic, texel).r >= depth || (in.fade < 1.0 && in.fade <= bayer4(pixel)) || !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
         discard;
     }
-    write_pixel(pixel, in.position.z, 0u);
+    textureAtomicMax(overdraw_atomic, texel, depth);
 }
 
 /// `immediates.b` of the software raster in a shadow map: depth only, into
@@ -591,9 +594,19 @@ fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
     }
 }
 
+/// A triangle of the software raster is all in one page, and from its texels to where they are
+/// drawn it is so far.
+@if(VIRTUAL_SHADOWS)
+var<private> vsm_in_one_page: bool = false;
+@if(VIRTUAL_SHADOWS)
+var<private> vsm_to_place: vec2<i32>;
+
 /// Where a texel of a level is drawn in this frame, in `overdraw_atomic`; below zero: nowhere.
 @if(VIRTUAL_SHADOWS)
 fn vsm_place(pixel: vec2<u32>) -> vec2<i32> {
+    if vsm_in_one_page {
+        return vec2<i32>(pixel) + vsm_to_place;
+    }
     // Beyond the window the table of the level goes around, onto other pages.
     if any(pixel >= vec2(u32(VSM_LEVEL_PAGES * VSM_PAGE))) {
         return vec2(-1);
@@ -604,9 +617,7 @@ fn vsm_place(pixel: vec2<u32>) -> vec2<i32> {
     if place == 0u {
         return vec2(-1);
     }
-    let side = vsm_frame.scratch_pages;
-    let corner = vec2((place - 1u) % side, (place - 1u) / side) * u32(VSM_PAGE);
-    return vec2<i32>(corner + (pixel & vec2(u32(VSM_PAGE) - 1u)));
+    return vec2<i32>(vsm_place_corner(place) + (pixel & vec2(u32(VSM_PAGE) - 1u)));
 }
 
 /// Drawing this texel would change nothing: its page is not drawn, or what is there is
@@ -714,6 +725,18 @@ fn raster_software(
     if any(lo > hi) || any(hi - lo > vec2(128)) {
         return;
     }
+@if(VIRTUAL_SHADOWS) {
+    // Most triangles are in one page: it is looked up once, not for each texel, and those of
+    // a page that is not drawn end here.
+    if all((lo >> vec2(7u)) == (hi >> vec2(7u))) {
+        let first = vsm_place(vec2<u32>(lo));
+        if first.x < 0 {
+            return;
+        }
+        vsm_to_place = first - lo;
+        vsm_in_one_page = true;
+    }
+}
     let origin = vec2<f32>(lo);
     let p0 = vec2<i32>(round((s0.xy - origin) * 256.0));
     var p1 = vec2<i32>(round((s1.xy - origin) * 256.0));

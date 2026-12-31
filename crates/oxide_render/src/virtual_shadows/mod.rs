@@ -1827,7 +1827,13 @@ mod tests {
     /// What the tests above put together by hand the engine finds by the imports.
     #[test]
     fn the_shaders_import_what_they_use() {
-        for (name, source) in [("pages", include_str!("pages.wesl")), ("resolve", include_str!("resolve.wesl")), ("visualize", include_str!("visualize.wesl"))] {
+        for (name, source) in [
+            ("pages", include_str!("pages.wesl")),
+            ("resolve", include_str!("resolve.wesl")),
+            ("visualize", include_str!("visualize.wesl")),
+            ("cull", include_str!("../facet/shaders/cull.wesl")),
+            ("facet", include_str!("../facet/shaders/facet.wesl")),
+        ] {
             let code: String = source.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
             let words = |text: &str| -> Vec<String> {
                 let word = |c: char| c.is_alphanumeric() || c == '_';
@@ -1835,8 +1841,10 @@ mod tests {
             };
             let (imports, rest): (Vec<&str>, Vec<&str>) = code.split_inclusive(';').partition(|part| part.contains("import "));
             let known = words(&imports.concat());
+            // Or it says itself what it is.
+            let said = |word: &str| code.contains(&format!("fn {word}(")) || code.lines().any(|line| (line.contains("var") || line.starts_with("const")) && line.contains(&format!(" {word}:")));
             for word in words(&rest.concat()) {
-                assert!(known.contains(&word), "{name}: {word} is not imported");
+                assert!(known.contains(&word) || said(&word), "{name}: {word} is not imported");
             }
         }
     }

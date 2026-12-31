@@ -83,8 +83,8 @@ const VSM_FIRST_TEXEL: f32 = 0.0003125;
 /// Texels a level tells depths apart over, each way.
 const VSM_DEPTH_TEXELS: f32 = 524288.0;
 /// The words of a level in the places of a frame: for each page of its table the place it is
-/// drawn into, plus one (0: not drawn), then seven coarser tables that say whether any page
-/// under them is drawn. Sixteen levels for what stands still, then sixteen for what moves:
+/// drawn into ([`vsm_place_code`]; 0: not drawn), then seven coarser tables that say whether any
+/// page under them is drawn. Sixteen levels for what stands still, then sixteen for what moves:
 /// a caster is drawn into one or the other ([`VSM_MOVING`]).
 const VSM_LEVEL_WORDS: u32 = 21845u;
 /// Added to a level: its pages for what moves.
@@ -104,6 +104,18 @@ fn vsm_texel(level: u32) -> f32 {
 fn vsm_mip_offset(mip: u32) -> u32 {
     // 16384 * (1 + 1/4 + ... + 1/4^(mip-1)) = (16384 * 4 - 16384 * 4 / 4^mip) / 3.
     return (65536u - (65536u >> (2u * mip))) / 3u;
+}
+
+/// Where a place is in the scratch texture: its column and its row in a byte each, plus one.
+/// (Whoever draws a texel asks: with the number of the place each of them divided by one that
+/// the shader does not know, which takes tens of instructions.)
+fn vsm_place_code(place: u32) -> u32 {
+    return ((place / vsm_frame.scratch_pages) << 8u) + place % vsm_frame.scratch_pages + 1u;
+}
+
+/// The first texel of a place, from its code.
+fn vsm_place_corner(code: u32) -> vec2<u32> {
+    return vec2((code - 1u) & 0xffu, (code - 1u) >> 8u) * u32(VSM_PAGE);
 }
 
 /// The level the pages of a level take what moves from: itself if it is drawn there.

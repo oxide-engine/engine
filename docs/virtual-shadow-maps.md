@@ -421,10 +421,18 @@ was done, before the grass cast):
   2560 x 1440 without upscaling, against 21.7 of the cascades.
 - **The layers of the pool change state in one go**: left to each pass, the card stopped before every one of twelve
   (0.30 to 0.20 ms, at every frame).
+- **A coarser shape for what moves, and one level less** (`r.shadows.virtual_moving_error` at 3, `moving_drawn`). Models
+  converted since #194 keep more blades and leaves for the same error, and an open meadow drew 18.6 million triangles
+  into the pages at every frame. The mean of four places went from 10.4 to 9.1 ms of GPU (11.4 with the cascades); the
+  picture is 2.2 codes of 255 away from the one with exact shapes, that of the cascades 4.3.
+- **Where each page is drawn is written down once** (`vsm_place_code`). Every texel divided twice by a number the shader
+  does not know, and a triangle of a few texels asked for its page at every one of them: small triangles take 35 to 40 %
+  less for it.
 
-What was tried and does not help: the software raster for larger clusters (it costs more than the hardware saves), a
-coarser shape for what moves (3 or 4 texels: the leaves of a near tree have no coarser shape to offer). What is left to
-try: half of the pages for what moves at every other frame; a depth buffer for the hardware raster in place of the
+What was tried and does not help: the software raster for larger clusters (it costs more than the hardware saves); the
+parameters of the lighting in a uniform (the thirty texels they are read from cost nothing: read twice, no pass takes
+longer, at 2560 x 1440 either); a mask of the levels with something to draw for the culling of the instances. What is
+left to try: the wide levels of what moves at every other frame; a depth buffer for the hardware raster in place of the
 atomics (30 % of its time).
 
 ## Checked
