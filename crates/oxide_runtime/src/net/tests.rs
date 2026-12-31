@@ -763,7 +763,8 @@ fn what_play_did_stays_done() {
     let file = std::env::temp_dir().join(format!("oxide-done-{}.scn.ron", std::process::id()));
     let is_there = |app: &mut App| named(app, "Near Statue").len() == 1 && named(app, "Box").len() == 2 && named(app, "Pad").len() == 1;
     let mut app = alone_in(&level, &file);
-    wait_for(&mut app, is_there);
+    // What it takes away has to be there first: the pieces of the level come when they are read.
+    wait_for(&mut app, |app| is_there(app) && ["Near Crate", "Near Door", "Near Coin"].iter().all(|name| named(app, name).len() == 1));
     // In a match that has been going on for a while.
     app.world_mut().resource_mut::<Step>().0 += 100_000;
     let now = |app: &App| app.world().resource::<Step>().0;

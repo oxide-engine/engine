@@ -1253,7 +1253,7 @@ fn a_character_is_drawn_turning_between_fixed_steps() {
 /// The clip moves the character as much as it weighs, and the game the rest.
 #[test]
 fn root_motion_is_mixed_with_what_the_character_wants() {
-    let input = CharacterInput { velocity: FORWARD * 4.0, root_motion: RootMotion { velocity: RIGHT * 2.0, weight: 0.5 }, ..default() };
+    let input = CharacterInput { velocity: FORWARD * 4.0, root_motion: RootMotion { velocity: RIGHT * 2.0, weight: 0.5, turns: 0.0 }, ..default() };
     assert_eq!(input.wanted(), Vec2::new(2.0, 2.0));
     assert_eq!(CharacterInput { velocity: FORWARD * 4.0, ..default() }.wanted(), Vec2::new(4.0, 0.0));
 }

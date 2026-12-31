@@ -62,7 +62,7 @@ fast they go, how fast the hips go, and where the character will be and look at 
 the same size, then multiplied by its weight. The way ahead is smoothed: the sway of the steps is not a wish.
 
 **Where it goes.** The speed and the direction of the character go to the ones that are wanted as a spring without bounces (`Steering`): from
-the input of a player, of a path or of the game it is the same. Who is moved by its clips is asked for the speed that it *should* have by now,
+the input of a player, of a path or of the game it is the same; the others in a match want to go as they go. Who is moved by its clips is asked for the speed that it *should* have by now,
 held back by the real one: against a wall it stops.
 
 **The search** is every `every` seconds, and at once when what is wanted changes. The row wanted has the pose of the row that plays, the speed that the
@@ -88,7 +88,10 @@ turn back, stop. Here with 11 minutes of the *Neutral* style of the 100STYLE Dat
 | the foot that carries slides, median (cm/s) | 6 | 6 |
 | the same, for the blend space of the Mannequin | | 9 |
 | the same, for the recordings played as they are | 3 to 10 | |
-| from the input to the movement, on average | 0.7 s | 0.3 s (the time of the game) |
+| from the input to the movement, on average | 0.75 s | 0.3 s (the time of the game) |
+
+And with 134 seconds that [Text to Animation](text-to-animation.md) made from 19 lines of text, walking at 1.2 m/s and running at 3: the foot slides
+12 to 14 cm/s at the median, 15 with the blend space, and the character answers in 0.6 s. *Hold within* alone takes the blend space from 20 to 15.
 
 | cost | |
 |---|---|

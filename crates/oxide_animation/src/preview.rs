@@ -260,6 +260,9 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     preview.seek_to = None;
     preview.of_file = false;
     preview.travels = false;
+    // What the one before asked for is not for this one.
+    preview.in_place = true;
+    preview.steer = None;
     preview.focus = Vec3::ZERO;
     preview.playing = true;
     preview.error = None;

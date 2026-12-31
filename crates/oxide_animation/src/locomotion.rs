@@ -83,13 +83,13 @@ fn follow(
     editor: Option<Res<EditorState>>,
     time: Option<Res<Time>>,
     mut characters: Query<
-        (&CharacterAnimation, &CharacterState, Option<&CharacterInput>, Option<&Transform>, &mut CharacterMoves, &mut Animator, Option<&mut AnimatorRuntime>),
+        (&CharacterAnimation, &CharacterState, Option<&CharacterInput>, Option<&Transform>, &mut CharacterMoves, &mut Animator, Option<&mut AnimatorRuntime>, Has<oxide_net::Copied>),
         With<CharacterController>,
     >,
 ) {
     let dt = time.map_or(0.0, |time| time.delta_secs());
     let playing = editor.is_none_or(|editor| editor.playing);
-    for (settings, state, input, place, mut last, mut animator, runtime) in &mut characters {
+    for (settings, state, input, place, mut last, mut animator, runtime, copied) in &mut characters {
         // While the level is edited the state machine keeps its own values, which a save must not find changed.
         if !playing {
             *last = CharacterMoves::default();
@@ -111,6 +111,8 @@ fn follow(
             && dt > 0.0
         {
             let turning = last.yaw.map_or(0.0, |before| wrapped(yaw - before) / dt);
+            // Of somebody else in a match only how it moves is known here, not what it wants.
+            let input = input.filter(|_| !copied);
             let wanted = input.map_or(state.velocity, |input| input.velocity);
             // Moved by its clips, it is them that have to go faster: see `follow_wish`.
             let moved = input.map_or(0.0, |input| input.root_motion.turns.min(1.0));
@@ -178,6 +180,21 @@ mod tests {
         assert!((seen.wanted_turn + std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         let sideways = steering(&CharacterAnimation { strafes: true, ..default() }, turned, Vec3::Y * 2.0, Vec3::X * 3.0, 0.0);
         assert_eq!(sideways.wanted_turn, 0.0);
+    }
+
+    #[test]
+    fn somebody_else_wants_to_go_where_it_goes() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default()).add_systems(PostUpdate, follow);
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+        let state = CharacterState { velocity: Vec3::X * 3.0, grounded: true, ..default() };
+        let character = || (CharacterController::default(), CharacterAnimation::default(), Animator::default(), AnimatorRuntime::default(), CharacterInput::default(), state);
+        let own = app.world_mut().spawn(character()).id();
+        let other = app.world_mut().spawn((character(), oxide_net::Copied)).id();
+        app.update();
+        let wanted = |entity: Entity| app.world().get::<AnimatorRuntime>(entity).unwrap().state.steering.wanted_velocity;
+        assert_eq!(wanted(own), Vec2::ZERO, "its input says to stop");
+        assert_eq!(wanted(other), Vec2::X * 3.0);
     }
 
     #[test]
