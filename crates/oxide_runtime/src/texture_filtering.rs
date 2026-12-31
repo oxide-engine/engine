@@ -93,7 +93,9 @@ impl Plugin for TextureFilteringPlugin {
     fn build(&self, app: &mut App) {
         let textures = UnfilteredTextures::default();
         app.init_resource::<GltfExtensionHandlers>();
-        app.world().resource::<GltfExtensionHandlers>().0.write_blocking().push(Box::new(textures.clone()));
+        // (Not `write_blocking`: a browser has none. Nobody loads a model while the plugins are built.)
+        let handlers = app.world().resource::<GltfExtensionHandlers>().0.clone();
+        handlers.try_write().expect("no model loads while the plugins are built").push(Box::new(textures.clone()));
         app.insert_resource(textures).add_systems(PostUpdate, restore_unfiltered.before(AssetEventSystems));
     }
 }
