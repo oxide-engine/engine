@@ -1,0 +1,8 @@
+[
+  ["relaxed_walk", "HandsInPockets", "TR1", 48, 88], ["relaxed_stand", "HandsInPockets", "ID", 1, 8],
+  ["old_walk", "Old", "TR1", 62, 102], ["old_stand", "Old", "ID", 1, 8],
+  ["proud_walk", "Proud", "FW", 22, 62], ["proud_stand", "Proud", "ID", 0, 7],
+  ["drunk_walk", "Drunk", "FW", 42, 82], ["drunk_stand", "Drunk", "ID", 1, 8],
+  ["zombie_walk", "Zombie", "FW", 120, 160], ["zombie_stand", "Zombie", "ID", 1, 8],
+  ["rushed_walk", "Rushed", "FW", 8, 48], ["rushed_stand", "Rushed", "ID", 0, 7]
+]

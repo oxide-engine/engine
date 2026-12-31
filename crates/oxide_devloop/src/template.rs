@@ -489,7 +489,7 @@ mod tests {
     fn repository_templates_are_complete() {
         let templates = engine_templates(&engine()).unwrap();
         let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
-        for expected in ["blank", "first_person", "third_person", "coop", "landscape", "large_world", "live"] {
+        for expected in ["blank", "first_person", "third_person", "motion_matching", "coop", "landscape", "large_world", "live"] {
             assert!(ids.contains(&expected), "missing template {expected}: {ids:?}");
         }
         let defaults: Vec<&str> = templates.iter().filter(|t| t.default).map(|t| t.id.as_str()).collect();

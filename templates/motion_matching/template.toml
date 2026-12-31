@@ -1,0 +1,14 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}},
+# {{engine_path}} and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "motion_matching"
+name = "Motion Matching"
+description = "A character that starts, stops, turns and sneaks as a person does, from minutes of movement instead of transitions, among people who walk each in their own way."
+order = 25
+preview = "preview.webp"
+start_level = "levels/main.scn.ron"
+
+# The Mannequin is the one of the Third Person template.
+[[shares]]
+template = "third_person"
+paths = ["Content/characters/mannequin/Mannequin.glb", "Content/characters/mannequin/LICENSE-UAL.txt"]

@@ -1,0 +1,53 @@
+// The walkers: a motion set with the ways to walk of several people, from motion capture (The
+// 100STYLE Dataset, CC BY 4.0: see movement/CREDITS.md). Each way has a tag, and the parameter
+// with the same name asks for it.
+(
+    model: "characters/mannequin/Mannequin.glb",
+    root_bone: "root",
+    parameters: [
+        (name: "drunk", default: Bool(false)),
+        (name: "old", default: Bool(false)),
+        (name: "proud", default: Bool(false)),
+        (name: "relaxed", default: Bool(true)),
+        (name: "rushed", default: Bool(false)),
+        (name: "zombie", default: Bool(false)),
+    ],
+    clips: [
+        (name: "relaxed_walk", source: "movement/styles.glb#relaxed_walk", looping: false, root_motion: true, retarget: true),
+        (name: "relaxed_stand", source: "movement/styles.glb#relaxed_stand", looping: false, root_motion: true, retarget: true),
+        (name: "old_walk", source: "movement/styles.glb#old_walk", looping: false, root_motion: true, retarget: true),
+        (name: "old_stand", source: "movement/styles.glb#old_stand", looping: false, root_motion: true, retarget: true),
+        (name: "proud_walk", source: "movement/styles.glb#proud_walk", looping: false, root_motion: true, retarget: true),
+        (name: "proud_stand", source: "movement/styles.glb#proud_stand", looping: false, root_motion: true, retarget: true),
+        (name: "drunk_walk", source: "movement/styles.glb#drunk_walk", looping: false, root_motion: true, retarget: true),
+        (name: "drunk_stand", source: "movement/styles.glb#drunk_stand", looping: false, root_motion: true, retarget: true),
+        (name: "zombie_walk", source: "movement/styles.glb#zombie_walk", looping: false, root_motion: true, retarget: true),
+        (name: "zombie_stand", source: "movement/styles.glb#zombie_stand", looping: false, root_motion: true, retarget: true),
+        (name: "rushed_walk", source: "movement/styles.glb#rushed_walk", looping: false, root_motion: true, retarget: true),
+        (name: "rushed_stand", source: "movement/styles.glb#rushed_stand", looping: false, root_motion: true, retarget: true),
+    ],
+    motion_sets: [(
+        name: "Ways to Walk",
+        clips: [
+            (clip: "relaxed_walk", tags: [(name: "relaxed", from: 0.0, to: 0.0)]),
+            (clip: "relaxed_stand", tags: [(name: "relaxed", from: 0.0, to: 0.0)]),
+            (clip: "old_walk", tags: [(name: "old", from: 0.0, to: 0.0)]),
+            (clip: "old_stand", tags: [(name: "old", from: 0.0, to: 0.0)]),
+            (clip: "proud_walk", tags: [(name: "proud", from: 0.0, to: 0.0)]),
+            (clip: "proud_stand", tags: [(name: "proud", from: 0.0, to: 0.0)]),
+            (clip: "drunk_walk", tags: [(name: "drunk", from: 0.0, to: 0.0)]),
+            (clip: "drunk_stand", tags: [(name: "drunk", from: 0.0, to: 0.0)]),
+            (clip: "zombie_walk", tags: [(name: "zombie", from: 0.0, to: 0.0)]),
+            (clip: "zombie_stand", tags: [(name: "zombie", from: 0.0, to: 0.0)]),
+            (clip: "rushed_walk", tags: [(name: "rushed", from: 0.0, to: 0.0)]),
+            (clip: "rushed_stand", tags: [(name: "rushed", from: 0.0, to: 0.0)]),
+        ],
+    )],
+    graph: (
+        nodes: [
+            (name: "Find the Pose", node: MotionMatching(set: "Ways to Walk", rules: [(tag: "drunk", param: "drunk"), (tag: "old", param: "old"), (tag: "proud", param: "proud"), (tag: "relaxed", param: "relaxed"), (tag: "rushed", param: "rushed"), (tag: "zombie", param: "zombie")])),
+            (name: "Feet", node: FootIk(pose: "Find the Pose")),
+        ],
+        output: "Feet",
+    ),
+)
