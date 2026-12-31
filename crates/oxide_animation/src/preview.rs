@@ -20,7 +20,7 @@ use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_axes::{UP, look_angles, look_direction};
-use oxide_protocol::animation::PreviewShow;
+use oxide_protocol::animation::{PreviewCamera, PreviewShow};
 use oxide_protocol::shared_image::SharedImageWriter;
 use oxide_remote::{AssetPart, EditorOnly};
 use std::f32::consts::PI;
@@ -65,6 +65,17 @@ pub struct AnimPreview {
     pub show: PreviewShow,
     /// The highlighted bone.
     pub bone: Option<String>,
+    /// The second asked for while the clip was still being prepared.
+    pub seek_to: Option<f32>,
+    /// What plays is a clip given by itself: another one takes its place with no new studio.
+    pub of_file: bool,
+    /// The character goes around, and the camera with it.
+    pub travels: bool,
+    /// What the camera looks at, on the ground.
+    focus: Vec3,
+    /// Of the image that is coming, and of the one that has come.
+    asked_camera: Option<PreviewCamera>,
+    pub camera_of_frame: Option<PreviewCamera>,
     shared: Option<SharedImageWriter>,
     /// To give a new name to each shared block.
     blocks: u32,
@@ -101,6 +112,12 @@ impl Default for AnimPreview {
             error: None,
             show: PreviewShow::default(),
             bone: None,
+            seek_to: None,
+            of_file: false,
+            travels: false,
+            focus: Vec3::ZERO,
+            asked_camera: None,
+            camera_of_frame: None,
             shared: None,
             blocks: 0,
             last_readback: 0.0,
@@ -224,6 +241,10 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
     preview.camera = Some(camera);
     preview.last_request = Some(Instant::now());
     preview.clip = None;
+    preview.seek_to = None;
+    preview.of_file = false;
+    preview.travels = false;
+    preview.focus = Vec3::ZERO;
     preview.playing = true;
     preview.error = None;
 }
@@ -272,6 +293,7 @@ fn receive_frame(frame: On<ReadbackComplete>, mut preview: ResMut<AnimPreview>) 
     let fits = frame.data.len() % height as usize == 0 && (stride == (width as usize * 4).next_multiple_of(256) || stride == width as usize * 4);
     if fits && preview.shared.as_mut().is_some_and(|shared| shared.write(number, width, height, stride, &frame.data)) {
         preview.frame = number;
+        preview.camera_of_frame = preview.asked_camera;
     }
 }
 
@@ -280,11 +302,11 @@ fn receive_frame(frame: On<ReadbackComplete>, mut preview: ResMut<AnimPreview>) 
 fn request_frames(
     time: Res<Time<Real>>,
     mut preview: ResMut<AnimPreview>,
-    mut cameras: Query<(&mut Camera, Has<Readback>), With<AnimPreviewCamera>>,
+    mut cameras: Query<(&mut Camera, Has<Readback>, &Transform, &Projection), With<AnimPreviewCamera>>,
     mut commands: Commands,
 ) {
     let Some(entity) = preview.camera else { return };
-    let Ok((mut camera, reading)) = cameras.get_mut(entity) else { return };
+    let Ok((mut camera, reading, transform, projection)) = cameras.get_mut(entity) else { return };
     let watched = preview.last_request.is_some_and(|last| last.elapsed() < WATCHED_FOR);
     if camera.is_active != watched {
         camera.is_active = watched;
@@ -294,6 +316,13 @@ fn request_frames(
         commands.entity(entity).remove::<Readback>();
     } else if watched && now - preview.last_readback >= 0.9 / MAX_FPS {
         preview.last_readback = now;
+        // This frame is drawn, and read, with the camera where it is now.
+        preview.asked_camera = match projection {
+            Projection::Perspective(lens) => {
+                Some(PreviewCamera { position: transform.translation.to_array(), rotation: transform.rotation.to_array(), fov: lens.fov })
+            }
+            _ => None,
+        };
         commands.entity(entity).insert(Readback::texture(preview.image.clone()));
     }
 }
@@ -310,33 +339,54 @@ fn show_mesh(preview: Res<AnimPreview>, mut meshes: Query<(&AssetPart, &mut Visi
 }
 
 /// Where the camera stands for an orbit (see [`AnimPreview::orbit`]).
-fn orbit_transform(orbit: Vec3) -> Transform {
+fn orbit_transform(orbit: Vec3, ground: Vec3) -> Transform {
     let [yaw, pitch, distance] = orbit.to_array();
-    let focus = UP * 0.95;
+    let focus = ground + UP * 0.95;
     let from_focus = look_direction(look_angles(-yaw.to_radians(), pitch.to_radians()));
     Transform::from_translation(focus + from_focus * distance.max(0.5)).looking_at(focus, UP)
 }
 
-/// The camera orbits around the character (which stays in place).
-fn frame_camera(preview: Res<AnimPreview>, mut cameras: Query<&mut Transform, With<AnimPreviewCamera>>) {
+/// The camera orbits around the character, and goes with one that travels.
+fn frame_camera(
+    mut preview: ResMut<AnimPreview>,
+    time: Res<Time<Real>>,
+    mut cameras: Query<&mut Transform, With<AnimPreviewCamera>>,
+    models: Query<&AnimatorRuntime, With<AnimPreviewModel>>,
+    places: Query<&GlobalTransform>,
+) {
     let Some(camera) = preview.camera else { return };
+    if preview.travels
+        && let Some(runtime) = preview.model.and_then(|model| models.get(model).ok())
+        && let Some(compiled) = &runtime.compiled
+        && let Some(hips) = crate::retarget::Humanoid::detect(&compiled.skeleton).hips
+        && let Some(at) = runtime.bones.get(hips).copied().flatten().and_then(|bone| places.get(bone).ok())
+    {
+        let ground = (at.translation() - STUDIO_ORIGIN).with_z(0.0);
+        // At once when it starts again from the beginning, smoothly otherwise.
+        let far = ground.distance(preview.focus) > 1.5;
+        let step = if far { 1.0 } else { 1.0 - (-8.0 * time.delta_secs()).exp() };
+        preview.focus = preview.focus.lerp(ground, step);
+    }
     let Ok(mut transform) = cameras.get_mut(camera) else { return };
-    let wanted = orbit_transform(preview.orbit);
+    let wanted = orbit_transform(preview.orbit, preview.focus);
     if *transform != wanted {
         *transform = wanted;
     }
 }
 
 /// Real time, in place, single clip, pause: from the preview state.
-fn follow_preview_settings(preview: Res<AnimPreview>, mut models: Query<(&mut Animator, &mut AnimatorRuntime), With<AnimPreviewModel>>) {
+fn follow_preview_settings(mut preview: ResMut<AnimPreview>, mut models: Query<(&mut Animator, &mut AnimatorRuntime), With<AnimPreviewModel>>) {
     for (mut animator, mut runtime) in &mut models {
         runtime.real_time = true;
         runtime.in_place = preview.in_place;
         if animator.paused == preview.playing {
             animator.paused = !preview.playing;
         }
-        if runtime.compiled.is_none() {
+        if runtime.compiled.is_none() || runtime.key != animator.graph {
             continue;
+        }
+        if let Some(time) = preview.bypass_change_detection().seek_to.take() {
+            crate::brp::seek(&mut runtime, time);
         }
         let wanted = preview.clip.as_deref();
         let current = runtime.state.preview.map(|(c, _)| runtime.compiled.as_ref().map(|g| g.clips[c].name.clone()).unwrap_or_default());
@@ -363,12 +413,12 @@ mod tests {
     /// a character seen from the front.
     #[test]
     fn the_orbit_goes_around_the_front() {
-        let front = orbit_transform(Vec3::new(0.0, 0.0, 3.0));
+        let front = orbit_transform(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO);
         assert!(front.translation.abs_diff_eq(Vec3::new(3.0, 0.0, 0.95), 1e-5), "{front:?}");
         assert!(look_right(front.rotation).abs_diff_eq(LEFT, 1e-5));
-        let side = orbit_transform(Vec3::new(90.0, 0.0, 3.0));
+        let side = orbit_transform(Vec3::new(90.0, 0.0, 3.0), Vec3::ZERO);
         assert!((side.translation - UP * 0.95).abs_diff_eq(LEFT * 3.0, 1e-5), "{side:?}");
         assert!(look_direction(side.rotation).abs_diff_eq(RIGHT, 1e-5));
-        assert!(orbit_transform(Vec3::new(30.0, 8.0, 3.4)).translation.z > 0.95 + 0.4);
+        assert!(orbit_transform(Vec3::new(30.0, 8.0, 3.4), Vec3::ZERO).translation.z > 0.95 + 0.4);
     }
 }

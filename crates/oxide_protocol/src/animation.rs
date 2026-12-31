@@ -200,6 +200,25 @@ pub struct PreviewOpen {
     pub model: Option<String>,
     /// Width and height of the image in pixels (default 960×600).
     pub size: Option<[u32; 2]>,
+    /// A clip that is not in Content, `<path>#<name>`, played on the character: the path is one
+    /// that the game can read ([`PREVIEW_FOLDER`]). Without a character, its own skeleton.
+    pub clip: Option<String>,
+    /// With `clip`: the character goes where the clip takes it, and the camera follows.
+    pub travels: bool,
+}
+
+/// The first folder of the paths of the clips that the editor prepared for the preview: the
+/// files are in `.oxide/preview` of the project.
+pub const PREVIEW_FOLDER: &str = ".preview";
+
+/// The camera that took an image, from where the character starts (metres, Z up, X forward).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct PreviewCamera {
+    pub position: [f32; 3],
+    /// x, y, z, w: the camera looks along its -Z, with Y up.
+    pub rotation: [f32; 4],
+    /// Of the height of the image, in radians.
+    pub fov: f32,
 }
 
 /// Parameters of [`methods::PREVIEW_SET`]; absent fields stay as they were.
@@ -211,7 +230,7 @@ pub struct PreviewControl {
     pub clip: Option<String>,
     pub playing: Option<bool>,
     pub looping: Option<bool>,
-    /// Takes the clip to this second (and pauses it).
+    /// Takes the clip to this second (and pauses it, unless `playing` is given).
     pub time: Option<f32>,
     pub speed: Option<f32>,
     /// The point of a `Target` is from the character, in metres.
@@ -266,4 +285,6 @@ pub struct PreviewFrame {
     pub duration: f32,
     pub state: Option<AnimatorState>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub camera: Option<PreviewCamera>,
 }

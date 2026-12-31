@@ -272,7 +272,7 @@ pub fn strip_ansi(text: &str) -> String {
 }
 
 /// The level of a `tracing` line (`2026-12-01T10:00:00Z  WARN module: text`).
-fn parse_level(text: &str) -> Option<Level> {
+pub fn parse_level(text: &str) -> Option<Level> {
     text.split_whitespace().take(3).find_map(|word| match word {
         "TRACE" => Some(Level::Trace),
         "DEBUG" => Some(Level::Debug),

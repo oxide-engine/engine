@@ -13,6 +13,7 @@
 //! oxide material new|check|wesl|nodes|examples …      (see `material.rs`)
 //! oxide track   analyze|show|edit <track> …           (see `track.rs`)
 //! oxide blender list|install|zip …                   (see `blender.rs`)
+//! oxide addon   list|install|enable|disable|remove|new|build|link|pack … (see `addon.rs`)
 //! oxide skills  list|install|update|status …         (see `skills.rs`)
 //! oxide editor  <method> [<json> | key=value …]       (see `editor.rs`)
 //! oxide game    launch|window|settings|run|<method> … (see `game.rs`)
@@ -29,6 +30,7 @@ use oxide_import::{ImportOptions, OxpakPackager, import, pack_project};
 use oxide_devloop::template;
 use oxide_project::{AssetDatabase, Project, ScanReport};
 
+mod addon;
 mod blender;
 mod editor;
 mod game;
@@ -155,6 +157,12 @@ fn run() -> anyhow::Result<()> {
             force: args.flag("force"),
         })?,
         "track" => track::run(&args.positional, args.value("project"), args.flag("json"))?,
+        "addon" => addon::run(addon::AddonArgs {
+            positional: &args.positional,
+            engine: engine_root(&args),
+            out: args.value("out"),
+            json: args.flag("json"),
+        })?,
         "blender" => blender::run(blender::BlenderArgs {
             positional: &args.positional,
             engine: engine_root(&args),

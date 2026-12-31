@@ -170,10 +170,11 @@ pub fn is_of_level(file: &Path, level: &Path) -> bool {
 }
 
 /// All the asset types, in the order of the filters.
-pub const ALL_KINDS: [AssetKind; 26] = [
+pub const ALL_KINDS: [AssetKind; 27] = [
     AssetKind::Scene,
     AssetKind::Actor,
     AssetKind::ProceduralGraph,
+    AssetKind::AddonDocument,
     AssetKind::Terrain,
     AssetKind::Gltf,
     AssetKind::Material,
@@ -228,6 +229,8 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::AiQuery => oxide_protocol::ai::QUERY_LABEL,
         AssetKind::Actor => oxide_protocol::actors::LABEL,
         AssetKind::ProceduralGraph => "Procedural Graph",
+        // Its own type is in the name: `addons::document::look`.
+        AssetKind::AddonDocument => "Add-on Document",
     }
 }
 
@@ -260,6 +263,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::AiQuery => "ai_query",
         AssetKind::Actor => "actor",
         AssetKind::ProceduralGraph => "procedural_graph",
+        AssetKind::AddonDocument => "addon_document",
     }
 }
 
@@ -939,7 +943,7 @@ pub fn content_dirs(content: &Path) -> Vec<String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if name.starts_with('.') || oxide_project::is_data_folder(&name) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
             let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
@@ -964,7 +968,9 @@ fn start_watcher(content: &Path) -> Result<(notify::RecommendedWatcher, Receiver
         // Content Browser even when empty), not when a file inside it changes.
         let folder_change = !matches!(event.kind, EventKind::Modify(notify::event::ModifyKind::Data(_) | notify::event::ModifyKind::Metadata(_) | notify::event::ModifyKind::Any));
         for path in event.paths {
-            let ignored = path.extension().is_some_and(|ext| ext == "tmp") || (path.is_dir() && !folder_change);
+            // What an add-on keeps next to its documents is its own.
+            let data = path.iter().any(|part| oxide_project::is_data_folder(&part.to_string_lossy()));
+            let ignored = data || path.extension().is_some_and(|ext| ext == "tmp") || (path.is_dir() && !folder_change);
             if !ignored {
                 let _ = sender.send(path);
             }

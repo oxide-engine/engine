@@ -51,6 +51,8 @@ pub struct Document {
 impl Document {
     pub fn title(&self) -> SharedString {
         match &self.kind {
+            // `walk.text2anim.oxdoc`: its icon says the type.
+            DocumentKind::Asset(path, AssetKind::AddonDocument) => crate::asset_picker::display_name(path).to_owned().into(),
             DocumentKind::Asset(path, _) => project::file_name(path).to_owned().into(),
             DocumentKind::Tool(kind) => tr(kind.title()),
         }
@@ -389,6 +391,7 @@ impl Workspace {
                 crate::effect::closed(path);
                 crate::actor_window::closed(path, cx);
                 crate::strings::closed(path);
+                crate::addons::document::closed(path, cx);
                 crate::waveform::closed(path, cx);
                 asset_document::remember_layout(&doc.area, *kind, cx);
                 if *kind == oxide_project::AssetKind::Ui {

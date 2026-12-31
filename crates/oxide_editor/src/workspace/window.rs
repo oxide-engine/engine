@@ -183,6 +183,7 @@ impl EditorWindow {
             command("viewport.look_through", !state.playing && (state.look_through.is_some() || state.selected_camera().is_some())),
             MenuEntry::Separator,
             command("edit.preferences", true),
+            command("edit.addons", true),
             command("edit.project_settings", true),
         ];
         let mut add: Vec<MenuEntry> = [
@@ -242,8 +243,9 @@ impl EditorWindow {
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
         .collect();
         add.extend(actor_entries(&state.actors, connected && !state.playing));
-        let mut windows: Vec<MenuEntry> = PanelKind::ALL
+        let mut windows: Vec<MenuEntry> = PanelKind::OWN
             .into_iter()
+            .chain(PanelKind::of_addons(true))
             .map(|kind| {
                 let workspace = workspace.clone();
                 MenuEntry::Item {
@@ -304,14 +306,25 @@ impl EditorWindow {
             command("help.check_updates", true),
             command("help.about", true),
         ];
-        vec![
-            (tr("File"), file),
-            (tr("Edit"), edit),
-            (tr("Add"), add),
-            (tr("Window"), windows),
-            (tr("Build"), game),
-            (tr("Help"), help),
-        ]
+        // What the add-ons do, if there is any: without, there is no such menu.
+        let tools: Vec<MenuEntry> = actions::addon_commands()
+            .into_iter()
+            .filter(|def| def.addon().is_some_and(|act| act.menus.contains(&"tools")))
+            .map(|def| {
+                let mut entry = command(def.id, true);
+                if let (MenuEntry::Item { icon, tooltip, .. }, Some(act)) = (&mut entry, def.addon()) {
+                    *icon = Some(act.icon);
+                    *tooltip = (!act.tooltip.is_empty()).then(|| act.tooltip.into());
+                }
+                entry
+            })
+            .collect();
+        let mut menus = vec![(tr("File"), file), (tr("Edit"), edit), (tr("Add"), add), (tr("Window"), windows), (tr("Build"), game)];
+        if !tools.is_empty() {
+            menus.push((tr("Tools"), tools));
+        }
+        menus.push((tr("Help"), help));
+        menus
     }
 
     fn set_menu(&mut self, menu: Option<usize>, cx: &mut Context<Self>) {
@@ -489,7 +502,7 @@ impl EditorWindow {
             .gap_2()
             .h(px(titlebar::ROW_HEIGHT))
             .bg(rgb(0x151515))
-            .when_some(document.as_ref().map(|(_, _, kind)| document_icon(kind)), |this, icon| this.child(div().pl_3().child(icon.0)))
+            .when_some(document.as_ref().map(|(_, _, kind)| document_icon(kind, cx)), |this, icon| this.child(div().pl_3().child(icon.0)))
             .child(div().pl_3().text_xs().text_color(rgb(ui::TEXT_DIM)).window_control_area(gpui::WindowControlArea::Drag).child(title))
             .when_some(document.map(|(id, _, _)| id), |this, id| {
                 this.child(ui::tool_button("document-attach", tr("⇱ Attach to Editor"), false, move |_, _, cx| {
@@ -516,7 +529,7 @@ impl EditorWindow {
             .filter(|doc| doc.window.is_none())
             .map(|doc| {
                 let title = if workspace.read(cx).document_dirty(doc.id) { format!("{} ●", doc.title()).into() } else { doc.title() };
-                (doc.id, title, document_icon(&doc.kind))
+                (doc.id, title, document_icon(&doc.kind, cx))
             })
             .collect();
         // All tabs of equal width, just enough to fit in the
@@ -983,6 +996,7 @@ pub fn command_icon(id: &str) -> Option<&'static str> {
         "tools.install_blender_addon" => "blender-link",
         "file.new_scene" | "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
         "edit.preferences" => "appearance",
+        "edit.addons" => "add-on",
         "edit.project_settings" => "project-settings",
         "edit.browse" => "browse",
         "edit.edit_asset" => "open",
@@ -1072,10 +1086,11 @@ impl Render for DocumentDrag {
 /// Icon and color of a document.
 struct DocumentIcon(AnyElement, u32);
 
-fn document_icon(kind: &DocumentKind) -> DocumentIcon {
+fn document_icon(kind: &DocumentKind, cx: &App) -> DocumentIcon {
     match kind {
-        DocumentKind::Asset(_, asset) => {
-            DocumentIcon(crate::panels::content_browser::kind_icon_small(*asset), crate::panels::content_browser::kind_color(*asset))
+        DocumentKind::Asset(path, asset) => {
+            let look = crate::addons::document::look(path, *asset, cx);
+            DocumentIcon(crate::icons::icon(look.icon, look.color, 14.).into_any_element(), look.color)
         }
         DocumentKind::Tool(panel) => DocumentIcon(crate::icons::icon(panel.icon(), 0xb8b8b8, 14.).into_any_element(), ui::ACCENT),
     }

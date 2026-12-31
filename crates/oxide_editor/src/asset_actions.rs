@@ -38,10 +38,41 @@ pub enum NewAsset {
     Actor,
     /// Where things go in a level (`.oxproc`, `docs/procedural.md`).
     ProceduralGraph,
+    /// A document of an add-on (`docs/addons.md`).
+    Addon(&'static NewDocument),
+}
+
+/// What the manifest of an add-on says of a type of document.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NewDocument {
+    pub addon: &'static str,
+    /// The type, with `.oxdoc`.
+    pub extension: &'static str,
+    pub kind: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub default_name: &'static str,
+    pub icon: &'static str,
+    pub color: u32,
 }
 
 impl NewAsset {
-    pub const ALL: [Self; 16] = [
+    /// Those of the editor, then those of the add-ons that are on.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::OWN.into_iter().chain(crate::addons::document::new_documents().into_iter().map(Self::Addon))
+    }
+
+    /// The icon and its color.
+    pub fn look(self) -> (&'static str, u32) {
+        use crate::panels::content_browser::{kind_color, kind_icon_name};
+        match self {
+            Self::Patch => ("live", kind_color(self.kind())),
+            Self::Addon(document) => (document.icon, document.color),
+            _ => (kind_icon_name(self.kind()), kind_color(self.kind())),
+        }
+    }
+
+    const OWN: [Self; 16] = [
         Self::Level,
         Self::Actor,
         Self::ProceduralGraph,
@@ -77,6 +108,7 @@ impl NewAsset {
             Self::AiQuery => AssetKind::AiQuery,
             Self::Actor => AssetKind::Actor,
             Self::ProceduralGraph => AssetKind::ProceduralGraph,
+            Self::Addon(_) => AssetKind::AddonDocument,
         }
     }
 
@@ -99,6 +131,7 @@ impl NewAsset {
             Self::AiQuery => (oxide_protocol::ai::QUERY_LABEL, "Finds the best place for a character: cover, a way around the enemy, where to come back into the game."),
             Self::Actor => (oxide_protocol::actors::LABEL, "Objects made once and placed many times: change the actor and all of them change."),
             Self::ProceduralGraph => ("Procedural Graph", "Woods, rocks, lamps along a road: rules, made by connecting nodes, that fill an area of the level."),
+            Self::Addon(document) => (document.name, document.description),
         }
     }
 
@@ -119,6 +152,7 @@ impl NewAsset {
             Self::AiQuery => oxide_protocol::ai::QUERY_EXTENSION,
             Self::Actor => oxide_protocol::actors::EXTENSION,
             Self::ProceduralGraph => oxide_procedural::EXTENSION,
+            Self::Addon(document) => document.extension,
         }
     }
 
@@ -140,6 +174,7 @@ impl NewAsset {
             Self::AiQuery => "NewQuery",
             Self::Actor => "NewActor",
             Self::ProceduralGraph => "NewGraph",
+            Self::Addon(document) => document.default_name,
         }
     }
 
@@ -172,6 +207,7 @@ impl NewAsset {
             Self::WeatherPreset => oxide_weather_core::WeatherPreset { name: name.to_string(), ..Default::default() }.to_ron() + "\n",
             Self::Actor => crate::actors::new_text(name, parent),
             Self::ProceduralGraph => oxide_procedural::Graph::example().to_ron(),
+            Self::Addon(document) => crate::addons::document::new_text(document),
             Self::AiQuery => oxide_protocol::ai::AiQuery::example().to_ron() + "\n",
             Self::Climate => {
                 let mut climate = oxide_weather_core::engine_climate("temperate").context("no climate")?;
@@ -197,8 +233,12 @@ pub fn component_name(file: &str) -> String {
     if name.chars().next().is_none_or(|c| !c.is_ascii_alphabetic()) { "NewBehavior".to_owned() } else { name }
 }
 
-/// `level.scn.ron` → (`level`, `scn.ron`).
+/// `level.scn.ron` → (`level`, `scn.ron`); `walk.text2anim.oxdoc` → (`walk`, `text2anim.oxdoc`).
 pub fn split_extension(name: &str) -> (&str, &str) {
+    if let Some(kind) = oxide_protocol::addon::document_type(name) {
+        let stem = name.len() - oxide_protocol::addon::DOCUMENT_EXTENSION.len() - kind.len() - 2;
+        return (&name[..stem], &name[stem + 1..]);
+    }
     if name.to_ascii_lowercase().ends_with(".scn.ron") {
         return (&name[..name.len() - 8], &name[name.len() - 7..]);
     }

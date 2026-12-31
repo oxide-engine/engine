@@ -1,7 +1,7 @@
 # Add-ons
 
-Status: being built (issue #210). The first real add-on will be Text to
-Animation (#204); the last section checks this design against what it needs.
+Status: built (issue #210). The first real add-on is Text to Animation
+(#204); the last section says where what it needs is found here. To write one, start from [Writing one](#writing-one).
 
 An add-on is a **program of its own** that brings panels, commands and asset types into the editor. It describes them as
 data; the editor draws them, in its own style, docked like its own panels.
@@ -45,7 +45,7 @@ version = "1.0.0"
 api = 1                              # the version of this protocol
 publisher = "Altercode"
 description = "Animation clips from a prompt, on your machine."
-icon = "text-to-animation"           # icons/text-to-animation.svg
+icon = "text-to-animation"           # icons/text-to-animation.svg, or an icon of the editor
 license = "licenses/EULA.md"
 website = "https://…"
 update = "https://…/release.json"    # optional: where newer versions are announced
@@ -62,7 +62,7 @@ id = "text2anim"
 name = "Text to Animation"
 color = "#c07be0"
 icon = "text-to-animation"
-new = "Animation"                    # the category of the Add menu of the Content Browser
+new = true                           # the user can make one: Create in the Content Browser
 panels = [                           # its window, like that of an .oxanim
   { id = "takes", title = "Takes", place = "left" },
   { id = "preview", title = "Preview", place = "center" },
@@ -74,15 +74,17 @@ id = "generate"
 label = "Generate Animation"
 icon = "generate"
 tooltip = "Make a clip from a prompt"
-menu = ["window", "content:anim_graph"]   # also in the menu of the .oxanim files
+menu = ["tools", "content:animation"]  # the Tools menu, and that of the .oxanim files
+panel = "library"                    # opens when a person runs it without its arguments
 key = "ctrl-shift-g"
 args = [
   { name = "prompt", type = "string", required = true },
   { name = "seconds", type = "number", default = 5, min = 1, max = 10 },
   { name = "loop", type = "bool", default = false },
+  { name = "asset", type = "asset" },   # with a "content:" menu, the file it was chosen on
 ]
 
-[[setting]]                          # a page of its own in the Editor Preferences
+[[setting]]                          # in Edit > Add-ons
 id = "memory"
 label = "Memory"
 type = "choice"
@@ -107,8 +109,8 @@ another version says "made for another version of the editor" and does not start
 | Installed add-ons | `%LOCALAPPDATA%\OxideEngine\addons\<id>\<version>\` |
 | Data of an add-on: models, caches | `%LOCALAPPDATA%\OxideEngine\addon-data\<id>\`, or a folder chosen by the user |
 | Temporary files for a project | `<project>\.oxide\addons\<id>\` |
-| On or off, settings | the editor's preferences |
-| Its log | *Output Log*, with the name of the add-on as its source, and a file next to the editor's |
+| On or off, settings, licences accepted | `addons.json`, with the installed ones; the editors that are open follow it |
+| Its log | *Output Log* and the log file of the session, with its name in front |
 
 With `OXIDE_EDITOR_CONFIG_DIR` set, the first two move into that folder: tests never touch the user's.
 
@@ -119,9 +121,10 @@ From **Edit › Add-ons**, or from the CLI:
 | | |
 |---|---|
 | `oxide addon install <file.zip \| address>` | a zip with the manifest at its top; an address gives a `release.json` with size and SHA-256, like the updates of the editor |
-| `oxide addon link <folder>` | uses a folder as it is, for who writes one; `restart` starts the new build |
-| `oxide addon list`, `enable`, `disable`, `remove`, `restart`, `log` | |
+| `oxide addon list`, `enable`, `disable`, `remove` | |
 | `oxide addon new <folder>` | a small add-on that works, to start from |
+| `oxide addon build <folder>` | builds it with cargo and puts the program in the package |
+| `oxide addon link <folder>` | uses a folder as it is, for who writes one: when its program is built again, the editor starts it again |
 | `oxide addon pack <folder>` | checks it and makes the `.zip` |
 
 Turning one off stops its program and takes away panels, menus and commands at once, with no restart of the editor.
@@ -136,7 +139,8 @@ An add-on runs with the rights of the user, and nothing here is a cage: it can r
 programs. So:
 
 - The install says it in plain words, with publisher, version, licence and origin, and waits for the user. Neither an
-  agent nor the CLI can accept in their place: from the CLI the question is asked in the terminal, with no `--yes`.
+  agent nor the CLI can accept in their place: from the CLI the question is asked in the terminal, with no `--yes`; from the control
+  API (`addon.open`) the window opens on the question, and `editor.mouse` does not reach it.
 - **A project never carries a program and never starts one.** It may say which add-ons it uses (`[addons] uses = ["altercode.text_to_animation"]`
   in the `.oxideprj`): who opens it without them sees a message with an *Install…* that asks as always.
 - An add-on starts only when it is needed: its panel is shown, one of its files is opened, one of its commands is run.
@@ -146,13 +150,14 @@ programs. So:
 The editor starts it with its pipes, no console window, in a job object: it dies with the editor, and so does every
 program it started. `stdin` and `stdout` carry the protocol, one JSON object per line, UTF-8; `stderr` goes to the log.
 
-The editor opens with `hello`, and waits 10 s for the answer:
+The editor opens with `hello`, and waits 20 s for the answer (any will do):
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"api":1,"build":"2026123114","language":"en",
- "project":{"root":"N:/…/MyGame","content":"N:/…/MyGame/Content"},"data":"C:/…/addon-data/altercode.text_to_animation",
- "temp":"N:/…/MyGame/.oxide/addons/altercode.text_to_animation","settings":{"memory":"balanced"}}}
-{"jsonrpc":"2.0","id":1,"result":{"version":"1.0.0"}}
+ "project":{"name":"MyGame","root":"N:/…/MyGame","content":"N:/…/MyGame/Content","temp":"N:/…/MyGame/.oxide/addons/altercode.text_to_animation"},
+ "package":"C:/…/addons/altercode.text_to_animation/1.0.0","data":"C:/…/addon-data/altercode.text_to_animation",
+ "settings":{"memory":"balanced"},"downloads":[]}}
+{"jsonrpc":"2.0","id":1,"result":{}}
 ```
 
 | From the editor | |
@@ -163,6 +168,7 @@ The editor opens with `hello`, and waits 10 s for the answer:
 | `document.open`, `document.text`, `document.close` | a file of the add-on's type |
 | `task.cancel { task }` | stop what is going on |
 | `settings.changed`, `project.changed`, `selection.changed`, `downloads.changed` | news |
+| `ping` | is it there? Any answer will do |
 | `shutdown` | 3 s to end by itself, then it is closed |
 
 | From the add-on | |
@@ -295,9 +301,14 @@ oxide editor command.run command=altercode.text_to_animation.generate prompt="a 
 With `wait`, the answer comes at the end with the result (`{ "clip": "animations/tired_walk.glb" }`); without, the number of the task, for `task.list` and `task.cancel`.
 From a menu, a command with a required argument opens its panel instead.
 
-New methods: `addon.list`, `addon.enable`, `addon.disable`, `addon.restart`, `addon.log`, `addon.downloads`, `task.list`, `task.cancel`, and
-`addon.view` / `addon.event`, which read a panel as data and act on one of its elements. An agent, and our tests, use a panel exactly as
-a hand does, without the mouse.
+The methods of the control API: `addon.list`, `addon.open`, `addon.enable`, `addon.restart`, `addon.stop`, `addon.log`, `addon.settings`, `addon.downloads`,
+`task.list`, `task.wait`, `task.cancel`, and `addon.view` / `addon.event`, which read a panel as data and act on one of its elements. An agent, and our
+tests, use a panel exactly as a hand does, without the mouse:
+
+```powershell
+oxide editor addon.view addon=sway panel=controls document=characters/walk.sway.oxdoc
+oxide editor addon.event addon=sway panel=controls document=characters/walk.sway.oxdoc element=degrees event=change value=20
+```
 
 ## Large downloads
 
@@ -328,37 +339,36 @@ files = [
 
 ## Writing one
 
-The types of the protocol are in `oxide_protocol::addon`; the crate `oxide_addon` is the loop on the pipes, a builder for the views and the calls to the
-editor. Neither depends on Bevy or GPUI. In another language it is enough to read and write lines of JSON.
+```powershell
+oxide addon new MyAddon
+oxide addon build MyAddon
+oxide addon link MyAddon
+```
 
-The sample in the repository, `samples/addon_sway`, makes a clip that sways, without models: prompt box, duration, a timeline of segments,
-a preview on the Mannequin with a handle, a document, a task with progress and a `.glb` in Content. It is what the tests
-run, and what `oxide addon new` starts from.
+Then *Window › Sway* in the editor. It is the sample of the repository, `samples/addon_sway`, with another name: a panel, a command, a document with Undo,
+a timeline of segments, a preview with a handle, a dialog, a task with progress and a `.glb` in Content, in 500 lines. Change `src/main.rs`, build again: the
+editor starts it again by itself, and its panels and documents come back.
 
-## What changes in the editor
+- The crate `oxide_addon` is the loop on the pipes (`Addon`, `run`), the calls to the editor (`Editor`), the work that takes time (`Task`), the views written short
+  (`view`) and the clips as `.glb` (`clip`). It depends on neither Bevy nor GPUI.
+- The types of the protocol are in `oxide_protocol::addon`; each element of the views has its events and their values in its comment (`addon/view.rs`).
+- In another language it is enough to read and write lines of JSON. `stdout` belongs to the protocol: print to `stderr`, which goes in the Output Log.
+- The functions of `Addon` are called one at a time: long work goes in a thread, with a clone of `Editor`.
+- Ready to give away: `oxide addon pack MyAddon` checks it, makes the zip and prints the `release.json` to put next to it on a server. With its address in
+  `update`, and for `oxide addon install <address>`.
 
-| Today | With add-ons |
+## Inside the editor
+
+| | |
 |---|---|
-| `PanelKind`: a fixed list of 25 | one more case, `Addon`, with the id; the list comes from the panels that are there |
-| `COMMANDS`: a table in the code | the same table and the commands of the add-ons, seen as one by palette, shortcuts, help and `command.list` |
-| `AssetKind`: known extensions | `AddonDocument` for `.oxdoc`, with its companion folder |
-| `DocumentKind::Asset`: windows of the engine | the panels of the manifest |
-| Icons built in | also those of the packages |
-| `updates.rs` with its own download | the download becomes a part of its own, used by both |
-| The preview plays the clips of Content | also a clip from a file, and the camera comes with the image |
+| `oxide_addon_host` | without interface, used by the CLI too: what is installed (`store`), a program that runs with its pipes (`program`), the large files (`fetch`), a file from a server that breaks (`download`, also for the updates of the editor) |
+| `oxide_editor::addons` | the hub: which run, what their panels show, their tasks; `panel`, `timeline`, `preview`, `document`, `window` |
+| `PanelKind::Addon` | a panel of an add-on in the dock, next to those of the editor; one that is only in a saved layout too |
+| `actions::all()` | the commands of the editor and of the add-ons, for palette, shortcuts, help and `command.list` |
+| `AssetKind::AddonDocument` | `.oxdoc`, with its folder of data |
+| `oxide_import::preview_clip` | a clip that is not in Content, turned into the axes of the engine in `.oxide/preview`, which the game reads as `.preview/…` |
 
-## Steps
-
-1. **Program and commands.** Manifest, install and link, start, `hello`, commands and tasks, log, crash and hang; CLI; the sample without panels.
-2. **Panels.** The elements, typing and dragging, icons and texts, *Edit › Add-ons*, saved layouts, `addon.view` and `addon.event`.
-3. **Documents, timeline, preview.** `.oxdoc` with draft, undo and save; the timeline; the preview with a clip from a file and its handles.
-4. **Downloads.** With a small server for the tests that breaks connections, as for the updates.
-5. **Docs.** This page as it is built, a guide to write one, the sample.
-
-Tests: the protocol and the views in `oxide_protocol`; the program (crash, hang, half lines, one that writes nonsense) with a fake add-on; the rest in a real
-editor with the sample, by mouse and by `addon.event`.
-
-## Not in this design
+## What there is not
 
 - A shop or a list of add-ons in the editor: they are installed from a file or from an address.
 - A cage for add-ons that are not trusted, and signatures.
@@ -387,5 +397,4 @@ What the plugin for another engine does today, and where it finds its place here
 | "A tired walk, looping", asked by an agent; many clips from a list | `command.run` with arguments and `wait` |
 | Code that is not public | a repository of its own; from the engine it uses only `oxide_addon`, which is open |
 
-Two things of #204 stay in the engine and are not of the add-ons: the retarget of a skeleton that has both `Leg` and `Shin`
-(`retarget::role_of`), and the clip read from a file by the preview, built in step 3.
+What the engine itself learned for #204: the retarget of a skeleton that calls the thigh `Leg` and the calf `Shin` (`retarget::Humanoid`).

@@ -197,7 +197,7 @@ impl TabGroupRenderer for OxideTabs {
                     crate::tarsia_editor::PANEL_NAME => "Script",
                     crate::query_editor::PANEL_NAME => "AI Query",
                     crate::procedural_editor::PANEL_NAME => "Procedural Graph",
-                    _ => "Panel",
+                    name => crate::addons::document::panel_look(name).map_or("Panel", |(title, _)| title),
                 }
             }));
             let icon_name = Panels::kind_of(id, cx).map(PanelKind::icon).unwrap_or_else(|| match panel.panel_name(cx) {
@@ -220,7 +220,7 @@ impl TabGroupRenderer for OxideTabs {
                 crate::tarsia_editor::PANEL_NAME => "script",
                 crate::query_editor::PANEL_NAME => "ai-query",
                 crate::procedural_editor::PANEL_NAME => "procedural-graph",
-                _ => "document",
+                name => crate::addons::document::panel_look(name).map_or("document", |(_, icon)| icon),
             });
             titles.push((title.clone(), icon_name));
             let selected = ix == active;

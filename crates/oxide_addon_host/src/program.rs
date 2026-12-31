@@ -10,11 +10,13 @@
 use crate::store::Addon;
 use anyhow::{Context as _, Result};
 use oxide_devloop::process::KillOnCloseJob;
-use oxide_protocol::addon::{MAX_LINE, Message};
+use oxide_protocol::addon::{MAX_LINE, Message, methods};
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -36,6 +38,7 @@ pub enum Event {
 pub struct Program {
     lines: Sender<String>,
     pid: u32,
+    over: Arc<AtomicBool>,
     /// Closing it ends the process and those it started.
     _job: KillOnCloseJob,
 }
@@ -87,6 +90,8 @@ impl Program {
                 }
             });
         });
+        let over = Arc::new(AtomicBool::new(false));
+        let ended = over.clone();
         std::thread::spawn(move || {
             let code = end_of(child);
             // Its last words come before the news of its end. A program it started may hold
@@ -95,13 +100,29 @@ impl Program {
             while !(reader.is_finished() && logger.is_finished()) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(5));
             }
+            ended.store(true, Ordering::Release);
             on_event(Event::Ended(code));
         });
-        Ok(Self { lines, pid, _job: job })
+        Ok(Self { lines, pid, over, _job: job })
     }
 
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    /// The process has ended by itself.
+    pub fn is_over(&self) -> bool {
+        self.over.load(Ordering::Acquire)
+    }
+
+    /// Asks it to end, gives it `patience`, then ends it. It waits: not for the thread of an
+    /// interface.
+    pub fn close(self, patience: Duration) {
+        self.send(&Message::news(methods::SHUTDOWN, serde_json::Value::Null));
+        let until = Instant::now() + patience;
+        while !self.is_over() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// `false` if it is over.

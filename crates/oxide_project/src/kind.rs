@@ -72,17 +72,25 @@ pub enum AssetKind {
     /// Procedural graph (`.oxproc`, RON): where things go in a level
     /// (`docs/procedural.md`).
     ProceduralGraph,
+    /// Document of an editor add-on (`<name>.<type>.oxdoc`, JSON, `docs/addons.md`): the
+    /// editor and its add-on work on it, the game never has it.
+    AddonDocument,
+}
+
+/// Folders of Content that are the data of a document next to them, not assets.
+pub fn is_data_folder(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".oxdocdata")
 }
 
 /// The files that go with an asset, if its kind has any: the data of a
 /// terrain (`.oxterraindata`), the analysis of a music track (`.oxbeat`,
 /// `oxide_protocol::track::analysis_path`) and the edits of a clip
 /// (`.oxwave`, `oxide_protocol::wave::edit_path`). Of a large world, the folder with its
-/// tiles (`docs/large-worlds.md`). They move, are copied and are deleted with it.
+/// tiles (`docs/large-worlds.md`), of a document of an add-on, that of its data. They move, are copied and are deleted with it.
 pub fn companions(path: &str) -> Vec<String> {
     match AssetKind::from_path(path) {
         Some(AssetKind::Scene) => vec![oxide_mosaic::grid::tiles_folder(path)],
-        Some(AssetKind::Terrain) => vec![format!("{path}data")],
+        Some(AssetKind::Terrain | AssetKind::AddonDocument) => vec![format!("{path}data")],
         Some(AssetKind::Audio) => vec![format!("{path}.oxbeat"), format!("{path}.oxwave")],
         _ => Vec::new(),
     }
@@ -123,7 +131,7 @@ impl AssetKind {
         use AssetKind::*;
         matches!(
             self,
-            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate | AiQuery | Actor | ProceduralGraph
+            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate | AiQuery | Actor | ProceduralGraph | AddonDocument
         )
     }
 
@@ -159,6 +167,7 @@ impl AssetKind {
             "oxquery" => Self::AiQuery,
             "oxactor" => Self::Actor,
             "oxproc" => Self::ProceduralGraph,
+            "oxdoc" => Self::AddonDocument,
             _ => return None,
         })
     }

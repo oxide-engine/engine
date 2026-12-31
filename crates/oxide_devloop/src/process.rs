@@ -185,6 +185,10 @@ fn free_local_port() -> Result<u16> {
 /// closes, even if the orchestrator crashes or is killed without running `Drop`.
 pub struct KillOnCloseJob(HANDLE);
 
+// SAFETY: the handle of a job object belongs to the process, not to a thread.
+unsafe impl Send for KillOnCloseJob {}
+unsafe impl Sync for KillOnCloseJob {}
+
 impl KillOnCloseJob {
     pub fn new() -> windows::core::Result<Self> {
         // SAFETY: Win32 calls with valid arguments; the returned handle is

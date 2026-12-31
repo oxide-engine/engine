@@ -128,6 +128,7 @@ pub struct Humanoid {
 impl Humanoid {
     pub fn detect(skeleton: &Skeleton) -> Self {
         let mut out = Self::default();
+        let mut shins = Vec::new();
         let depth = |mut b: usize| {
             let mut d = 0;
             while let Some(p) = skeleton.bones[b].parent {
@@ -145,9 +146,23 @@ impl Humanoid {
                 Some(role) if !matches!(role, Role::Hips | Role::Head) => {
                     if !out.limbs.iter().any(|(r, _)| *r == role) {
                         out.limbs.push((role, i));
+                    } else if matches!(role, Role::LowerLeg(_)) {
+                        shins.push((role, i));
                     }
                 }
                 _ => {}
+            }
+        }
+        // `Leg` is the calf where the thigh is `UpLeg` or `Thigh`. In a skeleton that calls
+        // the calf `Shin` (SOMA) it is the thigh: the one above of two calves.
+        for side in [Side::Left, Side::Right] {
+            let (upper, lower) = (Role::UpperLeg(side), Role::LowerLeg(side));
+            let Some(second) = shins.iter().find(|(role, _)| *role == lower).map(|(_, bone)| *bone) else { continue };
+            let Some(first) = out.limb(lower).filter(|_| out.limb(upper).is_none()) else { continue };
+            let (thigh, calf) = if skeleton.is_under(second, first) { (first, second) } else { (second, first) };
+            if skeleton.is_under(calf, thigh) {
+                out.limbs.retain(|(role, _)| *role != lower);
+                out.limbs.extend([(upper, thigh), (lower, calf)]);
             }
         }
         out.spine.sort_by_key(|&b| depth(b));
@@ -376,6 +391,25 @@ mod tests {
         assert_eq!(role_of("lowerarm_twist_01_l"), None);
         assert_eq!(role_of("index_01_l"), None);
         assert_eq!(role_of("ik_foot_root"), None);
+    }
+
+    #[test]
+    fn the_leg_above_a_shin_is_the_thigh() {
+        let mut list = vec![("Hips".to_owned(), None, Transform::default())];
+        for side in ["Left", "Right"] {
+            let hips = 0;
+            for (bone, parent) in [("Leg", None), ("Shin", Some(0)), ("Foot", Some(1))] {
+                let above = parent.map_or(hips, |_| list.len() - 1);
+                list.push((format!("{side}{bone}"), Some(above), Transform::default()));
+            }
+        }
+        let skeleton = Skeleton::from_bones(list);
+        let humanoid = Humanoid::detect(&skeleton);
+        let name = |role| humanoid.limb(role).map(|bone| skeleton.bones[bone].name.as_str());
+        assert_eq!(name(Role::UpperLeg(Side::Left)), Some("LeftLeg"));
+        assert_eq!(name(Role::LowerLeg(Side::Left)), Some("LeftShin"));
+        assert_eq!(name(Role::UpperLeg(Side::Right)), Some("RightLeg"));
+        assert_eq!(name(Role::Foot(Side::Right)), Some("RightFoot"));
     }
 
     /// Minimal skeleton: pelvis, spine, head, arms and legs. `arm_down`

@@ -11,8 +11,8 @@ use crate::AnimationContent;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_protocol::animation::{
-    AnimatorList, AnimatorRow, AnimatorState, ClipInfo, ClipState, EntityRef, GraphInfo, GraphRef, MachineState, ParamState, ParamValue,
-    PreviewControl, PreviewFrame, PreviewOpen, SaveGraph, SetParam, TryGraph, methods,
+    AnimGraphDef, AnimatorList, AnimatorRow, AnimatorState, ClipDef, ClipInfo, ClipState, EntityRef, GraphInfo, GraphRef, MachineState, Motion, NodeKind, ParamState,
+    ParamValue, PlayDef, PoseGraph, PoseNode, PreviewControl, PreviewFrame, PreviewOpen, SaveGraph, SetParam, TryGraph, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::{Value, json};
@@ -316,6 +316,9 @@ fn preview_open(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         return Err(no_preview());
     }
     let size = request.size.map(UVec2::from_array).unwrap_or(preview::DEFAULT_SIZE);
+    if let Some(clip) = request.clip {
+        return preview_file(world, &clip, request.graph.as_deref(), request.model, request.travels, size);
+    }
     let (key, model) = match (request.graph, request.model) {
         (Some(graph), model) => {
             // The model: the one indicated or the one of the definition.
@@ -334,6 +337,57 @@ fn preview_open(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     world.resource_mut::<GraphRequests>().0.push(key.clone());
     preview::open(world, key.clone(), model.clone(), size);
     to_json(json!({ "graph": key, "model": model }))
+}
+
+/// The studio with a clip that is in no `.oxanim`: on the character of a graph, on a model, or
+/// alone.
+fn preview_file(world: &mut World, clip: &str, graph: Option<&str>, model: Option<String>, travels: bool, size: UVec2) -> BrpResult {
+    let file = clip.split('#').next().unwrap_or(clip).to_owned();
+    let character = match graph {
+        Some(graph) => Some(read_def_from_file(world, graph).ok_or_else(|| invalid_params(format!("{graph} cannot be read")))?),
+        None => model.map(|model| AnimGraphDef { model, ..default() }),
+    };
+    let on_character = character.is_some();
+    let character = character.unwrap_or_else(|| AnimGraphDef { model: file, ..default() });
+    // With a root bone the movement on the ground is the root motion, which the preview does
+    // not apply; without, it stays in the pose and the character goes around.
+    let root_bone = match (travels, character.root_bone.is_empty()) {
+        (true, _) => String::new(),
+        (false, false) => character.root_bone,
+        (false, true) => "root".to_owned(),
+    };
+    let def = AnimGraphDef {
+        model: character.model.clone(),
+        clips: vec![ClipDef { name: "clip".into(), source: clip.to_owned(), root_motion: !root_bone.is_empty(), retarget: on_character, ..default() }],
+        root_bone,
+        graph: PoseGraph { nodes: vec![PoseNode { name: "Clip".into(), at: None, node: NodeKind::Play(PlayDef { motion: Motion::Clip("clip".into()), ..default() }) }], output: "Clip".into(), ..default() },
+        ..default()
+    };
+    let key = format!("preview:{clip}:{}:{travels}", character.model);
+    world.resource_mut::<AnimGraphLibrary>().give(&key, def);
+    world.resource_mut::<GraphRequests>().0.push(key.clone());
+    let open = world.resource::<AnimPreview>();
+    let same_character = open.open && open.of_file && open.model_path == character.model && open.size == size;
+    match open.model.filter(|_| same_character) {
+        // The character stays: only what it plays changes.
+        Some(model) => {
+            if let Some(mut animator) = world.get_mut::<Animator>(model) {
+                animator.graph.clone_from(&key);
+            }
+            world.resource_mut::<AnimPreview>().key.clone_from(&key);
+        }
+        None => preview::open(world, key.clone(), character.model.clone(), size),
+    }
+    let mut preview = world.resource_mut::<AnimPreview>();
+    preview.of_file = true;
+    preview.travels = travels;
+    preview.in_place = !travels;
+    to_json(json!({ "graph": key, "model": character.model }))
+}
+
+fn read_def_from_file(world: &World, path: &str) -> Option<AnimGraphDef> {
+    let dir = world.resource::<AnimationContent>().content_dir.clone()?;
+    AnimGraphDef::from_ron(&std::fs::read_to_string(dir.join(path)).ok()?).ok()
 }
 
 /// The model written in the `.oxanim`, reading the Content file.
@@ -364,7 +418,7 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(in_place) = request.in_place {
         preview.in_place = in_place;
     }
-    if request.time.is_some() {
+    if request.time.is_some() && request.playing.is_none() {
         preview.playing = false;
     }
     if let Some(show) = request.show {
@@ -380,6 +434,8 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     let Some(model) = model else { return to_json(json!({})) };
     let character = world.get::<GlobalTransform>(model).copied().unwrap_or_default();
+    let graph = world.get::<Animator>(model).map(|animator| animator.graph.clone());
+    let ready = world.get::<AnimatorRuntime>(model).is_some_and(|runtime| runtime.compiled.is_some() && Some(&runtime.key) == graph.as_ref());
     if let Some(mut animator) = world.get_mut::<Animator>(model) {
         for (name, value) in &request.params {
             let value = match anim_value(value)? {
@@ -391,7 +447,7 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         if let Some(speed) = request.speed {
             animator.speed = speed.max(0.0);
         }
-        if request.time.is_some() || request.playing == Some(false) {
+        if (request.time.is_some() && request.playing.is_none()) || request.playing == Some(false) {
             animator.paused = true;
         }
     }
@@ -405,16 +461,19 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 crate::animator::preview_clip(&mut runtime, clip_name.as_deref());
             }
         }
-        if let Some(time) = request.time {
+        if let Some(time) = request.time.filter(|_| ready) {
             seek(&mut runtime, time);
         }
+    }
+    if !ready {
+        world.resource_mut::<AnimPreview>().seek_to = request.time;
     }
     to_json(json!({}))
 }
 
 /// Brings the clip in preview (or the current state of the first layer) to the
 /// given second. Whoever calls it handles the pause.
-fn seek(runtime: &mut AnimatorRuntime, time: f32) {
+pub(crate) fn seek(runtime: &mut AnimatorRuntime, time: f32) {
     let Some(compiled) = runtime.compiled.clone() else { return };
     let program = &compiled.program;
     if let Some((clip, cursor)) = &mut runtime.state.preview {
@@ -445,6 +504,7 @@ fn preview_frame(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         playing: preview.playing,
         looping: preview.looping,
         error: preview.error.clone(),
+        camera: preview.camera_of_frame,
         ..default()
     };
     let model = preview.model;

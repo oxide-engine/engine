@@ -20,7 +20,17 @@ const DRAG_MOVES: usize = 6;
 /// The window that is asked for, and where its client area begins in the pixels of
 /// `editor.screenshot`.
 fn window(params: &Value, cx: &mut App) -> Result<(AnyWindowHandle, (f32, f32))> {
-    let hwnd = crate::control::target_hwnd(params.get("window"), cx)?;
+    let hwnd = match params.get("window").and_then(Value::as_str) {
+        Some(name @ ("addons" | "addon_dialog")) => {
+            // Installing a program and accepting a licence are answers of a person.
+            if name == "addons" && crate::addons::window::asks_the_user(cx) {
+                bail!("the window asks something that only the user can answer");
+            }
+            let own = crate::addons::window::handle(name, cx).context("the window is not open: addon.open")?;
+            own.update(cx, |_, window, _| win32::hwnd_of(window)).ok().flatten().context("the window is closed")?
+        }
+        _ => crate::control::target_hwnd(params.get("window"), cx)?,
+    };
     let handle = cx.windows().into_iter().find(|handle| handle.update(cx, |_, window, _| win32::hwnd_of(window)).ok().flatten() == Some(hwnd));
     let (x, y) = win32::client_origin(hwnd).context("the window has no place on screen")?;
     let (left, top) = win32::window_origin(hwnd).context("the window has no place on screen")?;

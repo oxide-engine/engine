@@ -78,6 +78,31 @@ thread_local! {
     static BUILDING: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// Asks the studio of the game for its image. `known` is the one the caller has.
+pub fn fetch_frame(client: &crate::brp::BrpClient, known: (String, u64)) -> anyhow::Result<(PreviewFrame, Option<Arc<RenderImage>>)> {
+    let frame: PreviewFrame = serde_json::from_value(client.call(methods::PREVIEW_FRAME, None)?)?;
+    // Only a new image is copied. If it cannot be read (the game has just resized it) the
+    // previous one stays.
+    let image = if !frame.shared.is_empty() && known != (frame.shared.clone(), frame.frame) {
+        oxide_protocol::shared_image::read(&frame.shared).ok().flatten().and_then(|shared| {
+            let pixels = image::RgbaImage::from_raw(shared.width, shared.height, shared.data)?;
+            Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+        })
+    } else {
+        None
+    };
+    Ok((frame, image))
+}
+
+/// Who has the studio: the path of a document, or the name that somebody else gave.
+pub fn studio_owner(cx: &mut App) -> Option<(String, Option<u16>)> {
+    cx.default_global::<AnimSessions>().owner.clone()
+}
+
+pub fn take_studio(owner: Option<(String, Option<u16>)>, cx: &mut App) {
+    cx.default_global::<AnimSessions>().owner = owner;
+}
+
 /// `true` if the asset opens with the animation editor.
 pub fn handles(path: &str, kind: oxide_project::AssetKind, cx: &App) -> bool {
     match kind {
@@ -519,20 +544,7 @@ impl AnimSession {
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move {
-                        let frame: PreviewFrame = serde_json::from_value(client.call(methods::PREVIEW_FRAME, None)?)?;
-                        // Only a new image is copied. If it cannot be read (the game
-                        // has just resized it) the previous one stays.
-                        let image = if !frame.shared.is_empty() && known != (frame.shared.clone(), frame.frame) {
-                            oxide_protocol::shared_image::read(&frame.shared).ok().flatten().and_then(|shared| {
-                                let pixels = image::RgbaImage::from_raw(shared.width, shared.height, shared.data)?;
-                                Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
-                            })
-                        } else {
-                            None
-                        };
-                        Ok::<_, anyhow::Error>((frame, image))
-                    })
+                    .spawn(async move { fetch_frame(&client, known) })
                     .await;
                 this.update(cx, |this, cx| {
                     this.frame_in_flight = false;
@@ -923,6 +935,7 @@ impl Render for AnimPreviewPanel {
         }
         let measured = self.session.clone();
         let session = self.session.read(cx);
+        let show = session.show;
         let image = session.image.clone();
         let frame = session.frame.clone();
         let error = session.error.clone();
@@ -1026,7 +1039,7 @@ impl Render for AnimPreviewPanel {
             .child(play)
             .child(restart)
             .child(looping_button)
-            .child(preview_show_menu(session))
+            .child(preview_show_menu(session, show))
             .child(div().w(px(110.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{time:.2} / {duration:.2} s")))
             .child(div().flex_1().min_w(px(120.)).child(Slider::new(&slider)))
             .child(
@@ -1068,7 +1081,17 @@ impl AnimClipsPanel {
 anim_panel!(AnimClipsPanel, CLIPS_NAME, "Clips");
 
 /// The "Show" menu of the preview.
-fn preview_show_menu(session: Entity<AnimSession>) -> impl IntoElement {
+fn preview_show_menu(session: Entity<AnimSession>, show: PreviewShow) -> impl IntoElement {
+    show_menu(show, move |show, cx| {
+        session.update(cx, |s, cx| {
+            s.show = show;
+            s.set(json!({ "show": show }), cx);
+        });
+    })
+}
+
+/// What the studio draws: the mesh, the bones.
+pub fn show_menu(show: PreviewShow, set: impl Fn(PreviewShow, &mut App) + Clone + 'static) -> impl IntoElement {
     type Field = fn(&mut PreviewShow) -> &mut bool;
     const ITEMS: [(&str, Field); 4] = [
         ("Mesh", |show| &mut show.mesh),
@@ -1076,18 +1099,13 @@ fn preview_show_menu(session: Entity<AnimSession>) -> impl IntoElement {
         ("Bone Names", |show| &mut show.bone_names),
         ("Root Motion", |show| &mut show.root_motion),
     ];
-    Button::new("anim-show").icon(crate::icons::component("show")).label(tr("Show ▾")).xsmall().dropdown_menu(move |mut menu, _, cx| {
+    Button::new("anim-show").icon(crate::icons::component("show")).label(tr("Show ▾")).xsmall().dropdown_menu(move |mut menu, _, _| {
         for (label, field) in ITEMS {
-            let mut show = session.read(cx).show;
-            let on = *field(&mut show);
-            let session = session.clone();
-            menu = menu.item(PopupMenuItem::new(tr(label)).checked(on).on_click(move |_, _, cx| {
-                session.update(cx, |s, cx| {
-                    *field(&mut s.show) = !on;
-                    let show = s.show;
-                    s.set(json!({ "show": show }), cx);
-                });
-            }));
+            let mut changed = show;
+            let on = *field(&mut changed);
+            *field(&mut changed) = !on;
+            let set = set.clone();
+            menu = menu.item(PopupMenuItem::new(tr(label)).checked(on).on_click(move |_, _, cx| set(changed, cx)));
         }
         menu
     })

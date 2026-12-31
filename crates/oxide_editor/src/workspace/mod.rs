@@ -40,6 +40,7 @@ use gpui_component::Root;
 use gpui_component::dock::{
     DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, DragPanel, InsertTarget, PanelId, PanelStyle,
 };
+use oxide_protocol::addon::Place;
 use layout::{DOCK_VERSION, LAYOUT_VERSION, LayoutFile, SavedBounds, WindowLayout};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -197,6 +198,15 @@ impl Workspace {
     /// the `Workspace`.
     fn restore(this: &Entity<Self>, cx: &mut App) -> Option<isize> {
         let saved = layout::read_layout();
+        // The panels of add-ons that are off, or gone: they keep their place.
+        for window in saved.iter().flat_map(|file| std::iter::once(&file.main).chain(&file.floating)) {
+            for name in layout::panel_names(&window.dock.center) {
+                crate::addons::keep_place(&name, cx);
+            }
+        }
+        for document in saved.iter().flat_map(|file| &file.documents).filter(|document| document.kind == "tool") {
+            crate::addons::keep_place(&document.key, cx);
+        }
         let known = |name: &str| PanelKind::from_name(name).is_some();
         let mut seen = HashSet::new();
         let main_hwnd = match saved {
@@ -371,6 +381,12 @@ impl Workspace {
                 let neighbour = match kind {
                     PanelKind::Landscape | PanelKind::LevelSettings | PanelKind::VertexPaint | PanelKind::LargeWorld => Some(PanelKind::Details),
                     PanelKind::Live | PanelKind::Outputs | PanelKind::FindInProject | PanelKind::TrackTimeline | PanelKind::Water | PanelKind::Players | PanelKind::AiDebugger => Some(PanelKind::ContentBrowser),
+                    PanelKind::Addon(def) => match def.place {
+                        Place::Left => Some(PanelKind::Outliner),
+                        Place::Right => Some(PanelKind::Details),
+                        Place::Bottom => Some(PanelKind::ContentBrowser),
+                        Place::Center => None,
+                    },
                     _ => None,
                 };
                 if let Some(node) = neighbour.and_then(|neighbour| find_group(area, Panels::id(neighbour, cx))) {

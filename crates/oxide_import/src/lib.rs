@@ -17,6 +17,7 @@ pub mod lods;
 mod normals;
 pub mod objects;
 pub mod package;
+pub mod preview_clip;
 pub mod picture;
 mod sound;
 pub mod splat;

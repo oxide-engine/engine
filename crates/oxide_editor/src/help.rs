@@ -89,7 +89,7 @@ impl Render for ShortcutsView {
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         // Areas in the order of the command table.
         let mut categories: Vec<&'static str> = Vec::new();
-        for command in actions::COMMANDS {
+        for command in actions::all() {
             if !categories.contains(&command.category) {
                 categories.push(command.category);
             }
@@ -98,8 +98,7 @@ impl Render for ShortcutsView {
         categories.sort_by_key(|category| *category == "Help");
         let mut body = div().id("shortcuts-body").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_col().pb_4();
         for category in categories {
-            let rows: Vec<AnyElement> = actions::COMMANDS
-                .iter()
+            let rows: Vec<AnyElement> = actions::all()
                 .filter(|command| command.category == category)
                 .filter_map(|command| {
                     let key = actions::keystroke_for(command, cx)?;

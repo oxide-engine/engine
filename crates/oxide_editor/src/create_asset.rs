@@ -3,7 +3,6 @@
 
 use crate::asset_actions::{self, NewAsset};
 use crate::i18n::{tr, trf};
-use crate::panels::content_browser::{kind_color, kind_icon_name};
 use crate::project::ProjectState;
 use crate::workspace::titlebar;
 use crate::{icons, ui};
@@ -180,7 +179,7 @@ impl CreateView {
             text.split_whitespace().all(|word| all.contains(word))
         };
         let allowed = |what: &NewAsset| self.pick.as_ref().is_none_or(|(only, _)| only.contains(what));
-        NewAsset::ALL.into_iter().filter(allowed).filter(matches).collect()
+        NewAsset::all().filter(allowed).filter(matches).collect()
     }
 
     fn choose(&mut self, what: NewAsset, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,7 +233,7 @@ impl CreateView {
     fn card(&self, index: usize, what: NewAsset, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (name, hint) = what.describe();
         let selected = what == self.what;
-        let color = kind_color(what.kind());
+        let (icon, color) = what.look();
         div()
             .id(("create-card", index))
             .flex()
@@ -258,7 +257,7 @@ impl CreateView {
                     .justify_center()
                     .rounded(px(5.))
                     .bg(ui::with_alpha(color, 0.18))
-                    .child(icons::icon(if what == NewAsset::Patch { "live" } else { kind_icon_name(what.kind()) }, color, 24.)),
+                    .child(icons::icon(icon, color, 24.)),
             )
             .child(
                 div()

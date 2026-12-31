@@ -451,12 +451,19 @@ fn logical(path: &Path) -> String {
     oxide_project::streamed_texture(path).unwrap_or_else(|| path.to_owned())
 }
 
+const PREVIEW_PREFIX: &str = ".preview/";
+
 fn read_whole(backend: &Backend, path: &Path) -> Result<Vec<u8>, AssetReaderError> {
     let logical = logical(path);
     let not_found = || AssetReaderError::NotFound(path.into());
     let io = |error: std::io::Error| AssetReaderError::Io(Arc::new(error));
     match backend {
         Backend::Loose { imported, manifest } => {
+            // A clip that the editor prepared for the preview: it is no asset of the project.
+            if let Some(file) = logical.strip_prefix(PREVIEW_PREFIX) {
+                let folder = imported.parent().unwrap_or(imported).join("preview");
+                return std::fs::read(folder.join(file)).map_err(io);
+            }
             let blob = manifest.read().unwrap().get(&logical).ok_or_else(not_found)?.blob.clone();
             std::fs::read(imported.join(blob)).map_err(io)
         }

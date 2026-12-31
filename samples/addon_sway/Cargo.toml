@@ -1,0 +1,12 @@
+[package]
+name = "addon_sway"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "sway"
+path = "src/main.rs"
+
+[dependencies]
+oxide_addon = { path = "../../crates/oxide_addon" }

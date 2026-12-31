@@ -95,10 +95,41 @@ pub enum PanelKind {
     Players,
     AiDebugger,
     LargeWorld,
+    /// Of an add-on, that describes it as data (`addons`).
+    Addon(&'static AddonPanelDef),
+}
+
+/// A panel of an add-on. Two with the same name are the same panel.
+#[derive(Debug, Clone, Copy)]
+pub struct AddonPanelDef {
+    /// `<add-on>/<panel>`, in the saved layouts.
+    pub name: &'static str,
+    pub title: &'static str,
+    pub icon: &'static str,
+    pub addon: &'static str,
+    pub panel: &'static str,
+    pub place: oxide_protocol::addon::Place,
+    /// Of an add-on that is on, and has it. The others are only names in a saved layout.
+    pub on: bool,
+}
+
+impl PartialEq for AddonPanelDef {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for AddonPanelDef {}
+
+impl std::hash::Hash for AddonPanelDef {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name.hash(state);
+    }
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 25] = [
+    /// Those of the editor.
+    pub const OWN: [PanelKind; 25] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -125,6 +156,16 @@ impl PanelKind {
         Self::AiDebugger,
         Self::LargeWorld,
     ];
+
+    /// Those of the editor, then those of the add-ons.
+    pub fn all() -> impl Iterator<Item = PanelKind> {
+        Self::OWN.into_iter().chain(Self::of_addons(false))
+    }
+
+    /// `on`: only those that can be used now.
+    pub fn of_addons(on: bool) -> impl Iterator<Item = PanelKind> {
+        crate::addons::panel_defs().into_iter().filter(move |def| def.on || !on).map(PanelKind::Addon)
+    }
 
     /// Name in the saved layout. Once chosen it never changes.
     pub fn name(self) -> &'static str {
@@ -154,6 +195,7 @@ impl PanelKind {
             Self::Players => "oxide.players",
             Self::AiDebugger => "oxide.ai_debugger",
             Self::LargeWorld => "oxide.large_world",
+            Self::Addon(def) => def.name,
         }
     }
 
@@ -184,6 +226,7 @@ impl PanelKind {
             Self::Players => "Players",
             Self::AiDebugger => "AI Debugger",
             Self::LargeWorld => "Large World",
+            Self::Addon(def) => def.title,
         }
     }
 
@@ -215,11 +258,12 @@ impl PanelKind {
             Self::Players => "players",
             Self::AiDebugger => "ai-debugger",
             Self::LargeWorld => "large-world",
+            Self::Addon(def) => def.icon,
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+        Self::all().find(|kind| kind.name() == name)
     }
 }
 
@@ -289,7 +333,7 @@ impl Panels {
         // the "constructor" always returns the one instance.
         asset_document::register(cx);
         ui_editor::register(cx);
-        for kind in PanelKind::ALL {
+        for kind in PanelKind::OWN {
             register_panel(cx, kind.name(), move |_, _, cx| Panels::handle(kind, cx));
         }
     }
@@ -322,6 +366,7 @@ impl Panels {
             PanelKind::Players => panel_handle(panels.players.clone()),
             PanelKind::AiDebugger => panel_handle(panels.ai_debugger.clone()),
             PanelKind::LargeWorld => panel_handle(panels.large_world.clone()),
+            PanelKind::Addon(def) => panel_handle(crate::addons::panel_entity(def, cx)),
         }
     }
 
@@ -353,12 +398,13 @@ impl Panels {
             PanelKind::Players => panels.players.entity_id(),
             PanelKind::AiDebugger => panels.ai_debugger.entity_id(),
             PanelKind::LargeWorld => panels.large_world.entity_id(),
+            PanelKind::Addon(def) => crate::addons::panel_entity(def, cx).entity_id(),
         };
         PanelId::from(entity_id)
     }
 
     pub fn kind_of(id: PanelId, cx: &App) -> Option<PanelKind> {
-        PanelKind::ALL.into_iter().find(|kind| Self::id(*kind, cx) == id)
+        PanelKind::all().find(|kind| Self::id(*kind, cx) == id)
     }
 
     /// Removes the panel from an area (which notifies it of the removal).
@@ -463,6 +509,10 @@ impl Panels {
             }
             PanelKind::LargeWorld => {
                 let panel = panels.large_world.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Addon(def) => {
+                let panel = crate::addons::panel_entity(def, cx);
                 area.remove_panel(panel, window, cx)
             }
         }

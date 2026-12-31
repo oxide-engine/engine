@@ -122,6 +122,7 @@ pub fn display_name(path: &str) -> &str {
 /// The thumbnail of the asset, or the icon of its type.
 fn picture(path: &str, kind: AssetKind, size: f32, cx: &mut App) -> AnyElement {
     let thumbnail = ProjectState::global(cx).update(cx, |state, _| state.thumbnail(path));
+    let look = crate::addons::document::look(path, kind, cx);
     div()
         .size(px(size))
         .flex_none()
@@ -132,10 +133,10 @@ fn picture(path: &str, kind: AssetKind, size: f32, cx: &mut App) -> AnyElement {
         .overflow_hidden()
         .bg(rgb(0x1a1a1a))
         .border_b_2()
-        .border_color(rgb(kind_color(kind)))
+        .border_color(rgb(look.color))
         .child(match thumbnail {
             Some(file) => img(file).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-            None => kind_icon_small(kind),
+            None => crate::icons::icon(look.icon, look.color, 14.).into_any_element(),
         })
         .into_any_element()
 }
@@ -373,8 +374,7 @@ pub fn field_with(
 /// another asset (an instance, a state machine) left out.
 fn creatable(kinds: &[AssetKind]) -> Vec<crate::asset_actions::NewAsset> {
     use crate::asset_actions::NewAsset;
-    NewAsset::ALL
-        .into_iter()
+    NewAsset::all()
         .filter(|what| kinds.contains(&what.kind()) && !matches!(what, NewAsset::MaterialInstance | NewAsset::Animation | NewAsset::Patch))
         .collect()
 }

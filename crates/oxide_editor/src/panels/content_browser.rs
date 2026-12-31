@@ -733,6 +733,39 @@ impl ContentBrowserPanel {
                 );
             }
         }
+        // What the add-ons do with files of this type.
+        let of_addons = match &target {
+            MenuTarget::Asset(asset) => crate::addons::commands_for(asset),
+            _ => Vec::new(),
+        };
+        if !of_addons.is_empty() {
+            list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
+        }
+        for command in of_addons {
+            let (path, icon) = (path.clone(), command.addon().map_or("add-on", |act| act.icon));
+            let row = div()
+                .id(command.id)
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py(px(4.))
+                .cursor_pointer()
+                .hover(|this| this.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
+                .child(crate::icons::icon(icon, ui::TEXT, 13.))
+                .child(command.label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                    let args = serde_json::Map::from_iter([("asset".to_owned(), serde_json::json!(path))]);
+                    cx.defer(move |cx| crate::addons::run_from_menu(command.id, args, cx));
+                }));
+            let tip = command.addon().map(|act| act.tooltip).filter(|tip| !tip.is_empty());
+            list = list.child(match tip {
+                Some(tip) => row.tooltip(ui::tooltip(tip)),
+                None => row,
+            });
+        }
         deferred(anchored().position(position).snap_to_window_with_margin(px(6.)).child(list)).into_any_element()
     }
 
@@ -1059,6 +1092,7 @@ impl ContentBrowserPanel {
             let name: SharedString = project::file_name(&record.path).to_owned().into();
             let is_selected = selected.contains(&Item::Asset(record.path.clone()));
             let kind = record.kind;
+            let look = crate::addons::document::look(&record.path, kind, cx);
             let drag = DraggedAsset { path: path.clone(), kind, label: name.clone() };
             let preview_thumb = thumbnail.clone();
             // The effects under the mouse run their animation.
@@ -1069,9 +1103,9 @@ impl ContentBrowserPanel {
                 (None, None) => {
                     let coming = state.read(cx).thumbnail_is_coming(&record.path);
                     let icon = if list {
-                        crate::icons::icon(kind_icon_name(kind), kind_color(kind), 16.).into_any_element()
+                        crate::icons::icon(look.icon, look.color, 16.).into_any_element()
                     } else {
-                        kind_icon(kind, coming, thumb).into_any_element()
+                        kind_icon(&look, coming, thumb).into_any_element()
                     };
                     if coming { ui::coming(("content-coming", index), game_draws, icon) } else { icon }
                 }
@@ -1159,7 +1193,7 @@ impl ContentBrowserPanel {
                     .child(name.clone())
                     .into_any_element(),
             };
-            let kind_text = div().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(tr(project::kind_label(kind)));
+            let kind_text = div().text_xs().text_color(rgb(ui::TEXT_DIM)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(look.label.clone());
             let item = div()
                 .id(("content-asset", index))
                 .relative()
@@ -1184,7 +1218,7 @@ impl ContentBrowserPanel {
                             .items_center()
                             .justify_center()
                             .border_b_1()
-                            .border_color(rgb(kind_color(kind)))
+                            .border_color(rgb(look.color))
                             .child(picture),
                     )
                     .child(div().flex_1().min_w(px(80.)).flex().items_center().gap_1().children(start_badge).child(label).children(level_badge).children(git_badge))
@@ -1212,7 +1246,7 @@ impl ContentBrowserPanel {
                             .rounded(px(3.))
                             .bg(rgb(0x1b1b1b))
                             .border_b_2()
-                            .border_color(rgb(kind_color(kind)))
+                            .border_color(rgb(look.color))
                             .child(picture)
                             .children(preview_button)
                             .children(start_badge)
@@ -1637,6 +1671,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::AiQuery => oxide_protocol::icon_colors::AI,
         AssetKind::Actor => crate::icons::ACTOR_COLOR,
         AssetKind::ProceduralGraph => oxide_protocol::icon_colors::PROCEDURAL,
+        AssetKind::AddonDocument => 0xa8a8b8,
     }
 }
 
@@ -1669,6 +1704,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::AiQuery => "ai-query",
         AssetKind::Actor => "actor",
         AssetKind::ProceduralGraph => "procedural-graph",
+        AssetKind::AddonDocument => "add-on",
     }
 }
 
@@ -1683,13 +1719,13 @@ pub fn kind_icon_large(kind: AssetKind) -> AnyElement {
 }
 
 /// The icon for the types without a thumbnail (or, `loading`, while it is generated).
-fn kind_icon(kind: AssetKind, loading: bool, thumb: f32) -> impl IntoElement {
+fn kind_icon(look: &crate::addons::document::Look, loading: bool, thumb: f32) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap_1()
-        .child(crate::icons::icon(kind_icon_name(kind), kind_color(kind), (thumb * 0.5).round()))
+        .child(crate::icons::icon(look.icon, look.color, (thumb * 0.5).round()))
         // Small tiles have no room for the word.
         .when(loading && thumb >= 72., |icon| icon.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("loading…"))))
 }

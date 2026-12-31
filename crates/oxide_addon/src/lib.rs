@@ -38,6 +38,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub mod clip;
 pub mod task;
 pub mod view;
 
@@ -307,6 +308,11 @@ fn give(addon: &mut impl Addon, message: &Message, editor: &Editor) -> Result<()
         methods::PANEL_HIDE => {
             let place: PanelRef = params(message)?;
             addon.hide(&place.panel, place.document.as_deref(), editor);
+        }
+        methods::PING => {
+            if let Some(id) = message.id {
+                editor.send(&Message::answer(id, Ok(Value::Null)));
+            }
         }
         methods::PANEL_EVENT => addon.event(params(message)?, editor),
         methods::DOCUMENT_OPEN | methods::DOCUMENT_TEXT => addon.document(params(message)?, editor),

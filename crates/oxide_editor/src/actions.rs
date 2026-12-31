@@ -11,6 +11,7 @@ use gpui::{Action, App, KeyBinding, NoAction, PathPromptOptions, actions};
 use oxide_protocol::GizmoMode;
 use oxide_protocol::editing::{EntityKind, ViewMode};
 use std::path::PathBuf;
+use std::sync::RwLock;
 
 // Those of the graph come with it: the same types here and in the browser.
 pub use oxide_materia::actions::{Copy, Delete, Duplicate, GizmoRotate, GizmoScale, GizmoTranslate, GraphAddNode, GraphComment, GraphFrame, GraphNodePreview, Paste, Redo, SaveScene, SelectAll, SelectNone, ToggleGameView, Undo};
@@ -34,6 +35,7 @@ actions!(
         Simulate,
         ReleaseMouse,
         OpenPreferences,
+        OpenAddons,
         OpenProjectSettings,
         ShowShortcuts,
         OpenLogsFolder,
@@ -131,7 +133,65 @@ pub struct CommandDef {
     pub label: &'static str,
     pub category: &'static str,
     pub default_key: Option<&'static str>,
-    pub action: fn() -> Box<dyn Action>,
+    pub action: Act,
+}
+
+/// What a command does.
+#[derive(Clone, Copy)]
+pub enum Act {
+    Own(fn() -> Box<dyn Action>),
+    /// It belongs to an add-on (`addons`).
+    Addon(AddonAct),
+}
+
+#[derive(Clone, Copy)]
+pub struct AddonAct {
+    pub icon: &'static str,
+    pub tooltip: &'static str,
+    /// The menus it is in, as in the manifest.
+    pub menus: &'static [&'static str],
+}
+
+/// The command of an add-on, by id.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = oxide_editor, no_json)]
+pub struct RunAddonCommand(pub &'static str);
+
+impl CommandDef {
+    pub fn action(&self) -> Box<dyn Action> {
+        match self.action {
+            Act::Own(make) => make(),
+            Act::Addon(_) => Box::new(RunAddonCommand(self.id)),
+        }
+    }
+
+    pub fn addon(&self) -> Option<AddonAct> {
+        match self.action {
+            Act::Own(_) => None,
+            Act::Addon(act) => Some(act),
+        }
+    }
+}
+
+/// The commands of the add-ons that are on.
+static ADDON_COMMANDS: RwLock<Vec<&'static CommandDef>> = RwLock::new(Vec::new());
+
+/// Replaces the commands of the add-ons, with their shortcuts.
+pub fn set_addon_commands(commands: Vec<&'static CommandDef>, cx: &mut App) {
+    let gone = std::mem::replace(&mut *ADDON_COMMANDS.write().unwrap(), commands);
+    // GPUI does not forget a shortcut: one that nobody has any more does nothing.
+    let gone = gone.iter().filter_map(|command| keystroke_for(command, cx)).filter_map(|key| KeyBinding::load(&key, Box::new(NoAction), None, false, None, cx).ok()).collect::<Vec<_>>();
+    cx.bind_keys(gone);
+    apply_keybindings(cx);
+}
+
+pub fn addon_commands() -> Vec<&'static CommandDef> {
+    ADDON_COMMANDS.read().unwrap().clone()
+}
+
+/// All the commands: those of the editor, then those of the add-ons.
+pub fn all() -> impl Iterator<Item = &'static CommandDef> {
+    COMMANDS.iter().chain(addon_commands())
 }
 
 macro_rules! command {
@@ -141,12 +201,12 @@ macro_rules! command {
             label: $label,
             category: $category,
             default_key: $key,
-            action: || Box::new($action),
+            action: Act::Own(|| Box::new($action)),
         }
     };
 }
 
-/// All the commands, in palette order.
+/// The commands of the editor, in palette order.
 pub const COMMANDS: &[CommandDef] = &[
     command!("file.open_project", "Open Project…", "File", None, OpenProject),
     command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
@@ -173,6 +233,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
+    command!("edit.addons", "Add-ons…", "Edit", None, OpenAddons),
     command!("edit.project_settings", "Project Settings…", "Edit", None, OpenProjectSettings),
     command!("help.shortcuts", "Keyboard Shortcuts", "Help", None, ShowShortcuts),
     command!("help.project_readme", "Project README", "Help", None, ProjectReadme),
@@ -279,7 +340,7 @@ pub const COMMANDS: &[CommandDef] = &[
 ];
 
 pub fn find(id: &str) -> Option<&'static CommandDef> {
-    COMMANDS.iter().find(|command| command.id == id)
+    all().find(|command| command.id == id)
 }
 
 /// The shortcut in force for a command: the custom one, or the default.
@@ -308,8 +369,7 @@ pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'s
     if !playing && text == "ctrl-shift-z" {
         return find("edit.redo");
     }
-    COMMANDS
-        .iter()
+    all()
         // The graph materials commands share keys with others (Tab, F, C, P).
         // Fullscreen is the editor's, not the game's: it works during Play too.
         .filter(|command| command.category != "Material Graph" && (!playing || command.category == "Play" || command.id == "window.fullscreen"))
@@ -322,7 +382,7 @@ pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'s
 pub fn run(id: &str, cx: &mut App) -> bool {
     match find(id) {
         Some(command) => {
-            let action = (command.action)();
+            let action = command.action();
             // Deferred to the end of the event: called from a click on a menu entry
             // (or from the palette) the active window is already being updated, and
             // `dispatch_action` would fail silently trying to update it
@@ -339,7 +399,7 @@ pub fn run(id: &str, cx: &mut App) -> bool {
 /// called again after every change: bindings added later win.
 pub fn apply_keybindings(cx: &mut App) {
     let mut bindings = Vec::new();
-    for command in COMMANDS {
+    for command in all() {
         let current = keystroke_for(command, cx);
         if let Some(default) = command.default_key
             && current.as_deref() != Some(default)
@@ -347,7 +407,7 @@ pub fn apply_keybindings(cx: &mut App) {
             bindings.push(KeyBinding::new(default, NoAction, binding_context(command.id, default)));
         }
         if let Some(key) = current
-            && let Ok(binding) = KeyBinding::load(&key, (command.action)(), binding_predicate(command.id, &key), false, None, cx)
+            && let Ok(binding) = KeyBinding::load(&key, command.action(), binding_predicate(command.id, &key), false, None, cx)
         {
             bindings.push(binding);
         }
@@ -400,6 +460,8 @@ pub fn is_valid_keystroke(text: &str) -> bool {
 pub fn init(cx: &mut App) {
     apply_keybindings(cx);
 
+    cx.on_action(|command: &RunAddonCommand, cx| crate::addons::run_from_menu(command.0, serde_json::Map::new(), cx));
+    cx.on_action(|_: &OpenAddons, cx| crate::addons::window::open(None, cx));
     let session = |cx: &mut App| Session::global(cx);
     cx.on_action(move |_: &Undo, cx| session(cx).update(cx, |session, cx| session.undo(cx)));
     cx.on_action(move |_: &Redo, cx| session(cx).update(cx, |session, cx| session.redo(cx)));

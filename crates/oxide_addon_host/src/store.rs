@@ -339,6 +339,12 @@ impl Store {
         self.get(&manifest.id)
     }
 
+    /// `false` while a program that runs holds the folder where `staged` goes.
+    pub fn is_free(&self, staged: &Staged) -> bool {
+        let program = self.folders.addons.join(&staged.manifest.id).join(&staged.manifest.version).join(&staged.manifest.program);
+        !program.exists() || std::fs::OpenOptions::new().write(true).open(&program).is_ok()
+    }
+
     /// The versions of before. One that is still running stays, until the next time.
     fn sweep(&self, id: &str, keep: &str) {
         for old in std::fs::read_dir(self.folders.addons.join(id)).into_iter().flatten().flatten() {

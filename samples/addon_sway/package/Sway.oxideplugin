@@ -1,0 +1,46 @@
+# The manifest of an add-on for the editor (docs/addons.md in the engine).
+id = "oxide.sway"
+name = "Sway"
+version = "0.1.0"
+api = 1
+publisher = "OxideEngine"
+description = "A small add-on to start from: it makes a character sway, one lean after the other."
+icon = "sway"
+program = "bin/sway.exe"
+
+[[panel]]
+id = "quick"
+title = "Sway"
+icon = "sway"
+place = "right"
+
+[[asset]]
+id = "sway"
+name = "Sway"
+icon = "sway"
+color = "#6fc3a8"
+panels = [
+  { id = "controls", title = "Leans", icon = "sway", place = "left" },
+  { id = "stage", title = "Preview", icon = "sway", place = "center" },
+  { id = "timeline", title = "Timeline", icon = "sway", place = "bottom" },
+]
+
+[[command]]
+id = "make"
+label = "Make a Sway"
+icon = "sway"
+tooltip = "Writes a clip that sways in the animations of the project"
+menu = ["tools"]
+panel = "quick"
+args = [
+  { name = "name", type = "string", required = true, description = "The name of the clip" },
+  { name = "seconds", type = "number", default = 2, min = 0.5, max = 10 },
+  { name = "degrees", type = "number", default = 12, min = 0, max = 45 },
+]
+
+[[setting]]
+id = "slow"
+label = "Take Your Time"
+description = "Works slowly, to see how a task looks"
+type = "bool"
+default = true

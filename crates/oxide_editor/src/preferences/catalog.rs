@@ -231,7 +231,7 @@ pub enum Found {
 
 pub fn find(key: &str) -> Option<Found> {
     if let Some(id) = key.strip_prefix(SHORTCUT_PREFIX) {
-        return actions::COMMANDS.iter().find(|command| command.id == id).map(Found::Shortcut);
+        return actions::all().find(|command| command.id == id).map(Found::Shortcut);
     }
     SETTINGS.iter().find(|setting| setting.key == key).map(Found::Setting)
 }
@@ -250,7 +250,7 @@ pub fn section_of(key: &str) -> Option<&'static str> {
 
 /// Every key, in window order: the settings, then one shortcut per command.
 pub fn keys() -> Vec<String> {
-    SETTINGS.iter().map(|setting| setting.key.to_owned()).chain(actions::COMMANDS.iter().map(|command| format!("{SHORTCUT_PREFIX}{}", command.id))).collect()
+    SETTINGS.iter().map(|setting| setting.key.to_owned()).chain(actions::all().map(|command| format!("{SHORTCUT_PREFIX}{}", command.id))).collect()
 }
 
 /// The keys of a section, in window order.

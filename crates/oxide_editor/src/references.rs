@@ -268,6 +268,7 @@ fn kind_rank(kind: AssetKind) -> u8 {
         Scene => 0,
         Script | AiQuery => 1,
         Actor | ProceduralGraph => 1,
+        AddonDocument => 5,
         Gltf => 2,
         Material | MaterialInstance | MaterialFunction => 3,
         Texture | HdrTexture => 4,

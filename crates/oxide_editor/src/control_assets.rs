@@ -138,7 +138,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 NewAsset::Patch
             } else {
                 let kind = kind_param(params)?;
-                NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?
+                NewAsset::all().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?
             };
             let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
             if !open_project(ProjectState::global(cx).read(cx).current.as_ref())?.folders().contains(&folder) {
@@ -840,6 +840,9 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
         crate::readme::hwnd(cx).context("the Project README is not open: project.readme.open")?
     } else if params.get("window").and_then(Value::as_str) == Some("changelog") {
         crate::changelog::hwnd(cx).context("the changelog is not open: changelog.open")?
+    } else if let Some(own @ ("addons" | "addon_dialog")) = params.get("window").and_then(Value::as_str) {
+        let handle = crate::addons::window::handle(own, cx).context("the window is not open: addon.open")?;
+        handle.update(cx, |_, window, _| win32::hwnd_of(window)).ok().flatten().context("the window is closed")?
     } else if browser_requested || Workspace::try_global(cx).is_none() {
         let handle = project_browser::window(cx).context("neither the editor nor the Project Browser is open")?;
         handle

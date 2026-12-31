@@ -3,7 +3,7 @@
 //! viewport hides while it is open.
 
 use gpui_component::scroll::ScrollableElement as _;
-use crate::actions::{self, COMMANDS, CommandDef};
+use crate::actions::{self, CommandDef};
 use crate::i18n::tr;
 use crate::ui;
 use gpui::{
@@ -28,8 +28,7 @@ impl Global for GlobalPalette {}
 /// in the name (translated), in the category or in the id.
 pub fn matching(query: &str) -> Vec<&'static CommandDef> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    COMMANDS
-        .iter()
+    actions::all()
         .filter(|command| {
             let haystack = format!("{} {} {}", tr(command.label), command.category, command.id).to_lowercase();
             words.iter().all(|word| haystack.contains(word))
@@ -208,6 +207,6 @@ mod tests {
         crate::i18n::set_language("en");
         let found: Vec<_> = matching("add light").iter().map(|command| command.id).collect();
         assert_eq!(found, ["add.directional_light", "add.point_light", "add.spot_light"]);
-        assert_eq!(matching("").len(), COMMANDS.len());
+        assert_eq!(matching("").len(), actions::COMMANDS.len());
     }
 }

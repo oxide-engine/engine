@@ -201,6 +201,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("hdr", include_bytes!("../assets/icons/hdr.svg")),
     ("shader", include_bytes!("../assets/icons/shader.svg")),
     ("buffer", include_bytes!("../assets/icons/buffer.svg")),
+    ("add-on", include_bytes!("../assets/icons/add-on.svg")),
     ("play", include_bytes!("../assets/icons/play.svg")),
     ("pause", include_bytes!("../assets/icons/pause.svg")),
     ("stop", include_bytes!("../assets/icons/stop.svg")),
@@ -335,6 +336,9 @@ pub struct EditorAssets;
 impl AssetSource for EditorAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some(name) = path.strip_prefix(PREFIX).and_then(|rest| rest.strip_suffix(".svg")) {
+            if name.starts_with(crate::addons::ICON_PREFIX) {
+                return Ok(crate::addons::icon_bytes(name).map(Cow::Owned));
+            }
             return Ok(ICONS.iter().find(|(icon, _)| *icon == name).map(|(_, bytes)| Cow::Borrowed(*bytes)));
         }
         gpui_kit_assets::Assets.load(path)
@@ -351,7 +355,6 @@ impl AssetSource for EditorAssets {
     }
 }
 
-#[cfg(test)]
 pub fn exists(name: &str) -> bool {
     ICONS.iter().any(|(icon, _)| *icon == name)
 }
@@ -743,7 +746,7 @@ mod tests {
             let name = crate::component_info::icon(component).unwrap();
             assert!(ICONS.iter().any(|(embedded, _)| *embedded == name), "{component}");
         }
-        for kind in crate::panels::PanelKind::ALL {
+        for kind in crate::panels::PanelKind::OWN {
             assert!(ICONS.iter().any(|(name, _)| *name == kind.icon()), "the panel {}", kind.title());
         }
         for (name, bytes) in ICONS {

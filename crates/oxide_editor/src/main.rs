@@ -19,6 +19,7 @@ mod actions;
 mod actor_tree;
 mod actor_window;
 mod actors;
+mod addons;
 mod add_menu;
 mod bar_menu;
 mod asset_actions;
@@ -34,6 +35,7 @@ mod cli;
 mod component_info;
 mod control;
 mod control_actor;
+mod control_addon;
 mod control_assets;
 mod control_blender;
 mod control_track;
@@ -144,6 +146,8 @@ fn main() {
         ProjectState::init(cx);
         crate::git::ProjectGit::init(cx);
         Panels::init(cx);
+        // Before the windows: their saved layouts name the panels of the add-ons.
+        addons::init(cx);
         workspace::OutputDrawer::init(cx);
         workspace::CommandPaletteState::init(cx);
         asset_picker::AssetPicker::init(cx);

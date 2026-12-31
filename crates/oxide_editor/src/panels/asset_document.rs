@@ -56,7 +56,9 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     if let Some(saved) = crate::actor_window::save(path, cx) {
         return saved;
     }
-    write_draft(path, cx)
+    write_draft(path, cx)?;
+    crate::addons::document::saved(path, cx);
+    Ok(())
 }
 
 /// Writes the draft as it is, whoever edits it.
@@ -158,6 +160,10 @@ pub fn register(cx: &mut App) {
 /// Fills the dock of a document: the layout saved for the type, if there is one,
 /// otherwise Preview on the left and Details on the right.
 pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &mut Window, cx: &mut App) {
+    // The documents of the add-ons: the panels their manifest says.
+    if kind == AssetKind::AddonDocument && crate::addons::document::fill_area(area, path, window, cx) {
+        return;
+    }
     // State machines and glTF with clips: the animation editor.
     if super::anim_document::handles(path, kind, cx) {
         let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
@@ -259,6 +265,9 @@ fn never_shown(layout: &serde_json::Value) -> bool {
 
 /// Remembers the dock layout of a document for its asset type.
 pub fn remember_layout(area: &Entity<DockArea>, kind: AssetKind, cx: &mut App) {
+    if kind == AssetKind::AddonDocument {
+        return crate::addons::document::remember_layout(area, cx);
+    }
     let state = area.read(cx).dump(cx);
     if let Ok(value) = serde_json::to_value(state) {
         // The layout of the animation editors stays the default one (and must not
@@ -561,6 +570,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::AiQuery
         | AssetKind::Actor
         | AssetKind::ProceduralGraph
+        | AssetKind::AddonDocument
         | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::MaterialFunction => source_view(&source),

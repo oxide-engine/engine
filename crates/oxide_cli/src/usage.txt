@@ -43,6 +43,12 @@ Tarsia Scripts
   oxide tarsia pack  <out.oxbc> [--project <folder>]
 
 Blender (the OxideEngine Link add-on)
+  oxide addon list [--json]                         the add-ons of the editor on this computer
+  oxide addon install <file.zip | https address>    asks before installing: an add-on is a program
+  oxide addon enable | disable | remove <id>
+  oxide addon new <folder>                          an add-on that works, to start from
+  oxide addon build | link <folder>                 builds it; uses it from there, while writing it
+  oxide addon pack <folder> [--out <file.zip>]
   oxide blender list [--json]                       the Blender installations of this computer
   oxide blender install [--blender <blender.exe>]   installs and enables the add-on (the newest Blender by default)
   oxide blender zip [--out <file.zip>]              the add-on zip, for Blender's Install from Disk

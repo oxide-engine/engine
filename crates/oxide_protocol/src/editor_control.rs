@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }` → PNG of the window.
+    /// "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" | "addons" | "addon_dialog" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// `{ "at": [x, y], "to"?: [x, y], "button"?: "Left" | "Right" | "Middle", "clicks"?: n,
     /// "press"?: "tap" | "down" | "up" | "none", "scroll"?: [x, y], "held"?: ["ctrl" | "shift" |
@@ -1127,8 +1127,38 @@ pub mod methods {
     pub const MODEL_EDIT_PIVOT: &str = "model.edit_pivot";
     /// No parameters: the editor commands with the shortcuts in force.
     pub const COMMANDS: &str = "command.list";
-    /// `{ "command": id }`: runs a command as from the menu or the palette.
+    /// `{ "command": id }`: runs a command as from the menu or the palette. One of an add-on
+    /// takes its arguments too (`args` in `command.list`), here or in `args`, and answers with
+    /// its result; if the work goes on, with `{ "task": n }`, or at the end with `wait`.
     pub const COMMAND_RUN: &str = "command.run";
+
+    /// The editor add-ons of this computer (`docs/addons.md`): which are on, which run.
+    pub const ADDON_LIST: &str = "addon.list";
+    /// Opens Edit > Add-ons; with `file` (a zip) or `address`, on what is to be installed: only
+    /// the user can accept it.
+    pub const ADDON_OPEN: &str = "addon.open";
+    /// Turns an add-on on or off.
+    pub const ADDON_ENABLE: &str = "addon.enable";
+    /// Starts the program of an add-on again (or for the first time).
+    pub const ADDON_RESTART: &str = "addon.restart";
+    /// Stops the program of an add-on, which stays on.
+    pub const ADDON_STOP: &str = "addon.stop";
+    /// The last lines that an add-on wrote.
+    pub const ADDON_LOG: &str = "addon.log";
+    /// The settings of an add-on; with `setting` and `value`, changes one (`null`: the default).
+    pub const ADDON_SETTINGS: &str = "addon.settings";
+    /// What a panel of an add-on shows, as data; without `panel`, the panels that are open.
+    pub const ADDON_VIEW: &str = "addon.view";
+    /// Does in a panel of an add-on what the user would do: `click`, `change`, `select`…
+    pub const ADDON_EVENT: &str = "addon.event";
+    /// The large files of an add-on; with `download`, `start` or `pause`. Its licences, if they
+    /// were not accepted yet, are shown to the user, who is the only one who can.
+    pub const ADDON_DOWNLOADS: &str = "addon.downloads";
+    /// The work that add-ons are doing, and what just ended.
+    pub const TASK_LIST: &str = "task.list";
+    /// The task once it is over.
+    pub const TASK_WAIT: &str = "task.wait";
+    pub const TASK_CANCEL: &str = "task.cancel";
     /// `{ "open"?: bool }`: opens or closes the command palette.
     pub const COMMAND_PALETTE: &str = "command.palette";
     /// `{ "command": id, "keystroke": "ctrl-shift-d" | "" | null }`: null
@@ -1422,7 +1452,7 @@ pub mod methods {
         (WINDOWS, "{}"),
         (MOUSE, r#"{ "at": [x, y] (pixels of editor.screenshot), "to"?: [x, y] (drags there), "button"?: "Left" | "Right" | "Middle", "clicks"?: n, "press"?: "tap" | "down" | "up" | "none", "scroll"?: [x, y], "held"?: ["ctrl" | "shift" | "alt"], "window"? }"#),
         (KEY, r#"{ "key"?: "ctrl-z" | "delete" | "f" | .., "text"?: string, "window"? }"#),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" | "addons" | "addon_dialog" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1767,7 +1797,20 @@ pub mod methods {
         (FLOW_PROPOSE_DOMAIN, r#"{ "entity": <id> }"#),
         (SPLINE_EDIT, r#"{ "entity": <id>, "change": "set_point" | "insert_point" | "remove_point" | "set_closed" | "select_point", "index"?: n, "position"?: [x, y, z], "world"?: bool, "mode"?: "Auto" | "Linear" | "Free", "tangent"?: [x, y, z], "width"?: n, "roll"?: n, "t"?: n, "closed"?: bool }"#),
         (COMMANDS, "{}"),
-        (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
+        (COMMAND_RUN, r#"{ "command": <id from command.list>, "args"?: {..} (add-ons), "wait"?: bool }"#),
+        (ADDON_LIST, "{}"),
+        (ADDON_OPEN, r#"{ "addon"?: <id>, "file"?: <zip>, "address"?: <https …/release.json> }"#),
+        (ADDON_ENABLE, r#"{ "addon": <id>, "enabled"?: bool }"#),
+        (ADDON_RESTART, r#"{ "addon": <id> }"#),
+        (ADDON_STOP, r#"{ "addon": <id> }"#),
+        (ADDON_LOG, r#"{ "addon": <id>, "count"?: number }"#),
+        (ADDON_SETTINGS, r#"{ "addon": <id>, "setting"?: <id>, "value"?: <json> | null }"#),
+        (ADDON_VIEW, r#"{ "addon": <id>, "panel"?: <id>, "document"?: <content path> }"#),
+        (ADDON_EVENT, r#"{ "addon": <id>, "panel": <id>, "document"?: <content path>, "element": <id>, "event"?: "click" | "change" | "select" | "menu" | .., "value"?: <json>, "done"?: bool }"#),
+        (ADDON_DOWNLOADS, r#"{ "addon": <id>, "download"?: <id>, "action"?: "start" | "pause" }"#),
+        (TASK_LIST, "{}"),
+        (TASK_WAIT, r#"{ "task": <number>, "timeout"?: seconds }"#),
+        (TASK_CANCEL, r#"{ "task": <number> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
         (KEYBINDING_SET, r#"{ "command": <id>, "keystroke": "ctrl-shift-d" | "" | null }"#),
         (PROJECT_STATUS, "{}"),

@@ -27,10 +27,10 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::Duration;
 
 /// Follow-up on the UI thread after a successful background job.
-type After = Box<dyn FnOnce(&Value, &mut App) + Send>;
+pub(crate) type After = Box<dyn FnOnce(&Value, &mut App) + Send>;
 
 /// The last part of [`Step::Finish`], on the UI thread.
-type Finish = Box<dyn FnOnce(Value, &mut App) -> Result<Value> + Send>;
+pub(crate) type Finish = Box<dyn FnOnce(Value, &mut App) -> Result<Value> + Send>;
 
 pub(crate) enum Step {
     Done(Value),
@@ -153,9 +153,9 @@ fn serve(server: tiny_http::Server, jobs: Sender<Job>) {
             respond(request, rpc_error(Value::Null, -32700, &err.to_string()));
             continue;
         }
-        // Input for the game lasts as long as it is played: in the meantime a picture can
-        // be taken, or the game stopped.
-        if plays_input(&body) {
+        // Input for the game lasts as long as it is played, and a command of an add-on as
+        // long as it works: in the meantime a picture can be taken, or the game stopped.
+        if takes_long(&body) {
             let jobs = jobs.clone();
             std::thread::spawn(move || respond(request, handle_body(&body, &jobs)));
         } else {
@@ -169,11 +169,10 @@ fn respond(request: tiny_http::Request, response: Value) {
     let _ = request.respond(tiny_http::Response::from_string(response.to_string()).with_header(header));
 }
 
-fn plays_input(body: &str) -> bool {
-    let method = serde_json::from_str::<Value>(body).ok().and_then(|request| request.get("method")?.as_str().map(str::to_owned));
-    method.is_some_and(|method| {
-        [methods::PLAY_KEY, methods::PLAY_MOUSE, methods::PLAY_TEXT, methods::PLAY_GAMEPAD, methods::PLAY_SEQUENCE].contains(&method.as_str())
-    })
+fn takes_long(body: &str) -> bool {
+    let Ok(request) = serde_json::from_str::<Value>(body) else { return false };
+    let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
+    [methods::PLAY_KEY, methods::PLAY_MOUSE, methods::PLAY_TEXT, methods::PLAY_GAMEPAD, methods::PLAY_SEQUENCE, methods::COMMAND_RUN, methods::TASK_WAIT].contains(&method)
 }
 
 fn handle_body(body: &str, jobs: &Sender<Job>) -> Value {
@@ -232,11 +231,15 @@ fn run(method: &str, params: Value, jobs: &Sender<Job>) -> Result<Value> {
 
 // ---- Thread UI -------------------------------------------------------------
 
-fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
+pub(crate) fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     // State, captures, exit, projects and Content Browser: also without the
     // editor windows (Project Browser open).
     if let Some(result) = crate::toasts::control(method, &params, cx) {
         return result.map(Step::Done);
+    }
+    // The add-ons, their commands and the work they do.
+    if let Some(step) = crate::control_addon::dispatch(method, &params, cx) {
+        return step;
     }
     if let Some(result) = crate::updates::control(method, cx) {
         return result.map(Step::Done);
@@ -1635,14 +1638,14 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             })
         }
         methods::COMMANDS => done(Value::Array(
-            crate::actions::COMMANDS
-                .iter()
+            crate::actions::all()
                 .map(|command| {
                     json!({
                         "command": command.id,
                         "label": command.label,
                         "category": command.category,
                         "keystroke": crate::actions::keystroke_for(command, cx),
+                        "args": crate::addons::command_args(command.id, cx),
                     })
                 })
                 .collect(),
@@ -1913,8 +1916,7 @@ fn window_id(value: &Value, cx: &App) -> Result<WindowId> {
 
 fn parse_panel(name: &str) -> Result<PanelKind> {
     let normalized = name.trim().to_lowercase().replace([' ', '-'], "_");
-    PanelKind::ALL
-        .into_iter()
+    PanelKind::all()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
             format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint, players, ai_debugger, large_world")

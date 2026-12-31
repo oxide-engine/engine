@@ -25,6 +25,8 @@ pub const MAX_LINE: usize = 8 * 1024 * 1024;
 pub mod methods {
     // From the editor.
     pub const HELLO: &str = "hello";
+    /// Are you there? Any answer will do.
+    pub const PING: &str = "ping";
     pub const COMMAND_RUN: &str = "command.run";
     pub const PANEL_SHOW: &str = "panel.show";
     pub const PANEL_HIDE: &str = "panel.hide";

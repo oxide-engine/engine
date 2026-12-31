@@ -144,6 +144,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "addon_sway"
+version = "0.1.0"
+dependencies = [
+ "oxide_addon",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

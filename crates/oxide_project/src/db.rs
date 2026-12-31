@@ -572,7 +572,7 @@ fn walk(root: &Path, prefix: &str, sources: &mut Vec<(ContentPath, AssetKind)>) 
     for entry in std::fs::read_dir(&dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if name.starts_with('.') || crate::kind::is_data_folder(&name) {
             continue;
         }
         let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };

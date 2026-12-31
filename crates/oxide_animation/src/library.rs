@@ -24,6 +24,8 @@ pub struct GraphEntry {
     /// The `.oxanim`; `None` for the preview of a glTF's clips.
     pub asset: Option<Handle<AnimGraphAsset>>,
     pub gltfs: Vec<(String, Handle<Gltf>)>,
+    /// Given as it is, with no file: a clip tried on a character ([`AnimGraphLibrary::give`]).
+    pub given: Option<AnimGraphDef>,
     pub status: GraphStatus,
     /// The last version compiled without errors.
     pub compiled: Option<Arc<CompiledGraph>>,
@@ -61,6 +63,14 @@ impl AnimGraphLibrary {
         self.entries.get(key)?.compiled.clone()
     }
 
+    /// A definition that is in no file, under a name of its own. The one of before is
+    /// forgotten: only the preview uses it.
+    pub fn give(&mut self, key: &str, def: AnimGraphDef) {
+        self.entries.retain(|_, entry| entry.given.is_none());
+        let entry = GraphEntry { asset: None, gltfs: Vec::new(), given: Some(def), status: GraphStatus::Loading, compiled: None, dirty: true, last_used: self.frame };
+        self.entries.insert(key.to_owned(), entry);
+    }
+
     /// Forces a recompilation (for example after saving from the editor).
     pub fn invalidate(&mut self, key: &str) {
         if let Some(entry) = self.entries.get_mut(key) {
@@ -93,7 +103,7 @@ pub fn drive_library(
         let entry = library.entries.entry(key.clone()).or_insert_with(|| {
             let asset = is_graph_path(&key).then(|| server.load::<AnimGraphAsset>(key.clone()));
             let gltfs = if asset.is_none() { vec![(key.clone(), server.load::<Gltf>(key.clone()))] } else { Vec::new() };
-            GraphEntry { asset, gltfs, status: GraphStatus::Loading, compiled: None, dirty: true, last_used: frame }
+            GraphEntry { asset, gltfs, given: None, status: GraphStatus::Loading, compiled: None, dirty: true, last_used: frame }
         });
         entry.last_used = frame;
     }
@@ -121,6 +131,7 @@ pub fn drive_library(
     for (key, entry) in library.entries.iter_mut().filter(|(_, e)| e.dirty) {
         // 1. The definition.
         let def: AnimGraphDef = match &entry.asset {
+            None if entry.given.is_some() => entry.given.clone().unwrap_or_default(),
             Some(handle) => match server.load_state(handle) {
                 LoadState::Failed(err) => {
                     entry.status = GraphStatus::Failed(vec![format!("{key}: {err}")]);
@@ -168,7 +179,7 @@ pub fn drive_library(
                 entry.gltfs.push((dep.clone(), server.load::<Gltf>(dep.clone())));
             }
         }
-        entry.gltfs.retain(|(p, _)| deps.contains(p) || entry.asset.is_none());
+        entry.gltfs.retain(|(p, _)| deps.contains(p) || (entry.asset.is_none() && entry.given.is_none()));
         let mut failed = Vec::new();
         let mut waiting = false;
         for (path, handle) in &entry.gltfs {
@@ -187,6 +198,14 @@ pub fn drive_library(
             continue;
         }
         // 3. Compilation.
+        let mut def = def;
+        if entry.given.is_some()
+            && let Some(model) = entry.gltfs.iter().find(|(path, _)| *path == def.model).and_then(|(_, handle)| gltfs.get(handle))
+            && !model.named_nodes.contains_key(def.root_bone.as_str())
+        {
+            // Asked for without knowing the model: it has no root bone.
+            def.root_bone.clear();
+        }
         let sources = Sources { gltfs: entry.gltfs.iter().filter_map(|(p, h)| Some((p.clone(), gltfs.get(h)?))).collect(), nodes: &nodes };
         generation += 1;
         match compile(key, &def, &sources, &clips, generation) {
