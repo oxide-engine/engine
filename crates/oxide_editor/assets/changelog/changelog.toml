@@ -11,40 +11,46 @@
 
 [[release]]
 date = "2026-12-31"
-title = "Animation as a graph, rooms lit by their windows"
-summary = "The pose of a character is a graph to draw and to watch while it plays, and the sky lights only what sees it."
+title = "Characters that find their own steps"
+summary = "Motion matching, an animation graph to draw and watch while it plays, and add-ons, the first of which makes animations from words."
 also = [
+    "+ Clips, in the animation editor, adds to a graph the animations of another file.",
     "Clips can carry curves: values that follow the animation, for the game and for the weight of a node.",
     "States and clips with the same group keep their steps together, also across layers.",
     "Animations take about a tenth of the memory, and a crowd of 1000 characters costs a quarter of the time.",
     "The Characters of the engine and of the templates rest their feet on slopes and steps, and turn their head to what the game says.",
-    "LookAt, TwoBoneIk and FootIk are no longer components: they are nodes of the graph, and the game gives their target with set_entity or set_point.",
-    "Retarget knows skeletons that call the thigh Leg and the calf Shin, and those of BVH motion capture.",
     "Feet on the Ground holds a foot that stands still where it is, so that it does not slide while animations mix: Hold within, 0 to turn it off.",
+    "Retarget knows skeletons that call the thigh Leg and the calf Shin, and those of BVH motion capture.",
+    "LookAt, TwoBoneIk and FootIk are no longer components: they are nodes of the graph, and the game gives their target with set_entity or set_point.",
     "The .oxanim format changed: files of the previous version have to be converted.",
-    "Rooms far from a window get darker than before. Render Settings > Global Illumination > Sky Leaking lets some light in: try 0.05.",
-    "r.patina.crown_openness, how much sky gets through a tree, takes the place of r.patina.sky_occlusion.",
 ]
 fixed = [
-    "A clip with root motion that turns moves the character the way it turns.",
+    "A clip with root motion that turns moves the character the way it turns, and turns a character with a controller by all of it.",
     "A retargeted clip that walks far away no longer rises from the ground, and with root motion its turns turn the character.",
-    "Dark stains on rocks and hollows of a landscape, lit by global illumination.",
-    "Low global illumination no longer makes a level brighter.",
 ]
+
+[[release.highlight]]
+title = "Motion matching"
+text = "A Motion Matching node finds, in minutes of recorded movement, the pose that goes where the character goes: starts, stops and turns with no transitions to draw. Create a project from the new Motion Matching template and run around."
+media = "motion-matching.mp4"
+docs = "gameplay/motion-matching"
 
 [[release.highlight]]
 title = "The animation graph"
 text = "Double-click a .oxanim: state machines, layers, IK, look-at and feet are nodes, in the order you draw them. States and transitions are drawn too, and a double click goes inside. The game plays your changes at once, before you save."
+media = "animation-graph.webp"
 docs = "gameplay/animation"
 
 [[release.highlight]]
-title = "Motion matching"
-text = "A Motion Matching node finds, in minutes of recorded movement, the pose that goes where the character goes: starts, stops and turns with no transitions to draw. Try It, in the Inspector, sends the preview around."
-docs = "gameplay/animation"
+title = "Text to Animation"
+text = "The first add-on: write what a character does and get the animation on your own skeleton. Takes to choose from, several actions in a row, loops that close, all on your computer. Download it from oxideengine.com."
+media = "text-to-animation.webp"
+docs = "content/text-to-animation"
 
 [[release.highlight]]
 title = "Add-ons"
 text = "Edit > Add-ons installs programs that bring panels, commands and documents of their own into the editor, docked like the others, with Undo and Save. To write one: oxide addon new."
+docs = "editor/add-ons"
 
 [[release.highlight]]
 title = "Watch it live"
@@ -53,6 +59,19 @@ text = "While the animation plays the graph shows how much each node counts, the
 [[release.highlight]]
 title = "Transitions that keep the movement"
 text = "An inertial transition plays only the new animation, and lets the old movement die out from the speed it had. Better for quick changes, with half the work."
+
+[[release]]
+date = "2026-12-31"
+title = "Rooms lit by their windows"
+summary = "The light of the sky reaches only what sees the sky: porches, rooms and woods get their depth back."
+also = [
+    "Rooms far from a window get darker than before. Render Settings > Global Illumination > Sky Leaking lets some light in: try 0.05.",
+    "r.patina.crown_openness, how much sky gets through a tree, takes the place of r.patina.sky_occlusion.",
+]
+fixed = [
+    "Dark stains on rocks and hollows of a landscape, lit by global illumination.",
+    "Low global illumination no longer makes a level brighter.",
+]
 
 [[release.highlight]]
 title = "Shade with depth"
