@@ -381,12 +381,12 @@ pub(crate) fn place_squares(
     let chosen_camera = chosen_camera.filter(|_| chosen_light.is_some()).map(|(entity, ..)| *entity);
     for entity in &had_levels {
         if chosen_camera != Some(entity) {
-            commands.entity(entity).remove::<VirtualShadowView>();
+            commands.entity(entity).try_remove::<VirtualShadowView>();
         }
     }
     for (entity, .., had) in &lights {
         if had && chosen_light != Some(entity) {
-            commands.entity(entity).remove::<VirtualSunLight>();
+            commands.entity(entity).try_remove::<VirtualSunLight>();
         }
     }
     let (Some(light), Some(camera)) = (chosen_light, chosen_camera) else {
@@ -414,7 +414,7 @@ pub(crate) fn place_squares(
     let another = lights.iter().any(|(entity, _, other, layers, ..)| entity != light && other.shadow_maps_enabled && layers.cloned().unwrap_or_default().intersects(&of_the_sun));
     let Ok((_, light_transform, _, _, mut cascades, had)) = lights.get_mut(light) else { return };
     if !had {
-        commands.entity(light).insert(VirtualSunLight);
+        commands.entity(light).try_insert(VirtualSunLight);
     }
     let sun = &mut *sun;
     sun.serial = sun.serial.wrapping_add(1);
@@ -547,7 +547,7 @@ pub(crate) fn place_squares(
         }
     }
     let changed_at = sun.ages.changed_at;
-    commands.entity(camera).insert(VirtualShadowView { serial, levels, squares, refresh_from, moving_from, changed_at, square_pages });
+    commands.entity(camera).try_insert(VirtualShadowView { serial, levels, squares, refresh_from, moving_from, changed_at, square_pages });
 }
 
 #[cfg(test)]

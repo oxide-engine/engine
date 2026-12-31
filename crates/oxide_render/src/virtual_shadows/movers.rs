@@ -137,7 +137,7 @@ pub(crate) fn follow_meshes(
     }
     // It casts no more, or not among what stands still. (Taking `StandsAt` away says it: `left`.)
     for entity in &no_more {
-        commands.entity(entity).remove::<StandsAt>();
+        commands.entity(entity).try_remove::<StandsAt>();
     }
     let again: Vec<Entity> = casts_again.read().chain(without_layers.read()).filter(|entity| !changed.contains(*entity)).collect();
     for (entity, transform, aabb, visible, stood, layers, graph, skinned, morphed) in changed.iter().chain(casters.iter_many(&again).flatten()) {
@@ -147,11 +147,11 @@ pub(crate) fn follow_meshes(
         let waves = graph.and_then(|graph| graphs.as_ref()?.get(graph)).is_some_and(|material| material.extension.moving_outline);
         if skinned || morphed || waves {
             // Taking `StandsAt` away says that the pages under it are stale (`left`).
-            commands.entity(entity).remove::<StandsAt>().insert(Moves);
+            commands.entity(entity).try_remove::<StandsAt>().try_insert(Moves);
             continue;
         }
         if !visible.get() {
-            commands.entity(entity).remove::<StandsAt>();
+            commands.entity(entity).try_remove::<StandsAt>();
             continue;
         }
         let (low, high) = world_box(&world_from_local, aabb, 1.0);
@@ -159,16 +159,16 @@ pub(crate) fn follow_meshes(
             // It has just appeared, or is shown again.
             None => {
                 shadows.stale(low, high);
-                commands.entity(entity).insert(StandsAt { world_from_local, low, high, layers });
+                commands.entity(entity).try_insert(StandsAt { world_from_local, low, high, layers });
             }
             Some(stood) if stood.world_from_local != world_from_local => {
-                commands.entity(entity).remove::<StandsAt>().insert(Moves);
+                commands.entity(entity).try_remove::<StandsAt>().try_insert(Moves);
             }
             // Another mesh in the same place, or other lights see it: the sun may be one of
             // them, or not any more.
             Some(stood) if (stood.low, stood.high) != (low, high) || stood.layers != layers => {
                 shadows.stale(stood.low.min(low), stood.high.max(high));
-                commands.entity(entity).insert(StandsAt { world_from_local, low, high, layers });
+                commands.entity(entity).try_insert(StandsAt { world_from_local, low, high, layers });
             }
             Some(_) => {}
         }
@@ -321,6 +321,26 @@ mod tests {
         app.world_mut().despawn(rock);
         app.update();
         assert_eq!(app.world().resource::<MeshShadows>().stale, [(Vec3::ZERO, Vec3::ONE)]);
+    }
+
+    #[test]
+    fn a_mesh_that_goes_in_the_frame_it_is_looked_at_is_let_go() {
+        // Who despawns it does so before the commands of `follow_meshes` are applied.
+        fn away(mut commands: Commands, meshes: Query<Entity, With<Mesh3d>>) {
+            meshes.iter().for_each(|entity| commands.entity(entity).despawn());
+        }
+        let mut app = App::new();
+        app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_observer(left);
+        app.add_systems(Update, (away, follow_meshes).chain_ignore_deferred());
+        let aabb = Aabb::from_min_max(Vec3::ZERO, Vec3::ONE);
+        for skinned in [false, true] {
+            let mesh = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::default(), aabb, InheritedVisibility::VISIBLE)).id();
+            if skinned {
+                app.world_mut().entity_mut(mesh).insert(SkinnedMesh::default());
+            }
+            app.update();
+            assert!(app.world().get_entity(mesh).is_err());
+        }
     }
 
     #[test]
