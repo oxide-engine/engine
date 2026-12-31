@@ -1069,9 +1069,9 @@ the sun, as a multiple of the reference, 31 December 2026):
 
 | | Before | Now | another engine |
 |---|---|---|---|
-| Niche at the end of the porch | 25 | 0.95 | 2.7 |
-| Vault | 31 | 0.97 | 1.4 |
-| Wall of the porch | 22 | 1.16 | 1.8 |
+| Niche at the end of the porch | 25 | 0.8 to 0.95 | 2.7 |
+| Vault | 31 | 0.94 | 1.4 |
+| Wall of the porch | 22 | 1.14 | 1.8 |
 | Floor in the shade | 4.0 | 1.28 | 1.1 |
 | Facade in the shade | 7.4 | 0.82 | 1.3 |
 | Upper gallery | 4.4 | 0.58 | 0.8 |
