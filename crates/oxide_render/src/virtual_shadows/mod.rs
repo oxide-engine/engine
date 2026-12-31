@@ -665,8 +665,15 @@ struct Carrier {
     still: TextureView,
     still_layers: u32,
     side: u32,
-    /// Layers of Bevy's texture, copied here.
+    /// Layers of Bevy's texture, copied here ([`mirrored_layers`]).
     mirrored: u32,
+}
+
+/// How many of the `theirs` layers of Bevy's texture ours has room for: none while the sun is the
+/// only light in it, whose squares are read from there (`nobody_else`), sixteen megabytes each.
+/// Otherwise all of them, a few at a time: lamps come one after the other.
+fn mirrored_layers(nobody_else: bool, theirs: u32) -> u32 {
+    if nobody_else { 0 } else { theirs.next_multiple_of(4) }
 }
 
 /// What the pages of a frame are kept in.
@@ -753,6 +760,9 @@ pub(crate) struct VirtualShadows {
     copy: Vec<u32>,
     /// The texture they were last copied from.
     copied: Option<TextureId>,
+    /// The texture the pages are still in, and how many layers it has before them: ours was made
+    /// anew with more, and the pass takes them from there.
+    pages_in: Option<(Texture, u32)>,
     /// The frame the counters were last written in the log.
     told: u32,
 }
@@ -922,11 +932,20 @@ fn prepare(
     // others hold is the same either way: nothing that sways is in them.)
     let moving_levels = if changes.sways { moving_levels } else { 0 };
     let layers = pool_layers + moving_layers;
-    // Bevy's texture has a layer for each square of this frame: room for as many as it ever
-    // had, or every change of their number would make the pool anew.
+    // Of the layers of Bevy's texture those of the squares go into the pages, and nobody else
+    // reads them. The others have to be in ours, in the same places: spot lights and other
+    // suns. (Those with nothing that moves in front of them are not drawn again:
+    // `light_shadows.rs`.)
     let theirs_layers = theirs.depth_or_array_layers();
-    let mirrored = shadows.carrier.as_ref().filter(|carrier| carrier.side == side).map_or(theirs_layers, |carrier| carrier.mirrored.max(theirs_layers));
-    if shadows.carrier.as_ref().is_none_or(|carrier| carrier.side != side || carrier.mirrored != mirrored || carrier.pool.len() as u32 != layers || carrier.still_layers != pool_layers) {
+    let spot = |view: &ShadowView| view.pass_name.strip_prefix("shadow_spot_light_").and_then(|number| number.parse::<u32>().ok());
+    let spots: Vec<(u32, bool)> = shadow_views.iter().filter_map(|(view, root)| Some((spot(view)?, root.0 != crate::light_shadows::StillShadowMap.intern()))).collect();
+    shadows.alone = suns.iter().filter(|light| light.shadow_maps_enabled).count() == 1;
+    let needed = mirrored_layers(shadows.alone && spots.is_empty(), theirs_layers);
+    let before = shadows.carrier.as_ref().filter(|carrier| carrier.side == side && carrier.pool.len() as u32 == layers && carrier.still_layers == pool_layers);
+    let mirrored = before.map_or(needed, |carrier| carrier.mirrored.max(needed));
+    if before.is_none_or(|carrier| carrier.mirrored != mirrored) {
+        // Room for one more lamp: the pages go into the new texture as they are.
+        let grown = before.map(|carrier| (carrier.texture.clone(), carrier.mirrored));
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("virtual_shadow_pool"),
             size: Extent3d { width: side, height: side, depth_or_array_layers: mirrored + layers },
@@ -934,7 +953,7 @@ fn prepare(
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let view = texture.create_view(&TextureViewDescriptor {
@@ -964,7 +983,10 @@ fn prepare(
         });
         shadows.carrier = Some(Carrier { texture, view, pool, mirrors, still, still_layers: pool_layers, side, mirrored });
         shadows.copied = None;
-        shadows.reset = true;
+        // (If those of before were still on their way there is nothing to take them from.)
+        let lost = shadows.pages_in.take().is_some();
+        shadows.pages_in = grown.filter(|_| !lost);
+        shadows.reset |= shadows.pages_in.is_none();
     }
     let places_in_frame = settings.pages_per_frame.min(pool_pages);
     if shadows.buffers.as_ref().is_none_or(|buffers| buffers.pool_pages != pool_pages || buffers.places_in_frame != places_in_frame || buffers.moving_pages != moving_pages) {
@@ -1094,7 +1116,6 @@ fn prepare(
     queue.write_buffer(&buffers.frame, 0, bytemuck::bytes_of(&frame));
     shadows.reset = false;
 
-    shadows.alone = suns.iter().filter(|light| light.shadow_maps_enabled).count() == 1;
     let of_the_sun = layers_of.get(sun).cloned().unwrap_or_default();
     for (view, mut bindings, layers) in &mut bindings {
         if of_the_sun.intersects(layers.unwrap_or_default()) {
@@ -1104,13 +1125,10 @@ fn prepare(
     }
     shadows.theirs = Some((their_view, count as u32, frame.square_pages));
     shadows.meshes_later = placed.meshes;
-    // The spot lights are in the last layers of Bevy's texture, by their number. Those with
-    // nothing that moves in front of them are not drawn again (`light_shadows.rs`).
-    let spot = |view: &ShadowView| view.pass_name.strip_prefix("shadow_spot_light_").and_then(|number| number.parse::<u32>().ok());
+    // The spot lights are in the last layers of Bevy's texture, by their number.
     let another = shadows.copied.replace(theirs.id()) != Some(theirs.id());
-    let spots: Vec<(u32, bool)> = shadow_views.iter().filter_map(|(view, root)| Some((spot(view)?, another || root.0 != crate::light_shadows::StillShadowMap.intern()))).collect();
     let first_spot = theirs_layers.saturating_sub(spots.len() as u32);
-    shadows.copy.extend(spots.iter().filter(|(_, drawn)| *drawn).map(|(number, _)| first_spot + number).filter(|layer| *layer < theirs_layers));
+    shadows.copy.extend(spots.iter().filter(|(_, drawn)| another || *drawn).map(|(number, _)| first_spot + number).filter(|layer| *layer < theirs_layers));
     shadows.active = Some((camera, levels));
 }
 
@@ -1316,6 +1334,11 @@ fn virtual_shadow_pass(
 
     let managing = diagnostics.time_span(ctx.command_encoder(), "pages");
     let encoder = ctx.command_encoder();
+    if let Some((before, layers)) = shadows.pages_in.take() {
+        let from = |texture, z| TexelCopyTextureInfo { texture, mip_level: 0, origin: Origin3d { x: 0, y: 0, z }, aspect: TextureAspect::All };
+        let size = Extent3d { width: carrier.side, height: carrier.side, depth_or_array_layers: carrier.pool.len() as u32 };
+        encoder.copy_texture_to_texture(from(&before, layers), from(&carrier.texture, carrier.mirrored), size);
+    }
     // What the other views asked for since the last time, and on top of it what this one does.
     encoder.copy_buffer_to_buffer(&buffers.others, 0, &buffers.requests, 0, Some(REQUEST_WORDS * 4));
     encoder.clear_buffer(&buffers.others, 0, None);
@@ -1678,6 +1701,13 @@ mod tests {
         let last = (31..=30 + 2 * TURN).take_while(|frame| stale.follow(*frame, None).is_some()).last().unwrap();
         assert!((30 + TURN..30 + 2 * TURN).contains(&last), "{last}");
         assert!(stale.follow(last + 1, None).is_none());
+    }
+
+    #[test]
+    fn there_is_no_room_for_lamps_where_there_are_none() {
+        assert_eq!(mirrored_layers(true, 6), 0);
+        // Six squares and one lamp, two, three: once is enough.
+        assert_eq!([7, 8, 9].map(|theirs| mirrored_layers(false, theirs)), [8, 8, 12]);
     }
 
     #[test]

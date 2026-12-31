@@ -37,7 +37,7 @@ point through a **page table**; where a page is missing it uses the next wider l
 | `r.shadows.virtual_resolution_bias` | 0 | +1 halves the resolution (a quarter of the pages) |
 | Pool | layers of 2048 texels (256 pages each); `r.shadows.virtual_pool_pages` 2048 (128 MB) | another engine: 2048 at High, 4096 at Epic |
 | Pages for what moves | at most 1024 a frame (`r.shadows.virtual_moving_pages`), in layers of their own after the pool: 64 MB | 470 in use on the ground of the Landscape at 1286 x 724 |
-| Pages drawn in a frame | at most 1024 (`r.shadows.virtual_pages_per_frame`), and as many as the culling has room for | See [Too much at once](#too-much-at-once) |
+| Pages drawn in a frame | at most 512 (`r.shadows.virtual_pages_per_frame`), and as many as the culling has room for | See [Too much at once](#too-much-at-once) |
 | Depth | 32-bit float, 1 towards the sun; each level 524,288 of its texels deep each way around the camera | Fixed while the camera stays within half of it, so that kept pages stay comparable |
 | Bevy's meshes | six squares of 16 x 16 pages a frame | See [Bevy's meshes and the terrain](#bevys-meshes-and-the-terrain) |
 | Facet's detail | an error of 1 texel in the shape of what casts, 2 for what moves (`r.shadows.virtual_moving_error`) | The cascades allow 4 of their texels, which near the camera are far smaller than a pixel; here a texel is a pixel, and a coarser tree would shade the one on screen |
@@ -91,8 +91,9 @@ the first layer of the pool, as numbers of 24 bits, which a depth keeps whole. `
 (`axes.rs`, where the other corrections to Bevy's shaders are) to go there when the light says so (a negative
 `shadow_depth_bias`, set in the render world).
 
-- Its first layers are Bevy's: spot lights and the cascades of another sun keep their place, and are drawn into it when
-  they were drawn themselves (a lamp with nothing moving in front of it is not). Bevy's texture may not be copied from.
+- Where there are spot lights with shadows or another sun its first layers are Bevy's: their maps keep their place, and are
+  drawn into it when they were drawn themselves (a lamp with nothing moving in front of it is not). Bevy's texture may not
+  be copied from. The first lamp makes the texture anew, with room for some more, and the pages are copied into it.
 - **Only the views that see the virtual sun get it.** A preview of the editor has a light of its own on a layer of its
   own, and Bevy uses one texture for all the views in turn: with ours the window of an Actor had no shadow.
 
@@ -390,6 +391,10 @@ at 2560 x 1440 without upscaling 0.5 and 0.2.
 So: less than the cascades in the Landscape at High and Ultra, at rest and in motion, up to 2560 x 1440 with upscaling, and
 in flight over the Large World. The same on foot in the Large World (drawing the shadows saves a millisecond, the lighting
 and the clouds take half of it back), without upscaling at 2560 x 1440, and at Low among near trees.
+
+**Video memory**, at High: the pages take 201 MB, what they are drawn into 105 and their records 6. The cascades have
+some 150 MB of their own, the maps of the far ones among them. In the Landscape the card has 3.3 GB allocated with the
+pages and 3.1 with the cascades. With spot lights that cast there are 67 MB more, for four of them.
 
 What the pages cost where little is on screen: the passes that mark, manage and resolve take 0.35 ms whether there is
 something to draw or not, and the filter 0.1 ms more than that of the cascades. Third Person, a floor and some shapes:

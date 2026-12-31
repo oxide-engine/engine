@@ -283,7 +283,7 @@ impl Default for ShadowsScalability {
             virtual_maps: true,
             virtual_resolution_bias: 0.0,
             virtual_pool_pages: 2048,
-            virtual_pages_per_frame: 1024,
+            virtual_pages_per_frame: 512,
             virtual_stats: false,
             virtual_debug: 0,
             virtual_meshes: true,
