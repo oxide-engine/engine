@@ -230,6 +230,8 @@ body turns its front, which is its local +X. Cameras and lights look along their
    build errors all end up there.
 3. `play.start`, then do with `play.key` and `play.mouse` what the player will do.
 4. `editor.screenshot` to see the result, and `entity.components` to read exact values.
+   What only a hand can do in a panel is tried with `editor.mouse at=[x,y]` (pixels of the
+   screenshot; `to` drags, `clicks` 2) and `editor.key`: the computer's own pointer stays still.
 5. `scene.save path=<the level>` when the level should keep the change (`level.current` tells which level is open).
 
 For gameplay scripts in `.ox` files, see the `oxide-tarsia` skill.

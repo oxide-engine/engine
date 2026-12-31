@@ -201,7 +201,7 @@ pub fn drive_library(
                 );
                 // Nobody will change the files of a packaged game: the clips as they
                 // were in the glTF can go, unless something else uses them.
-                if content.content_dir.is_none() {
+                if content.content_dir.is_none() && entry.asset.is_some() {
                     entry.gltfs.clear();
                 }
                 entry.compiled = Some(Arc::new(compiled));

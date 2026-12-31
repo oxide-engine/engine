@@ -404,7 +404,7 @@ impl AnimInspectorPanel {
                 rows.push(row(tr("Vertical"), self.choice(&format!("{key}-y"), y, self.params_of(&["float"], None, cx), pick_y, cx)));
                 rows.push(quiet(trf("{count} clips", &[("count", &points.len())]).into()));
             }
-            Motion::Graph(graph) => rows.push(quiet(trf("A graph of {count} nodes", &[("count", &graph.nodes.len())]).into())),
+            Motion::Graph(_) => rows.push(quiet(motion_label(motion).into())),
         }
         if let Some(inside) = inside {
             let session = self.session.clone();

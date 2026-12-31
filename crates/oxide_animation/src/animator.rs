@@ -17,7 +17,9 @@
 //! has no graph.
 
 use crate::compile::CompiledGraph;
-use crate::correct::{Ground, Surroundings};
+#[cfg(feature = "physics")]
+use crate::correct::Ground;
+use crate::correct::Surroundings;
 use crate::library::{AnimGraphLibrary, GraphRequests, GraphStatus};
 use crate::graph::{self, ClipCursor, FrameOutput, ParamValues, ProgramState};
 use crate::pose::{Pose, PosePool};

@@ -336,6 +336,8 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     let done = |value: Value| Ok(Step::Done(value));
     match method {
         methods::WINDOWS => done(windows_json(cx)),
+        methods::MOUSE => crate::control_input::mouse(&params, cx),
+        methods::KEY => crate::control_input::key(&params, cx),
 
         methods::PANEL_SHOW => {
             let panel = panel_param(&params, "panel")?;

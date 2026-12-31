@@ -44,6 +44,15 @@ pub mod methods {
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
     /// "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
+    /// `{ "at": [x, y], "to"?: [x, y], "button"?: "Left" | "Right" | "Middle", "clicks"?: n,
+    /// "press"?: "tap" | "down" | "up" | "none", "scroll"?: [x, y], "held"?: ["ctrl" | "shift" |
+    /// "alt"], "window"? }`: the mouse in a window of the editor, in the pixels of its
+    /// `editor.screenshot`; `to` drags. The pointer of the computer does not move. For what
+    /// has a method of its own use that one: this is to try the interface.
+    pub const MOUSE: &str = "editor.mouse";
+    /// `{ "key"?: "ctrl-z" | "delete" | "f" | .., "text"?: string, "window"? }`: a key, or
+    /// typed text, for what has the focus in a window of the editor.
+    pub const KEY: &str = "editor.key";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
     /// The version of the editor, the latest one found and the download in
@@ -1411,6 +1420,8 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
+        (MOUSE, r#"{ "at": [x, y] (pixels of editor.screenshot), "to"?: [x, y] (drags there), "button"?: "Left" | "Right" | "Middle", "clicks"?: n, "press"?: "tap" | "down" | "up" | "none", "scroll"?: [x, y], "held"?: ["ctrl" | "shift" | "alt"], "window"? }"#),
+        (KEY, r#"{ "key"?: "ctrl-z" | "delete" | "f" | .., "text"?: string, "window"? }"#),
         (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "new_scene" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),

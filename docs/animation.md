@@ -469,47 +469,33 @@ oxide editor animation.preview '{"clip": "jog", "time": 0.3}' --port 17831
 
 ## Checks
 
-Tests (`cargo test -p oxide_animation`, 15): 1D and 2D blend spaces
-(Delaunay, collinear points, outside the hull), shared phase of blend spaces,
-triggers consumed and turned off, exit time, fades, weights of nested layers,
-events crossed with the loop wrap, preview of a clip, root motion track with
-turns, yaw removed from the pose, two-bone IK (target reached, lengths
-preserved, pole, target out of reach), humanoid roles from names, retarget of
-a raised arm from A-pose to T-pose with chains of different length and pelvis
-scaled onto the root bone, and a test with Bevy's app (skeleton like the one
-from the glTF loader, compiled graph, real systems): idle pose, walking with
-root motion removed from the bone and applied to the entity (0.8 m in 0.8 s
-at 1 m/s), a step from the event, a layer masked on the head only. Also: the
-format and validation of `.oxanim` files (`oxide_protocol`), glTF animations
-in the database (`oxide_project`), the template with the mannequin
-(`oxide_devloop`).
+Tests: `cargo test -p oxide_animation` (poses, clips compressed and read back, groups,
+curves, inertialization, nodes in their order, graphs inside states, saved poses,
+retarget, blend spaces, corrections, and the real systems with Bevy's app: root motion,
+events, masks, feet on a step, targets that come from the game), `cargo test -p oxide_protocol`
+(the format, its mistakes, and the `.oxanim` files of the repository), `cargo test -p
+oxide_editor` (the edits, the drawing of graphs and state machines, the control API).
 
-Live in the editor (own control port):
+Cost and poses: `cargo run -p oxide_animation --example anim_bench`; `--dump` and
+`--compare` say how far the bones of a version are from those of another over the same
+scene.
+
+Live in the editor, on 2026-12-31 (own control port):
 
 | test | result |
 |---|---|
-| AnimTest: four mannequins with the same `.oxanim` | graph ready (14 clips, 3 layers, retarget included), `animation.list` with the state of each; the Greeter waves (arm layer), the Reacher puts a hand on the sphere (IK), the Mocap runs the converted RGBMocap clip, the Player looks at the Greeter (`docs/animation/animtest-mocap-ik-lookat.png`) |
-| Gameplay Demo in Play with `oxide.input.inject` | the mannequin runs: `speed` 6, `rate` 1.21, sprint clip, `footstep` events that play the steps (`docs/animation/demo-giocatore-corsa.png`) |
-| Animation panel with the player selected | graph, state, editable parameters, layers with the current state highlighted and clips with weight and time (`docs/animation/editor-pannello-animation.png`) |
-| Animation editor on `player.oxanim` | preview rendered by the game (640×400 JPEG at the time), clips, live parameters (speed 3 → walk/jog blend), layers, states and transitions (`docs/animation/editor-state-machine.png`) |
-| Gameplay Demo in Play, player standing still on the 15° ramp (`FootIk` off and on with `world.mutate_components`) | off, the uphill foot sinks into the ramp; on, both feet are planted, the uphill knee is bent, the pelvis is lower (`docs/animation/piedi-rampa.png`) |
-| Same, at the edge of the 25 cm step with one foot off it | off, the foot off the step hangs in the air; on, it reaches the floor, the pelvis drops and the knee on the step bends (`docs/animation/piedi-gradino.png`) |
-| Running up the ramp with `oxide.input.inject` | feet follow the slope, no jitter and no twisted legs |
+| Animation editor on `player.oxanim` | nodes, states and blend space drawn, with the weights, the current state and the clips that count (`docs/animation/graph-editor.webp`, `state-machine.webp`, `blend-space.webp`) |
+| `animation.edit`: an IK added and connected, a state turned into a graph with a layer, a circle | the preview plays the draft at once, the circle is refused with its reason, Revert goes back to the file |
+| Gameplay Demo in Play, the graph watching the player | states, transitions and parameters of the player; after it dies the one with the same name is followed |
+| Third Person template, player standing on the 20° ramp and across a step of 50 cm | both feet are planted, the knee uphill is bent, the pelvis is lower (`docs/animation/feet-ramp-step.webp`) |
+| Third Person template, player near the Stroller | its head turns to the player: 113° for 110° asked, with the body at 52° |
 
-Found and fixed live: the preview texture lacked `COPY_SRC`, and wgpu
-validation closed the game at the first image.
-
-Not tested by hand: inspector edits with the mouse (● and Save go through
-the document drafts, the same way as shaders and effects), scrubbing with the
-mouse, orbiting by dragging on the preview, "Create State Machine" on a glTF.
+Before (2026-12): retarget of an RGBMocap clip onto the Mannequin, IK of a hand on a
+sphere, look-at between two characters (`docs/animation/animtest-mocap-ik-lookat.png`).
 
 ## What is missing
 
-- Synchronization between layers and explicit sync groups (today the phase
-  is shared only inside a blend space).
-- Animation curves (float values on clips) and morph targets.
-- Clip compression: today the curves are those of the glTF (or resampled at
-  30 Hz for retarget and additive).
-- Editor: blend spaces are created and edited in the file (states,
-  transitions, conditions and parameters are managed from the State Machine
-  panel).
+- Motion matching (issue #203), which the evenly spaced samples and inertialization are for.
+- Morph targets are played from the clips of a glTF; there is no curve that drives one.
+- Characters far away are updated as often as near ones.
+- Blend profiles: a transition takes the same time on every bone.

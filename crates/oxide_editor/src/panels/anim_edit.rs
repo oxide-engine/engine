@@ -355,7 +355,7 @@ pub fn add_node(def: &mut AnimGraphDef, place: &Place, new: NewNode, at: (f32, f
         NodeKind::LookAt(look) => {
             look.target = param_for(def, "look_at", ParamValue::Target);
             let neck = find_bone(bones, &["neck_01", "neck"]).map(|bone| (bone, 0.4));
-            let head = find_bone(bones, &["head"]).map(|bone| (bone, 0.6));
+            let head = find_bone(bones, &["Head"]).map(|bone| (bone, 0.6));
             look.bones = neck.into_iter().chain(head).collect();
         }
         NodeKind::TwoBoneIk(ik) => {
@@ -379,8 +379,12 @@ pub fn add_node(def: &mut AnimGraphDef, place: &Place, new: NewNode, at: (f32, f
     push_node(place.graph_mut(def)?, new.title(), kind, at)
 }
 
-/// The bone with one of these names, whatever its prefix (`mixamorig:Hips`).
+/// The bone with one of these names, whatever its prefix (`mixamorig:Hips`). While the
+/// model is not known yet, the first name: the one of the engine's Mannequin.
 fn find_bone(bones: &[String], names: &[&str]) -> Option<String> {
+    if bones.is_empty() {
+        return names.first().map(|name| (*name).to_owned());
+    }
     names.iter().find_map(|name| bones.iter().find(|bone| bone.rsplit(':').next().unwrap_or(bone).eq_ignore_ascii_case(name)).cloned())
 }
 

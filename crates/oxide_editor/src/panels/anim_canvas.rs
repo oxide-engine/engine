@@ -75,6 +75,7 @@ pub fn motion_label(motion: &Motion) -> String {
         Motion::Clip(clip) => clip.clone(),
         Motion::BlendSpace1D { param, points } => trf("{count} clips by {param}", &[("count", &points.len()), ("param", param)]),
         Motion::BlendSpace2D { x, y, points } => trf("{count} clips by {x} and {y}", &[("count", &points.len()), ("x", x), ("y", y)]),
+        Motion::Graph(graph) if graph.nodes.len() == 1 => tr("Graph of one node").to_string(),
         Motion::Graph(graph) => trf("Graph of {count} nodes", &[("count", &graph.nodes.len())]),
     }
 }

@@ -352,9 +352,12 @@ impl AnimSession {
         if self.def().is_some() || !self.is_graph {
             return;
         }
-        let file = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(&self.path));
-        let def = file.and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| AnimGraphDef::from_ron(&text).ok());
-        self.saved = def.map(|def| (def, Instant::now()));
+        self.saved = self.on_disk(cx).map(|def| (def, Instant::now()));
+    }
+
+    fn on_disk(&self, cx: &App) -> Option<AnimGraphDef> {
+        let file = ProjectState::global(cx).read(cx).current.as_ref()?.content_dir().join(&self.path);
+        AnimGraphDef::from_ron(&std::fs::read_to_string(file).ok()?).ok()
     }
 
     /// Gives values to the parameters of the character that is shown.
@@ -802,6 +805,16 @@ impl AnimSession {
         to.push(now);
         self.keep_valid(&def);
         self.refused = None;
+        // Back to what is in the file: nothing to save.
+        if self.on_disk(cx).as_ref() == Some(&def) {
+            super::asset_document::discard_draft(&self.path);
+            self.edited = None;
+            self.stop_trying(cx);
+            self.saved = Some((def, Instant::now()));
+            Workspace::global(cx).update(cx, |_, cx| cx.notify());
+            cx.notify();
+            return;
+        }
         self.put_draft(def, cx);
     }
 

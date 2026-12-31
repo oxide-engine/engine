@@ -94,6 +94,14 @@ pub fn client_origin(window: isize) -> Option<(i32, i32)> {
     Some((point.x, point.y))
 }
 
+/// The corner of the whole window, borders included: where `editor.screenshot` begins.
+pub fn window_origin(window: isize) -> Option<(i32, i32)> {
+    let mut rect = Default::default();
+    // SAFETY: `window` is a window of this process; `rect` is valid.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd(window), &mut rect).ok()? };
+    Some((rect.left, rect.top))
+}
+
 /// The client area of the window in physical screen pixels: `(x, y, width, height)`.
 pub fn client_rect(window: isize) -> Option<(i32, i32, i32, i32)> {
     let (x, y) = client_origin(window)?;

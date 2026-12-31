@@ -10,16 +10,22 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
-date = "2027-01-01"
-title = "Animation as a graph"
-summary = "The pose of a character is now a graph of nodes you can see, change and watch while it plays."
+date = "2026-12-31"
+title = "Animation as a graph, rooms lit by their windows"
+summary = "The pose of a character is a graph to draw and to watch while it plays, and the sky lights only what sees it."
 also = [
     "Clips can carry curves: values that follow the animation, for the game and for the weight of a node.",
     "States and clips with the same group keep their steps together, also across layers.",
     "Animations take about a tenth of the memory, and a crowd of 1000 characters costs a quarter of the time.",
-    "The Characters of the templates rest their feet on slopes and steps.",
+    "The Characters of the engine and of the templates rest their feet on slopes and steps, and turn their head to what the game says.",
     "LookAt, TwoBoneIk and FootIk are no longer components: they are nodes of the graph, and the game gives their target with set_entity or set_point.",
     "The .oxanim format changed: files of the previous version have to be converted.",
+    "Rooms far from a window get darker than before. Render Settings > Global Illumination > Sky Leaking lets some light in: try 0.05.",
+    "r.patina.crown_openness, how much sky gets through a tree, takes the place of r.patina.sky_occlusion.",
+]
+fixed = [
+    "Dark stains on rocks and hollows of a landscape, lit by global illumination.",
+    "Low global illumination no longer makes a level brighter.",
 ]
 
 [[release.highlight]]
@@ -34,19 +40,6 @@ text = "While the animation plays the graph shows how much each node counts, the
 [[release.highlight]]
 title = "Transitions that keep the movement"
 text = "An inertial transition plays only the new animation, and lets the old movement die out from the speed it had. Better for quick changes, with half the work."
-
-[[release]]
-date = "2026-12-31"
-title = "Rooms lit by their windows"
-summary = "The light of the sky reaches only what sees the sky: porches, rooms and woods get their depth back."
-also = [
-    "Rooms far from a window get darker than before. Render Settings > Global Illumination > Sky Leaking lets some light in: try 0.05.",
-    "r.patina.crown_openness, how much sky gets through a tree, takes the place of r.patina.sky_occlusion.",
-]
-fixed = [
-    "Dark stains on rocks and hollows of a landscape, lit by global illumination.",
-    "Low global illumination no longer makes a level brighter.",
-]
 
 [[release.highlight]]
 title = "Shade with depth"
