@@ -646,6 +646,8 @@ pub mod methods {
     /// `pin`?), `disconnect` (`to`, `pin`), `rename` (`old`, `new`), `remove`
     /// (`nodes` | `states` | `transition`), `add_state` (`name`, `clip` | `motion`),
     /// `add_transition` (`from`, `to`), `add_clip` (`value`: name, source, retarget…), `add_param` (`name`, `default`),
+    /// `add_clips` (`file`: a glTF of the Content, `retarget`?, `root_motion`?: all its animations that
+    /// the graph does not have, the two flags chosen from the skeletons if not given; made: the names),
     /// `add_motion_set` (`name`?, `value`?: clips, weights…; without it, all the clips), `remove_motion_set` (`name`),
     /// `remove_param` (`name`), `set` (`node` | `state` | `transition` | `clip` | `motion_set`,
     /// `value`: the fields to change). All of them, or none.
@@ -1133,7 +1135,8 @@ pub mod methods {
     /// its result; if the work goes on, with `{ "task": n }`, or at the end with `wait`.
     pub const COMMAND_RUN: &str = "command.run";
 
-    /// The editor add-ons of this computer (`docs/addons.md`): which are on, which run.
+    /// The editor add-ons of this computer (`docs/addons.md`): which are on, which run; `update`
+    /// is the newer version that is there for one, if the editor has looked.
     pub const ADDON_LIST: &str = "addon.list";
     /// Opens Edit > Add-ons; with `file` (a zip) or `address`, on what is to be installed: only
     /// the user can accept it.
@@ -1647,7 +1650,7 @@ pub mod methods {
         (ANIMATION_GRAPH, r#"{ "path": <.oxanim or glTF> }"#),
         (ANIMATION_SAVE, r#"{ "path": <.oxanim>, "graph": <definition> }"#),
         (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips>, "place"?: <"Body/Combat">, "select"?: [names] | {"transition": n}, "watch"?: <entity> | null }"#),
-        (ANIMATION_EDIT, r#"{ "path": <.oxanim>, "edits": [{ "op": "add_node" | "connect" | "disconnect" | "rename" | "remove" | "add_state" | "add_transition" | "add_clip" | "add_param" | "remove_param" | "add_motion_set" | "remove_motion_set" | "set", "place"?: <"Body">, .. }], "then"?: "save" | "revert" | "undo" | "redo" }"#),
+        (ANIMATION_EDIT, r#"{ "path": <.oxanim>, "edits": [{ "op": "add_node" | "connect" | "disconnect" | "rename" | "remove" | "add_state" | "add_transition" | "add_clip" | "add_clips" | "add_param" | "remove_param" | "add_motion_set" | "remove_motion_set" | "set", "place"?: <"Body">, .. }], "then"?: "save" | "revert" | "undo" | "redo" }"#),
         (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = whole graph>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "steer"?: [metres per second ahead, to the right, degrees per second] (motion matching), "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (ACTOR_LIST, "{}"),

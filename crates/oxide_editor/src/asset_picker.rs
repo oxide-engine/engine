@@ -24,6 +24,9 @@ use std::rc::Rc;
 /// What to do with the chosen asset (empty: none).
 type Pick = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
+/// Which assets of the right type the list offers.
+pub type Only = fn(&AssetRecord) -> bool;
+
 const WIDTH: f32 = 340.;
 const ROW: f32 = 40.;
 const ROWS: usize = 8;
@@ -261,6 +264,20 @@ pub fn field_with(
     pick: impl Fn(String, &mut Window, &mut App) + 'static,
     cx: &mut App,
 ) -> AnyElement {
+    field_only(id, current, kinds, None, fallback, pick, cx)
+}
+
+/// [`field_with`], whose list offers only some of the assets. Any asset of the right type can
+/// still be dropped on it: who takes it says what is wrong.
+pub fn field_only(
+    id: impl Into<SharedString>,
+    current: &str,
+    kinds: Vec<AssetKind>,
+    only: Option<Only>,
+    fallback: Option<Fallback>,
+    pick: impl Fn(String, &mut Window, &mut App) + 'static,
+    cx: &mut App,
+) -> AnyElement {
     let id: SharedString = id.into();
     let pick: Pick = Rc::new(pick);
     let found = record(current, cx);
@@ -287,7 +304,7 @@ pub fn field_with(
     let shows_fallback = fallback_hint.is_some();
     let request = {
         let (id, kinds, current, pick, bounds) = (id.clone(), kinds.clone(), current.to_owned(), pick.clone(), bounds.clone());
-        move |window: &mut Window, cx: &mut App| AssetPicker::show(id.clone(), bounds.get(), kinds.clone(), current.clone(), pick.clone(), window, cx)
+        move |window: &mut Window, cx: &mut App| AssetPicker::show(id.clone(), bounds.get(), (kinds.clone(), only), current.clone(), pick.clone(), window, cx)
     };
     let creatable = creatable(&kinds);
     let openable = found.is_some().then(|| current.to_owned());
@@ -423,6 +440,7 @@ struct Open {
     /// The field it was opened from.
     anchor: Bounds<Pixels>,
     kinds: Vec<AssetKind>,
+    only: Option<Only>,
     current: String,
     pick: Pick,
     input: Entity<InputState>,
@@ -449,7 +467,7 @@ impl AssetPicker {
         cx.global::<GlobalPicker>().0.clone()
     }
 
-    fn show(id: SharedString, anchor: Bounds<Pixels>, kinds: Vec<AssetKind>, current: String, pick: Pick, window: &mut Window, cx: &mut App) {
+    fn show(id: SharedString, anchor: Bounds<Pixels>, (kinds, only): (Vec<AssetKind>, Option<Only>), current: String, pick: Pick, window: &mut Window, cx: &mut App) {
         // Another click on the same field closes it.
         if Self::global(cx).read(cx).open.as_ref().is_some_and(|open| open.id == id) {
             return Self::close(cx);
@@ -492,7 +510,7 @@ impl AssetPicker {
         });
         let scroll = UniformListScrollHandle::new();
         Self::global(cx).update(cx, |picker, cx| {
-            picker.open = Some(Open { id, window: window_id, anchor, kinds, current, pick, input, highlighted: 0, scroll, _subscriptions: vec![typed, keys] });
+            picker.open = Some(Open { id, window: window_id, anchor, kinds, only, current, pick, input, highlighted: 0, scroll, _subscriptions: vec![typed, keys] });
             // It starts from the already chosen asset.
             let at = picker.open.as_ref().and_then(|open| picker.found(cx).iter().position(|record| record.path == open.current));
             picker.highlight(at.unwrap_or(0), cx);
@@ -542,6 +560,7 @@ impl AssetPicker {
             .cloned()
             .chain(in_code(cx))
             .filter(|record| open.kinds.contains(&record.kind) && own != Some(record.path.as_str()))
+            .filter(|record| open.only.is_none_or(|only| only(record)))
             .filter(|record| {
                 let path = record.path.to_lowercase();
                 words.iter().all(|word| path.contains(word))

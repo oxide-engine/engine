@@ -26,7 +26,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             one(&id, cx)
         }),
         methods::ADDON_STOP => id(params, cx).and_then(|id| {
-            addons::stop(&id, cx);
+            addons::halt(&id, cx);
             one(&id, cx)
         }),
         methods::ADDON_LOG => id(params, cx).map(|id| {
@@ -81,6 +81,7 @@ fn health(health: Health) -> (&'static str, Option<String>) {
         Health::Running => ("running", None),
         Health::NotAnswering => ("not_answering", None),
         Health::Stopped(last) => ("stopped", Some(last)),
+        Health::Halted => ("halted", None),
     }
 }
 
@@ -92,6 +93,7 @@ fn describe(addon: &oxide_addon_host::Addon, cx: &App) -> Value {
         "addon": addon.id,
         "name": addon.name(),
         "version": manifest.map(|manifest| &manifest.version),
+        "update": hub.update_of(&addon.id),
         "folder": addon.folder,
         "linked": addon.is_linked(),
         "state": state,
@@ -115,10 +117,12 @@ fn one(id: &str, cx: &App) -> Result<Step> {
 fn open(params: &Value, cx: &mut App) -> Result<Step> {
     let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_owned);
     if let Some(file) = text("file") {
+        window::free_to_ask(cx)?;
         window::ask_install(window::Origin::File(file.into()), cx);
         return Ok(Step::Done(json!("the user is asked")));
     }
     if let Some(address) = text("address") {
+        window::free_to_ask(cx)?;
         window::ask_install(window::Origin::Address(address), cx);
         return Ok(Step::Done(json!("the user is asked")));
     }
@@ -187,7 +191,7 @@ fn downloads(params: &Value, cx: &mut App) -> Result<Step> {
                 if addon.licenses_to_accept(def)?.is_empty() {
                     addons::start_download(&id, download, cx)?;
                 } else {
-                    window::ask_download(&id, download, cx)?;
+                    window::need_download(&id, download, cx)?;
                     return Ok(Step::Done(json!("the user is asked to accept the licences")));
                 }
             }

@@ -7,11 +7,12 @@ use crate::library::{AnimGraphLibrary, GraphEntry, GraphStatus};
 use crate::{AnimNotify, Animator, AnimatorRuntime, OxideAnimationPlugin};
 use bevy::animation::animation_curves::AnimatableCurve;
 use bevy::animation::{AnimatedBy, AnimationClip, AnimationPlayer, AnimationTargetId, VariableCurve};
-use bevy::curve::UnevenSampleAutoCurve;
+use bevy::curve::{ConstantCurve, Interval, UnevenSampleAutoCurve};
 use bevy::gltf::{Gltf, GltfNode};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use oxide_protocol::animation::*;
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -99,6 +100,20 @@ fn clip(fields: &TransformFields, root_to: Vec3, spine: Quat, head: Option<Quat>
     clip
 }
 
+/// The root bone turns a quarter to the right in a second.
+fn turning(fields: &TransformFields) -> AnimationClip {
+    let mut clip = AnimationClip::default();
+    clip.add_variable_curve_to_target(target(1), turn(fields, (0..=20).map(|k| (k as f32 / 20.0, Quat::from_rotation_z(FRAC_PI_2 * k as f32 / 20.0))).collect()));
+    clip
+}
+
+/// A single key, as in the pose that many libraries of clips start with.
+fn still(fields: &TransformFields) -> AnimationClip {
+    let mut clip = AnimationClip::default();
+    clip.add_variable_curve_to_target(target(3), VariableCurve::new(AnimatableCurve::new(fields.rotation.clone(), ConstantCurve::new(Interval::EVERYWHERE, Quat::from_rotation_x(0.7)))));
+    clip
+}
+
 fn app() -> (App, Entity, Vec<Entity>) {
     app_with(&def())
 }
@@ -141,6 +156,8 @@ fn app_with(def: &AnimGraphDef) -> (App, Entity, Vec<Entity>) {
             clips.add(clip(&fields, Vec3::ZERO, Quat::from_rotation_x(0.2), None)),
             clips.add(clip(&fields, Vec3::X, Quat::from_rotation_x(-0.2), None)),
             clips.add(clip(&fields, Vec3::ZERO, Quat::IDENTITY, Some(Quat::from_rotation_z(0.5)))),
+            clips.add(turning(&fields)),
+            clips.add(still(&fields)),
         ]
     };
     let gltf = Gltf {
@@ -156,7 +173,7 @@ fn app_with(def: &AnimGraphDef) -> (App, Entity, Vec<Entity>) {
         named_skins: Default::default(),
         default_scene: None,
         animations: clips.clone(),
-        named_animations: [("Idle".into(), clips[0].clone()), ("Walk".into(), clips[1].clone()), ("Wave".into(), clips[2].clone())].into_iter().collect(),
+        named_animations: [("Idle".into(), clips[0].clone()), ("Walk".into(), clips[1].clone()), ("Wave".into(), clips[2].clone()), ("Turn".into(), clips[3].clone()), ("Still".into(), clips[4].clone())].into_iter().collect(),
         source: None,
     };
     let compiled = {
@@ -259,6 +276,72 @@ fn foot_ik_raises_the_foot_on_a_step() {
     assert!(foot.abs_diff_eq(Vec3::new(0.0, -0.15, 0.3), 0.01), "left foot on the step: {foot}");
     assert!(knee.x > 0.05, "the knee bends forward: {knee}");
     assert!(at(10).abs_diff_eq(Vec3::new(0.0, 0.15, 0.1), 0.01), "right foot on the floor: {}", at(10));
+}
+
+/// A clip that turns a character turns it by all it says, however often it is drawn between
+/// two steps of the physics.
+#[cfg(feature = "physics")]
+#[test]
+fn a_clip_turns_a_character_controller() {
+    use oxide_physics::{CharacterController, Collider, OxidePhysicsPlugin, RigidBody};
+    for fps in [30.0, 60.0, 144.0, 240.0] {
+        let mut def = def();
+        def.clips.push(ClipDef { name: "turn".into(), source: "m.glb#Turn".into(), looping: false, root_motion: true, ..Default::default() });
+        def.graph = PoseGraph { nodes: vec![node("Turn", NodeKind::Play(PlayDef { motion: Motion::Clip("turn".into()), ..Default::default() }))], output: "Turn".into(), ..Default::default() };
+        let (mut app, character, _) = app_with(&def);
+        app.add_plugins(OxidePhysicsPlugin).insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / fps)));
+        app.world_mut().spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::new(10.0, 10.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5)));
+        app.world_mut().entity_mut(character).insert((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 0.95)));
+        for _ in 0..(1.5 * fps) as usize {
+            app.update();
+        }
+        let yaw = crate::curves::yaw_of(rotation(&app, character)).to_degrees();
+        assert!((yaw - 90.0).abs() < 3.0, "{fps} fps: {yaw}");
+    }
+}
+
+/// The feet of who stands on a platform that moves stay under the body, and are not left
+/// behind and taken back all the way.
+#[cfg(feature = "physics")]
+#[test]
+fn a_platform_takes_the_feet_along() {
+    use oxide_physics::{CharacterController, Collider, OxidePhysicsPlugin, PhysicsSystems, RigidBody};
+    #[derive(Component)]
+    struct Platform;
+    let mut def = def();
+    let legs = ["l", "r"].map(|side| LegDef { thigh: format!("thigh_{side}"), calf: format!("calf_{side}"), foot: format!("foot_{side}") }).to_vec();
+    def.graph.nodes.push(node("Feet", NodeKind::FootIk(FootIkDef { pose: "Head".into(), pelvis: "hips".into(), legs, ..Default::default() })));
+    def.graph.output = "Feet".into();
+    let (mut app, character, bones) = app_with(&def);
+    app.add_plugins(OxidePhysicsPlugin).insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 144.0)));
+    app.add_systems(
+        FixedUpdate,
+        (|time: Res<Time>, mut platforms: Query<&mut Transform, With<Platform>>| platforms.iter_mut().for_each(|mut t| t.translation.x += 2.0 * time.delta_secs())).before(PhysicsSystems),
+    );
+    app.world_mut().spawn((Platform, RigidBody::Kinematic, Collider::Cuboid { size: Vec3::new(4.0, 4.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5)));
+    app.world_mut().entity_mut(character).insert((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 0.95)));
+    let at = |app: &App, e: Entity| app.world().get::<GlobalTransform>(e).unwrap().translation();
+    let mut farthest: f32 = 0.0;
+    for frame in 0..432 {
+        app.update();
+        if frame > 144 {
+            farthest = farthest.max((at(&app, bones[7]) - at(&app, character)).x.abs());
+        }
+    }
+    assert!(at(&app, character).x > 4.0, "it is taken along: {}", at(&app, character));
+    assert!(farthest < 0.01, "{farthest} m from under the body");
+}
+
+#[test]
+fn a_clip_with_a_single_key_is_a_pose() {
+    let mut def = def();
+    def.clips.push(ClipDef { name: "still".into(), source: "m.glb#Still".into(), ..Default::default() });
+    def.graph = PoseGraph { nodes: vec![node("Still", NodeKind::Play(PlayDef { motion: Motion::Clip("still".into()), ..Default::default() }))], output: "Still".into(), ..Default::default() };
+    let (mut app, _, bones) = app_with(&def);
+    for _ in 0..5 {
+        app.update();
+    }
+    assert!(rotation(&app, bones[3]).angle_between(Quat::from_rotation_x(0.7)) < 1e-3);
 }
 
 /// The clips a glTF animates with sparse keys, played by the real systems, give

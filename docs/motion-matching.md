@@ -10,6 +10,9 @@ character goes in `locomotion.rs`.
 
 ## Try it
 
+The template **Motion Matching** (`oxide new --template motion_matching`) has all of it at work: a player that walks, runs and sneaks with one
+node, and six people who share a set and walk each in their own way. In a project of yours:
+
 1. Add the clips to an `.oxanim` as usual, with **Retarget** if they were made for another skeleton and **Root motion** if they have to
    move the character. The graph needs its `root_bone`.
 2. In *Clips*, **+ Motion Set** takes all of them; in the Inspector take out what does not belong.
@@ -67,7 +70,7 @@ held back by the real one: against a wall it stops.
 
 **The search** is every `every` seconds, and at once when what is wanted changes. The row wanted has the pose of the row that plays, the speed that the
 character will have after the blend, and the way ahead. It is compared with all the rows; blocks of 16 and of 64 rows have the bounds of their
-numbers, and those that are already too far are skipped. What plays goes on unless another row is closer by `keep`. The rows played in
+numbers, and those that are already too far are skipped. What plays goes on unless another row is closer by `keep`, and by a little anyway: who stands still does not go from a pose to one as good. The rows played in
 the last 0.7 seconds are not taken again: without this a character starts, and starts, and starts.
 
 **The jump** is absorbed by inertialization in `blend` seconds, the movement of the root too.
@@ -76,7 +79,11 @@ the last 0.7 seconds are not taken again: without this a character starts, and s
 and keep the rest, so that it goes exactly where it is asked. Without, the game does, and the clips stretch by `stretch` to follow its speed.
 
 **The feet.** For each clip the engine knows when a foot stands still. *Feet on the Ground* holds it there, in the world, until the pose is farther
-than `hold`, then lets it go back. It works for every graph, not only here.
+than `hold`, then lets it go back. It works for every graph, not only here (see [animation.md](animation.md)).
+
+**What the set does not have.** What is wanted beyond what anybody does in the set (faster, more to the side) counts as the closest that
+somebody does: otherwise it would weigh the same on all the rows and hide how they differ. In a group of numbers that hardly varies
+(5 cm, 0.2 m/s) the little that it varies does not count. The last moments of a clip that does not loop, shorter than the way ahead, are jumped to only when there is nothing else.
 
 ## Numbers
 
@@ -93,6 +100,10 @@ turn back, stop. Here with 11 minutes of the *Neutral* style of the 100STYLE Dat
 And with 134 seconds that [Text to Animation](text-to-animation.md) made from 19 lines of text, walking at 1.2 m/s and running at 3: the foot slides
 12 to 14 cm/s at the median, 15 with the blend space, and the character answers in 0.6 s. *Hold within* alone takes the blend space from 20 to 15.
 
+The player of the template has 61 clips made from text, 7 minutes, chosen by `tools/motion_matching/judge.py` among two to four takes of each. Walking at 1.4 m/s
+and running at 3.6 the foot that carries slides 16 cm/s at the median, 21 with the blend space of the Mannequin; the character answers in 0.4 to 0.6 s,
+and stops in 0.9.
+
 | cost | |
 |---|---|
 | 11 minutes: 19,700 poses | 2.9 MB, and 5.3 MB of clips |
@@ -100,7 +111,7 @@ And with 134 seconds that [Text to Animation](text-to-animation.md) made from 19
 | a search in 18,000 poses | 33 µs, one core |
 | a frame with 200 characters | 2.1 ms on all the cores: as with a blend space (1.9 ms) |
 
-The recordings are not in the repository: *The 100STYLE Dataset*, Ian Mason, Sebastian Starke, Taku Komura, CC BY 4.0 (zenodo.org/records/8127870).
+Only parts of twelve of these recordings are in the repository, in the template: *The 100STYLE Dataset*, Ian Mason, Sebastian Starke, Taku Komura, CC BY 4.0 (zenodo.org/records/8127870).
 
 ## What there is not
 

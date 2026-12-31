@@ -4,7 +4,7 @@
 
 use crate::clip::{ClipData, MorphLayout, RawClip, reaches};
 use crate::curves::{RootTrack, TransformFields, strip_yaw};
-use crate::graph::Program;
+use crate::graph::{MAX_FEET, Program};
 use crate::matching::{NEVER, PoseSet, Recorded, Watched, global_of};
 use crate::program;
 use crate::retarget::{Humanoid, Retargeter, Role, Side, Turning};
@@ -115,11 +115,14 @@ fn in_parallel<T: Sync, R: Send + 'static>(items: &[T], f: impl Fn(usize, &T) ->
 }
 
 /// The movement on the ground and the rotation around Z leave the pose: the root
-/// motion gives them to the character.
-fn strip_root(raw: &mut RawClip, bone: usize, rest: Transform) {
+/// motion gives them to the character. `space`: see [`RootTrack::build`].
+fn strip_root(raw: &mut RawClip, bone: usize, rest: Transform, space: Transform) {
     let track = &mut raw.tracks[bone];
-    track.translation.iter_mut().for_each(|t| *t = rest.translation.with_z(t.z));
-    track.rotation.iter_mut().for_each(|r| *r = strip_yaw(*r, rest.rotation));
+    let back = space.compute_affine().inverse();
+    let home = space.transform_point(rest.translation);
+    track.translation.iter_mut().for_each(|t| *t = back.transform_point3(home.with_z(space.transform_point(*t).z)));
+    let turn = space.rotation;
+    track.rotation.iter_mut().for_each(|r| *r = turn.inverse() * strip_yaw(turn * *r, turn * rest.rotation));
 }
 
 /// Builds everything. Errors are for the user (English, like the editor).
@@ -153,9 +156,6 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
     let read = |clip: &ClipDef| -> Result<(RawClip, Option<RootTrack>, usize), String> {
         let handle = sources.clip_handle(clip)?;
         let asset = clips.get(&handle).ok_or_else(|| format!("clip \"{}\": animation not loaded", clip.name))?;
-        if asset.duration() <= 0.0 {
-            return Err(format!("clip \"{}\" has no duration", clip.name));
-        }
         let mut raw = match clip.source_parts().filter(|_| clip.retarget).and_then(|(file, _)| retargeters.get(file)) {
             Some(Ok((source, retargeter))) => {
                 let searched = def.motion_sets.iter().flat_map(|set| &set.clips).any(|part| part.clip == clip.name);
@@ -166,9 +166,11 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
             None => RawClip::from_bevy(&fields, &skeleton, asset),
         };
         let bytes = raw.bytes();
-        let root = root_bone.and_then(|r| RootTrack::build(&raw, r, skeleton.bones[r].rest));
+        let mut root = None;
         if let Some(r) = root_bone {
-            strip_root(&mut raw, r, skeleton.bones[r].rest);
+            let (rest, space) = (skeleton.bones[r].rest, skeleton.above_at_rest(r));
+            root = RootTrack::build(&raw, r, rest, space);
+            strip_root(&mut raw, r, rest, space);
         }
         Ok((raw, root, bytes))
     };
@@ -238,6 +240,7 @@ fn held_feet(def: &AnimGraphDef, skeleton: &Skeleton) -> Vec<usize> {
     });
     out.sort_unstable();
     out.dedup();
+    out.truncate(MAX_FEET);
     out
 }
 
@@ -299,7 +302,11 @@ fn motion_sets(def: &AnimGraphDef, raws: &[(RawClip, Option<RootTrack>, usize)],
                 Some(Recorded { clip, looping: def.clips[clip].looping, raw, root: root.as_ref().unwrap_or(&still), from: part.from, to: part.to, tags })
             })
             .collect();
-        sets.push(Arc::new(PoseSet::build(&set.name, skeleton, own, &recorded, &set.ahead, set.weights.all())));
+        let set = PoseSet::build(&set.name, skeleton, own, &recorded, &set.ahead, set.weights.all());
+        if set.rows() > 0 && !set.can_start() {
+            return Err(at(format!("all of it is tagged \"{TAG_NEVER}\": there is no pose to start from")));
+        }
+        sets.push(Arc::new(set));
     }
     Ok((sets, watched))
 }

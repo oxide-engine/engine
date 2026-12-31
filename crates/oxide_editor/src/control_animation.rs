@@ -2,12 +2,15 @@
 //! to a graph. They go through the same session as the mouse: the draft of the
 //! document, undo, the preview that follows.
 
-use crate::panels::anim_document::{AnimSession, Selection};
+use crate::control::Step;
+use crate::panels::anim_document::{AnimSession, Selection, clip_files};
 use crate::panels::anim_edit::{self, Inside, NewNode, Place};
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use gpui::App;
 use oxide_protocol::animation::{AnimGraphDef, ClipDef, Motion, MotionSetDef, ParamValue};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::mpsc;
 
 /// What is open in the editor of `path`: the place, the choice, the state of the draft.
 fn view(path: &str, cx: &mut App) -> Value {
@@ -96,6 +99,12 @@ fn merged<T: serde::Serialize + serde::de::DeserializeOwned>(value: &T, patch: &
     let mut json = serde_json::to_value(value).map_err(|err| err.to_string())?;
     merge(&mut json, patch);
     serde_json::from_value(json).map_err(|err| err.to_string())
+}
+
+/// `add_clips`: the animations of a file that the graph does not have; answers with the names.
+fn add_clips(def: &mut AnimGraphDef, edit: &Value, files: &anim_edit::ClipFiles) -> Result<Value, String> {
+    let wanted = serde_json::from_value(edit.clone()).map_err(|err| err.to_string())?;
+    anim_edit::add_clips(def, files, wanted).map(|names| json!(names))
 }
 
 /// One edit; answers with what it made.
@@ -189,17 +198,20 @@ fn apply(def: &mut AnimGraphDef, edit: &Value, bones: &[String]) -> Result<Value
             Ok(Value::Null)
         }
         "add_motion_set" => {
-            let index = match edit.get("value") {
-                Some(value) => {
-                    def.motion_sets.push(serde_json::from_value::<MotionSetDef>(value.clone()).map_err(|err| err.to_string())?);
-                    def.motion_sets.len() - 1
-                }
-                None => anim_edit::add_motion_set(def),
+            let new = anim_edit::new_motion_set(def);
+            let mut set = match edit.get("value") {
+                Some(value) => serde_json::from_value::<MotionSetDef>(value.clone()).map_err(|err| err.to_string())?,
+                None => new.clone(),
             };
+            // The final name before the set goes in: a value is often the copy of another
+            // set, and the nodes that search that one must not follow.
             if !given("name").is_empty() {
-                anim_edit::rename_motion_set(def, index, &given("name"))?;
+                set.name = given("name");
+            } else if set.name.is_empty() {
+                set.name = new.name;
             }
-            Ok(json!(def.motion_sets[index].name))
+            anim_edit::push_motion_set(def, set)?;
+            Ok(json!(def.motion_sets.last().map(|set| &set.name)))
         }
         "remove_motion_set" => {
             let name = need("name")?;
@@ -255,7 +267,7 @@ fn apply(def: &mut AnimGraphDef, edit: &Value, bones: &[String]) -> Result<Value
             }
             Ok(Value::Null)
         }
-        op => Err(format!("no operation {op:?}: add_node, connect, disconnect, rename, remove, add_state, add_transition, add_clip, add_param, remove_param, add_motion_set, remove_motion_set, set")),
+        op => Err(format!("no operation {op:?}: add_node, connect, disconnect, rename, remove, add_state, add_transition, add_clip, add_clips, add_param, remove_param, add_motion_set, remove_motion_set, set")),
     }
 }
 
@@ -269,28 +281,67 @@ fn wrap_kind(node: &oxide_protocol::animation::NodeKind, patch: &Value) -> Value
     }
 }
 
-/// `animation.edit`: all the edits, or none, as a single step to undo.
-pub fn edit(params: &Value, cx: &mut App) -> Result<Value> {
-    let path = text(params, "path")?.to_owned();
+/// `animation.edit`: all the edits, or none, as a single step to undo. The files of `add_clips`
+/// can be long to read: the editor goes on in the meantime.
+pub fn edit(params: Value, cx: &mut App) -> Result<Step> {
+    let path = text(&params, "path")?.to_owned();
     if !path.to_ascii_lowercase().ends_with(".oxanim") {
         bail!("only a .oxanim can be edited");
     }
-    let session = AnimSession::get(&path, cx);
     let edits = match params.get("edits") {
         Some(Value::Array(edits)) => edits.clone(),
         Some(other) => vec![other.clone()],
         None => Vec::new(),
     };
-    let made = session.update(cx, |session, cx| -> Result<Vec<Value>> {
+    let model = model_of(&path, cx)?;
+    let mut reads = Vec::new();
+    for (index, edit) in edits.iter().enumerate() {
+        if edit.get("op").and_then(Value::as_str) == Some("add_clips") {
+            let read = text(edit, "file").and_then(|file| clip_files(&model, file, cx).map_err(|err| anyhow!(err)));
+            reads.push((index, read.with_context(|| format!("edit {index}"))?));
+        }
+    }
+    if reads.is_empty() {
+        return change(&path, &edits, &HashMap::new(), &params, cx).map(Step::Done);
+    }
+    let (sender, files) = mpsc::channel();
+    Ok(Step::Finish {
+        work: Box::new(move || {
+            for (index, read) in reads {
+                let _ = sender.send((index, read().map_err(|err| anyhow!("edit {index}: {err}"))?));
+            }
+            Ok(Value::Null)
+        }),
+        finish: Box::new(move |_, cx| {
+            // The clips were compared with the skeleton of that model.
+            ensure!(model_of(&path, cx)? == model, "the model of the graph changed while the files were read: try again");
+            change(&path, &edits, &files.try_iter().collect(), &params, cx)
+        }),
+    })
+}
+
+/// The character of a graph.
+fn model_of(path: &str, cx: &mut App) -> Result<String> {
+    AnimSession::get(path, cx).update(cx, |session, cx| {
         session.read_file(cx);
-        session.def().context("the graph cannot be read")?;
+        Ok(session.def().context("the graph cannot be read")?.model.clone())
+    })
+}
+
+/// Makes the edits; `files`: what was read for the `add_clips`, by number of the edit.
+fn change(path: &str, edits: &[Value], files: &HashMap<usize, anim_edit::ClipFiles>, params: &Value, cx: &mut App) -> Result<Value> {
+    let made = AnimSession::get(path, cx).update(cx, |session, cx| -> Result<Vec<Value>> {
         let bones: Vec<String> = session.info.as_ref().map(|info| info.bones.iter().map(|(name, _)| name.clone()).collect()).unwrap_or_default();
         let mut made = Vec::new();
         if !edits.is_empty() {
             let done = session.try_edit(
                 |def| {
                     for (index, edit) in edits.iter().enumerate() {
-                        made.push(apply(def, edit, &bones).map_err(|err| format!("edit {index}: {err}"))?);
+                        let done = match files.get(&index) {
+                            Some(files) => add_clips(def, edit, files),
+                            None => apply(def, edit, &bones),
+                        };
+                        made.push(done.map_err(|err| format!("edit {index}: {err}"))?);
                     }
                     Ok(())
                 },
@@ -310,7 +361,7 @@ pub fn edit(params: &Value, cx: &mut App) -> Result<Value> {
         }
         Ok(made)
     })?;
-    let mut out = view(&path, cx);
+    let mut out = view(path, cx);
     out["made"] = json!(made);
     Ok(out)
 }
@@ -355,6 +406,39 @@ mod tests {
         let walks = def.motion_set("Walks").unwrap();
         assert_eq!((walks.clips.len(), walks.weights.feet_position, walks.weights.path_direction), (1, 2.0, 1.5));
         assert!(def.clip("Wave").is_some_and(|clip| clip.retarget && clip.looping));
+    }
+
+    #[test]
+    fn a_copy_of_a_motion_set_leaves_the_nodes_where_they_are() {
+        let mut def = def();
+        apply(&mut def, &json!({ "op": "add_node", "kind": "motion matching", "name": "Legs" }), &[]).unwrap();
+        let mut copy = serde_json::to_value(&def.motion_sets[0]).unwrap();
+        let taken = def.motion_sets[0].name.clone();
+        let add = |def: &mut AnimGraphDef, edit: Value| apply(def, &edit, &[]);
+        assert_eq!(add(&mut def, json!({ "op": "add_motion_set", "name": "Fast", "value": copy })), Ok(json!("Fast")));
+        let mut searched = Vec::new();
+        def.for_each_motion_set(|set| searched.push(set.clone()));
+        assert_eq!(searched, [taken.clone()]);
+        // A name that is taken is refused, however it is given; none at all: a free one.
+        assert!(add(&mut def, json!({ "op": "add_motion_set", "value": copy })).unwrap_err().contains(&taken));
+        assert!(add(&mut def, json!({ "op": "add_motion_set", "name": "Fast" })).is_err());
+        assert_eq!(def.motion_sets.len(), 2);
+        copy["name"] = json!("");
+        let made = add(&mut def, json!({ "op": "add_motion_set", "value": copy })).unwrap();
+        assert_eq!((made.as_str(), def.motion_sets.len()), (Some(def.motion_sets[2].name.as_str()), 3));
+        assert_eq!(def.validate(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_clips_of_a_file_are_added_as_the_editor_does() {
+        let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../oxide_runtime/assets/mannequin");
+        let files = anim_edit::ClipFiles { file: anim_edit::ClipFile::read(&content, "Mannequin.glb", 1.0).unwrap(), model: None };
+        let mut def = def();
+        let made = add_clips(&mut def, &json!({ "op": "add_clips", "file": "Mannequin.glb", "root_motion": true }), &files).unwrap();
+        assert!(made.as_array().unwrap().contains(&json!("Idle_Loop")), "{made}");
+        assert!(def.clips[2..].iter().all(|clip| clip.retarget && clip.root_motion && clip.source.starts_with("Mannequin.glb#")));
+        assert_eq!(def.validate(), Vec::<String>::new());
+        assert!(add_clips(&mut def, &json!({ "op": "add_clips", "retarget": "yes" }), &files).is_err());
     }
 
     #[test]

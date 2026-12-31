@@ -210,7 +210,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Shader => "Shader",
         AssetKind::Audio => "Sound",
         AssetKind::AudioMixer => "Audio Mixer",
-        AssetKind::AnimGraph => "Animation State Machine",
+        AssetKind::AnimGraph => "Animation Graph",
         AssetKind::Effect => "Particle Effect",
         AssetKind::VectorField => "Vector Field",
         AssetKind::Splat => "Gaussian Splat",

@@ -122,7 +122,7 @@ impl NewAsset {
             Self::MaterialInstance => ("Material Instance", "A variation of a material: same nodes, different colors and values."),
             Self::MaterialFunction => ("Material Function", "A group of nodes to reuse in several materials."),
             Self::Effect => ("Particle Effect", "Sparks, smoke, fire, rain."),
-            Self::Animation => ("Animation State Machine", "Which animation a character plays, and when it changes."),
+            Self::Animation => ("Animation Graph", "Which animation a character plays, and when it changes."),
             Self::Ui => ("User Interface", "Menus, health bars and everything drawn on the screen."),
             Self::Theme => ("UI Theme", "Colors, fonts and styles shared by the interfaces of the game."),
             Self::Locale => ("Language", "The texts of the game in one language."),

@@ -48,7 +48,7 @@ description = "Animation clips from a prompt, on your machine."
 icon = "text-to-animation"           # icons/text-to-animation.svg, or an icon of the editor
 license = "licenses/EULA.md"
 website = "https://…"
-update = "https://…/release.json"    # optional: where newer versions are announced
+update = "https://…/release.json"    # optional: where newer versions are announced, see "Newer versions"
 program = "bin/text_to_animation.exe"
 
 [[panel]]
@@ -75,7 +75,7 @@ label = "Generate Animation"
 icon = "generate"
 tooltip = "Make a clip from a prompt"
 menu = ["tools", "content:animation"]  # the Tools menu, and that of the .oxanim files
-panel = "library"                    # opens when a person runs it without its arguments
+panel = "library"                    # opens when a person chooses it from a menu that gives no arguments
 key = "ctrl-shift-g"
 args = [
   { name = "prompt", type = "string", required = true },
@@ -124,14 +124,37 @@ From **Edit › Add-ons**, or from the CLI:
 | `oxide addon list`, `enable`, `disable`, `remove` | |
 | `oxide addon new <folder>` | a small add-on that works, to start from |
 | `oxide addon build <folder>` | builds it with cargo and puts the program in the package |
-| `oxide addon link <folder>` | uses a folder as it is, for who writes one: when its program is built again, the editor starts it again |
+| `oxide addon link <folder>` | uses a folder as it is, for who writes one: when its program is built again, the editor starts it again. It asks like an install, the first time for that folder |
 | `oxide addon pack <folder>` | checks it and makes the `.zip` |
+
+The files of a package are replaced or removed whole: while its program runs in some editor the add-on is turned off for a moment, and if the program
+does not end nothing is touched. Removing stops its downloads too.
 
 Turning one off stops its program and takes away panels, menus and commands at once, with no restart of the editor.
 Removing asks what to do with the data, and says how much it is: models of 9 GB must not stay forgotten on a disk.
 
-A saved layout may name a panel whose add-on is missing or off. Its place is kept, with "This panel belongs to Text to
-Animation" and a button to turn it on: the layout comes back as it was.
+A saved layout may name a panel whose add-on is missing or off. Its place is kept, and the layout comes back as it was. One that is
+off says so, with *Turn On*; for one that is not installed the panel says "This panel belongs to altercode.text_to_animation, which is
+not installed", with *Add-ons…*, which opens the window.
+
+### Newer versions
+
+The address in `update` gives a `release.json`, the one that `oxide addon pack` prints:
+
+```json
+{ "id": "altercode.text_to_animation", "version": "1.1.0", "api": 1, "file": "text_to_animation-1.1.0.zip", "size": 54000000, "sha256": "…" }
+```
+
+The editor reads it when *Edit › Add-ons* opens and, if *Check for updates* is on in the preferences, together with its own check: when it starts,
+then once a day (only an editor installed by the setup checks by itself). When the version there is newer and its `api` is the one of this
+editor, the row of the add-on says "Version 1.1.0 is available", with *Update…*: it downloads the zip and asks as for an installation. Nothing
+is installed by itself.
+
+- Versions are compared number by number, `0.10.0` after `0.9.0`; `1.1.0-beta.2` comes before `1.1.0`.
+- A server that does not answer shows nothing. A `release.json` with another `id` is refused, with a line in the Output Log.
+- An add-on made for another `api` cannot be read, not even its address: it is installed again by hand, from its file or its address.
+- A linked folder is never looked up: who works on it knows its version.
+- `addon.list` has the newer version in `update`, or `null`.
 
 ### Trust
 
@@ -140,9 +163,11 @@ programs. So:
 
 - The install says it in plain words, with publisher, version, licence and origin, and waits for the user. Neither an
   agent nor the CLI can accept in their place: from the CLI the question is asked in the terminal, with no `--yes`; from the control
-  API (`addon.open`) the window opens on the question, and `editor.mouse` does not reach it.
-- **A project never carries a program and never starts one.** It may say which add-ons it uses (`[addons] uses = ["altercode.text_to_animation"]`
-  in the `.oxideprj`): who opens it without them sees a message with an *Install…* that asks as always.
+  API (`addon.open`) the window opens on the question, and `editor.mouse` and `editor.key` do not reach it: they stop, also halfway, as soon as
+  the window asks something.
+- Using a folder (`oxide addon link`) turns on a program too, and asks the same with the folder in view, in the terminal or with *Edit › Add-ons › Install › Use a Folder,
+  While Writing One…*. Only the folder that is already in use is linked again without a question.
+- **A project never carries a program and never starts one.**
 - An add-on starts only when it is needed: its panel is shown, one of its files is opened, one of its commands is run.
 
 ## The program
@@ -174,7 +199,7 @@ The editor opens with `hello`, and waits 20 s for the answer (any will do):
 | From the add-on | |
 |---|---|
 | `panel.set { panel, document?, view }` | what the panel shows now |
-| `document.edit { document, text, label, merge? }` | a change to its file |
+| `document.edit { document, data, label, gesture?, merge? }` | a change to its file |
 | `task.update { task, stage, fraction?, left? }`, `task.done { task, result }`, `task.failed { task, error }` | work that takes time; the error `canceled` is for work that the user stopped, and is not shown as a failure |
 | `downloads.need { id }` | asks for a download: the editor shows size and licences |
 | `dialog.open { title, view, accept }` | a small window with the same elements as a panel; the answer is the values, or nothing if the user closed it |
@@ -187,7 +212,7 @@ A task belongs to a command or is opened by the add-on. While its panel is out o
 and *Cancel*, as the import does.
 
 **When something goes wrong.** An add-on that ends by itself leaves in its panels "Text to Animation stopped", the last lines of
-its log and *Restart*; it is not started again by itself. One that does not answer for 10 s says "is not answering", with *Stop*;
+its log and *Restart*; it is not started again by itself. One that the user stopped says so, with *Start*, until something of it is asked for. One that does not answer for 10 s says "is not answering", with *Stop*;
 long work is a task and is not subject to this. A view with a mistake is refused whole, with the element and
 the reason, in the log and in the answer: the panel keeps the last good one.
 
@@ -225,6 +250,14 @@ right on every screen. What is missing is added to this list, for everyone.
 their value at once and does not let an older view overwrite it. The add-on gets `change` events with `done: false`,
 at most 30 per second and only the latest, then one with `done: true`. So a slow add-on never makes the hand feel slow.
 
+**A gesture always ends.** The last event with `done: true` comes also when it says nothing new, and after *Escape*, with the value of
+before. All the events of a gesture have the same number, `gesture`, that no other has: it is how the editor knows what one Undo takes back.
+What is being typed in a box ends before anything else that the user does in that window: a click on another segment never finds
+words that still belong to the first. A dialog is a window of its own: the add-on hears its values only when it is accepted.
+
+**The keys of a menu.** An entry of the menu of a `list` or of a `timeline` can have a `key`. It works on what is chosen while that list or timeline has
+the focus. There *Delete*, *Duplicate*, *Copy* and the like never reach the objects of the level, not even without such an entry.
+
 The texts of the add-on are its own: the editor looks them up in the `locales/` of the package, with the same rule as its own strings
 (English is the key). Icons are the names of the package or those of the editor.
 
@@ -243,9 +276,9 @@ For segments one after another (a sequence of actions), or free on several track
 
 - Ruler in seconds or frames, wheel to zoom, middle button to move, as in the timelines of the editor.
 - Drag the edge of a segment for its length, the segment to move it (with `sequence`, to change its place in the order),
-  the ruler to move the playhead. *Escape* during a drag puts it back.
+  the ruler to move the playhead. *Escape* during a drag puts it back, and the add-on is told.
 - `overlap` is the part shared with the segment before, drawn as a fade. `state`: normal, `stale` (yellow edge), `empty` (dashed), `busy`.
-- Events: `select`, `resize`, `move`, `add`, `open` (double click), `menu`, `seek`.
+- Events: `select`, `resize`, `move`, `add`, `open` (double click), `marker`, `menu`, `seek` (only without a `clock`).
 
 ### The preview
 
@@ -278,7 +311,8 @@ What the user makes with an add-on is often a document: the prompt, the takes, t
 colour, icon, window, rename, duplicate, delete and references.
 
 - The name ends with the type and `.oxdoc`: `tired_walk.text2anim.oxdoc`. One extension for all, so that Content knows the file also
-  where the add-on is not installed: it shows "Made with Text to Animation" with *Install…*, and touches nothing.
+  where the add-on is not installed or is off: there it opens as a plain file, its text to read and its details, and nothing touches it. If the add-on goes away
+  while the document is open, its panels say so, with *Add-ons…*.
 - The file is JSON: `{ "addon": "altercode.text_to_animation", "type": "text2anim", "data": { … } }`. Only `data` is the add-on's.
 - Large files go beside it, in the folder `tired_walk.text2anim.oxdocdata/`, which moves, is copied and is deleted with the document
   (the *companions* that landscapes and music already have).
@@ -286,8 +320,13 @@ colour, icon, window, rename, duplicate, delete and references.
 
 **Draft, undo and save are the editor's.** The add-on gets the content with `document.open`, sends views for the panels of that window, and changes
 the document with `document.edit`: the whole new `data` and a label ("Change Duration"). The editor keeps the history. Undo sends back the content of before with
-`document.text`, and the add-on shows it. So every add-on has Ctrl+Z, the dot on the tab, Save, Revert and the question at closing with no code. `merge` joins the
-steps of one gesture. A file changed on disk by git or by another program arrives in the same way.
+`document.text`, and the add-on shows it. So every add-on has Ctrl+Z, the dot on the tab, Save, Revert and the question at closing with no code. A file changed on
+disk by git or by another program arrives in the same way.
+
+**One gesture is one step of Undo.** A `document.edit` made for an event carries its `gesture`: all that comes from the same one is a single step, the
+last edit included, and two gestures are never one. With the crate `oxide_addon` it goes by itself for what is changed inside `Addon::event`; in another
+language copy the number from the event. `merge` is for changes that come from no gesture, such as the results of a task: those in a row with the
+same one are a single step. A Save closes the step too, so that Undo can come back to what was saved.
 
 ## Commands and agents
 
@@ -299,7 +338,10 @@ oxide editor command.run command=altercode.text_to_animation.generate prompt="a 
 ```
 
 With `wait`, the answer comes at the end with the result (`{ "clip": "animations/tired_walk.glb" }`); without, the number of the task, for `task.list` and `task.cancel`.
-From a menu, a command with a required argument opens its panel instead.
+
+**From a menu.** A person who chooses a command from *Tools*, the palette or with its key gives it no arguments. If it has some, and names a `panel`, that panel
+opens instead, to say them there: also when none is `required`, because the add-on may need one of two. Without a `panel`, a command runs with its defaults, and
+one with a required argument opens the first panel of the manifest. From the menu of a file it has the argument `asset`, and runs, unless a required one is missing.
 
 The methods of the control API: `addon.list`, `addon.open`, `addon.enable`, `addon.restart`, `addon.stop`, `addon.log`, `addon.settings`, `addon.downloads`,
 `task.list`, `task.wait`, `task.cancel`, and `addon.view` / `addon.event`, which read a panel as data and act on one of its elements. An agent, and our
@@ -331,10 +373,12 @@ files = [
 
 - Nothing starts by itself. The dialog says what it is, how much it weighs, how much space is left, in which folder, and
   shows the licences. **Only the user accepts them**: an agent that asks for it opens the dialog, and is told so.
-- The licences accepted are remembered with their text; a new text is asked again.
+- The licences accepted are remembered with the text that was on the screen; a new text is asked again.
 - Pause, cancel, resume after a restart of the editor; a file gets its name only once its checksum is right.
-- The folder can be changed, also to one that already has the files: they are checked and used.
-- Only `https`, and no file without its `sha256`.
+- The folder can be changed, also to one that already has the files: they are checked and used. In a folder chosen by the user a file with the same
+  name and another content is never replaced: the download stops before it starts, and says which file it is.
+- One editor at a time downloads a file; another one says so, and shows it when it is ready.
+- Only `https`, also where a server sends elsewhere, and no file without its `sha256`. `http://127.0.0.1:<port>` is for trying.
 - `notice` is always in view in the panels of the add-on, where a licence demands it.
 
 ## Writing one
@@ -342,11 +386,11 @@ files = [
 ```powershell
 oxide addon new MyAddon
 oxide addon build MyAddon
-oxide addon link MyAddon
+oxide addon link MyAddon          # asks you, the first time: an agent leaves this one to a person
 ```
 
 Then *Window › Sway* in the editor. It is the sample of the repository, `samples/addon_sway`, with another name: a panel, a command, a document with Undo,
-a timeline of segments, a preview with a handle, a dialog, a task with progress and a `.glb` in Content, in 500 lines. Change `src/main.rs`, build again: the
+a timeline of segments, a preview with a handle, a dialog, a task with progress and a `.glb` in Content, in some 500 lines. Change `src/main.rs`, build again: the
 editor starts it again by itself, and its panels and documents come back.
 
 - The crate `oxide_addon` is the loop on the pipes (`Addon`, `run`), the calls to the editor (`Editor`), the work that takes time (`Task`), the views written short
@@ -361,7 +405,7 @@ editor starts it again by itself, and its panels and documents come back.
 
 | | |
 |---|---|
-| `oxide_addon_host` | without interface, used by the CLI too: what is installed (`store`), a program that runs with its pipes (`program`), the large files (`fetch`), a file from a server that breaks (`download`, also for the updates of the editor) |
+| `oxide_addon_host` | without interface, used by the CLI too: what is installed (`store`), a program that runs with its pipes (`program`), the large files (`fetch`), a file from a server that breaks (`download`, also for the updates of the editor), one editor at a time (`lock`) |
 | `oxide_editor::addons` | the hub: which run, what their panels show, their tasks; `panel`, `timeline`, `preview`, `document`, `window` |
 | `PanelKind::Addon` | a panel of an add-on in the dock, next to those of the editor; one that is only in a saved layout too |
 | `actions::all()` | the commands of the editor and of the add-ons, for palette, shortcuts, help and `command.list` |
@@ -371,6 +415,8 @@ editor starts it again by itself, and its panels and documents come back.
 ## What there is not
 
 - A shop or a list of add-ons in the editor: they are installed from a file or from an address.
+- A project that says which add-ons it uses (`[addons] uses` in the `.oxideprj`), with a message to install them for who opens it without.
+- The name of the add-on, with *Install…*, on an `.oxdoc` whose add-on is not there.
 - A cage for add-ons that are not trusted, and signatures.
 - Parts of an add-on that run **in the game**. A game takes Rust code as a crate, already today.
 - Painting in the viewport of the level, and new kinds of nodes in the graphs.

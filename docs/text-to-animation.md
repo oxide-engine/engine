@@ -7,13 +7,13 @@ Vulkan.
 
 ## The first time
 
-*Edit › Add-ons*, *Install from File…*, or `oxide addon install <zip>`. The panel then offers to download the model: 9.3 GB, once, after you
+*Edit › Add-ons*, *Install ▾ › From a File…*, or `oxide addon install <zip>`. The panel then offers to download the model: 9.3 GB, once, after you
 have read and accepted its two licences (only a person can). Who has it already points *Folder of the Model*, in the settings of the add-on, to it.
 
 ## In the editor
 
-- **Tools › Text to Animation**: a clip in one go. Words, duration, *Loop*, and the `.oxanim` that gets it. The clip goes in `Content/animations`.
-- **Add › Text to Animation** in the Content Browser: a document, to try and choose.
+- **Tools › Text to Animation** opens the panel for a clip in one go. Words, duration, *Loop*, and the `.oxanim` that gets it. The clip goes in `Content/animations`.
+- **Create › Text to Animation** in the Content Browser: a document, to try and choose.
   - *Segment* has the words, the duration, the direction and the **takes**: every *Generate* adds one, none is lost, and the one that is selected
     is used. *Takes* makes up to four at once. A **seed** that is fixed gives the same motion for the same words.
   - *Timeline* has up to 16 segments in a row, from 1 to 10 seconds. Each goes on from the one before, without a cut. A yellow edge says that

@@ -115,7 +115,12 @@ impl Plugin for OxideAnimationPlugin {
                 ),
             );
         #[cfg(feature = "physics")]
-        locomotion::plugin(app);
+        {
+            // What decides where a character goes reads where it really is; its pose is made
+            // for where it is drawn, or feet that stand still would shake.
+            app.configure_sets(PostUpdate, oxide_physics::CharacterPresentationSystems.after(AnimationControlSystems::Drive).before(AnimationControlSystems::Post));
+            locomotion::plugin(app);
+        }
         if app.is_plugin_added::<bevy::render::RenderPlugin>() {
             preview::plugin(app);
             bone_view::plugin(app);

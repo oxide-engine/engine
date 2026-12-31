@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 pub mod view;
@@ -131,7 +132,7 @@ pub struct AssetDef {
     /// `#rrggbb`.
     #[serde(default)]
     pub color: String,
-    /// In the Add menu of the Content Browser.
+    /// In the Create window of the Content Browser.
     #[serde(default = "yes")]
     pub new: bool,
     /// The panels of its window.
@@ -158,7 +159,8 @@ pub struct CommandDef {
     /// The default shortcut, as in the preferences: `ctrl-shift-g`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// What opens when a person runs it without the arguments it needs.
+    /// What opens when a person runs a command that has arguments without giving any, as from
+    /// the Tools menu: there they are chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -294,6 +296,66 @@ pub struct Release {
     pub sha256: String,
 }
 
+impl Release {
+    /// It takes the place of `version`, and this editor can run it.
+    pub fn updates(&self, version: &str) -> bool {
+        self.api == API && version_order(&self.version, version) == Ordering::Greater
+    }
+}
+
+/// Which of two versions ([`is_version`]) comes first: number by number, `0.9.0` before
+/// `0.10.0`, and `1.0.0-beta.2` before `1.0.0`. What follows a `+` does not count.
+pub fn version_order(a: &str, b: &str) -> Ordering {
+    /// The numbers, and what makes it a version that comes before them.
+    fn parts(version: &str) -> (&str, &str) {
+        let version = version.split('+').next().unwrap_or_default();
+        let (numbers, before) = version.split_at(version.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(version.len()));
+        (numbers, before.trim_start_matches('-'))
+    }
+    /// Of any length: one can be a date with its time.
+    fn number(digits: &str) -> (usize, &str) {
+        let digits = digits.trim_start_matches('0');
+        (digits.len(), digits)
+    }
+    fn word_order(a: &str, b: &str) -> Ordering {
+        let is_number = |word: &str| word.chars().all(|c| c.is_ascii_digit());
+        match (is_number(a), is_number(b)) {
+            (true, true) => number(a).cmp(&number(b)),
+            (false, false) => a.cmp(b),
+            (a, b) => b.cmp(&a),
+        }
+    }
+    let ((a, a_before), (b, b_before)) = (parts(a), parts(b));
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let (left, right) = (a.next(), b.next());
+        if left.is_none() && right.is_none() {
+            break;
+        }
+        // `1.0` is `1.0.0`.
+        let order = number(left.unwrap_or_default()).cmp(&number(right.unwrap_or_default()));
+        if order.is_ne() {
+            return order;
+        }
+    }
+    match (a_before.is_empty(), b_before.is_empty()) {
+        (false, false) => {
+            let (mut a, mut b) = (a_before.split('.'), b_before.split('.'));
+            loop {
+                let order = match (a.next(), b.next()) {
+                    (None, None) => return Ordering::Equal,
+                    (Some(a), Some(b)) => word_order(a, b),
+                    (a, b) => a.is_some().cmp(&b.is_some()),
+                };
+                if order.is_ne() {
+                    return order;
+                }
+            }
+        }
+        (a, b) => a.cmp(&b),
+    }
+}
+
 /// `a.b`, lower case: the id of an add-on.
 pub fn is_addon_id(id: &str) -> bool {
     let parts: Vec<&str> = id.split('.').collect();
@@ -329,7 +391,13 @@ fn is_hex(text: &str, digits: usize) -> bool {
 
 /// `https`, or this computer: a server to try things with.
 pub fn is_safe_address(address: &str) -> bool {
-    address.starts_with("https://") || address.starts_with("http://127.0.0.1:")
+    let host = |rest: &str| rest.split(['/', '\\', '?', '#']).next().unwrap_or_default().to_owned();
+    // What is before an `@` is a user name: the host comes after it.
+    if let Some(rest) = address.strip_prefix("https://") {
+        let host = host(rest);
+        return !host.is_empty() && !host.contains('@');
+    }
+    address.strip_prefix("http://127.0.0.1:").is_some_and(|rest| host(rest).parse::<u16>().is_ok_and(|port| port > 0))
 }
 
 /// `#rrggbb` as a number.
@@ -578,6 +646,10 @@ pub struct PanelEvent {
     /// `false` while the user is still typing or dragging.
     #[serde(default = "yes")]
     pub done: bool,
+    /// The number of the gesture: the same from its first event to the one that is `done`, and
+    /// never again. It goes back in [`DocumentEdit::gesture`].
+    #[serde(default)]
+    pub gesture: u64,
 }
 
 /// The parameters of `document.open` and `document.text`. A document is named by its path in
@@ -603,7 +675,11 @@ pub struct DocumentEdit {
     /// What Undo says it undoes.
     #[serde(default)]
     pub label: String,
-    /// Edits in a row with the same one are a single step of Undo.
+    /// The gesture that the change comes from: all that it changes is a single step of Undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesture: Option<u64>,
+    /// For changes that come from no gesture: those in a row with the same one are a single
+    /// step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<String>,
 }
@@ -772,6 +848,37 @@ mod tests {
         }
         for bad in ["", "/a", "\\a", "..", "a/../b", "c:/a", "a//b", "a/.", "a./b", "a /b", "a?"] {
             assert!(!is_inside_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn versions_are_compared_number_by_number() {
+        let order = ["0.9.0", "0.10.0", "1.0.0-alpha", "1.0.0-beta.2", "1.0.0-beta.10", "1.0rc1", "1.0", "1.0.1", "1.2", "20261231", "20261231.1"];
+        for (index, version) in order.iter().enumerate() {
+            for (other_index, other) in order.iter().enumerate() {
+                assert_eq!(version_order(version, other), index.cmp(&other_index), "{version} and {other}");
+            }
+        }
+        for (same, other) in [("1.0", "1.0.0"), ("1.0.0+linux", "1.0.0+windows"), ("1.02", "1.2"), ("1.0-rc1", "1.0rc1")] {
+            assert_eq!(version_order(same, other), Ordering::Equal, "{same} and {other}");
+        }
+    }
+
+    #[test]
+    fn an_update_is_newer_and_for_this_editor() {
+        let release = |version: &str, api| Release { id: "acme.sway".into(), version: version.into(), api, file: "a.zip".into(), size: 1, sha256: String::new() };
+        assert!(release("0.10.0", API).updates("0.9.0"));
+        assert!(!release("0.9.0", API).updates("0.9.0") && !release("0.8.0", API).updates("0.9.0"));
+        assert!(!release("0.10.0", API + 1).updates("0.9.0"), "for another version of the editor");
+    }
+
+    #[test]
+    fn only_this_computer_goes_without_https() {
+        for good in ["https://example.com/release.json", "https://example.com:8443/a@b", "http://127.0.0.1:8000/release.json", "http://127.0.0.1:8000"] {
+            assert!(is_safe_address(good), "{good}");
+        }
+        for bad in ["http://example.com/", "http://127.0.0.1:1@evil.example/", "http://127.0.0.1:x@evil.example/", "http://127.0.0.1:80.evil.example/", "http://127.0.0.1/", "https://", "https://example.com@evil.example/", "file:///C:/a"] {
+            assert!(!is_safe_address(bad), "{bad}");
         }
     }
 

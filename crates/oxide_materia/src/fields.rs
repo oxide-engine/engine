@@ -68,17 +68,25 @@ pub struct Fields<T> {
     /// The last value written by an arrow step in the open field: closing
     /// the field does not write it again.
     committed: Option<(String, f64)>,
+    /// The field and the text that [`keep_typed`] has seen: leaving the field with the same
+    /// text writes nothing, whatever the field stands for by then.
+    kept: Option<(String, String)>,
 }
 
 impl<T> Default for Fields<T> {
     fn default() -> Self {
-        Self { inputs: HashMap::new(), bindings: HashMap::new(), scrub: None, editing: None, order: Vec::new(), committed: None }
+        Self { inputs: HashMap::new(), bindings: HashMap::new(), scrub: None, editing: None, order: Vec::new(), committed: None, kept: None }
     }
 }
 
 impl<T> Fields<T> {
     pub fn scrubbing(&self) -> bool {
         self.scrub.is_some()
+    }
+
+    /// The numeric field open for typing.
+    pub fn editing(&self) -> Option<&str> {
+        self.editing.as_deref()
     }
 
     /// Drops the boxes of the fields that are no longer drawn (selection change).
@@ -143,7 +151,10 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
             this.fields().editing = None;
             cx.notify();
         }
-        commit(this, &commit_key, text, window, cx);
+        let kept = this.fields().kept.take();
+        if kept.is_none_or(|kept| kept != (commit_key.clone(), text.clone())) {
+            commit(this, &commit_key, text, window, cx);
+        }
     });
     host.fields().inputs.insert(key.to_owned(), (input.clone(), subscription));
     input
@@ -182,12 +193,22 @@ fn commit<H: FieldHost>(host: &mut H, key: &str, text: String, window: &mut Wind
     host.apply_field(&target, FieldEdit::Number(value), false, window, cx);
 }
 
+/// Keeps now what is typed in the open numeric field: its `Blur` comes only with the next
+/// draw, when what the target stands for may already be something else.
+pub fn keep_typed<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    let Some(key) = host.fields().editing.clone() else { return };
+    let Some(text) = host.fields().inputs.get(&key).map(|(input, _)| input.read(cx).value().trim().to_owned()) else { return };
+    host.fields().kept = Some((key.clone(), text.clone()));
+    commit(host, &key, text, window, cx);
+}
+
 /// Opens a numeric field for typing, with all its text selected.
 fn open_editing<H: FieldHost>(host: &mut H, key: &str, window: &mut Window, cx: &mut Context<H>) {
     let Some((input, _)) = host.fields().inputs.get(key) else { return };
     let input = input.clone();
     host.fields().editing = Some(key.to_owned());
     host.fields().committed = None;
+    host.fields().kept = None;
     input.update(cx, |input, cx| input.focus(window, cx));
     // The box receives actions only after its first draw.
     window.on_next_frame(|window, _| {

@@ -194,7 +194,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "startup.check_updates",
         section: "startup",
         title: "Check for updates",
-        description: "Looks for a new version when the editor opens and then every hour.",
+        description: "Looks for a new version when the editor opens and then every hour, and for those of the add-ons once a day.",
         kind: Kind::Toggle,
     },
     Setting {

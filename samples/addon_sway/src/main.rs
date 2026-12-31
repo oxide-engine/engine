@@ -7,13 +7,15 @@
 use oxide_addon::clip::{self, Clip};
 use oxide_addon::elements::{MarkerDrag, MarkerShape, Overlay, OverlayMarker, Preview, PreviewClip, Segment, TextInput, Timeline, Track, Tone};
 use oxide_addon::serde_json::{Map, Value, json};
-use oxide_addon::{Addon, CommandRun, DocumentText, Editor, Element, Hello, PanelEvent, ProjectPaths, Reply, Task, view};
+use oxide_addon::{Addon, CommandRun, DocumentText, Editor, Element, Hello, PanelEvent, ProjectPaths, Reply, Task, is_inside_path, view};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const FPS: f32 = 30.0;
+const REPLACE: &str = "Replace the File That Is There";
 
 /// A lean of the character: there and back.
 #[derive(Clone, PartialEq)]
@@ -88,6 +90,29 @@ impl Sway {
     }
 }
 
+/// Where a clip goes: its path in Content, and the file. The name may come from an agent: it
+/// must not lead elsewhere, nor to a file that nobody said to replace.
+fn place(content: &str, name: &str, replace: bool) -> Result<(String, PathBuf), String> {
+    let path = format!("animations/{name}.glb");
+    if name.is_empty() || !is_inside_path(&path) {
+        return Err(format!("\"{name}\" cannot be the name of a clip"));
+    }
+    let file = Path::new(content).join(&path);
+    if !replace && file.exists() {
+        return Err(format!("{path} is there already: choose another name, or replace it"));
+    }
+    Ok((path, file))
+}
+
+/// The clip of a document for its preview. The name says whose it is to who looks in the
+/// folder; the number keeps apart those of `a/b` and `a_b`.
+fn preview_file(folder: &Path, document: &str) -> PathBuf {
+    let name: String = document.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let mut hash = DefaultHasher::new();
+    document.hash(&mut hash);
+    folder.join(format!("{name}-{:016x}.glb", hash.finish()))
+}
+
 struct Sample {
     project: Option<ProjectPaths>,
     settings: Map<String, Value>,
@@ -95,6 +120,7 @@ struct Sample {
     name: String,
     seconds: f64,
     degrees: f64,
+    replace: bool,
     documents: HashMap<String, Open>,
     /// The panels on the screen.
     shown: HashSet<(String, Option<String>)>,
@@ -114,6 +140,7 @@ impl Sample {
             name: "sway".into(),
             seconds: 2.0,
             degrees: 12.0,
+            replace: false,
             documents: HashMap::new(),
             shown: HashSet::new(),
             canceled: Arc::default(),
@@ -153,15 +180,14 @@ impl Sample {
             TextInput { error: problem.into(), ..view::text_input("name", "Name", self.name.as_str()) }.into(),
             view::slider("seconds", "Duration", self.seconds, 0.5..=10.0, 0.1, "s"),
             view::slider("degrees", "Lean", self.degrees, 0.0..=45.0, 1.0, "°"),
+            view::toggle("replace", REPLACE, self.replace),
             view::row([view::spacer(), view::primary("make", "Make", "sway")]),
         ])
     }
 
     fn stage(&self, path: &str, open: &Open) -> Element {
-        // The clip is written again when it changes: each has a name of its own.
         let folder = self.project.as_ref().map(|project| PathBuf::from(&project.temp)).unwrap_or_else(std::env::temp_dir);
-        let stem: String = path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-        let file = folder.join(format!("{stem}.glb"));
+        let file = preview_file(&folder, path);
         let clip = match open.sway.clip("sway").write(&file) {
             Ok(()) => Some(PreviewClip { file: file.to_string_lossy().replace('\\', "/"), name: String::new() }),
             Err(error) => {
@@ -195,21 +221,24 @@ impl Sample {
     // ---- What it does ---------------------------------------------------------------
 
     /// Writes a clip in Content, slowly enough to see a task.
-    fn make(&self, task: Task, name: String, sway: Sway, editor: &Editor) {
-        let Some(project) = self.project.clone() else { return task.failed("no project is open") };
+    fn make(&self, task: Task, name: &str, sway: Sway, replace: bool, editor: &Editor) {
+        let Some(project) = &self.project else { return task.failed("no project is open") };
+        let name = name.trim().to_owned();
+        let (path, file) = match place(&project.content, &name, replace) {
+            Ok(place) => place,
+            Err(error) => return task.failed(error),
+        };
         let slow = self.settings.get("slow").and_then(Value::as_bool).unwrap_or(false);
         let (editor, canceled) = (editor.clone(), self.canceled.clone());
         std::thread::spawn(move || {
             let steps = if slow { 60 } else { 1 };
             for step in 0..steps {
                 if canceled.lock().unwrap().remove(&task.id()) {
-                    return task.failed("canceled");
+                    return task.canceled();
                 }
                 task.progress("Swaying", Some(step as f32 / steps as f32), Some((steps - step) as f32 * 0.03));
                 std::thread::sleep(Duration::from_millis(if slow { 30 } else { 0 }));
             }
-            let path = format!("animations/{name}.glb");
-            let file = PathBuf::from(&project.content).join(&path);
             if let Err(error) = sway.clip(&name).write(&file) {
                 return task.failed(error);
             }
@@ -220,13 +249,14 @@ impl Sample {
         });
     }
 
-    /// Changes a document: the editor keeps the history, and what is on the screen follows.
-    fn change(&mut self, path: &str, label: &str, merge: Option<&str>, editor: &Editor, change: impl FnOnce(&mut Open)) {
+    /// Changes a document: the editor keeps the history, where a drag is one step, and what is
+    /// on the screen follows.
+    fn change(&mut self, path: &str, label: &str, editor: &Editor, change: impl FnOnce(&mut Open)) {
         let Some(open) = self.documents.get_mut(path) else { return };
         let before = open.sway.clone();
         change(open);
         if open.sway != before {
-            editor.edit_document(path, open.sway.write(), label, merge);
+            editor.edit_document(path, open.sway.write(), label, None);
         }
         self.draw_document(path, editor);
     }
@@ -235,29 +265,26 @@ impl Sample {
         let value = &event.value;
         let number = |key: &str| value.get(key).and_then(Value::as_f64);
         let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-        // One drag is one step of Undo.
-        let merge = format!("{}-{}", event.element, event.event);
-        let merge = (!event.done).then_some(merge.as_str());
         match (event.element.as_str(), event.event.as_str()) {
             ("label", _) => {
                 let label = value.as_str().unwrap_or_default().to_owned();
-                self.change(path, "Rename", merge, editor, |open| open.with_selected(|lean| lean.label = label));
+                self.change(path, "Rename", editor, |open| open.with_selected(|lean| lean.label = label));
             }
             ("degrees", _) => {
                 let degrees = value.as_f64().unwrap_or_default();
-                self.change(path, "Change the Angle", merge, editor, |open| open.with_selected(|lean| lean.degrees = degrees));
+                self.change(path, "Change the Angle", editor, |open| open.with_selected(|lean| lean.degrees = degrees));
             }
             ("character", _) => {
                 let character = value.as_str().unwrap_or_default().to_owned();
-                self.change(path, "Change the Character", None, editor, |open| open.sway.character = character);
+                self.change(path, "Change the Character", editor, |open| open.sway.character = character);
             }
             ("leans" | "timeline", "select") => {
                 let chosen = value.get(0).and_then(Value::as_str).unwrap_or_default().to_owned();
-                self.change(path, "", None, editor, |open| open.selected = chosen);
+                self.change(path, "", editor, |open| open.selected = chosen);
             }
             ("timeline", "resize") => {
                 let (id, seconds) = (text("segment"), number("length").unwrap_or(1.0));
-                self.change(path, "Change the Duration", merge, editor, |open| {
+                self.change(path, "Change the Duration", editor, |open| {
                     if let Some(lean) = open.sway.leans.iter_mut().find(|lean| lean.id == id) {
                         lean.seconds = seconds;
                     }
@@ -265,25 +292,25 @@ impl Sample {
             }
             ("timeline", "move") if event.done => {
                 let (id, index) = (text("segment"), number("index").unwrap_or(0.0) as usize);
-                self.change(path, "Move", None, editor, |open| {
+                self.change(path, "Move", editor, |open| {
                     if let Some(from) = open.sway.leans.iter().position(|lean| lean.id == id) {
                         let lean = open.sway.leans.remove(from);
                         open.sway.leans.insert(index.min(open.sway.leans.len()), lean);
                     }
                 });
             }
-            ("add", _) | ("timeline", "add") => self.change(path, "Add a Lean", None, editor, |open| {
+            ("add", _) | ("timeline", "add") => self.change(path, "Add a Lean", editor, |open| {
                 let id = (1..).map(|id: u32| id.to_string()).find(|id| open.sway.leans.iter().all(|lean| lean.id != *id)).unwrap_or_default();
                 open.selected.clone_from(&id);
                 open.sway.leans.push(Lean { id, label: "one more".into(), seconds: 1.0, degrees: 10.0 });
             }),
-            ("timeline" | "leans", "menu") if text("item") == "delete" => self.change(path, "Delete", None, editor, |open| {
+            ("timeline" | "leans", "menu") if text("item") == "delete" => self.change(path, "Delete", editor, |open| {
                 let selected = open.selected.clone();
                 open.sway.leans.retain(|lean| lean.id != selected);
             }),
             ("stage", "change") => {
                 let yaw = number("yaw").unwrap_or_default();
-                self.change(path, "Change the Direction", merge, editor, |open| open.sway.toward = yaw);
+                self.change(path, "Change the Direction", editor, |open| open.sway.toward = yaw);
             }
             ("create", _) => self.create(path, editor),
             _ => {}
@@ -294,16 +321,21 @@ impl Sample {
     fn create(&self, path: &str, editor: &Editor) {
         let Some(open) = self.documents.get(path) else { return };
         let name = path.rsplit('/').next().unwrap_or(path).split('.').next().unwrap_or("sway").to_owned();
-        let answer = editor.dialog("Create Animation", "Create", view::column([view::text_input("name", "Name", name).into(), view::dim("It goes in Content/animations.")]));
+        let answer = editor.dialog("Create Animation", "Create", view::column([
+            view::text_input("name", "Name", name).into(),
+            view::toggle("replace", REPLACE, false),
+            view::dim("It goes in Content/animations."),
+        ]));
         let (editor, sway, slow) = (editor.clone(), open.sway.clone(), self.settings.clone());
         let (project, canceled) = (self.project.clone(), self.canceled.clone());
         std::thread::spawn(move || {
             let Ok(Ok(values)) = answer.recv() else { return };
             // Closed without accepting.
             let Some(name) = values.get("name").and_then(Value::as_str).filter(|name| !name.trim().is_empty()) else { return };
+            let replace = values.get("replace").and_then(Value::as_bool).unwrap_or(false);
             let maker = Sample { project, settings: slow, canceled, ..Sample::new(Hello::default()) };
             match editor.task("Create Animation") {
-                Ok(task) => maker.make(task, name.to_owned(), sway, &editor),
+                Ok(task) => maker.make(task, name, sway, replace, &editor),
                 Err(error) => editor.error("Create Animation", &error),
             }
         });
@@ -387,7 +419,8 @@ impl Addon for Sample {
         let number = |key: &str, or| run.args.get(key).and_then(Value::as_f64).unwrap_or(or);
         let name = run.args.get("name").and_then(Value::as_str).unwrap_or("sway").to_owned();
         let lean = Lean { id: "1".into(), label: name.clone(), seconds: number("seconds", 2.0), degrees: number("degrees", 12.0) };
-        self.make(reply.task(), name, Sway { leans: vec![lean], ..Sway::new() }, editor);
+        let replace = run.args.get("replace").and_then(Value::as_bool).unwrap_or(false);
+        self.make(reply.task(), &name, Sway { leans: vec![lean], ..Sway::new() }, replace, editor);
     }
 
     fn show(&mut self, panel: &str, document: Option<&str>, editor: &Editor) {
@@ -407,12 +440,13 @@ impl Addon for Sample {
             "name" if event.event == "change" => self.name = event.value.as_str().unwrap_or_default().to_owned(),
             "seconds" => self.seconds = event.value.as_f64().unwrap_or(self.seconds),
             "degrees" => self.degrees = event.value.as_f64().unwrap_or(self.degrees),
+            "replace" => self.replace = event.value.as_bool().unwrap_or(false),
             "make" if !self.name.trim().is_empty() => {
                 let lean = Lean { id: "1".into(), label: self.name.clone(), seconds: self.seconds, degrees: self.degrees };
                 let sway = Sway { leans: vec![lean], ..Sway::new() };
                 // The answer of the editor is read by another thread: this may wait for it.
                 match editor.task("Make a Sway") {
-                    Ok(task) => self.make(task, self.name.trim().to_owned(), sway, editor),
+                    Ok(task) => self.make(task, &self.name, sway, self.replace, editor),
                     Err(error) => editor.error("Sway", &error),
                 }
             }
@@ -473,6 +507,28 @@ mod tests {
         assert_eq!(clip.duration(), 3.5);
         assert_eq!(clip.rotations[1].first(), clip.rotations[1].last());
         assert!(clip.to_glb().is_ok());
+    }
+
+    #[test]
+    fn a_clip_stays_in_content_and_replaces_only_when_told() {
+        let content = std::env::temp_dir().join(format!("sway_{}", std::process::id()));
+        std::fs::create_dir_all(content.join("animations")).unwrap();
+        std::fs::write(content.join("animations/walk.glb"), "").unwrap();
+        let place = |name: &str, replace| place(&content.to_string_lossy(), name, replace);
+        assert_eq!(place("slow/sway", false).unwrap().1, content.join("animations/slow/sway.glb"));
+        for bad in ["", "../sway", "a/../../../sway", "c:/sway", "/sway"] {
+            assert!(place(bad, true).is_err(), "{bad}");
+        }
+        assert!(place("walk", false).unwrap_err().contains("is there already"));
+        assert!(place("walk", true).is_ok());
+        std::fs::remove_dir_all(&content).unwrap();
+    }
+
+    #[test]
+    fn two_documents_never_share_a_preview() {
+        let file = |document| preview_file(Path::new("temp"), document);
+        assert_ne!(file("a/b.sway.oxdoc"), file("a_b.sway.oxdoc"));
+        assert_eq!(file("a/b.sway.oxdoc"), file("a/b.sway.oxdoc"));
     }
 
     #[test]

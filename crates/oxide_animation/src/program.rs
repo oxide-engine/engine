@@ -124,7 +124,8 @@ impl Builder<'_> {
         }
         let bones: Arc<[f32]> = self.program.skeleton.mask(include, exclude, steps)?.into();
         let root = self.root_bone.map_or(0.0, |r| bones[r]);
-        Ok(Some(MaskRt { bones, root }))
+        let feet = std::array::from_fn(|k| self.program.standing.get(k).map_or(0.0, |foot| bones[*foot]));
+        Ok(Some(MaskRt { bones, root, feet }))
     }
 
     fn bone(&self, name: &str) -> Result<usize, String> {
@@ -447,7 +448,8 @@ mod tests {
             let skeleton = Arc::new(skeleton());
             // idle 2 s, walk 1 s, run 0.5 s, jump 1 s, wave 2 s.
             let clips = [2.0, 1.0, 0.5, 1.0, 2.0].iter().zip(ANGLES).map(|(d, a)| data(&skeleton, *d, a, 0.0)).collect();
-            let program = build(def, clips, Default::default(), &skeleton, Some(0), 0).unwrap();
+            let found = Found { standing: vec![0], ..Default::default() };
+            let program = build(def, clips, found, &skeleton, Some(0), 0).unwrap();
             let state = ProgramState::new(&program);
             Self { params: default_params(&program), state, program, out: default(), pool: default(), pose: default() }
         }
@@ -537,6 +539,7 @@ mod tests {
         rig.step(1.0);
         assert!((rig.angle(2) + 1.0).abs() < 1e-3);
         assert!(rig.clip("idle").unwrap().weight > 0.99, "the bones outside the mask still play it");
+        assert_eq!((rig.clip("idle").unwrap().feet[0], rig.clip("wave").unwrap().feet[0]), (1.0, 0.0), "the arm says nothing of the feet");
     }
 
     #[test]
@@ -643,6 +646,7 @@ mod tests {
         assert!((rig.angle(1) - 0.2).abs() < 1e-3, "outside the mask");
         assert!((rig.angle(2) + 0.8).abs() < 1e-3, "walk 0.2 + (wave −1 − idle 0): {}", rig.angle(2));
         assert!(rig.pose.bones[2].scale.distance(Vec3::ONE) < 1e-5);
+        assert_eq!((rig.clip("walk").unwrap().feet[0], rig.clip("wave").unwrap().feet[0]), (1.0, 0.0));
     }
 
     #[test]

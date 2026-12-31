@@ -7,7 +7,8 @@
 //!   the timeline with play/pause, loop, scrub and the time; dragging
 //!   on the image orbits around the character, the wheel zooms in.
 //! - **Clips**: the clips (duration, loop, root motion, retarget); a click plays
-//!   one on its own, "Whole Graph" goes back to the graph. For a glTF,
+//!   one on its own, "Whole Graph" goes back to the graph, "+ Clips" adds the
+//!   animations of another file. For a glTF,
 //!   "Create Animation Graph" writes an `.oxanim` with one clip per state.
 //! - **Skeleton**: the tree of bones; the chosen one is highlighted in the preview.
 //! - **Graph** (`anim_canvas.rs`): the nodes, the states, the blend spaces, drawn.
@@ -28,9 +29,11 @@ use super::anim_canvas::{AnimCanvasPanel, motion_label};
 use super::anim_edit::{self, Inside, Place};
 use super::anim_inspector::{AnimInspectorPanel, transition_label};
 use super::animation::{ParamSliders, ParamTarget, dim, machine_view, params_view, section};
+use super::content_browser::DraggedAsset;
 use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
 use crate::session::Session;
+use crate::toasts::Toast;
 use crate::ui;
 use crate::workspace::Workspace;
 use gpui::{
@@ -43,7 +46,7 @@ use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use oxide_protocol::animation::{
-    ANY_STATE, AnimGraphDef, AnimatorList, AnimatorRow, AnimatorState, ClipDef, GraphInfo, Motion, ParamValue, PreviewFrame, PreviewShow, StateDef, StateMachineDef, methods,
+    ANY_STATE, AnimGraphDef, AnimatorList, AnimatorRow, AnimatorState, ClipDef, ClipInfo, GraphInfo, Motion, ParamValue, PreviewFrame, PreviewShow, StateDef, StateMachineDef, methods,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -175,6 +178,36 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_comp
     BUILDING.with(|b| *b.borrow_mut() = None);
 }
 
+/// The game has animations of this model: some files have none, and the import settings can leave
+/// them out.
+fn has_animations(record: &oxide_project::AssetRecord) -> bool {
+    !record.animations.is_empty() && !leaves_animations_out(record)
+}
+
+fn leaves_animations_out(record: &oxide_project::AssetRecord) -> bool {
+    record.gltf.as_ref().is_some_and(|settings| settings.animations == Some(false))
+}
+
+/// Finds a file with animations and the model of a graph in the project. What it gives reads
+/// them: to be called away from the interface, a file can be long to read.
+pub fn clip_files(model: &str, file: &str, cx: &App) -> Result<impl FnOnce() -> Result<anim_edit::ClipFiles, String> + Send + use<>, String> {
+    let project = ProjectState::global(cx).read(cx).current.as_ref().ok_or_else(|| tr("No project is open.").to_string())?;
+    let find = |path: &str| project.record(path).filter(|record| record.kind == oxide_project::AssetKind::Gltf);
+    let record = find(file).ok_or_else(|| trf("\"{file}\" is not a model in the Content.", &[("file", &file)]))?;
+    // The game does not have them, whatever is in the file.
+    if leaves_animations_out(record) {
+        return Err(trf("The import settings of \"{file}\" leave its animations out.", &[("file", &file)]));
+    }
+    let what = |record: &oxide_project::AssetRecord| (record.path.clone(), record.gltf.as_ref().and_then(|settings| settings.scale).filter(|scale| *scale > 0.0).unwrap_or(1.0));
+    let ((file, scale), model) = (what(record), find(model).filter(|model| model.path != file).map(what));
+    let content = project.content_dir();
+    Ok(move || {
+        let read = |path: &str, scale: f32| anim_edit::ClipFile::read(&content, path, scale).map_err(|err| trf("\"{file}\" cannot be read: {error}", &[("file", &path), ("error", &format!("{err:#}"))]));
+        // A model that cannot be read is nobody's skeleton: its own error is told elsewhere.
+        Ok(anim_edit::ClipFiles { file: read(&file, scale)?, model: model.and_then(|(path, scale)| read(&path, scale).ok()) })
+    })
+}
+
 fn log(level: crate::log::Level, text: String, cx: &mut App) {
     Session::global(cx).update(cx, |session, cx| {
         session.log.editor(level, text);
@@ -201,6 +234,24 @@ pub enum Selection {
     Param(usize),
     Clip(usize),
     MotionSet(usize),
+}
+
+impl Selection {
+    /// The same thing after an Undo, that may have put others before it or taken them away.
+    fn followed(self, before: &AnimGraphDef, after: &AnimGraphDef) -> Self {
+        fn at<T>(index: usize, before: &[T], after: &[T], name: impl Fn(&T) -> &str) -> Option<usize> {
+            let chosen = name(before.get(index)?);
+            // With as many as before, one that is not found has only another name.
+            after.iter().position(|one| name(one) == chosen).or((before.len() == after.len()).then_some(index))
+        }
+        let found = match self {
+            Self::Param(index) => at(index, &before.parameters, &after.parameters, |param| &param.name).map(Self::Param),
+            Self::Clip(index) => at(index, &before.clips, &after.clips, |clip| &clip.name).map(Self::Clip),
+            Self::MotionSet(index) => at(index, &before.motion_sets, &after.motion_sets, |set| &set.name).map(Self::MotionSet),
+            other => Some(other),
+        };
+        found.unwrap_or(Self::Nothing)
+    }
 }
 
 pub struct AnimSession {
@@ -254,6 +305,18 @@ pub struct AnimSession {
     info_in_flight: bool,
     last_info: Option<Instant>,
     opening: bool,
+}
+
+/// [`AnimSession::steer`] as the game takes it: metres per second ahead and to the right,
+/// degrees per second.
+fn steer_for_game([speed, side, turn]: [f32; 3]) -> [f32; 3] {
+    let (right, ahead) = side.to_radians().sin_cos();
+    [speed * ahead, speed * right, turn]
+}
+
+/// The preview plays on its own a clip that the graph does not have any more.
+fn plays_a_lost_clip(frame: &PreviewFrame, def: &AnimGraphDef) -> bool {
+    frame.clip.as_ref().is_some_and(|clip| def.clip(clip).is_none())
 }
 
 /// A document closed without saving: the game goes back to the file.
@@ -388,16 +451,14 @@ impl AnimSession {
         }
     }
 
-    /// Shows the live values of a character of the level, or of the preview.
     /// Sends the character of the preview somewhere, to try motion matching.
     pub fn steer(&mut self, steer: [f32; 3], cx: &mut Context<Self>) {
         self.steer = steer;
-        let [speed, side, turn] = steer;
-        let way = side.to_radians();
-        self.set(json!({ "clip": "", "playing": true, "steer": [speed * way.cos(), speed * way.sin(), turn] }), cx);
+        self.set(json!({ "clip": "", "playing": true, "steer": steer_for_game(steer) }), cx);
         cx.notify();
     }
 
+    /// Shows the live values of a character of the level, or of the preview.
     pub fn watch(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
         self.watch = entity;
         self.watch_name = entity.and_then(|entity| self.characters.iter().find(|row| row.entity == entity)).map(|row| row.name.clone());
@@ -548,7 +609,9 @@ impl AnimSession {
             let size = (self.wanted_size[0] > 0).then_some(self.wanted_size);
             self.sent_size = self.wanted_size;
             let params = if self.is_graph { json!({ "graph": self.path, "size": size }) } else { json!({ "model": self.path, "size": size }) };
-            let (orbit, show, bone) = (self.orbit, self.show, self.bone.clone().unwrap_or_default());
+            let steer = self.steer;
+            // A studio just opened knows nothing of what was chosen here.
+            let chosen = json!({ "orbit": self.orbit, "show": self.show, "bone": self.bone.clone().unwrap_or_default(), "steer": steer_for_game(steer) });
             let path = self.path.clone();
             let client = client.clone();
             cx.spawn(async move |this, cx| {
@@ -556,7 +619,7 @@ impl AnimSession {
                     .background_executor()
                     .spawn(async move {
                         client.call(methods::PREVIEW_OPEN, Some(params))?;
-                        client.call(methods::PREVIEW_SET, Some(json!({ "orbit": orbit, "show": show, "bone": bone })))
+                        client.call(methods::PREVIEW_SET, Some(chosen))
                     })
                     .await;
                 this.update(cx, |this, cx| {
@@ -565,6 +628,10 @@ impl AnimSession {
                         Ok(_) => {
                             cx.global_mut::<AnimSessions>().owner = Some((path, port));
                             this.error = None;
+                            // Chosen while the studio was opening.
+                            if this.steer != steer {
+                                this.steer(this.steer, cx);
+                            }
                         }
                         Err(err) => {
                             this.error = Some(format!("{err:#}"));
@@ -607,6 +674,13 @@ impl AnimSession {
                                 this.stale.extend(this.image.replace(image));
                             }
                             this.error = frame.error.clone();
+                            // Deleted, or gone with an undo: nothing would play it, and the
+                            // panels would show no state of the graph that plays instead.
+                            let lost = this.is_graph && this.def().is_some_and(|def| plays_a_lost_clip(&frame, def));
+                            // Another document may have taken the studio while the image was coming.
+                            if lost && studio_owner(cx).is_some_and(|(owner, _)| owner == this.path) {
+                                this.set(json!({ "clip": "", "playing": true }), cx);
+                            }
                             this.frame = Some(frame);
                         }
                         Err(err) => this.error = Some(format!("{err:#}")),
@@ -811,13 +885,48 @@ impl AnimSession {
         }
     }
 
+    /// Adds the animations of a file of the Content that the graph does not have, and chooses
+    /// the first one.
+    pub fn add_clips(&mut self, file: &str, cx: &mut Context<Self>) {
+        fn told(reason: String, cx: &mut App) {
+            Toast::warning(tr("No clips added")).text(reason).show(cx);
+        }
+        let Some(model) = self.def().filter(|_| self.is_graph).map(|def| def.model.clone()) else { return };
+        let read = match clip_files(&model, file, cx) {
+            Ok(read) => read,
+            Err(reason) => return told(reason, cx),
+        };
+        let file = file.to_owned();
+        cx.spawn(async move |this, cx| {
+            let files = cx.background_executor().spawn(async move { read() }).await;
+            let _ = this.update(cx, |this, cx| {
+                // Closed in the meantime: the game would play a draft that nobody sees.
+                let open = Workspace::try_global(cx).is_some_and(|workspace| workspace.read(cx).documents().iter().any(|doc| doc.key() == this.path));
+                if !open {
+                    return;
+                }
+                // The clips were compared with the skeleton of another character.
+                if this.def().is_some_and(|def| def.model != model) {
+                    return this.add_clips(&file, cx);
+                }
+                let first = this.def().map_or(0, |def| def.clips.len());
+                match this.try_edit(|def| anim_edit::add_clips(def, &files?, Default::default()), cx) {
+                    Some(_) => this.select(Selection::Clip(first), cx),
+                    // The warning says it, and the Inspector shows something else.
+                    None => told(this.refused.take().unwrap_or_default(), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Deletes what is chosen.
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let (place, selection) = (self.place.clone(), self.selection.clone());
         let gone = || "This graph is not there any more.".to_owned();
         let done = self.try_edit(
             |def| match &selection {
-                Selection::Nothing | Selection::Clip(_) => Ok(()),
+                Selection::Nothing => Ok(()),
                 Selection::Nodes(names) => anim_edit::remove_nodes(def, &place, names),
                 Selection::States(names) => anim_edit::remove_states(place.states_mut(def).ok_or_else(gone)?, names),
                 Selection::Transition(index) => {
@@ -836,11 +945,12 @@ impl AnimSession {
                     Ok(())
                 }
                 Selection::Param(index) => anim_edit::remove_param(def, *index),
+                Selection::Clip(index) => anim_edit::remove_clip(def, *index),
                 Selection::MotionSet(index) => anim_edit::remove_motion_set(def, *index),
             },
             cx,
         );
-        if done.is_some() && !matches!(selection, Selection::Clip(_)) {
+        if done.is_some() {
             self.select(Selection::Nothing, cx);
         }
     }
@@ -865,6 +975,7 @@ impl AnimSession {
         let Some(now) = self.def().cloned() else { return };
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(def) = from.pop() else { return };
+        self.selection = std::mem::take(&mut self.selection).followed(&now, &def);
         to.push(now);
         self.keep_valid(&def);
         self.refused = None;
@@ -1261,9 +1372,65 @@ fn starter_graph(model: &str, info: &GraphInfo) -> AnimGraphDef {
     AnimGraphDef { model: model.to_owned(), clips, graph, ..Default::default() }
 }
 
+/// A row of the list of the clips.
+#[derive(Debug, Default, PartialEq)]
+struct ClipRow {
+    name: String,
+    looping: bool,
+    root_motion: bool,
+    retarget: bool,
+    events: usize,
+    /// Seconds, and metres that the root covers: not known until the game has the clip.
+    measured: Option<(f32, f32)>,
+}
+
+/// The clips of the graph as it is edited: the game keeps the last version without errors, and
+/// tells only how long they are. Those of a glTF are all from the game.
+fn clip_rows(def: Option<&AnimGraphDef>, info: &GraphInfo) -> Vec<ClipRow> {
+    let Some(def) = def else {
+        let row = |clip: &ClipInfo| ClipRow {
+            name: clip.name.clone(),
+            looping: clip.looping,
+            root_motion: clip.root_motion,
+            retarget: clip.retargeted,
+            events: clip.events.len(),
+            measured: Some((clip.duration, clip.root_distance)),
+        };
+        return info.clips.iter().map(row).collect();
+    };
+    let measured: HashMap<&str, (f32, f32)> = info.clips.iter().map(|clip| (clip.name.as_str(), (clip.duration, clip.root_distance))).collect();
+    let row = |clip: &ClipDef| ClipRow {
+        name: clip.name.clone(),
+        looping: clip.looping,
+        root_motion: clip.root_motion,
+        retarget: clip.retarget,
+        events: clip.events.len(),
+        measured: measured.get(clip.name.as_str()).copied(),
+    };
+    def.clips.iter().map(row).collect()
+}
+
+impl AnimClipsPanel {
+    /// Chooses a file whose animations go in the graph; it can be dropped here too.
+    fn add_clips_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let fallback = crate::asset_picker::Fallback {
+            label: tr("+ Clips"),
+            picture: div().size(px(22.)).flex_none().flex().items_center().justify_center().child(crate::icons::icon("animation", 0x4fc3a1, 13.)).into_any_element(),
+            hint: tr("Add the animations of a model or of an animation file. You can also drop the file on this list"),
+        };
+        let session = self.session.downgrade();
+        let pick = move |file: String, _: &mut Window, cx: &mut App| {
+            let _ = session.update(cx, |s, cx| s.add_clips(&file, cx));
+        };
+        let id = format!("{}|anim-add-clips", cx.entity_id());
+        crate::asset_picker::field_only(id, "", vec![oxide_project::AssetKind::Gltf], Some(has_animations), Some(fallback), pick, cx)
+    }
+}
+
 impl Render for AnimClipsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.session.update(cx, |s, cx| s.tick(window, cx));
+        let add_clips = self.session.read(cx).is_graph.then(|| self.add_clips_field(cx));
         let session = self.session.read(cx);
         let current = session.frame.as_ref().and_then(|f| f.clip.clone());
         let info = session.info.clone();
@@ -1292,11 +1459,14 @@ impl Render for AnimClipsPanel {
         match &info {
             None => list = list.child(dim(tr("Loading…"))),
             Some(info) => {
-                if info.clips.is_empty() && !info.ready {
+                let rows = clip_rows(session.def().filter(|_| is_graph), info);
+                if rows.is_empty() && !info.ready {
                     list = list.child(dim(tr("Loading…")));
                 }
-                for (index, clip) in info.clips.iter().enumerate() {
+                for (index, clip) in rows.into_iter().enumerate() {
                     let active = current.as_deref() == Some(clip.name.as_str());
+                    // The one in the Inspector, which does not play when it was just added.
+                    let chosen = is_graph && session.selection == Selection::Clip(index);
                     let name = clip.name.clone();
                     let s = self.session.clone();
                     let mut flags = Vec::new();
@@ -1304,17 +1474,19 @@ impl Render for AnimClipsPanel {
                         flags.push("loop".to_owned());
                     }
                     if clip.root_motion {
-                        flags.push(format!("root motion {:.2} m", clip.root_distance));
+                        flags.push(clip.measured.map_or_else(|| "root motion".to_owned(), |(_, distance)| format!("root motion {distance:.2} m")));
                     }
-                    if clip.retargeted {
+                    if clip.retarget {
                         flags.push("retarget".to_owned());
                     }
-                    if !clip.events.is_empty() {
-                        flags.push(match clip.events.len() {
+                    if clip.events > 0 {
+                        flags.push(match clip.events {
                             1 => "1 event".to_string(),
                             count => format!("{count} events"),
                         });
                     }
+                    // One that the game cannot play yet is only chosen, to see what is wrong.
+                    let known = clip.measured.is_some();
                     list = list.child(
                         div()
                             .id(("anim-clip", index))
@@ -1323,6 +1495,7 @@ impl Render for AnimClipsPanel {
                             .px_2()
                             .py(px(3.))
                             .cursor_pointer()
+                            .when(chosen, |d| d.bg(rgb(ui::ROW_HOVER)))
                             .when(active, |d| d.bg(rgb(0x1d3d5e)))
                             .hover(|d| d.bg(rgb(ui::ROW_HOVER)))
                             .child(
@@ -1330,13 +1503,15 @@ impl Render for AnimClipsPanel {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(div().flex_1().text_sm().overflow_hidden().text_ellipsis().child(clip.name.clone()))
-                                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{:.2} s", clip.duration))),
+                                    .child(div().flex_1().text_sm().overflow_hidden().text_ellipsis().child(clip.name))
+                                    .children(clip.measured.map(|(seconds, _)| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{seconds:.2} s")))),
                             )
                             .when(!flags.is_empty(), |d| d.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(flags.join(" · "))))
                             .on_click(move |_, _, cx| {
                                 s.update(cx, |s, cx| {
-                                    s.set(json!({ "clip": name, "playing": true, "time": serde_json::Value::Null }), cx);
+                                    if known {
+                                        s.set(json!({ "clip": name, "playing": true, "time": serde_json::Value::Null }), cx);
+                                    }
                                     let index = s.def().filter(|_| s.is_graph).and_then(|def| def.clips.iter().position(|clip| clip.name == name));
                                     if let Some(index) = index {
                                         s.select(Selection::Clip(index), cx);
@@ -1345,6 +1520,7 @@ impl Render for AnimClipsPanel {
                             }),
                     );
                 }
+                list = list.children(add_clips.map(|field| div().px_2().py_1().flex().child(field)));
                 // What motion matching searches.
                 if let Some(def) = session.def().filter(|_| is_graph) {
                     list = list.child(section(tr("Motion Sets")));
@@ -1413,10 +1589,21 @@ impl Render for AnimClipsPanel {
             .track_focus(&self.focus)
             .id("anim-clips")
             .size_full()
-            .overflow_y_scrollbar()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .child(list)
+            .when(is_graph, |d| {
+                d.key_context("AnimGraph")
+                    .on_action(cx.listener(|this, _: &crate::actions::Undo, _, cx| this.session.update(cx, |s, cx| s.undo(cx))))
+                    .on_action(cx.listener(|this, _: &crate::actions::Redo, _, cx| this.session.update(cx, |s, cx| s.redo(cx))))
+                    .on_action(cx.listener(|this, _: &crate::actions::Delete, _, cx| this.session.update(cx, |s, cx| s.delete_selected(cx))))
+                    .on_action(cx.listener(|this, _: &crate::actions::SaveScene, _, cx| this.session.update(cx, |s, cx| s.save(cx))))
+                    .drag_over::<DraggedAsset>(|style, asset, _, _| {
+                        let color = if asset.kind == oxide_project::AssetKind::Gltf { ui::ACCENT } else { ui::ERROR };
+                        style.border_2().border_color(rgb(color)).bg(ui::with_alpha(color, 0.08))
+                    })
+                    .on_drop(cx.listener(|this, asset: &DraggedAsset, _, cx| this.session.update(cx, |s, cx| s.add_clips(&asset.path, cx))))
+            })
+            .child(div().id("anim-clips-list").size_full().overflow_y_scrollbar().child(list))
     }
 }
 
@@ -1672,5 +1859,84 @@ impl Render for AnimGraphPanel {
             .text_color(rgb(ui::TEXT))
             .child(body.pb_4())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def(clips: &[&str]) -> AnimGraphDef {
+        let clip = |name: &&str| ClipDef { name: name.to_string(), source: format!("a.glb#{name}"), ..Default::default() };
+        AnimGraphDef { clips: clips.iter().map(clip).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn an_undo_leaves_the_same_clip_chosen() {
+        let (all, less) = (def(&["Idle", "Walk", "Wave"]), def(&["Idle", "Wave"]));
+        assert_eq!(Selection::Clip(1).followed(&less, &all), Selection::Clip(2));
+        assert_eq!(Selection::Clip(2).followed(&all, &less), Selection::Clip(1));
+        assert_eq!(Selection::Clip(1).followed(&all, &less), Selection::Nothing);
+        assert_eq!(Selection::Clip(1).followed(&less, &def(&["Idle", "Hello"])), Selection::Clip(1), "another name");
+    }
+
+    #[test]
+    fn the_list_shows_the_clips_of_the_draft() {
+        let measured = |name: &str, duration: f32| ClipInfo { name: name.into(), duration, root_distance: 2.0, ..Default::default() };
+        // The game still has the version before: "Old" was deleted, "New" was added.
+        let info = GraphInfo { clips: vec![measured("Old", 1.0), measured("Walk", 1.5)], ..Default::default() };
+        let mut draft = def(&["Walk", "New"]);
+        draft.clips[1].retarget = true;
+        let rows = clip_rows(Some(&draft), &info);
+        assert_eq!(rows.iter().map(|row| (row.name.as_str(), row.measured, row.retarget)).collect::<Vec<_>>(), [("Walk", Some((1.5, 2.0)), false), ("New", None, true)]);
+        assert_eq!(clip_rows(None, &info).iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["Old", "Walk"], "a glTF has no draft");
+    }
+
+    #[test]
+    fn a_deleted_clip_stops_playing() {
+        let plays = |clip: Option<&str>| PreviewFrame { clip: clip.map(str::to_owned), ..Default::default() };
+        let def = def(&["Walk"]);
+        assert!(plays_a_lost_clip(&plays(Some("Wave")), &def));
+        assert!(!plays_a_lost_clip(&plays(Some("Walk")), &def));
+        assert!(!plays_a_lost_clip(&plays(None), &def), "the whole graph");
+    }
+
+    #[test]
+    fn only_the_files_with_animations_are_offered() {
+        let record = |clips: usize, settings: Option<bool>| -> oxide_project::AssetRecord {
+            let clip = oxide_project::gltf::AnimationInfo { name: "Walk".into(), duration: 1.0, channels: 1 };
+            oxide_project::AssetRecord {
+                guid: oxide_project::AssetGuid::new(),
+                path: "a.glb".into(),
+                kind: oxide_project::AssetKind::Gltf,
+                size: 0,
+                modified: 0,
+                hash: String::new(),
+                dependencies: Vec::new(),
+                missing: Vec::new(),
+                texture: None,
+                gltf: Some(oxide_project::GltfSettings { animations: settings, ..Default::default() }),
+                splat: None,
+                animations: vec![clip; clips],
+                joints: 0,
+            }
+        };
+        assert!(has_animations(&record(2, None)) && has_animations(&record(1, Some(true))));
+        assert!(!has_animations(&record(0, None)), "a rock");
+        assert!(!has_animations(&record(2, Some(false))));
+    }
+
+    #[test]
+    fn the_character_goes_where_the_buttons_say() {
+        for (chosen, sent) in [
+            ([0.0, 90.0, 0.0], [0.0, 0.0, 0.0]),
+            ([1.4, 0.0, -90.0], [1.4, 0.0, -90.0]),
+            ([1.4, 90.0, 0.0], [0.0, 1.4, 0.0]),
+            ([3.5, 180.0, 0.0], [-3.5, 0.0, 0.0]),
+            ([3.5, -90.0, 90.0], [0.0, -3.5, 90.0]),
+        ] {
+            let got = steer_for_game(chosen);
+            assert!(got.iter().zip(sent).all(|(a, b)| (a - b).abs() < 1e-4), "{chosen:?}: {got:?}");
+        }
     }
 }

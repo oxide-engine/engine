@@ -1044,7 +1044,10 @@ impl AnimInspectorPanel {
         }
         for (i, part) in set.clips.iter().enumerate() {
             let on = move |change: fn(&mut SetClipDef, &FieldEdit)| on_set(index, move |set, edit| set.clips.get_mut(i).into_iter().for_each(|part| change(part, edit)));
-            let remove = on_set(index, move |set, _| if i < set.clips.len() { drop(set.clips.remove(i)) });
+            let remove: Change = Rc::new(move |def, _| {
+                anim_edit::remove_set_clip(def, index, i);
+                Ok(())
+            });
             let tag = on_set(index, move |set, _| set.clips.get_mut(i).into_iter().for_each(|part| part.tags.push(SetTagDef { name: TAG_NEVER.into(), from: 0.0, to: 0.0 })));
             let head = div()
                 .flex()
@@ -1064,14 +1067,18 @@ impl AnimInspectorPanel {
                 let on = move |change: fn(&mut SetTagDef, &FieldEdit)| {
                     on_set(index, move |set, edit| set.clips.get_mut(i).and_then(|part| part.tags.get_mut(k)).into_iter().for_each(|tag| change(tag, edit)))
                 };
-                let remove = on_set(index, move |set, _| set.clips.get_mut(i).filter(|part| k < part.tags.len()).into_iter().for_each(|part| drop(part.tags.remove(k))));
+                let rename: Change = Rc::new(move |def, edit| anim_edit::rename_tag(def, index, i, k, &text(edit)));
+                let remove: Change = Rc::new(move |def, _| {
+                    anim_edit::remove_tag(def, index, i, k);
+                    Ok(())
+                });
                 let line = div()
                     .flex()
                     .items_center()
                     .gap_1()
                     .px_2()
                     .py(px(2.))
-                    .child(self.text(&format!("{key}-{i}-tag-{k}-n"), &tag.name, &tr("Tag"), on(|tag, edit| tag.name = text(edit)), window, cx))
+                    .child(self.text(&format!("{key}-{i}-tag-{k}-n"), &tag.name, &tr("Tag"), rename, window, cx))
                     .child(div().w(px(70.)).flex_none().child(self.number(&format!("{key}-{i}-tag-{k}-a"), tag.from, seconds(), on(|tag, edit| tag.from = number(edit)), window, cx)))
                     .child(div().w(px(70.)).flex_none().child(self.number(&format!("{key}-{i}-tag-{k}-b"), tag.to, seconds(), on(|tag, edit| tag.to = number(edit)), window, cx)))
                     .child(self.button(&format!("{key}-{i}-tag-{k}-x"), "trash", tr("Remove"), remove, cx));
@@ -1273,7 +1280,7 @@ impl Render for AnimInspectorPanel {
         {
             rows.insert(0, quiet(motion_label(motion).into()));
         }
-        let can_delete = is_graph && !matches!(selection, Selection::Nothing | Selection::Clip(_) | Selection::Point(_));
+        let can_delete = is_graph && !matches!(selection, Selection::Nothing | Selection::Point(_));
         if can_delete {
             let delete = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.session.update(cx, |s, cx| s.delete_selected(cx)));
             let button = Button::new("anim-inspector-delete").label(tr("Delete")).icon(icons::component("trash")).small().on_click(delete);

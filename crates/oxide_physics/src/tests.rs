@@ -1253,9 +1253,53 @@ fn a_character_is_drawn_turning_between_fixed_steps() {
 /// The clip moves the character as much as it weighs, and the game the rest.
 #[test]
 fn root_motion_is_mixed_with_what_the_character_wants() {
-    let input = CharacterInput { velocity: FORWARD * 4.0, root_motion: RootMotion { velocity: RIGHT * 2.0, weight: 0.5, turns: 0.0 }, ..default() };
+    let input = CharacterInput { velocity: FORWARD * 4.0, root_motion: RootMotion { velocity: RIGHT * 2.0, weight: 0.5, ..default() }, ..default() };
     assert_eq!(input.wanted(), Vec2::new(2.0, 2.0));
     assert_eq!(CharacterInput { velocity: FORWARD * 4.0, ..default() }.wanted(), Vec2::new(4.0, 0.0));
+}
+
+/// A clip turns a character at its steps: all of the turn is there at any frame rate, and it
+/// is drawn between them.
+#[test]
+fn root_motion_turns_a_character_between_fixed_steps() {
+    let mut app = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 240.0)));
+    floor(&mut app);
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.2))).id();
+    steps(&mut app, 60);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().root_motion.turning = 1.2;
+    steps(&mut app, 12);
+    let shown = |app: &App| app.world().get::<GlobalTransform>(character).unwrap().rotation();
+    let (first, mut before) = (shown(&app), shown(&app));
+    for frame in 0..240 {
+        app.update();
+        let turn = before.angle_between(shown(&app));
+        assert!((turn - 1.2 / 240.0).abs() < 1e-3, "frame {frame}: {turn}");
+        before = shown(&app);
+    }
+    assert!((first.angle_between(before) - 1.2).abs() < 0.03, "{}", first.angle_between(before));
+}
+
+/// How far a platform took who stands on it, as it is drawn: each frame its part.
+#[test]
+fn what_a_platform_does_is_told_frame_by_frame() {
+    #[derive(Component)]
+    struct Platform;
+    let mut app = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 144.0)));
+    app.add_systems(FixedUpdate, (|time: Res<Time>, mut platforms: Query<&mut Transform, With<Platform>>| platforms.iter_mut().for_each(|mut t| t.translation.y += 2.0 * time.delta_secs())).before(CharacterSystems));
+    app.world_mut().spawn((Platform, RigidBody::Kinematic, Collider::Cuboid { size: Vec3::new(4.0, 4.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5)));
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 0.95))).id();
+    steps(&mut app, 60);
+    let shown = |app: &App| app.world().get::<GlobalTransform>(character).unwrap().translation();
+    let mut before = shown(&app);
+    for frame in 0..100 {
+        app.update();
+        let taken = app.world().get::<StandingOn>(character).unwrap().taken;
+        let moved = shown(&app) - before;
+        assert!(moved.y > 0.005 && taken.distance(moved) < 1e-3, "frame {frame}: {taken} {moved}");
+        before = shown(&app);
+    }
 }
 
 /// On a client a body goes where the server says: no gravity, no push moves it, and it

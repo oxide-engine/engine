@@ -28,9 +28,10 @@
 //! The standard output belongs to the protocol: use [`Editor::log`] or `eprintln!`, which goes
 //! in the Output Log.
 
-use oxide_protocol::addon::{MAX_LINE, Message, PanelRef, PanelSet, methods};
+use oxide_protocol::addon::{DocumentEdit, MAX_LINE, Message, PanelRef, PanelSet, methods};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{BufRead as _, Write as _};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +44,7 @@ pub mod task;
 pub mod view;
 
 pub use oxide_protocol::addon::{
-    CommandRun, DocumentText, DownloadState, DownloadStatus, Hello, PanelEvent, ProjectPaths, color, view as elements, view::Element,
+    CommandRun, DocumentText, DownloadState, DownloadStatus, Hello, PanelEvent, ProjectPaths, color, is_inside_path, view as elements, view::Element,
 };
 pub use serde_json;
 pub use task::Task;
@@ -87,6 +88,12 @@ pub trait Addon {
 }
 
 type Waiting = Arc<Mutex<HashMap<u64, Sender<Result<Value, String>>>>>;
+
+thread_local! {
+    /// The gesture that [`Addon::event`] is told of. Only its own thread has it: what another
+    /// one does in the meantime is not of the hand.
+    static GESTURE: Cell<Option<u64>> = const { Cell::new(None) };
+}
 
 /// The editor, seen from the add-on.
 #[derive(Clone)]
@@ -141,10 +148,14 @@ impl Editor {
         self.tell(methods::PANEL_SET, serde_json::to_value(set).unwrap_or_default());
     }
 
-    /// Changes a document: `data` is the whole of it, `label` is what Undo will say. Edits in a
-    /// row with the same `merge` are one step of Undo.
+    /// Changes a document: `data` is the whole of it, `label` is what Undo will say.
+    ///
+    /// From inside [`Addon::event`] all that a gesture changes, from its first event to the
+    /// last, is one step of Undo, with nothing to do for it. `merge` is for the rest, such as
+    /// work in a thread: edits in a row with the same one are one step.
     pub fn edit_document(&self, document: &str, data: Value, label: &str, merge: Option<&str>) {
-        self.tell(methods::DOCUMENT_EDIT, json!({ "document": document, "data": data, "label": label, "merge": merge }));
+        let edit = DocumentEdit { document: document.to_owned(), data, label: label.to_owned(), gesture: GESTURE.get(), merge: merge.map(str::to_owned) };
+        self.tell(methods::DOCUMENT_EDIT, json!(edit));
     }
 
     /// Asks for a download of the manifest: the editor shows what it is and its licences.
@@ -314,7 +325,12 @@ fn give(addon: &mut impl Addon, message: &Message, editor: &Editor) -> Result<()
                 editor.send(&Message::answer(id, Ok(Value::Null)));
             }
         }
-        methods::PANEL_EVENT => addon.event(params(message)?, editor),
+        methods::PANEL_EVENT => {
+            let event: PanelEvent = params(message)?;
+            GESTURE.set(Some(event.gesture));
+            addon.event(event, editor);
+            GESTURE.set(None);
+        }
         methods::DOCUMENT_OPEN | methods::DOCUMENT_TEXT => addon.document(params(message)?, editor),
         methods::DOCUMENT_CLOSE => addon.document_closed(&params::<DocumentText>(message)?.document, editor),
         methods::TASK_CANCEL => {
@@ -343,6 +359,16 @@ mod tests {
                 "work" => reply.task().done(json!(3)),
                 _ => {}
             }
+        }
+
+        fn event(&mut self, event: PanelEvent, editor: &Editor) {
+            editor.edit_document("a", event.value, "by hand", None);
+            let editor = editor.clone();
+            std::thread::spawn(move || editor.edit_document("a", json!(0), "by a thread", Some("work"))).join().unwrap();
+        }
+
+        fn selection(&mut self, _: Vec<u64>, editor: &Editor) {
+            editor.edit_document("a", json!(1), "by the level", None);
         }
     }
 
@@ -374,6 +400,16 @@ mod tests {
         assert_eq!((answers[3].method.as_deref(), &answers[3].params), (Some(methods::TASK_DONE), &Some(json!({ "task": 43, "result": 3 }))));
         assert_eq!(answers[4].error.as_ref().unwrap().message, "the add-on gave no answer");
         assert!(answers[5].error.as_ref().unwrap().message.contains("does not know"));
+    }
+
+    #[test]
+    fn what_a_gesture_changes_says_which_gesture_it_is() {
+        let hello = Message::request(1, methods::HELLO, serde_json::to_value(Hello::default()).unwrap());
+        let event = PanelEvent { panel: "p".into(), element: "e".into(), event: "change".into(), gesture: 7, ..PanelEvent::default() };
+        let out = talk(vec![hello, Message::news(methods::PANEL_EVENT, json!(event)), Message::news(methods::SELECTION_CHANGED, json!([]))]);
+        let edits: Vec<DocumentEdit> = out.into_iter().filter(|message| message.method.is_some()).map(|message| params(&message).unwrap()).collect();
+        let whose: Vec<_> = edits.iter().map(|edit| (edit.label.as_str(), edit.gesture, edit.merge.as_deref())).collect();
+        assert_eq!(whose, [("by hand", Some(7), None), ("by a thread", None, Some("work")), ("by the level", None, None)]);
     }
 
     #[test]

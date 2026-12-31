@@ -139,20 +139,14 @@ fn draw_root_path(gizmos: &mut Gizmos<PreviewBones>, runtime: &AnimatorRuntime, 
     let Some(shown) = runtime.output.contributions.iter().max_by(|a, b| a.root.total_cmp(&b.root)) else { return };
     let (clip, time) = (shown.clip, shown.cursor.time);
     let Some(track) = &compiled.clips[clip].root else { return };
-    // The samples are in the space of the root bone's parent.
-    let space = compiled
-        .root_bone
-        .and_then(|root| compiled.skeleton.bones[root].parent)
-        .and_then(|parent| runtime.bones[parent])
-        .and_then(|parent| transforms.get(parent).ok())
-        .unwrap_or(model);
+    let Some((rotation, scale)) = runtime.model_frame(|bone| transforms.get(bone).ok().copied()) else { return };
     let (now, yaw) = track.at(time);
-    let heading = Quat::from_rotation_z(track.at(0.0).1 - yaw);
+    let heading = Quat::from_rotation_z(-yaw);
     let origin = model.translation() + UP * 0.01;
     let points: Vec<Vec3> = (0..track.translation.len())
         .map(|i| {
             let step = track.translation[i] - now;
-            let moved = space.affine().transform_vector3(heading * step.with_z(0.0));
+            let moved = rotation * (heading * step.with_z(0.0) * scale);
             origin + moved.with_z(0.0)
         })
         .collect();

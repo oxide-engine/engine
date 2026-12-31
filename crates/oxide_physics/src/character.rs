@@ -74,6 +74,8 @@ pub struct RootMotion {
     pub velocity: Vec3,
     /// How much it counts instead of [`CharacterInput::velocity`], 0 to 1.
     pub weight: f32,
+    /// How fast the clip turns the character (radians per second, around Z).
+    pub turning: f32,
     /// How much of the turning is the clip's too, 0 to 1: what turns the character towards
     /// where it goes leaves it that much.
     pub turns: f32,
@@ -113,6 +115,10 @@ pub struct StandingOn {
     pub(crate) pose: GlobalTransform,
     /// How far it took the character at the last step.
     pub(crate) carried: Vec3,
+    /// How far it took the character in this frame, as it is drawn.
+    pub taken: Vec3,
+    /// The part of its steps that is not drawn yet.
+    pub(crate) not_drawn: Vec3,
 }
 
 /// The controller systems in `FixedUpdate`, before the physics step.
@@ -131,7 +137,7 @@ pub(crate) fn plugin(app: &mut App) {
         .register_type::<CharacterState>()
         .configure_sets(FixedUpdate, CharacterSystems.before(rp::PhysicsSet::SyncBackend).run_if(crate::everything_arrived))
         .add_systems(PreUpdate, (configure_controllers, follow_layers).chain())
-        .add_systems(FixedUpdate, (apply_teleports, request_movement).chain().in_set(CharacterSystems))
+        .add_systems(FixedUpdate, (apply_teleports, turn_with_clips, request_movement).chain().in_set(CharacterSystems))
         .init_resource::<StillFloors>()
         .add_systems(
             FixedUpdate,
@@ -233,19 +239,27 @@ pub(crate) struct CharacterSync {
 /// game and the physics always read where the character really is. (An
 /// interpolation that leaves the in-between position in the `Transform` makes
 /// Rapier's controller lose part of every step.)
-pub(crate) fn show_between_steps((fixed, frame): (Res<Time<Fixed>>, Res<Time>), mut characters: Query<(&mut Transform, &mut CharacterSync), Without<Copied>>) {
+pub(crate) fn show_between_steps((fixed, frame): (Res<Time<Fixed>>, Res<Time>), mut characters: Query<(&mut Transform, &mut CharacterSync, Option<&mut StandingOn>), Without<Copied>>) {
     let part = fixed.overstep_fraction().clamp(0.0, 1.0);
-    for (mut transform, mut sync) in &mut characters {
+    for (mut transform, mut sync, floor) in &mut characters {
         let real = transform.translation;
+        let mut to_come = 1.0 - part;
         let wanted = match (sync.previous, sync.written) {
             // Somewhere else than the last step left it: the game moved it
             // (respawn, loading), and it is shown where it is.
             (Some(previous), Some(written)) if real.distance_squared(written) < 1e-8 => previous.lerp(written, part),
             _ => {
                 sync.previous = None;
+                to_come = 0.0;
                 real
             }
         };
+        if let Some(mut floor) = floor
+            && (floor.not_drawn != Vec3::ZERO || floor.taken != Vec3::ZERO)
+        {
+            let left = floor.carried * to_come;
+            (floor.taken, floor.not_drawn) = (floor.not_drawn - left, left);
+        }
         if sync.astray != Vec3::ZERO {
             let left = sync.astray * (-frame.delta_secs() / PUT_RIGHT_SECONDS).exp();
             sync.astray = if left.length_squared() < 1e-6 { Vec3::ZERO } else { left };
@@ -391,6 +405,16 @@ pub(crate) fn settle(state: &mut CharacterState, asked: Vec3, went: Vec3, carrie
 /// The slope that a controller walks on, as the least upward part of a normal.
 pub(crate) fn walkable_slope(controller: &CharacterController) -> f32 {
     controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos()
+}
+
+/// The clips that turn a character do it at its steps, as they move it.
+fn turn_with_clips(time: Res<Time>, mut characters: Query<(&CharacterInput, &mut Transform), (With<CharacterController>, Without<Copied>, Without<Held>)>) {
+    for (input, mut transform) in &mut characters {
+        let turn = input.root_motion.turning * time.delta_secs();
+        if turn != 0.0 {
+            transform.rotate_z(turn);
+        }
+    }
 }
 
 /// Desired velocity plus gravity → movement asked of Rapier's controller.
@@ -584,6 +608,8 @@ pub(crate) fn read_results(
             .filter(|_| !rising)
             // A platform on its way down is already lower: the character gets there at the next step.
             .and_then(|collider| walkable_ground(&context, entity, collider, *collider.position(), engine, walkable_slope(controller), GROUND_PREDICTION + (-standing.carried.z).max(0.0)));
+        let carried = standing.carried;
+        standing.not_drawn += carried;
         settle(&mut state, output.desired_translation, output.effective_translation, standing.carried, floor.as_ref(), dt);
         if let Some(sync) = sync.as_mut() {
             sync.gap = floor.as_ref().map_or(0.0, |floor| floor.gap);

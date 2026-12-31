@@ -15,7 +15,7 @@ use crate::number_box::FIELD_HEIGHT;
 use crate::project::ProjectState;
 use crate::{icons, ui};
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     ObjectFit, Pixels, Point, Render, SharedString, Subscription, Window, div, img, prelude::*, px, relative, rgb,
 };
 use gpui_component::Sizable as _;
@@ -48,9 +48,15 @@ struct TextBox {
     seen: String,
     /// What the add-on was told while typing.
     told: VecDeque<String>,
+    /// The user is ahead of the view.
     dirty: bool,
+    /// It was told of something typed, and not yet that it is over.
+    open: bool,
     _subscription: Subscription,
 }
+
+/// An event for the add-on: the element, the event, its value and whether it is `done`.
+pub type Told = (String, &'static str, Value, bool);
 
 pub struct AddonPanel {
     pub spot: Spot,
@@ -70,7 +76,13 @@ pub struct AddonPanel {
     picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
     /// The last row clicked of each list, for Shift.
     anchors: HashMap<String, String>,
+    /// Each list has the keyboard by itself: its keys are for the rows chosen in it.
+    lists: HashMap<String, FocusHandle>,
     shown: bool,
+    /// Where it is drawn.
+    window: Option<AnyWindowHandle>,
+    /// While it is asked for what is being typed, what it tells stays here.
+    kept: Option<Vec<Told>>,
     _observe: Subscription,
 }
 
@@ -90,6 +102,7 @@ impl AddonPanel {
                 cx.notify();
             }
         });
+        super::made(cx.weak_entity(), cx);
         Self {
             title: SharedString::from(spot.panel.clone()),
             spot,
@@ -104,7 +117,10 @@ impl AddonPanel {
             menu: None,
             picker: None,
             anchors: HashMap::new(),
+            lists: HashMap::new(),
             shown: false,
+            window: None,
+            kept: None,
             _observe: observe,
         }
     }
@@ -135,9 +151,45 @@ impl AddonPanel {
 
     /// Tells the add-on, and shows the value in the meantime.
     pub fn tell(&mut self, element: &str, event: &'static str, value: Value, done: bool, cx: &mut Context<Self>) {
-        let (spot, element) = (self.spot.clone(), element.to_owned());
-        cx.defer(move |cx| super::event(&spot, &element, event, value, done, cx));
         cx.notify();
+        let (spot, element) = (self.spot.clone(), element.to_owned());
+        if let Some(kept) = &mut self.kept {
+            return kept.push((element, event, value, done));
+        }
+        cx.defer(move |cx| super::event(&spot, &element, event, value, done, cx));
+    }
+
+    /// The texts being typed, except the one of `besides`: `None` if there are none, and then
+    /// there is no need of the window.
+    fn typing(&self, besides: Option<&str>) -> Option<Vec<String>> {
+        let of = |id: &str| Some(id.strip_suffix(NAME_OF).unwrap_or(id)) != besides;
+        let texts: Vec<String> = self.texts.iter().filter(|(id, text)| text.open && of(id)).map(|(id, _)| id.clone()).collect();
+        (!texts.is_empty() || self.fields.editing().is_some_and(of)).then_some(texts)
+    }
+
+    /// Ends what is being typed, except in `besides`: what the add-on must hear before
+    /// something else is done. Leaving a box says it too, but only with the next draw.
+    pub fn end_typing(this: &Entity<Self>, besides: Option<&str>, cx: &mut App) -> Vec<Told> {
+        let (typing, window) = {
+            let this = this.read(cx);
+            (this.typing(besides), this.window)
+        };
+        let (Some(texts), Some(window)) = (typing, window) else { return Vec::new() };
+        let ended = window.update(cx, |_, window, cx| {
+            this.update(cx, |this, cx| {
+                this.kept = Some(Vec::new());
+                for id in texts {
+                    this.commit_text(&id, false, cx);
+                }
+                if let Some(number) = this.fields.editing().filter(|id| Some(*id) != besides).map(str::to_owned) {
+                    fields::keep_typed(this, window, cx);
+                    // The next view may be of something else, with the value of before.
+                    this.held.remove(&number);
+                }
+                this.kept.take().unwrap_or_default()
+            })
+        });
+        ended.unwrap_or_default()
     }
 
     fn choose(&mut self, element: &str, value: Value, was: Value, done: bool, cx: &mut Context<Self>) {
@@ -456,21 +508,33 @@ impl AddonPanel {
             let picker = cx.new(|cx| ColorPicker::new([linear(16), linear(8), linear(0), 1.], false, cx));
             picker.read(cx).focus_handle(cx).focus(window, cx);
             let (id, was) = (id.clone(), was.clone());
-            let subscription = cx.subscribe(&picker, move |this, _, event: &PickerEvent, cx| match event {
-                PickerEvent::Change(rgba) => {
-                    let byte = |channel: usize| (fields::linear_to_srgb(rgba[channel]) * 255.).round() as u8;
-                    this.choose(&id, json!(format!("#{:02x}{:02x}{:02x}", byte(0), byte(1), byte(2))), json!(was), false, cx);
-                }
-                PickerEvent::End => {
-                    if let Some((value, _, _)) = this.held.get(&id).cloned() {
-                        this.choose(&id, value, json!(was), true, cx);
+            // Until its drag is over: the view may have it already.
+            let mut last: Option<Value> = None;
+            let subscription = cx.subscribe(&picker, move |this, _, event: &PickerEvent, cx| {
+                // The picker stays open from a colour to the next.
+                let was = match super::global(cx).read(cx).view(&this.spot).as_ref().and_then(|view| view.find(&id)) {
+                    Some(Element::Color(color)) => json!(color.value),
+                    _ => json!(was),
+                };
+                match event {
+                    PickerEvent::Change(rgba) => {
+                        let byte = |channel: usize| (fields::linear_to_srgb(rgba[channel]) * 255.).round() as u8;
+                        let value = json!(format!("#{:02x}{:02x}{:02x}", byte(0), byte(1), byte(2)));
+                        last = Some(value.clone());
+                        this.choose(&id, value, was, false, cx);
                     }
+                    // Escape closes it also in the middle of a drag.
+                    PickerEvent::End | PickerEvent::Close => {
+                        if let Some(value) = last.take() {
+                            this.choose(&id, value, was, true, cx);
+                        }
+                        if matches!(event, PickerEvent::Close) {
+                            this.picker = None;
+                            cx.notify();
+                        }
+                    }
+                    PickerEvent::Begin => {}
                 }
-                PickerEvent::Close => {
-                    this.picker = None;
-                    cx.notify();
-                }
-                PickerEvent::Begin => {}
             });
             this.picker = Some((picker, event.position, subscription));
             cx.notify();
@@ -541,7 +605,7 @@ impl AddonPanel {
                 let subscription = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| this.typed(&own, event, cx));
                 (Input::Line(input), subscription)
             };
-            let text = TextBox { input, seen: value.to_owned(), told: VecDeque::new(), dirty: false, _subscription: subscription };
+            let text = TextBox { input, seen: value.to_owned(), told: VecDeque::new(), dirty: false, open: false, _subscription: subscription };
             self.texts.insert(id.to_owned(), text);
         }
         let Some(text) = self.texts.get_mut(id) else { return };
@@ -578,6 +642,7 @@ impl AddonPanel {
                     return;
                 }
                 text.dirty = true;
+                text.open = true;
                 if text.told.len() == TOLD {
                     text.told.pop_front();
                 }
@@ -593,7 +658,8 @@ impl AddonPanel {
     fn commit_text(&mut self, id: &str, submit: bool, cx: &mut Context<Self>) {
         let Some(text) = self.texts.get_mut(id) else { return };
         let value = text.shown(cx);
-        if std::mem::take(&mut text.dirty) {
+        text.dirty = false;
+        if std::mem::take(&mut text.open) {
             self.tell_text(id, value.clone(), true, cx);
         }
         if submit {
@@ -666,8 +732,7 @@ impl AddonPanel {
         for row in &list.rows {
             let on = selected.contains(&row.id);
             let (id, own, order, was, multi, picked) = (list.id.clone(), row.id.clone(), order.clone(), list.selected.clone(), list.multi, selected.clone());
-            let click = cx.listener(move |this: &mut Self, event: &ClickEvent, window, cx| {
-                this.focus.focus(window, cx);
+            let click = cx.listener(move |this: &mut Self, event: &ClickEvent, _, cx| {
                 let modifiers = event.modifiers();
                 let chosen = pick_rows(&order, &picked, &own, this.anchors.get(&id), multi && modifiers.control, multi && modifiers.shift);
                 if !modifiers.shift {
@@ -741,19 +806,34 @@ impl AddonPanel {
             );
         }
         let (id, menu, picked) = (list.id.clone(), list.menu.clone(), selected);
-        let keys = cx.listener(move |this: &mut Self, event: &KeyDownEvent, _, cx| {
-            if let Some(item) = menu_key(&menu, event)
-                && !picked.is_empty()
-            {
-                cx.stop_propagation();
+        let run = move |this: &mut Self, key: &Keystroke, cx: &mut Context<Self>| {
+            let item = menu_key(&menu, key).filter(|_| !picked.is_empty());
+            if let Some(item) = &item {
                 this.tell(&id, "menu", json!({ "rows": picked, "item": item }), true, cx);
             }
+            item.is_some()
+        };
+        let keys = cx.listener({
+            let run = run.clone();
+            move |this: &mut Self, event: &KeyDownEvent, _, cx| {
+                if run(this, &event.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            }
         });
-        let holder = div().id(SharedString::from(format!("list-{}", list.id))).on_key_down(keys);
-        match list.lines {
+        let holder = div().id(SharedString::from(format!("list-{}", list.id)));
+        let holder = match list.lines {
             Some(lines) => holder.max_h(px(lines.max(1) as f32 * ROW)).overflow_y_scrollbar().child(column).into_any_element(),
             None => holder.child(column).into_any_element(),
-        }
+        };
+        let focus = self.lists.entry(list.id.clone()).or_insert_with(|| cx.focus_handle()).clone();
+        on_edit_keys(div(), cx, move |this, key, cx| {
+            run(this, key, cx);
+        })
+        .track_focus(&focus)
+        .on_key_down(keys)
+        .child(holder)
+        .into_any_element()
     }
 
     fn hold_and_tell(&mut self, element: &str, event: &'static str, value: Value, was: Value, cx: &mut Context<Self>) {
@@ -811,6 +891,7 @@ impl AddonPanel {
             ),
             Health::Broken(error) => (trf("{name} cannot be used", &[("name", &name)]), error, vec![addons]),
             Health::Stopped(last) => (trf("{name} stopped", &[("name", &name)]), last, vec![restart, addons]),
+            Health::Halted => (trf("{name} is stopped", &[("name", &name)]), String::new(), vec![button(tr("Start"), super::start, id.clone()), addons]),
             Health::Idle | Health::Starting => (trf("Starting {name}…", &[("name", &name)]), String::new(), vec![]),
             Health::Running | Health::NotAnswering => (tr("Nothing to show yet").to_string(), String::new(), vec![]),
         };
@@ -878,13 +959,34 @@ pub fn menu_item(addon: &str, item: &view::Action) -> PopupMenuItem {
     entry.disabled(!item.disabled.is_empty())
 }
 
+fn keystroke(key: &str) -> Option<Keystroke> {
+    Keystroke::parse_with_os(key, gpui::OperatingSystem::Windows).ok()
+}
+
 /// The entry of a menu with this key.
-pub fn menu_key(menu: &[view::Action], event: &KeyDownEvent) -> Option<String> {
-    let pressed = &event.keystroke;
-    let same = |key: &str| {
-        gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Windows).is_ok_and(|key| key.key == pressed.key && key.modifiers == pressed.modifiers)
-    };
+pub fn menu_key(menu: &[view::Action], pressed: &Keystroke) -> Option<String> {
+    let same = |key: &str| keystroke(key).is_some_and(|key| key.key == pressed.key && key.modifiers == pressed.modifiers);
     menu.iter().find(|item| !item.key.is_empty() && item.disabled.is_empty() && same(&item.key)).map(|item| item.id.clone())
+}
+
+/// The commands of the Edit menu, which are for what is selected in the level: with `element`
+/// in focus they stop here, and `run` gets the key that an entry of a menu would have.
+pub fn on_edit_keys<E: InteractiveElement, T: 'static>(element: E, cx: &mut Context<T>, run: impl Fn(&mut T, &Keystroke, &mut Context<T>) + 'static) -> E {
+    use crate::actions::{Copy, Delete, Duplicate, Paste, Rename, SelectAll};
+    let run = std::rc::Rc::new(run);
+    macro_rules! stop {
+        ($element:expr, $($action:ident => $key:literal),*) => {
+            $element$(.on_action(cx.listener({
+                let run = run.clone();
+                move |this: &mut T, _: &$action, _, cx| {
+                    if let Some(key) = keystroke($key) {
+                        run(this, &key, cx);
+                    }
+                }
+            })))*
+        };
+    }
+    stop!(element, Delete => "delete", Duplicate => "ctrl-d", Copy => "ctrl-c", Paste => "ctrl-v", SelectAll => "ctrl-a", Rename => "f2")
 }
 
 fn tone(kind: Tone) -> (u32, u32) {
@@ -979,6 +1081,7 @@ impl gpui_component::dock::Panel for AddonPanel {
 
 impl Render for AddonPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let (health, view, notices) = {
             let hub = super::global(cx).read(cx);
             let addon = hub.addon(&self.spot.addon);
@@ -1022,6 +1125,7 @@ impl Render for AddonPanel {
                 });
                 self.texts.retain(|id, _| ids.contains(id));
                 self.held.retain(|id, _| ids.contains(id));
+                self.lists.retain(|id, _| ids.contains(id));
                 self.timelines.retain(|id, _| ids.contains(id));
                 self.previews.retain(|id, _| ids.contains(id));
                 self.fields.retain(|id| ids.contains(id));
@@ -1055,7 +1159,7 @@ impl Render for AddonPanel {
             }
         };
         let (undo, redo, path) = (undo(true), undo(false), self.spot.document.clone());
-        div()
+        on_edit_keys(div(), cx, |_: &mut Self, _, _| {})
             .track_focus(&self.focus)
             // In a document they are its own; elsewhere those of the level.
             .when(path.is_some(), |this| {
@@ -1103,5 +1207,15 @@ mod tests {
         assert_eq!(pick(&["a", "c"], "c", None, true, false), "a");
         assert_eq!(pick(&["d"], "b", Some("d"), false, true), "bcd");
         assert_eq!(pick(&["d"], "b", None, false, true), "b");
+    }
+
+    #[test]
+    fn a_key_runs_the_entry_that_has_it() {
+        let entry = |id: &str, key: &str, disabled: &str| view::Action { id: id.into(), key: key.into(), disabled: disabled.into(), ..view::Action::default() };
+        let menu = [entry("open", "", ""), entry("copy", "ctrl-d", ""), entry("remove", "delete", ""), entry("rename", "f2", "Only one at a time")];
+        let run = |key: &str| menu_key(&menu, &keystroke(key).unwrap());
+        assert_eq!(run("delete").as_deref(), Some("remove"));
+        assert_eq!(run("ctrl-d").as_deref(), Some("copy"));
+        assert_eq!([run("d"), run("shift-delete"), run("f2")], [None, None, None]);
     }
 }

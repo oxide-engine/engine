@@ -3,7 +3,9 @@
 //!
 //! The elements that the user can touch have an `id`, which stays the same from a view to the
 //! next. What the user does comes back as a [`super::PanelEvent`]: the events of each element
-//! are in its comment, with their `value`.
+//! are in its comment, with their `value`. A gesture that lasts, words that are typed or
+//! something that is dragged, always ends with an event that is `done`, also when *Escape*
+//! puts everything back.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -294,7 +296,7 @@ pub struct Choice {
     pub tooltip: String,
 }
 
-/// Event: `change`, `#rrggbb`.
+/// Event: `change`, `#rrggbb` (`done` at the end of a drag in the picker).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Color {

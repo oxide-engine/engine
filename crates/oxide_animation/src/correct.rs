@@ -25,6 +25,10 @@ pub struct Surroundings<'a> {
     pub body: Transform,
     /// The character is in the air: no ground for the feet.
     pub airborne: bool,
+    /// How far a floor that moves took the character in this frame.
+    pub carried: Vec3,
+    /// How far the clips that move the legs go in this frame, by themselves.
+    pub going: Vec3,
     /// Values of the `Target` parameters, aligned with the parameters.
     pub targets: &'a [Option<Transform>],
     /// The ground below a point, at most this far, on these layers.
@@ -34,7 +38,7 @@ pub struct Surroundings<'a> {
 impl Surroundings<'_> {
     /// A character in the origin with nothing around.
     pub const NOTHING: Surroundings<'static> =
-        Surroundings { model: Transform::IDENTITY, body: Transform::IDENTITY, airborne: true, targets: &[], ground: &|_, _, _| None };
+        Surroundings { model: Transform::IDENTITY, body: Transform::IDENTITY, airborne: true, carried: Vec3::ZERO, going: Vec3::ZERO, targets: &[], ground: &|_, _, _| None };
 
     fn target(&self, index: usize) -> Option<Transform> {
         self.targets.get(index).copied().flatten()
@@ -257,10 +261,10 @@ const LET_GO: f32 = 0.06;
 const ELSEWHERE: f32 = 0.5;
 
 impl Held {
-    /// `place`: where the pose has the foot now. `stands`: how much of what plays has it
-    /// still. Gives how far from the pose it is.
-    fn follow(&mut self, place: Vec2, stands: f32, most: f32, dt: f32) -> Vec2 {
-        let moved = self.last.map_or(Vec2::ZERO, |last| place - last);
+    /// `place`: where the pose has the foot now. `carried`: how far the floor went under it.
+    /// `stands`: how much of what plays has it still. Gives how far from the pose it is.
+    fn follow(&mut self, place: Vec2, carried: Vec2, stands: f32, most: f32, dt: f32) -> Vec2 {
+        let moved = self.last.map_or(Vec2::ZERO, |last| place - last - carried);
         self.last = Some(place);
         if moved.length() > ELSEWHERE {
             (self.on, self.offset) = (false, Vec2::ZERO);
@@ -275,6 +279,7 @@ impl Held {
         if self.on {
             self.offset -= moved;
             self.on = self.offset.length() <= most;
+            self.offset = self.offset.clamp_length_max(most);
         }
         if !self.on {
             self.offset *= (-std::f32::consts::LN_2 * dt / LET_GO).exp();
@@ -292,7 +297,22 @@ pub struct FootIkState {
     /// Per leg: ground height difference and normal.
     feet: Vec<(f32, Vec3)>,
     held: Vec<Held>,
+    /// Where the character was.
+    body: Option<Vec2>,
+    /// How differently from its clips it goes: metres per second.
+    astray: Vec2,
 }
+
+/// How much a character goes as its clips do, from 0 to 1. A foot that stands still in the
+/// clip stands still in the world only then: not when it walks on the spot, or when
+/// something else takes it away.
+fn goes_along(astray: f32, speed: f32) -> f32 {
+    let little = 0.2 + 0.25 * speed;
+    1.0 - ((astray - little) / (0.5 * little)).clamp(0.0, 1.0)
+}
+
+/// Seconds for most of a change in how it goes to be believed: a frame says little.
+const BELIEVED: f32 = 0.05;
 
 /// Height differences of the feet from the plane of the animation, and drop of
 /// the pelvis. A foot without ground below stays as it is; no foot rises more than
@@ -340,16 +360,35 @@ impl FootIkRt {
             state.pelvis = 0.0;
             state.feet.iter_mut().for_each(|f| *f = (0.0, UP));
             state.held.clear();
+            (state.body, state.astray) = (None, Vec2::ZERO);
             return;
         }
         let mut posed = Posed { skeleton, bones, model: around.model };
         let floor = around.model.translation.z;
         let forward = around.body.rotation * self.forward;
+        let w = state.weight;
+        // Feet that stand still stay where they are, and look for the ground there.
+        let (here, carried, going) = (around.body.translation.truncate(), around.carried.truncate(), around.going.truncate());
+        if let Some(before) = state.body.replace(here)
+            && dt > 1e-4
+        {
+            state.astray = state.astray.lerp((here - before - carried - going) / dt, 1.0 - (-dt / BELIEVED).exp());
+        }
+        let along = goes_along(state.astray.length(), going.length() / dt.max(1e-4));
+        state.held.resize(self.legs.len(), Held::default());
+        let held: Vec<Vec3> = (self.legs.iter().enumerate())
+            .map(|(i, leg)| {
+                let stands = self.standing.get(i).copied().flatten().and_then(|k| standing.get(k)).copied().unwrap_or(0.0);
+                let place = posed.world(leg[2]).translation.truncate();
+                if self.hold > 0.0 { state.held[i].follow(place, carried, stands * along, self.hold, dt).extend(0.0) * w } else { Vec3::ZERO }
+            })
+            .collect();
         let grounds: Vec<Option<Ground>> = self
             .legs
             .iter()
-            .map(|leg| {
-                let foot = posed.world(leg[2]).translation;
+            .zip(&held)
+            .map(|(leg, held)| {
+                let foot = posed.world(leg[2]).translation + held;
                 let origin = foot.with_z(foot.z.max(floor) + self.ray_above);
                 (around.ground)(origin, origin.z - floor + self.ray_below, self.ground_layers)
             })
@@ -360,7 +399,6 @@ impl FootIkRt {
             *d += (delta - *d) * k;
             *n = n.lerp(ground.map_or(UP, |g| g.normal), k).normalize_or(UP);
         }
-        let w = state.weight;
         // The pelvis goes down along Z of the world.
         let drop = UP * state.pelvis * w;
         if let Some(pelvis) = self.pelvis {
@@ -368,13 +406,10 @@ impl FootIkRt {
             posed.bones[pelvis].translation += (parent.rotation.inverse() * drop) / parent.scale.max(Vec3::splat(1e-6));
         }
         // The legs: the animated foot moved by the height difference of its ground.
-        state.held.resize(self.legs.len(), Held::default());
-        for (i, (leg, &(delta, normal))) in self.legs.iter().zip(&state.feet).enumerate() {
+        for ((leg, &(delta, normal)), held) in self.legs.iter().zip(&state.feet).zip(held) {
             let [hip, knee, foot] = leg.map(|bone| posed.world(bone).translation);
-            let stands = self.standing.get(i).copied().flatten().and_then(|k| standing.get(k)).copied().unwrap_or(0.0);
-            let held = if self.hold > 0.0 { state.held[i].follow(foot.truncate(), stands, self.hold, dt) } else { Vec2::ZERO };
             // The pelvis took the animated foot down with it.
-            let target = foot - if self.pelvis.is_some() { drop } else { Vec3::ZERO } + UP * delta * w + held.extend(0.0) * w;
+            let target = foot - if self.pelvis.is_some() { drop } else { Vec3::ZERO } + UP * delta * w + held;
             let pole = knee_pole(hip, knee, foot, forward);
             let turn = Quat::IDENTITY.slerp(tilt(normal, self.max_foot_angle), w);
             posed.solve(*leg, target, pole, |animated, _| turn * animated.rotation);
@@ -573,7 +608,7 @@ mod tests {
         let (mut held, dt) = (Held::default(), 1.0 / 60.0);
         // The pose slides ahead at 1 m/s, a centimetre and a half a frame.
         let at = |frame: usize| Vec2::new(frame as f32 / 60.0, 0.0);
-        let place = |held: &mut Held, frame: usize, stands: f32| at(frame) + held.follow(at(frame), stands, 0.1, dt);
+        let place = |held: &mut Held, frame: usize, stands: f32| at(frame) + held.follow(at(frame), Vec2::ZERO, stands, 0.1, dt);
         let start = place(&mut held, 0, 1.0);
         for frame in 1..6 {
             assert!(place(&mut held, frame, 1.0).distance(start) < 1e-5, "it stays");
@@ -589,6 +624,55 @@ mod tests {
         let steps: Vec<f32> = (18..40).map(|frame| { let now = place(&mut held, frame, 1.0); let step = now.distance(before); before = now; step }).collect();
         assert!(steps.iter().any(|step| *step < 1e-5), "{steps:?}");
         // Put somewhere else, it is not pulled back.
-        assert_eq!(held.follow(Vec2::new(50.0, 0.0), 1.0, 0.1, dt), Vec2::ZERO);
+        assert_eq!(held.follow(Vec2::new(50.0, 0.0), Vec2::ZERO, 1.0, 0.1, dt), Vec2::ZERO);
+    }
+
+    /// How far the foot of a leg goes from its pose in a second, on who goes at `goes` metres
+    /// per second with clips that go at `clips`, on a floor that goes at `floor`.
+    fn pulled(goes: f32, clips: f32, floor: f32) -> f32 {
+        let at = Transform::from_xyz;
+        let skeleton = Skeleton::from_bones(vec![
+            ("pelvis".into(), None, at(0.0, 0.0, 0.8)),
+            ("thigh".into(), Some(0), at(0.0, 0.1, 0.0).with_rotation(Quat::from_rotation_y(-0.35))),
+            ("calf".into(), Some(1), at(0.0, 0.0, -0.42).with_rotation(Quat::from_rotation_y(0.7))),
+            ("foot".into(), Some(2), at(0.0, 0.0, -0.42)),
+        ]);
+        let feet = FootIkRt {
+            pelvis: Some(0),
+            legs: vec![[1, 2, 3]],
+            ray_above: 0.5,
+            ray_below: 0.6,
+            max_pelvis_drop: 0.45,
+            max_foot_raise: 0.5,
+            max_foot_angle: 30.0,
+            forward: FORWARD,
+            smoothing: 0.0,
+            ground_layers: None,
+            hold: 0.1,
+            standing: vec![Some(0)],
+        };
+        let (mut state, dt, mut farthest) = (FootIkState::default(), 1.0 / 60.0, 0.0f32);
+        for frame in 0..60 {
+            let body = at((goes + floor) * dt * frame as f32, 0.0, 0.0);
+            let mut bones: Vec<Transform> = skeleton.bones.iter().map(|b| b.rest).collect();
+            let posed = world(&skeleton, &bones, body, 3).translation;
+            let (carried, going) = (Vec3::X * floor * dt, Vec3::X * clips * dt);
+            let around = Surroundings { model: body, body, airborne: false, carried, going, ..Surroundings::NOTHING };
+            feet.apply(&mut state, 1.0, &skeleton, &mut bones, &around, &[1.0], dt);
+            if frame > 20 {
+                farthest = farthest.max(world(&skeleton, &bones, body, 3).translation.distance(posed));
+            }
+        }
+        farthest
+    }
+
+    #[test]
+    fn feet_are_held_on_who_goes_as_its_clips_do() {
+        assert!(pulled(0.1, 0.0, 0.0) > 0.03, "slower clips: the foot stays while the body goes");
+        assert!(pulled(1.0, 0.0, 0.0) < 0.02, "slides without a step: {}", pulled(1.0, 0.0, 0.0));
+        assert!(pulled(0.0, 0.0, 2.0) < 1e-3, "on a platform: {}", pulled(0.0, 0.0, 2.0));
+        // On the spot, with a clip that walks.
+        assert!(goes_along(1.0, 1.0) == 0.0 && goes_along(0.5, 0.5) == 0.0 && goes_along(6.0, 6.0) == 0.0);
+        assert!(goes_along(0.4, 1.5) == 1.0 && goes_along(1.0, 5.0) == 1.0);
     }
 }

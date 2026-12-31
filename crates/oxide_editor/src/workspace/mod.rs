@@ -364,7 +364,12 @@ impl Workspace {
             return;
         }
         let id = Panels::id(kind, cx);
-        if let Some(entry) = self.locate(kind, cx) {
+        let located = self.locate(kind, cx);
+        // The panels of the main window are those of the level: a document that is in front hides them.
+        if self.active_document.is_some() && located.as_ref().is_none_or(|entry| entry.main) {
+            self.focus_document(None, cx);
+        }
+        if let Some(entry) = located {
             let _ = entry.handle.update(cx, |_, window, cx| {
                 entry.area.update(cx, |area, cx| area.select_panel(id, window, cx));
                 window.activate_window();

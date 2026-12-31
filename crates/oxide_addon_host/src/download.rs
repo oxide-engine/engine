@@ -24,6 +24,12 @@ const PART_TIMEOUT: Duration = Duration::from_secs(90);
 /// Tries in a row that brought nothing, after which the download fails.
 const TRIES: u32 = 7;
 
+/// What asks the addresses. One that starts with `https://` stays there: a server that sends
+/// elsewhere without it would let anybody on the way answer in its place.
+pub(crate) fn agent(url: &str, timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder().https_only(url.starts_with("https://")).timeout_global(Some(timeout)).build().into()
+}
+
 pub struct Download<'a> {
     pub url: &'a str,
     pub size: u64,
@@ -37,7 +43,10 @@ pub struct Download<'a> {
 
 /// The parts on disk, next to the file: `sha256`, then a number per line.
 pub fn list_path(path: &Path) -> PathBuf {
-    path.with_extension("parts")
+    // The whole name: in a folder of the user, `model.parts` may be a file of somebody else.
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".list");
+    path.with_file_name(name)
 }
 
 fn parts_on_disk(path: &Path, size: u64, sha256: &str) -> BTreeSet<u64> {
@@ -64,13 +73,30 @@ enum Answer {
     Whole,
 }
 
+/// Forgets the parts, once the file has its name or is thrown away.
+pub fn forget_parts(path: &Path) {
+    let _ = std::fs::remove_file(list_path(path));
+}
+
 impl Download<'_> {
     pub fn run(&self) -> Result<()> {
+        self.run_and_keep_parts()?;
+        forget_parts(self.path);
+        Ok(())
+    }
+
+    /// The list of the parts stays: a file that is whole but was not checked to the end is not
+    /// downloaded again. After the check, [`forget_parts`].
+    pub fn run_and_keep_parts(&self) -> Result<()> {
         self.run_with(CONNECTIONS, Duration::from_millis(500))
     }
 
     fn run_with(&self, connections: usize, wait: Duration) -> Result<()> {
         let done = parts_on_disk(self.path, self.size, self.sha256);
+        if done.is_empty() {
+            // One left by another file would say that the new one, all zeros, has its parts.
+            forget_parts(self.path);
+        }
         let file = File::options().create(true).write(true).truncate(done.is_empty()).open(self.path);
         let file = file.with_context(|| format!("cannot write {}", self.path.display()))?;
         file.set_len(self.size)?;
@@ -81,7 +107,7 @@ impl Download<'_> {
         let next = AtomicU64::new(0);
         let failure: Mutex<Option<anyhow::Error>> = Mutex::new(None);
         let whole = AtomicBool::new(false);
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(PART_TIMEOUT)).build().into();
+        let agent = agent(self.url, PART_TIMEOUT);
         let stop = || self.cancel.load(Ordering::Relaxed) || whole.load(Ordering::Relaxed) || failure.lock().unwrap().is_some();
         std::thread::scope(|scope| {
             for _ in 0..connections.min(left.len()) {
@@ -93,9 +119,7 @@ impl Download<'_> {
                             Ok(Some(Answer::Part)) => {
                                 let mut done = done.lock().unwrap();
                                 done.insert(part);
-                                let list: String = done.iter().map(|part| format!("\n{part}")).collect();
-                                // Only to spend less the next time.
-                                let _ = std::fs::write(list_path(self.path), format!("{}{list}", self.sha256));
+                                self.write_list(done.iter());
                             }
                             Ok(None) => return,
                             Err(error) => {
@@ -114,10 +138,16 @@ impl Download<'_> {
         }
         if whole.load(Ordering::Relaxed) {
             self.whole(&file)?;
+            self.write_list((0..self.size.div_ceil(PART)).collect::<Vec<_>>().iter());
         }
         file.sync_all()?;
-        let _ = std::fs::remove_file(list_path(self.path));
         Ok(())
+    }
+
+    /// Only to spend less the next time.
+    fn write_list<'a>(&self, parts: impl Iterator<Item = &'a u64>) {
+        let list: String = parts.map(|part| format!("\n{part}")).collect();
+        let _ = std::fs::write(list_path(self.path), format!("{}{list}", self.sha256));
     }
 
     /// `None` when there is no reason to go on.
@@ -171,8 +201,7 @@ impl Download<'_> {
 
     /// The file in one piece, from a server that has no parts.
     fn whole(&self, file: &File) -> Result<()> {
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60 * 60))).build().into();
-        let mut response = agent.get(self.url).call()?;
+        let mut response = agent(self.url, Duration::from_secs(60 * 60)).get(self.url).call()?;
         let mut body = response.body_mut().with_config().limit(self.size + 1).reader();
         let mut buffer = vec![0; 256 * 1024];
         let mut at = 0;
@@ -309,7 +338,7 @@ pub(crate) mod tests {
         fn assert_whole(&self) {
             assert!(std::fs::read(self.dir.join("setup.part")).unwrap() == *self.data, "the bytes are not those of the server");
             assert_eq!(self.received.load(Ordering::Relaxed), self.data.len() as u64);
-            assert!(!self.dir.join("setup.parts").exists());
+            assert_eq!(received(&self.dir.join("setup.part"), self.data.len() as u64, "sum"), self.data.len() as u64);
         }
     }
 
@@ -351,6 +380,36 @@ pub(crate) mod tests {
         try_.run(&url).unwrap();
         try_.assert_whole();
         assert_eq!(sent.load(Ordering::Relaxed), PART * 6);
+    }
+
+    #[test]
+    fn a_whole_file_is_not_asked_for_again_until_its_parts_are_forgotten() {
+        for fault in [Fault::None, Fault::NoRanges] {
+            let try_ = Try::new("kept", PART + 5);
+            try_.run(&server(try_.data.clone(), fault).0).unwrap();
+            let (url, sent) = server(try_.data.clone(), fault);
+            try_.run(&url).unwrap();
+            try_.assert_whole();
+            assert_eq!(sent.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[test]
+    fn the_parts_of_a_file_that_is_gone_do_not_count() {
+        let try_ = Try::new("stale", PART * 2);
+        try_.run(&server(try_.data.clone(), Fault::None).0).unwrap();
+        std::fs::remove_file(try_.dir.join("setup.part")).unwrap();
+        // It stops before its first part: what is on the disk has the right size and no content.
+        assert!(try_.run_with(&server(try_.data.clone(), Fault::Dies(0)).0, 1).is_err());
+        assert_eq!(received(&try_.dir.join("setup.part"), PART * 2, "sum"), 0);
+    }
+
+    #[test]
+    fn a_safe_address_does_not_lead_to_one_that_is_not() {
+        let (url, _) = server(sample(10), Fault::None);
+        let refused = agent("https://example.com/release.json", PART_TIMEOUT).get(&url).call();
+        assert!(matches!(refused, Err(ureq::Error::RequireHttpsOnly(_))), "{refused:?}");
+        assert!(agent(&url, PART_TIMEOUT).get(&url).call().is_ok(), "a server on this computer, to try things with");
     }
 
     #[test]

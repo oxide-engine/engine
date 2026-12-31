@@ -1,15 +1,16 @@
-//! Edit > Add-ons: what is installed, on or off, the settings, the large files. Installing,
-//! accepting a licence and removing are questions to the user, asked here and nowhere else:
-//! a method of the control API can open the question, not answer it.
+//! Edit > Add-ons: what is installed, on or off, the settings, the large files, the newer
+//! versions. Installing, using a folder, accepting a licence and removing are questions to the
+//! user, asked here and nowhere else: a method of the control API can open the question, not
+//! answer it.
 
 use super::panel::AddonPanel;
 use super::{Health, Spot, global, icon_name};
 use crate::i18n::{tr, trf};
 use crate::toasts::Toast;
 use crate::{icons, ui};
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Global, PathPromptOptions, Render, SharedString, Subscription, Window, WindowHandle, div,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, Global, PathPromptOptions, Render, SharedString, Subscription, Window, WindowHandle, div,
     prelude::*, px, rgb,
 };
 use gpui_component::button::Button;
@@ -18,12 +19,13 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Root, Sizable as _};
 use oxide_addon_host::fetch::gigabytes;
-use oxide_addon_host::{Addon, Staged};
+use oxide_addon_host::store::read_package;
+use oxide_addon_host::{Addon, Staged, Store};
 use oxide_protocol::addon::view::Element;
-use oxide_protocol::addon::{DownloadDef, DownloadState, DownloadStatus, LicenseDef, SettingDef, SettingType};
+use oxide_protocol::addon::{DownloadDef, DownloadState, DownloadStatus, LicenseDef, Manifest, SettingDef, SettingType, version_order};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -38,15 +40,70 @@ enum Question {
     /// A package that is coming, or being unpacked.
     Preparing { what: String, received: Arc<AtomicU64>, cancel: Arc<AtomicBool> },
     Install(Box<Staged>),
+    Link(Box<Link>),
     Licenses { addon: String, download: DownloadDef, texts: Vec<(LicenseDef, String)>, room: Option<u64> },
     Remove { addon: String, name: String, data: u64 },
+}
+
+impl Question {
+    /// Also while a package is being prepared: its question is about to appear under the pointer.
+    fn is_for_a_person(&self) -> bool {
+        match self {
+            Question::None | Question::Address { .. } => false,
+            Question::Preparing { .. } | Question::Install(_) | Question::Link(_) | Question::Licenses { .. } | Question::Remove { .. } => true,
+        }
+    }
+}
+
+/// A folder to use as it is: it turns on a program, as an installation does.
+struct Link {
+    folder: PathBuf,
+    manifest: Manifest,
+    license: Option<String>,
+    /// Where the one that it takes the place of is.
+    instead_of: Option<PathBuf>,
+}
+
+impl Link {
+    /// `None` if the folder is in use already: there is nothing to ask.
+    fn ask(store: &Store, folder: &Path) -> Result<Option<Self>> {
+        let manifest = read_package(folder)?;
+        if store.is_linked_to(&manifest.id, folder)? {
+            return Ok(None);
+        }
+        let license = manifest.license.as_ref().and_then(|license| std::fs::read_to_string(folder.join(license)).ok());
+        let instead_of = store.get(&manifest.id).ok().map(|addon| addon.folder);
+        Ok(Some(Self { folder: folder.to_owned(), manifest, license, instead_of }))
+    }
+}
+
+/// The value that a text box had from the settings.
+struct Followed(String);
+
+impl Followed {
+    /// The setting is `now`: the text for the box, if it has to change. What the user is
+    /// writing in it stays.
+    fn news(&mut self, in_box: &str, now: &str) -> Option<String> {
+        (self.0 != now && self.0 == in_box).then(|| {
+            now.clone_into(&mut self.0);
+            now.to_owned()
+        })
+    }
+
+    /// The user leaves the box: the text, if he wrote something.
+    fn left(&mut self, in_box: &str) -> Option<String> {
+        (self.0 != in_box).then(|| {
+            in_box.clone_into(&mut self.0);
+            in_box.to_owned()
+        })
+    }
 }
 
 struct AddonsView {
     chosen: Option<String>,
     question: Question,
     /// The text boxes of the settings, by add-on and setting.
-    inputs: HashMap<String, (Entity<InputState>, Subscription)>,
+    inputs: HashMap<String, (Entity<InputState>, Followed, Subscription)>,
     error: Option<String>,
     _observe: Subscription,
 }
@@ -71,6 +128,7 @@ fn view(cx: &mut App) -> Option<Entity<AddonsView>> {
     });
     let view = made?;
     cx.set_global(OpenAddons(opened.ok()?, view.clone()));
+    super::look_for_updates(cx);
     Some(view)
 }
 
@@ -83,10 +141,9 @@ pub fn handle(name: &str, cx: &App) -> Option<WindowHandle<Root>> {
     }
 }
 
-/// It asks for an install, a licence or a removal: no method of the control API answers.
+/// It asks for an install, a folder, a licence or a removal: no method of the control API answers.
 pub fn asks_the_user(cx: &App) -> bool {
-    let question = cx.try_global::<OpenAddons>().map(|open| &open.1.read(cx).question);
-    matches!(question, Some(Question::Install(_) | Question::Licenses { .. } | Question::Remove { .. }))
+    cx.try_global::<OpenAddons>().is_some_and(|open| open.1.read(cx).question.is_for_a_person())
 }
 
 pub fn open(addon: Option<String>, cx: &mut App) {
@@ -114,6 +171,25 @@ pub fn turn(id: &str, on: bool, cx: &mut App) {
 pub enum Origin {
     File(PathBuf),
     Address(String),
+    /// The address of an add-on that is there.
+    Update { addon: String, address: String },
+}
+
+/// A question that comes from an agent or from an add-on never takes the place of one that
+/// the user is reading: the answer would go to the other.
+pub fn free_to_ask(cx: &App) -> Result<()> {
+    ensure!(!asks_the_user(cx), "the Add-ons window is already asking the user something");
+    Ok(())
+}
+
+/// An add-on needs its files.
+pub fn need_download(id: &str, download: &str, cx: &mut App) -> Result<()> {
+    let open = cx.try_global::<OpenAddons>().map(|open| open.1.clone());
+    if open.is_some_and(|view| matches!(&view.read(cx).question, Question::Licenses { addon, download: def, .. } if addon == id && def.id == download)) {
+        return Ok(());
+    }
+    free_to_ask(cx)?;
+    ask_download(id, download, cx)
 }
 
 /// Unpacks, or downloads, a package, and asks the user.
@@ -123,7 +199,7 @@ pub fn ask_install(origin: Origin, cx: &mut App) {
     let (received, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
     let what = match &origin {
         Origin::File(file) => file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        Origin::Address(address) => address.clone(),
+        Origin::Address(address) | Origin::Update { address, .. } => address.clone(),
     };
     view.update(cx, |view, cx| {
         view.error = None;
@@ -136,6 +212,14 @@ pub fn ask_install(origin: Origin, cx: &mut App) {
             match origin {
                 Origin::File(file) => store.prepare_zip(&file, &file.to_string_lossy()),
                 Origin::Address(address) => store.prepare_address(&address, &received, &stopped),
+                Origin::Update { addon, address } => {
+                    let staged = store.prepare_address(&address, &received, &stopped)?;
+                    ensure!(staged.manifest.id == addon, "{address} is for another add-on, \"{}\"", staged.manifest.id);
+                    // It may have been taken back since it was announced.
+                    let newer = staged.replaces.as_ref().is_none_or(|before| version_order(&staged.manifest.version, before).is_gt());
+                    ensure!(newer, "there is no newer version any more: {address} has version {}", staged.manifest.version);
+                    Ok(staged)
+                }
             }
         });
         let prepared = prepared.await;
@@ -157,6 +241,45 @@ pub fn ask_install(origin: Origin, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Asks to install the newer version of an add-on.
+fn ask_update(id: &str, cx: &mut App) {
+    let address = global(cx).read(cx).addon(id).and_then(|addon| addon.manifest.as_ref().ok()?.update.clone());
+    if let Some(address) = address {
+        ask_install(Origin::Update { addon: id.to_owned(), address }, cx);
+    }
+}
+
+/// Asks to use the package in a folder, unless it is in use already.
+fn ask_link(folder: &Path, cx: &mut App) {
+    let store = global(cx).read(cx).store().cloned();
+    match store.context("no folder for the add-ons").and_then(|store| Link::ask(&store, folder)) {
+        Ok(None) => use_folder(folder, cx),
+        Ok(Some(link)) => {
+            let Some(view) = view(cx) else { return };
+            view.update(cx, |view, cx| {
+                view.no_question(cx);
+                view.question = Question::Link(Box::new(link));
+            });
+        }
+        Err(error) => cannot_use(&error, cx),
+    }
+}
+
+fn use_folder(folder: &Path, cx: &mut App) {
+    let store = global(cx).read(cx).store().cloned();
+    match store.context("no folder for the add-ons").and_then(|store| store.link(folder)) {
+        Ok(addon) => {
+            super::refresh(cx);
+            open(Some(addon.id), cx);
+        }
+        Err(error) => cannot_use(&error, cx),
+    }
+}
+
+fn cannot_use(error: &anyhow::Error, cx: &mut App) {
+    Toast::error(tr("Cannot use the folder")).text(format!("{error:#}")).show(cx);
 }
 
 /// Asks for a download of an add-on: with licences to accept it opens the question.
@@ -187,38 +310,52 @@ impl AddonsView {
             // The version that is there may be running from the same folder.
             super::stop(&id, cx);
             let store = global(cx).read(cx).store().cloned();
-            let installed = store.context("no folder for the add-ons").and_then(|store| {
-                // Its files are free a moment after it ends.
-                let mut tries = 0;
-                loop {
-                    if staged.replaces.as_ref() != Some(&staged.manifest.version) || tries == 20 || store.is_free(&staged) {
-                        return store.install(*staged);
+            cx.spawn(async move |cx| {
+                // It waits for the program to end.
+                let installed = cx.background_executor().spawn(async move { store.context("no folder for the add-ons")?.install(*staged) }).await;
+                cx.update(|cx| {
+                    match installed {
+                        Ok(addon) => drop(Toast::success(trf("{name} is installed", &[("name", &addon.name())])).show(cx)),
+                        Err(error) => drop(Toast::error(tr("Cannot install the add-on")).text(format!("{error:#}")).show(cx)),
                     }
-                    tries += 1;
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-            });
-            match installed {
-                Ok(addon) => {
-                    Toast::success(trf("{name} is installed", &[("name", &addon.name())])).show(cx);
-                }
-                Err(error) => {
-                    Toast::error(tr("Cannot install the add-on")).text(format!("{error:#}")).show(cx);
-                }
+                    super::refresh(cx);
+                });
+            })
+            .detach();
+        });
+        cx.notify();
+    }
+
+    fn accept_link(&mut self, cx: &mut Context<Self>) {
+        let Question::Link(link) = std::mem::replace(&mut self.question, Question::None) else { return };
+        cx.defer(move |cx| {
+            // The package may have changed while the question was open: what was not on the screen
+            // is asked.
+            if read_package(&link.folder).is_ok_and(|now| now == link.manifest) {
+                use_folder(&link.folder, cx);
+            } else {
+                ask_link(&link.folder, cx);
             }
-            super::refresh(cx);
         });
         cx.notify();
     }
 
     fn accept_download(&mut self, cx: &mut Context<Self>) {
-        let Question::Licenses { addon, download, .. } = std::mem::replace(&mut self.question, Question::None) else { return };
+        let Question::Licenses { addon, download, texts, .. } = std::mem::replace(&mut self.question, Question::None) else { return };
         cx.defer(move |cx| {
             let store = global(cx).read(cx).store().cloned();
             let started = store.context("no folder for the add-ons").and_then(|store| {
-                store.accept(&store.get(&addon)?, &download)?;
+                store.accept(&addon, &download.id, &texts)?;
                 super::refresh(cx);
-                super::start_download(&addon, &download.id, cx)
+                // The add-on may have changed while the question was open: what was not on the
+                // screen is asked.
+                let now = store.get(&addon)?;
+                let same = now.manifest.as_ref().is_ok_and(|manifest| manifest.downloads.contains(&download));
+                if same && now.licenses_to_accept(&download)?.is_empty() {
+                    super::start_download(&addon, &download.id, cx)
+                } else {
+                    ask_download(&addon, &download.id, cx)
+                }
             });
             if let Err(error) = started {
                 Toast::error(trf("{name} did not start", &[("name", &download.name)])).text(format!("{error:#}")).show(cx);
@@ -232,18 +369,19 @@ impl AddonsView {
         self.chosen = None;
         cx.defer(move |cx| {
             super::stop(&addon, cx);
+            let fetches = super::drop_downloads(&addon, cx);
             let store = global(cx).read(cx).store().cloned();
-            // A moment for its files to be free.
             cx.spawn(async move |cx| {
-                let mut removed = Err(anyhow::anyhow!("no folder for the add-ons"));
+                // A connection that is silent may see late that it has to stop: the files can go
+                // under it.
                 for _ in 0..30 {
-                    cx.background_executor().timer(Duration::from_millis(100)).await;
-                    let (store, addon) = (store.clone(), addon.clone());
-                    removed = cx.background_executor().spawn(async move { store.context("no folder for the add-ons")?.remove(&addon, with_data) }).await;
-                    if removed.is_ok() {
+                    if !fetches.iter().any(|fetch| fetch.is_going()) {
                         break;
                     }
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
                 }
+                // It waits for the program to end.
+                let removed = cx.background_executor().spawn(async move { store.context("no folder for the add-ons")?.remove(&addon, with_data) }).await;
                 cx.update(|cx| {
                     match removed {
                         Ok(()) => drop(Toast::success(trf("{name} was removed", &[("name", &name)])).show(cx)),
@@ -284,6 +422,16 @@ impl AddonsView {
         let on = self.chosen.as_ref() == Some(&addon.id);
         let icon = addon.manifest.as_ref().map_or("add-on", |manifest| icon_name(&addon.id, &manifest.icon));
         let (state, color) = health_text(health);
+        let update = global(cx).read(cx).update_of(&addon.id).map(|version| {
+            let id = addon.id.clone();
+            let button = ui::tool_button(SharedString::from(format!("update-{id}")), tr("Update…"), false, move |_, _, cx| {
+                // The row under it would take the question away.
+                cx.stop_propagation();
+                let id = id.clone();
+                cx.defer(move |cx| ask_update(&id, cx));
+            });
+            div().flex().flex_wrap().items_center().gap_1().pt_1().text_xs().child(trf("Version {version} is available", &[("version", &version)])).child(button)
+        });
         div()
             .id(SharedString::from(addon.id.clone()))
             .flex()
@@ -300,7 +448,8 @@ impl AddonsView {
                     .flex_1()
                     .min_w(px(0.))
                     .child(div().text_sm().whitespace_nowrap().overflow_hidden().text_ellipsis().child(addon.name().to_owned()))
-                    .child(div().text_xs().text_color(rgb(color)).child(state)),
+                    .child(div().text_xs().text_color(rgb(color)).child(state))
+                    .children(update),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.chosen = Some(id.clone());
@@ -327,7 +476,7 @@ impl AddonsView {
         if enabled && addon.manifest.is_ok() {
             buttons = buttons.child(button("addon-restart", tr("Restart"), &id, super::restart));
             if super::global(cx).read(cx).pid(&id).is_some() {
-                buttons = buttons.child(button("addon-stop", tr("Stop"), &id, super::stop));
+                buttons = buttons.child(button("addon-stop", tr("Stop"), &id, super::halt));
             }
         }
         let (name, own) = (addon.name().to_owned(), id.clone());
@@ -492,7 +641,10 @@ impl AddonsView {
     }
 
     fn input(&mut self, key: &str, text: &str, window: &mut Window, cx: &mut Context<Self>, done: impl Fn(&mut Self, String, &mut Context<Self>) + 'static) -> Entity<InputState> {
-        if let Some((input, _)) = self.inputs.get(key) {
+        if let Some((input, followed, _)) = self.inputs.get_mut(key) {
+            if let Some(news) = followed.news(&input.read(cx).value(), text) {
+                input.update(cx, |input, cx| input.set_value(news, window, cx));
+            }
             return input.clone();
         }
         let input = cx.new(|cx| {
@@ -500,14 +652,16 @@ impl AddonsView {
             input.set_value(text.to_owned(), window, cx);
             input
         });
-        let own = input.clone();
-        let subscription = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                let text = own.read(cx).value().to_string();
+        let own = key.to_owned();
+        let subscription = cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
+                && let Some((_, followed, _)) = this.inputs.get_mut(&own)
+                && let Some(text) = followed.left(&input.read(cx).value())
+            {
                 done(this, text, cx);
             }
         });
-        self.inputs.insert(key.to_owned(), (input.clone(), subscription));
+        self.inputs.insert(key.to_owned(), (input.clone(), Followed(text.to_owned()), subscription));
         input
     }
 
@@ -534,6 +688,24 @@ impl AddonsView {
         };
         let mut card = div().w(px(560.)).flex().flex_col().gap_3().p_4().bg(rgb(0x262626)).border_1().border_color(rgb(0x4a4a4a)).rounded(px(6.)).shadow_lg();
         let title = |text: String| div().text_base().font_weight(FontWeight::SEMIBOLD).child(text);
+        // What a program is, for who decides whether to let it in.
+        let program = |card: Div, what: String, manifest: &Manifest, lines: Vec<(SharedString, String)>, license: Option<String>| {
+            let publisher = if manifest.publisher.is_empty() { tr("Unknown").to_string() } else { manifest.publisher.clone() };
+            let line = |(label, text): (SharedString, String)| div().flex().gap_2().text_xs().child(div().w(px(80.)).text_color(rgb(ui::TEXT_DIM)).child(label)).child(div().flex_1().child(text));
+            card.child(title(what))
+                .child(div().text_sm().child(manifest.description.clone()))
+                .child(line((tr("Publisher"), publisher)))
+                .children(lines.into_iter().map(line))
+                .child(
+                    div()
+                        .p_2()
+                        .rounded(px(3.))
+                        .bg(rgb(0x3a3320))
+                        .text_xs()
+                        .child(tr("An add-on is a program that runs with your rights: it can read your files, use the network and start other programs. Install only those of people you trust.")),
+                )
+                .children(license.map(page))
+        };
         card = match &self.question {
             Question::None => return None,
             Question::Address { input, .. } => card
@@ -557,22 +729,16 @@ impl AddonsView {
                     Some(version) => trf("{name} {new} takes the place of {old}", &[("name", &manifest.name), ("new", &manifest.version), ("old", version)]),
                     None => trf("Install {name} {version}?", &[("name", &manifest.name), ("version", &manifest.version)]),
                 };
-                let line = |label: SharedString, text: String| div().flex().gap_2().text_xs().child(div().w(px(80.)).text_color(rgb(ui::TEXT_DIM)).child(label)).child(div().flex_1().child(text));
-                card.child(title(what))
-                    .child(div().text_sm().child(manifest.description.clone()))
-                    .child(line(tr("Publisher"), manifest.publisher.clone()))
-                    .child(line(tr("From"), staged.origin.clone()))
-                    .child(line(tr("Size"), gigabytes(staged.size())))
-                    .child(
-                        div()
-                            .p_2()
-                            .rounded(px(3.))
-                            .bg(rgb(0x3a3320))
-                            .text_xs()
-                            .child(tr("An add-on is a program that runs with your rights: it can read your files, use the network and start other programs. Install only those of people you trust.")),
-                    )
-                    .children(staged.license().map(page))
+                let lines = vec![(tr("From"), staged.origin.clone()), (tr("Size"), gigabytes(staged.size()))];
+                program(card, what, manifest, lines, staged.license())
                     .child(div().flex().justify_end().gap_2().child(cancel(cx)).child(yes("install-ok", tr("Install"), crate::create_asset::GREEN).on_click(cx.listener(|this, _, _, cx| this.accept_install(cx)))))
+            }
+            Question::Link(link) => {
+                let what = trf("Use {name} {version} from this folder?", &[("name", &link.manifest.name), ("version", &link.manifest.version)]);
+                let mut lines = vec![(tr("Folder"), link.folder.display().to_string())];
+                lines.extend(link.instead_of.as_ref().map(|old| (tr("Instead of"), old.display().to_string())));
+                program(card, what, &link.manifest, lines, link.license.clone())
+                    .child(div().flex().justify_end().gap_2().child(cancel(cx)).child(yes("link-ok", tr("Use It"), crate::create_asset::GREEN).on_click(cx.listener(|this, _, _, cx| this.accept_link(cx)))))
             }
             Question::Licenses { download, texts, room, .. } => {
                 let room = room.map(|room| trf("{size} to download, {free} free on the disk", &[("size", &gigabytes(download.size())), ("free", &gigabytes(room))])).unwrap_or_default();
@@ -671,6 +837,7 @@ fn health_text(health: &Health) -> (SharedString, u32) {
         Health::Running => (tr("Running"), 0x4caf6a),
         Health::NotAnswering => (tr("Not answering"), 0xe0b040),
         Health::Stopped(_) => (tr("Stopped by itself"), ui::ERROR),
+        Health::Halted => (tr("Stopped"), ui::TEXT_DIM),
     }
 }
 
@@ -693,20 +860,7 @@ fn pick_file(cx: &mut App) {
 
 fn pick_link(cx: &mut App) {
     let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr("Choose the folder with the .oxideplugin file")) };
-    pick(
-        options,
-        |path, cx| {
-            let store = global(cx).read(cx).store().cloned();
-            match store.context("no folder for the add-ons").and_then(|store| store.link(&path)) {
-                Ok(addon) => {
-                    super::refresh(cx);
-                    open(Some(addon.id), cx);
-                }
-                Err(error) => drop(Toast::error(tr("Cannot use the folder")).text(format!("{error:#}")).show(cx)),
-            }
-        },
-        cx,
-    );
+    pick(options, |path, cx| ask_link(&path, cx), cx);
 }
 
 fn pick_folder(id: String, download: String, cx: &mut App) {
@@ -715,9 +869,11 @@ fn pick_folder(id: String, download: String, cx: &mut App) {
         options,
         move |path, cx| {
             let store = global(cx).read(cx).store().cloned();
-            let changed = store.context("no folder for the add-ons").and_then(|store| store.change(&id, |entry| entry.downloads.entry(download).or_default().folder = Some(path)));
-            if let Err(error) = changed {
-                Toast::error(tr("Cannot change the folder")).text(format!("{error:#}")).show(cx);
+            let changed = store.context("no folder for the add-ons").and_then(|store| store.change(&id, |entry| entry.downloads.entry(download.clone()).or_default().folder = Some(path)));
+            match changed {
+                // How it went in the other folder says nothing of this one.
+                Ok(()) => super::forget_download(&id, &download, cx),
+                Err(error) => drop(Toast::error(tr("Cannot change the folder")).text(format!("{error:#}")).show(cx)),
             }
             super::refresh(cx);
         },
@@ -953,6 +1109,48 @@ fn values(view: &Element) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_that_is_coming_is_a_question_already() {
+        assert!(!Question::None.is_for_a_person());
+        assert!(Question::Preparing { what: "a.zip".into(), received: Arc::default(), cancel: Arc::default() }.is_for_a_person());
+        assert!(Question::Remove { addon: "acme.sway".into(), name: "Sway".into(), data: 0 }.is_for_a_person());
+    }
+
+    #[test]
+    fn a_folder_is_asked_the_first_time_and_when_it_is_another() {
+        let base = std::env::temp_dir().join(format!("oxide_addon_link_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store::new(oxide_addon_host::Folders::in_folder(&base.join("user")));
+        let [first, second] = ["first", "second"].map(|name| {
+            let folder = base.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let manifest = "id = \"acme.sway\"\nname = \"Sway\"\nversion = \"1.0.0\"\napi = 1\nprogram = \"a.exe\"\nlicense = \"license.txt\"\n";
+            std::fs::write(folder.join("Sway.oxideplugin"), manifest).unwrap();
+            std::fs::write(folder.join("license.txt"), "be good").unwrap();
+            folder
+        });
+        let asked = Link::ask(&store, &first).unwrap().unwrap();
+        assert_eq!((asked.manifest.name.as_str(), asked.license.as_deref(), &asked.instead_of), ("Sway", Some("be good"), &None));
+        assert!(store.list().unwrap().is_empty(), "nothing is used before the user accepts");
+        assert!(Question::Link(Box::new(asked)).is_for_a_person());
+        store.link(&first).unwrap();
+        assert!(Link::ask(&store, &first).unwrap().is_none());
+        assert_eq!(Link::ask(&store, &second).unwrap().unwrap().instead_of, Some(first));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_box_follows_its_setting_and_writes_only_what_is_typed() {
+        let mut followed = Followed("5".into());
+        assert_eq!(followed.left("5"), None, "left as it was");
+        assert_eq!(followed.news("5", "8").as_deref(), Some("8"), "set by somebody else");
+        assert_eq!(followed.left("8"), None);
+        assert_eq!(followed.news("80", "9"), None, "the user is writing");
+        assert_eq!(followed.left("80").as_deref(), Some("80"));
+        // Out of its limits, and so refused: the box goes back.
+        assert_eq!(followed.news("80", "9").as_deref(), Some("9"));
+    }
 
     #[test]
     fn a_dialog_gives_back_what_was_chosen() {

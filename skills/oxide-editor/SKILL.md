@@ -111,7 +111,7 @@ first call: they are many and they grow with the engine.
 | Sky, weather, water, zones with their own mood | `weather.state`, `weather.set preset=rain`, `water.query`, `zone.state` |
 | Materials (`.oxmat`) as graphs, and their instances | `material.node_types`, `material.new`, `material.set`, `material.assign` |
 | Effects, interface, texts in more languages, sounds, music | `effect.set`, `ui.set`, `strings.set`, `wave.edit`, `music.state` |
-| Animation of characters (`.oxanim`): graph of the pose, state machines, blend spaces, motion matching (`docs/motion-matching.md`) | `animation.graph`, `animation.edit`, `animation.open place=<Body/Fall>`, `animation.preview` (`steer` sends a character with motion matching around), `animation.inspect` (states, weights and curves of a character while it plays) |
+| Animation of characters (`.oxanim`): graph of the pose, state machines, blend spaces, motion matching (`docs/motion-matching.md`) | `animation.graph`, `animation.edit` (its op `add_clips` takes the animations of another file), `animation.open place=<Body/Fall>`, `animation.preview` (`steer` sends a character with motion matching around), `animation.inspect` (states, weights and curves of a character while it plays) |
 | Add-ons of the editor and what they do | `addon.list`, `command.list` (theirs have `args`), `command.run command=<addon>.<id> <arg>=… wait=true`, `task.list`, `task.wait`, `addon.view` / `addon.event` (their panels as data). Installing and accepting licences is for the user: `addon.open` shows the question |
 | Characters that decide by themselves | `ai.debug`, `ai.query.run` |
 | Large levels, loaded in tiles around who looks | `world.state`, `world.go x=<m> y=<m>`, `world.why name=<entity>` (why it is or is not loaded) |

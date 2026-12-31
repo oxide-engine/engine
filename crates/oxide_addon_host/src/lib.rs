@@ -4,10 +4,12 @@
 //! - [`store`]: what is installed or linked, on or off, its settings; packages in and out;
 //! - [`program`]: an add-on that runs, with its pipes;
 //! - [`fetch`]: its large files, with licences and checksums;
-//! - [`download`]: a file from a server that breaks (also the updates of the editor).
+//! - [`download`]: a file from a server that breaks (also the updates of the editor);
+//! - [`lock`]: one at a time, among the editors that are open.
 
 pub mod download;
 pub mod fetch;
+pub mod lock;
 pub mod program;
 pub mod store;
 

@@ -2,10 +2,12 @@
 //!
 //! A download goes on from where it had stopped, also in another editor; a file gets its name
 //! only once its checksum is right; files already there, from another program or put there by
-//! the user, are checked and used. The licences are asked before, by whoever starts it
+//! the user, are checked and used. In a folder chosen by the user a file that is another one is
+//! never touched: the download says which it is, and stops. The licences are asked before, by whoever starts it
 //! ([`crate::Addon::licenses_to_accept`]).
 
-use crate::download::{Download, checksum_unless, received};
+use crate::download::{Download, checksum_unless, forget_parts, received};
+use crate::lock::Lock;
 use crate::store::{Addon, DownloadEntry, Stamp, Store};
 use anyhow::{Context as _, Result, bail, ensure};
 use oxide_protocol::addon::{DownloadDef, DownloadState, DownloadStatus, FileDef};
@@ -14,14 +16,24 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Room that stays free on the disk.
 const MARGIN: u64 = 512 * 1024 * 1024;
 
-fn partial(path: &Path) -> PathBuf {
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
-    name.push(".part");
+    name.push(suffix);
     PathBuf::from(name)
+}
+
+/// Names that no other program gives: the folder may be one where the user keeps other files.
+fn partial(path: &Path) -> PathBuf {
+    with_suffix(path, ".oxide-part")
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    with_suffix(path, ".oxide-lock")
 }
 
 /// `true` if the file is the one that was checked.
@@ -63,6 +75,8 @@ pub fn free_space(folder: &Path) -> Option<u64> {
 pub struct Fetch {
     def: DownloadDef,
     folder: PathBuf,
+    /// The folder is in the data of the add-on: nothing in it is of the user.
+    own_folder: bool,
     /// Of the files that are done, and of the one that is coming.
     done: AtomicU64,
     current: AtomicU64,
@@ -77,6 +91,7 @@ impl Fetch {
         let entry = addon.entry.downloads.get(&def.id).cloned().unwrap_or_default();
         let fetch = Arc::new(Self {
             def: def.clone(),
+            own_folder: folder.starts_with(store.data_folder(&addon.id)),
             folder,
             done: AtomicU64::new(0),
             current: AtomicU64::new(0),
@@ -87,8 +102,9 @@ impl Fetch {
         std::thread::spawn(move || {
             let mut checked = BTreeMap::new();
             let result = own.run(&entry, &mut checked);
-            // Also when it fails: the files that are right need not be read again.
-            let written = store.change(&id, |entry| entry.downloads.entry(own.def.id.clone()).or_default().checked = checked);
+            // Also when it fails: the files that are right need not be read again. Those it did
+            // not get to may have been checked before, or by another editor.
+            let written = store.change(&id, |entry| entry.downloads.entry(own.def.id.clone()).or_default().checked.extend(checked));
             *own.status.lock().unwrap() = match result.and(written) {
                 Ok(()) => (DownloadStatus::Ready, None),
                 Err(_) if own.cancel.load(Ordering::Relaxed) => (DownloadStatus::Paused, None),
@@ -102,6 +118,11 @@ impl Fetch {
     /// It stops soon; what has come stays for the next time.
     pub fn pause(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// `false` once its thread has nothing more to do with the files.
+    pub fn is_going(&self) -> bool {
+        matches!(self.status.lock().unwrap().0, DownloadStatus::Downloading | DownloadStatus::Checking)
     }
 
     pub fn state(&self) -> DownloadState {
@@ -126,23 +147,31 @@ impl Fetch {
         let mut missing = Vec::new();
         for file in &self.def.files {
             let path = self.folder.join(&file.path);
+            let found = Stamp::of(&path, "");
             let right = is_checked(&self.folder, file, entry) || self.has_right_sum(&path, file)?;
             if right {
                 self.finish(&path, file, checked);
             } else {
-                missing.push((path, file));
+                self.is_free(&path)?;
+                missing.push((path, file, found));
             }
         }
-        let to_come: u64 = missing.iter().map(|(path, file)| file.size - received(&partial(path), file.size, &file.sha256)).sum();
+        let to_come: u64 = missing.iter().map(|(path, file, _)| file.size - received(&partial(path), file.size, &file.sha256)).sum();
         // A download that was interrupted has its whole size on the disk already.
-        let to_write: u64 = missing.iter().filter(|(path, _)| !partial(path).exists()).map(|(_, file)| file.size).sum();
+        let to_write: u64 = missing.iter().filter(|(path, ..)| !partial(path).exists()).map(|(_, file, _)| file.size).sum();
         if let Some(free) = free_space(&self.folder) {
             ensure!(to_come == 0 || free > to_write.saturating_add(MARGIN), "there is not enough room on the disk: it needs {}, and {} are free", gigabytes(to_write + MARGIN), gigabytes(free));
         }
-        for (path, file) in missing {
-            self.fetch(&path, file)?;
+        for (path, file, found) in missing {
+            self.fetch(&path, file, found)?;
             self.finish(&path, file, checked);
         }
+        Ok(())
+    }
+
+    /// An error if a file of the user is where one of the download goes.
+    fn is_free(&self, path: &Path) -> Result<()> {
+        ensure!(self.own_folder || !path.exists(), "{} is another file, and it is not replaced: move it elsewhere, or choose another folder", path.display());
         Ok(())
     }
 
@@ -167,20 +196,33 @@ impl Fetch {
         }
     }
 
-    fn fetch(&self, path: &Path, file: &FileDef) -> Result<()> {
+    /// `found`: what was in its place when it was looked at.
+    fn fetch(&self, path: &Path, file: &FileDef, found: Option<Stamp>) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let part = partial(path);
         let name = &file.path;
+        // Two that write the same parts would each spoil those of the other.
+        let lock = Lock::take(&lock_path(path), Duration::from_millis(500)).with_context(|| format!("cannot write in {}", self.folder.display()))?;
+        let _lock = lock.with_context(|| format!("\"{name}\" is being downloaded already, by another editor"))?;
+        // The other one may have finished in the meantime.
+        if Stamp::of(path, "") != found && self.has_right_sum(path, file)? {
+            return Ok(());
+        }
         Download { url: &file.url, size: file.size, sha256: &file.sha256, path: &part, received: &self.current, cancel: &self.cancel }
-            .run()
+            .run_and_keep_parts()
             .with_context(|| format!("\"{name}\" did not come"))?;
         if !self.has_right_sum(&part, file)? {
             let _ = std::fs::remove_file(&part);
+            forget_parts(&part);
             bail!("\"{name}\" is not the file that was expected: its checksum is another");
         }
-        std::fs::rename(&part, path).with_context(|| format!("cannot write {}", path.display()))
+        // It took a while: something may have been put there.
+        self.is_free(path)?;
+        std::fs::rename(&part, path).with_context(|| format!("cannot write {}", path.display()))?;
+        forget_parts(&part);
+        Ok(())
     }
 }
 
@@ -200,7 +242,6 @@ mod tests {
     use crate::store::Folders;
     use sha2::{Digest as _, Sha256};
     use std::sync::mpsc::channel;
-    use std::time::Duration;
 
     struct Place {
         folder: PathBuf,
@@ -250,6 +291,15 @@ mod tests {
             receiver.recv_timeout(Duration::from_secs(60)).unwrap()
         }
 
+        /// The user chooses a folder, with this file in it.
+        fn choose_folder(&self, content: &[u8]) -> PathBuf {
+            let own = self.folder.join("my models");
+            std::fs::create_dir_all(own.join("sub")).unwrap();
+            std::fs::write(own.join("sub/model.bin"), content).unwrap();
+            self.store.change("acme.sway", |entry| entry.downloads.entry("models".into()).or_default().folder = Some(own.clone())).unwrap();
+            own.join("sub/model.bin")
+        }
+
         fn model(&self) -> PathBuf {
             self.folder.join("addon-data/acme.sway/models/sub/model.bin")
         }
@@ -277,10 +327,7 @@ mod tests {
     #[test]
     fn a_file_of_the_user_is_checked_and_used() {
         let (place, sent) = Place::new("own", 100_000, Fault::None);
-        let own = place.folder.join("my models");
-        std::fs::create_dir_all(own.join("sub")).unwrap();
-        std::fs::write(own.join("sub/model.bin"), &*place.data).unwrap();
-        place.store.change("acme.sway", |entry| entry.downloads.entry("models".into()).or_default().folder = Some(own)).unwrap();
+        place.choose_folder(&place.data);
         assert_eq!(place.on_disk().state, DownloadStatus::Paused, "it is there, not checked yet");
         assert_eq!(place.fetch().state, DownloadStatus::Ready);
         assert_eq!(sent.load(Ordering::Relaxed), 0);
@@ -295,6 +342,66 @@ mod tests {
         assert_ne!(place.on_disk().state, DownloadStatus::Ready);
         assert_eq!(place.fetch().state, DownloadStatus::Ready);
         assert_eq!(std::fs::read(place.model()).unwrap(), *place.data);
+    }
+
+    #[test]
+    fn another_file_of_the_user_is_never_replaced() {
+        let (place, sent) = Place::new("theirs", 100_000, Fault::None);
+        for content in [vec![7; 100_000], b"a short one".to_vec()] {
+            let theirs = place.choose_folder(&content);
+            let state = place.fetch();
+            assert_eq!(state.state, DownloadStatus::Failed);
+            let error = state.error.unwrap();
+            assert!(error.contains(&*theirs.to_string_lossy()), "it says which file: {error}");
+            assert_eq!(std::fs::read(&theirs).unwrap(), content);
+        }
+        assert_eq!(sent.load(Ordering::Relaxed), 0, "it stops before downloading");
+    }
+
+    #[test]
+    fn a_check_that_was_interrupted_does_not_download_again() {
+        let (place, sent) = Place::new("check", 100_000, Fault::None);
+        // As it is when the editor closes between the last byte and the end of the check.
+        let part = partial(&place.model());
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        let file = place.addon().1.files[0].clone();
+        let (received, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
+        Download { url: &file.url, size: file.size, sha256: &file.sha256, path: &part, received: &received, cancel: &cancel }.run_and_keep_parts().unwrap();
+        assert_eq!((place.on_disk().state, place.on_disk().received), (DownloadStatus::Paused, 100_000));
+        assert_eq!(place.fetch().state, DownloadStatus::Ready);
+        assert_eq!(sent.load(Ordering::Relaxed), 100_000);
+        let left: Vec<_> = std::fs::read_dir(place.model().parent().unwrap()).unwrap().flatten().map(|entry| entry.file_name()).collect();
+        assert_eq!(left, ["model.bin"], "no leftovers");
+    }
+
+    #[test]
+    fn two_editors_do_not_write_the_same_file() {
+        let (place, sent) = Place::new("two", 100_000, Fault::None);
+        std::fs::create_dir_all(place.model().parent().unwrap()).unwrap();
+        std::fs::write(partial(&place.model()), "what the other one has written").unwrap();
+        let other = Lock::take(&lock_path(&place.model()), Duration::ZERO).unwrap().unwrap();
+        let state = place.fetch();
+        assert!(state.error.unwrap().contains("another editor"));
+        assert_eq!(std::fs::read(partial(&place.model())).unwrap(), b"what the other one has written");
+        assert_eq!(sent.load(Ordering::Relaxed), 0);
+        drop(other);
+        assert_eq!(place.fetch().state, DownloadStatus::Ready);
+    }
+
+    #[test]
+    fn a_download_that_fails_keeps_what_was_checked_before() {
+        let (place, _) = Place::new("stamps", 100_000, Fault::None);
+        assert_eq!(place.fetch().state, DownloadStatus::Ready);
+        let (addon, def) = place.addon();
+        // Another editor, that started before and knows nothing of it.
+        let mut before = addon.clone();
+        before.entry.downloads.clear();
+        let (sender, receiver) = channel();
+        let fetch = Fetch::start(place.store.clone(), &before, &def, move |fetch| sender.send(fetch.state()).unwrap());
+        fetch.pause();
+        receiver.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(!fetch.is_going());
+        assert_eq!(place.on_disk().state, DownloadStatus::Ready);
     }
 
     #[test]

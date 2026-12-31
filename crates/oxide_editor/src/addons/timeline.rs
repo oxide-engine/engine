@@ -4,13 +4,13 @@
 //! add-on hears of it as it goes and at the end, and *Escape* puts it back. The playhead is
 //! a [`Clock`], shared with the preview of the same window.
 
-use super::panel::{menu_item, menu_key};
+use super::panel::{menu_item, menu_key, on_edit_keys};
 use super::Spot;
 use crate::context_menu::ContextMenu;
 use crate::i18n::tr;
 use crate::ui;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Global, KeyDownEvent, MouseButton,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Global, KeyDownEvent, Keystroke, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*, px, rgb,
 };
 use oxide_protocol::addon::view::{Segment, SegmentState, TimeUnit, Timeline};
@@ -132,14 +132,168 @@ struct Drag {
     long: f64,
     index: Option<usize>,
     moved: bool,
+    /// The timeline that was drawn when it began: it goes on from there, whatever comes in the
+    /// meantime.
+    base: Timeline,
+}
+
+impl Drag {
+    /// It changes the timeline, not only how it is seen.
+    fn changes(&self) -> bool {
+        self.moved && !matches!(self.what, What::Playhead | What::Pan)
+    }
+
+    /// For a segment that moves in a sequence: its place in the order, and the one where it goes.
+    fn places(&self) -> Option<(usize, usize)> {
+        if self.what != What::Move || !self.base.sequence {
+            return None;
+        }
+        let from = sequence(&self.base).iter().position(|segment| segment.id == self.id)?;
+        Some((from, self.index.map_or(from, |gap| place_of(from, gap))))
+    }
+}
+
+/// What the add-on is told: the event and its value.
+type News = Option<(&'static str, Value)>;
+
+/// The timeline of the add-on with what the hand does to it.
+#[derive(Default)]
+struct Sheet {
+    model: Timeline,
+    /// The last one that came: during a drag the model stays the one of its beginning.
+    latest: Timeline,
+    drag: Option<Drag>,
+    /// The end of the last drag, until the view of the add-on has it.
+    held: Option<(Timeline, Instant)>,
+}
+
+impl Sheet {
+    /// The view has this timeline now. If it takes the place of the one that was drawn, that
+    /// one is given back.
+    fn follow(&mut self, timeline: &Timeline) -> Option<Timeline> {
+        let new = self.latest != *timeline;
+        if new {
+            self.latest = timeline.clone();
+        }
+        if self.drag.as_ref().is_some_and(Drag::changes) {
+            return None;
+        }
+        if new {
+            // The add-on has the last word, also when it is how it was before the drag: an Undo.
+            self.held = None;
+        }
+        if self.held().is_some() || self.model == *timeline {
+            return None;
+        }
+        Some(std::mem::replace(&mut self.model, timeline.clone()))
+    }
+
+    fn held(&self) -> Option<&Timeline> {
+        self.held.as_ref().filter(|(_, since)| since.elapsed() < HOLD).map(|(held, _)| held)
+    }
+
+    /// With nothing in the hand.
+    fn rest(&self) -> &Timeline {
+        self.held().unwrap_or(&self.model)
+    }
+
+    /// What is drawn: with the drag that is going on.
+    fn shown(&self) -> Timeline {
+        match self.drag.as_ref().filter(|drag| drag.changes()) {
+            Some(drag) => {
+                let mut timeline = drag.base.clone();
+                apply(&mut timeline, drag);
+                timeline
+            }
+            None => self.rest().clone(),
+        }
+    }
+
+    /// `at` is where a playhead or the view is: the others know their place.
+    fn press(&mut self, what: What, id: &str, from: Pixels, at: f64) {
+        let base = self.rest().clone();
+        let (start, length) = match what {
+            What::Move | What::Resize => base.segment(id).map_or((0., 0.), |segment| (segment.start, segment.length)),
+            What::Marker => (base.markers.iter().find(|marker| marker.id == id).map_or(0., |marker| marker.at), 0.),
+            What::Playhead | What::Pan => (at, 0.),
+        };
+        let moved = what == What::Playhead;
+        self.drag = Some(Drag { what, id: id.to_owned(), from, start, length, at: start, long: length, index: None, moved, base });
+    }
+
+    /// The hand is `by` seconds from where it pressed, over `time`.
+    fn drag_to(&mut self, by: f64, time: f64) {
+        let Some(drag) = &mut self.drag else { return };
+        drag.moved = true;
+        match drag.what {
+            What::Pan => {}
+            What::Playhead => drag.at = time,
+            What::Marker => drag.at = (drag.start + by).max(0.),
+            What::Resize => {
+                if let Some(segment) = drag.base.segment(&drag.id) {
+                    drag.long = fit(drag.length + by, segment);
+                }
+            }
+            What::Move if drag.base.sequence => {
+                let order: Vec<(f64, f64)> = sequence(&drag.base).iter().map(|segment| (segment.start, segment.length)).collect();
+                drag.index = Some(insert_at(&order, time));
+                drag.at = (drag.start + by).max(0.);
+            }
+            What::Move => {
+                let snap = drag.base.segment(&drag.id).and_then(|segment| segment.snap);
+                drag.at = snapped((drag.start + by).max(0.), snap);
+            }
+        }
+    }
+
+    /// The end of the drag; with `back`, as it was before. The add-on is told of it also when
+    /// nothing changed in the end: it may have followed what it was told on the way.
+    fn release(&mut self, back: bool) -> News {
+        let drag = self.drag.as_mut()?;
+        if back {
+            (drag.at, drag.long, drag.index) = (drag.start, drag.length, None);
+        }
+        let news = self.news();
+        if let Some(drag) = self.drag.as_ref().filter(|drag| drag.changes()) {
+            let end = match drag.places() {
+                Some((from, to)) => {
+                    let mut timeline = drag.base.clone();
+                    reorder(&mut timeline, from, to);
+                    timeline
+                }
+                None => self.shown(),
+            };
+            self.held = Some((end, Instant::now()));
+        }
+        self.drag = None;
+        news
+    }
+
+    /// Where the drag is.
+    fn news(&self) -> News {
+        let drag = self.drag.as_ref().filter(|drag| drag.moved)?;
+        Some(match drag.what {
+            What::Resize => ("resize", json!({ "segment": drag.id, "start": drag.at, "length": drag.long })),
+            What::Move => {
+                let track = drag.base.tracks.iter().find(|track| track.segments.iter().any(|segment| segment.id == drag.id)).map(|track| track.id.clone());
+                let mut value = json!({ "segment": drag.id, "start": drag.at, "track": track });
+                if let Some((_, to)) = drag.places() {
+                    value["index"] = json!(to);
+                }
+                ("move", value)
+            }
+            What::Marker => ("marker", json!({ "marker": drag.id, "at": drag.at })),
+            // With a clock the editor plays by itself.
+            What::Playhead if drag.base.clock.is_empty() => ("seek", json!(drag.at)),
+            What::Playhead | What::Pan => return None,
+        })
+    }
 }
 
 pub struct TimelineView {
     spot: Spot,
     id: String,
-    model: Timeline,
-    /// The last one that came: during a drag the model stays the one of its beginning.
-    latest: Timeline,
+    sheet: Sheet,
     clock: Entity<Clock>,
     focus: FocusHandle,
     /// Pixels per second; `None`: all of it is in view.
@@ -147,9 +301,6 @@ pub struct TimelineView {
     /// The second at the left edge.
     offset: f64,
     area: Rc<Cell<Bounds<Pixels>>>,
-    drag: Option<Drag>,
-    /// The end of the last drag, until the view of the add-on has it.
-    held: Option<(Timeline, Instant)>,
     menu: Option<ContextMenu>,
     selected: Vec<String>,
     _clock: Subscription,
@@ -162,15 +313,12 @@ impl TimelineView {
         Self {
             spot,
             id,
-            model: Timeline::default(),
-            latest: Timeline::default(),
+            sheet: Sheet::default(),
             clock,
             focus: cx.focus_handle(),
             zoom: None,
             offset: 0.,
             area: Rc::default(),
-            drag: None,
-            held: None,
             menu: None,
             selected: Vec::new(),
             _clock: observe,
@@ -179,25 +327,14 @@ impl TimelineView {
 
     /// The view has this timeline now.
     pub fn show(&mut self, timeline: &Timeline, cx: &mut Context<Self>) {
-        let new = self.latest != *timeline;
-        if new {
-            self.latest = timeline.clone();
-        }
-        let dragging = self.drag.as_ref().is_some_and(|drag| drag.moved && !matches!(drag.what, What::Playhead | What::Pan));
-        let held = !new && self.held.as_ref().is_some_and(|(_, since)| since.elapsed() < HOLD);
-        if dragging || held || self.model == *timeline {
-            return;
-        }
-        if self.model.clock != timeline.clock {
+        let Some(before) = self.sheet.follow(timeline) else { return };
+        if before.clock != timeline.clock {
             self.clock = Clock::get(&self.spot, &timeline.clock, &self.id, cx);
             self._clock = cx.observe(&self.clock, |_, _, cx| cx.notify());
         }
-        if self.model.selected != timeline.selected {
+        if before.selected != timeline.selected {
             self.selected.clone_from(&timeline.selected);
         }
-        self.model = timeline.clone();
-        // What was dragged is in it, or was refused: either way this is how it is.
-        self.held = None;
         let length = timeline.end();
         self.clock.update(cx, |clock, _| clock.length = length);
         cx.notify();
@@ -208,25 +345,13 @@ impl TimelineView {
         cx.defer(move |cx| super::event(&spot, &id, event, value, done, cx));
     }
 
-    /// What is drawn: the model, with the drag that is going on.
-    fn shown(&self) -> Timeline {
-        let mut timeline = match &self.held {
-            Some((held, since)) if since.elapsed() < HOLD => held.clone(),
-            _ => self.model.clone(),
-        };
-        if let Some(drag) = self.drag.as_ref().filter(|drag| drag.moved) {
-            apply(&mut timeline, drag);
-        }
-        timeline
-    }
-
     fn names(&self) -> f32 {
-        if self.model.tracks.iter().any(|track| !track.label.is_empty()) { NAMES } else { 0. }
+        if self.sheet.model.tracks.iter().any(|track| !track.label.is_empty()) { NAMES } else { 0. }
     }
 
     fn scale(&self) -> f32 {
         let width = f32::from(self.area.get().size.width);
-        let whole = ((width - TAIL) / (self.model.end().max(1.) as f32)).clamp(4., 400.);
+        let whole = ((width - TAIL) / (self.sheet.model.end().max(1.) as f32)).clamp(4., 400.);
         self.zoom.unwrap_or(whole)
     }
 
@@ -237,16 +362,11 @@ impl TimelineView {
     fn press(&mut self, what: What, id: &str, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         cx.stop_propagation();
-        let (start, length) = match what {
-            What::Move | What::Resize => self.model.segment(id).map_or((0., 0.), |segment| (segment.start, segment.length)),
-            What::Marker => (self.model.markers.iter().find(|marker| marker.id == id).map_or(0., |marker| marker.at), 0.),
-            What::Playhead => (0., 0.),
-            What::Pan => (self.offset, 0.),
-        };
         let playhead = what == What::Playhead;
-        self.drag = Some(Drag { what, id: id.to_owned(), from: event.position.x, start, length, at: start, long: length, index: None, moved: playhead });
+        let at = if playhead { self.clock.read(cx).now() } else { self.offset };
+        self.sheet.press(what, id, event.position.x, at);
         if playhead {
-            self.seek(event.position.x, false, cx);
+            self.seek(event.position.x, cx);
         }
         cx.notify();
     }
@@ -267,91 +387,67 @@ impl TimelineView {
         }
     }
 
-    fn seek(&mut self, x: Pixels, done: bool, cx: &mut Context<Self>) {
-        let time = self.time_at(x).clamp(0., self.model.end());
+    /// The playhead follows the hand.
+    fn seek(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let time = self.time_at(x).clamp(0., self.sheet.model.end());
+        self.sheet.drag_to(0., time);
+        self.move_clock(time, cx);
+        self.tell_news(self.sheet.news(), false, cx);
+    }
+
+    fn move_clock(&mut self, time: f64, cx: &mut Context<Self>) {
         self.clock.update(cx, |clock, cx| {
             clock.seek(time);
             cx.notify();
         });
-        if self.model.clock.is_empty() {
-            self.tell("seek", json!(time), done, cx);
+    }
+
+    fn tell_news(&self, news: News, done: bool, cx: &mut Context<Self>) {
+        if let Some((event, value)) = news {
+            self.tell(event, value, done, cx);
         }
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let scale = f64::from(self.scale());
         let time = self.time_at(event.position.x);
-        let Some(drag) = &mut self.drag else { return };
+        let Some(drag) = &self.sheet.drag else { return };
         let dx = f32::from(event.position.x - drag.from);
         if !drag.moved && dx.abs() < THRESHOLD {
             return;
         }
-        drag.moved = true;
         let by = f64::from(dx) / scale;
         match drag.what {
-            What::Playhead => return self.seek(event.position.x, false, cx),
+            What::Playhead => return self.seek(event.position.x, cx),
             What::Pan => {
                 self.offset = (drag.start - by).max(0.);
                 self.zoom = Some(scale as f32);
-                return cx.notify();
             }
-            What::Marker => drag.at = (drag.start + by).max(0.),
-            What::Resize => {
-                if let Some(segment) = self.model.segment(&drag.id) {
-                    drag.long = fit(drag.length + by, segment);
-                }
-            }
-            What::Move => {
-                if self.model.sequence {
-                    let order: Vec<(f64, f64)> = sequence(&self.model).iter().map(|segment| (segment.start, segment.length)).collect();
-                    drag.index = Some(insert_at(&order, time));
-                    drag.at = (drag.start + by).max(0.);
-                } else {
-                    let snap = self.model.segment(&drag.id).and_then(|segment| segment.snap);
-                    drag.at = snapped((drag.start + by).max(0.), snap);
-                }
-            }
+            _ => {}
         }
-        self.tell_drag(false, cx);
+        self.sheet.drag_to(by, time);
+        self.tell_news(self.sheet.news(), false, cx);
         cx.notify();
     }
 
-    fn mouse_up(&mut self, cx: &mut Context<Self>) {
-        let Some(drag) = &self.drag else { return };
-        if drag.moved && !matches!(drag.what, What::Playhead | What::Pan) {
-            self.tell_drag(true, cx);
-            self.held = Some((self.shown(), Instant::now()));
+    /// The hand leaves what it holds; with `back`, *Escape* puts it back.
+    fn release(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(drag) = &self.sheet.drag else { return };
+        if back && drag.what == What::Playhead {
+            let start = drag.start;
+            self.move_clock(start, cx);
+        }
+        let news = self.sheet.release(back);
+        self.tell_news(news, true, cx);
+        if self.sheet.held().is_some() {
+            // It goes away by itself, if no view comes.
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(HOLD).await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
         }
-        self.drag = None;
         cx.notify();
-    }
-
-    fn tell_drag(&mut self, done: bool, cx: &mut Context<Self>) {
-        let Some(drag) = &self.drag else { return };
-        let (event, value) = match drag.what {
-            What::Resize => ("resize", json!({ "segment": drag.id, "start": drag.at, "length": drag.long })),
-            What::Move => {
-                let track = self.model.tracks.iter().find(|track| track.segments.iter().any(|segment| segment.id == drag.id)).map(|track| track.id.clone());
-                let mut value = json!({ "segment": drag.id, "start": drag.at, "track": track });
-                if self.model.sequence {
-                    let from = sequence(&self.model).iter().position(|segment| segment.id == drag.id).unwrap_or(0);
-                    let index = place_of(from, drag.index.unwrap_or(from));
-                    if done && index == from {
-                        return;
-                    }
-                    value["index"] = json!(index);
-                }
-                ("move", value)
-            }
-            What::Marker => ("marker", json!({ "marker": drag.id, "at": drag.at })),
-            What::Playhead | What::Pan => return,
-        };
-        self.tell(event, value, done, cx);
     }
 
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -374,26 +470,26 @@ impl TimelineView {
 
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "escape" if self.drag.as_ref().is_some_and(|drag| drag.moved) => {
-                // Back as it was, also for who was told of it on the way.
-                if let Some(drag) = &mut self.drag {
-                    (drag.at, drag.long, drag.index) = (drag.start, drag.length, None);
-                }
-                self.tell_drag(true, cx);
-                self.drag = None;
-                cx.notify();
-            }
+            "escape" if self.sheet.drag.as_ref().is_some_and(|drag| drag.moved) => self.release(true, cx),
             "space" => self.toggle_play(cx),
             "home" => self.clock.update(cx, |clock, cx| {
                 clock.seek(0.);
                 cx.notify();
             }),
             _ => {
-                let Some(item) = menu_key(&self.model.menu, event).filter(|_| !self.selected.is_empty()) else { return };
-                self.tell("menu", json!({ "segments": self.selected, "item": item }), true, cx);
+                if !self.menu_key(&event.keystroke, cx) {
+                    return;
+                }
             }
         }
         cx.stop_propagation();
+    }
+
+    /// The entry of the menu with this key, for the segments chosen.
+    fn menu_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(item) = menu_key(&self.sheet.model.menu, key).filter(|_| !self.selected.is_empty()) else { return false };
+        self.tell("menu", json!({ "segments": self.selected, "item": item }), true, cx);
+        true
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -410,10 +506,10 @@ impl TimelineView {
         if !self.selected.iter().any(|other| other == id) {
             self.select(id, false, cx);
         }
-        if self.model.menu.is_empty() {
+        if self.sheet.model.menu.is_empty() {
             return;
         }
-        let (host, menu, addon) = (cx.entity(), self.model.menu.clone(), self.spot.addon.clone());
+        let (host, menu, addon) = (cx.entity(), self.sheet.model.menu.clone(), self.spot.addon.clone());
         self.menu = Some(ContextMenu::open(event.position, |this: &mut Self| &mut this.menu, window, cx, move |mut popup, _, _| {
             for item in &menu {
                 let (host, picked) = (host.clone(), item.id.clone());
@@ -431,9 +527,9 @@ impl TimelineView {
     fn bar(&self, time: f64, cx: &mut Context<Self>) -> AnyElement {
         let clock = self.clock.read(cx);
         let (playing, looping, length) = (clock.playing, clock.looping, clock.length);
-        let label = match self.model.unit {
+        let label = match self.sheet.model.unit {
             TimeUnit::Seconds => format!("{time:.2} / {length:.2} s"),
-            TimeUnit::Frames => format!("{:.0} / {:.0}", time * self.model.fps, length * self.model.fps),
+            TimeUnit::Frames => format!("{:.0} / {:.0}", time * self.sheet.model.fps, length * self.sheet.model.fps),
         };
         let zoomed = self.zoom.is_some();
         div()
@@ -556,16 +652,16 @@ impl TimelineView {
     fn ruler(&self, cx: &mut Context<Self>) -> AnyElement {
         let scale = f64::from(self.scale());
         let width = f64::from(f32::from(self.area.get().size.width));
-        let unit = match self.model.unit {
+        let unit = match self.sheet.model.unit {
             TimeUnit::Seconds => 1.,
-            TimeUnit::Frames => 1. / self.model.fps,
+            TimeUnit::Frames => 1. / self.sheet.model.fps,
         };
         let step = ruler_step(scale * unit) * unit;
         let first = (self.offset / step).floor() as i64;
         let last = ((self.offset + width / scale) / step).ceil() as i64;
         let marks = (first..=last.min(first + 400)).map(|mark| {
             let time = mark as f64 * step;
-            let label = match self.model.unit {
+            let label = match self.sheet.model.unit {
                 TimeUnit::Seconds if step < 1. => format!("{time:.*}", if step < 0.1 { 2 } else { 1 }),
                 TimeUnit::Seconds => format!("{time:.0}"),
                 TimeUnit::Frames => format!("{:.0}", time / unit),
@@ -583,7 +679,7 @@ impl TimelineView {
                 .child(label)
         });
         let marks: Vec<_> = marks.collect();
-        let shown = self.shown();
+        let shown = self.sheet.shown();
         let markers = shown.markers.iter().map(|marker| {
             let id = marker.id.clone();
             let color = oxide_protocol::addon::color(&marker.color).unwrap_or(0xe0b040);
@@ -652,6 +748,25 @@ fn place_of(from: usize, gap: usize) -> usize {
     if gap > from { gap - 1 } else { gap }
 }
 
+/// Puts a segment of a sequence in another place of the order. All lie one after the other
+/// again: where the hand left it says nothing any more, and would count in the next drag.
+fn reorder(timeline: &mut Timeline, from: usize, to: usize) {
+    if from == to {
+        return;
+    }
+    let order = sequence(timeline);
+    let mut at = order.first().map_or(0., |segment| segment.start);
+    let mut order: Vec<String> = order.into_iter().map(|segment| segment.id.clone()).collect();
+    let moved = order.remove(from);
+    order.insert(to, moved);
+    for id in order {
+        if let Some(segment) = timeline.tracks.iter_mut().flat_map(|track| &mut track.segments).find(|segment| segment.id == id) {
+            segment.start = at;
+            at += segment.length;
+        }
+    }
+}
+
 /// Every how many units there is a number on the ruler, if one takes `pixels`.
 fn ruler_step(pixels: f64) -> f64 {
     const ROOM: f64 = 46.;
@@ -698,17 +813,16 @@ impl Render for TimelineView {
         if going {
             window.request_animation_frame();
         }
-        let shown = self.shown();
+        let shown = self.sheet.shown();
         let scale = f64::from(self.scale());
         let x = |time: f64| px(((time - self.offset) * scale) as f32);
         let names = self.names();
         // The place where a segment of a sequence would go.
-        let gap = self.drag.as_ref().filter(|drag| drag.moved && drag.what == What::Move).and_then(|drag| drag.index).map(|index| {
-            let order = sequence(&self.model);
-            let at = order.get(index).map_or(self.model.end(), |segment| segment.start);
+        let gap = self.sheet.drag.as_ref().filter(|drag| drag.moved && drag.what == What::Move).and_then(|drag| Some((&drag.base, drag.index?))).map(|(base, index)| {
+            let at = sequence(base).get(index).map_or(base.end(), |segment| segment.start);
             div().absolute().left(x(at) - px(2.)).top_0().h_full().w(px(3.)).bg(rgb(ui::ACCENT))
         });
-        let dragged = self.drag.as_ref().filter(|drag| drag.moved && drag.what == What::Move).map(|drag| drag.id.clone());
+        let dragged = self.sheet.drag.as_ref().filter(|drag| drag.moved && drag.what == What::Move).map(|drag| drag.id.clone());
         let mut tracks = div().flex().flex_col().w_full();
         for track in &shown.tracks {
             // The one that moves is above the others.
@@ -716,8 +830,8 @@ impl Render for TimelineView {
             let segments: Vec<_> = under.into_iter().chain(over).map(|segment| self.segment(segment, cx)).collect();
             tracks = tracks.child(div().relative().h(px(TRACK)).w_full().border_b_1().border_color(rgb(0x2a2c30)).children(segments));
         }
-        let add = self.model.add.then(|| {
-            let last = sequence(&self.model).last().map(|segment| segment.id.clone());
+        let add = self.sheet.model.add.then(|| {
+            let last = sequence(&self.sheet.model).last().map(|segment| segment.id.clone());
             div()
                 .absolute()
                 .left(x(shown.end()) + px(8.))
@@ -740,7 +854,8 @@ impl Render for TimelineView {
             move |bounds, window, _| {
                 if area.get() != bounds {
                     area.set(bounds);
-                    window.refresh();
+                    // Not now: a window that is being drawn does not take note of it.
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             },
             move |_, _, window, _| {
@@ -748,13 +863,13 @@ impl Render for TimelineView {
                 let moved = host.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        let _ = moved.update(cx, |this, cx| if this.drag.is_some() { this.mouse_move(event, cx) });
+                        let _ = moved.update(cx, |this, cx| if this.sheet.drag.is_some() { this.mouse_move(event, cx) });
                     }
                 });
                 let released = host.clone();
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        let _ = released.update(cx, |this, cx| this.mouse_up(cx));
+                        let _ = released.update(cx, |this, cx| this.release(false, cx));
                     }
                 });
             },
@@ -782,10 +897,12 @@ impl Render for TimelineView {
                 .border_r_1()
                 .border_color(rgb(ui::BORDER))
                 .child(div().h(px(RULER)).bg(rgb(0x202226)))
-                .children(self.model.tracks.iter().map(|track| div().h(px(TRACK)).flex().items_center().px_2().text_xs().child(SharedString::from(track.label.clone()))))
+                .children(self.sheet.model.tracks.iter().map(|track| div().h(px(TRACK)).flex().items_center().px_2().text_xs().child(SharedString::from(track.label.clone()))))
         });
-        div()
-            .track_focus(&self.focus)
+        let own = on_edit_keys(div(), cx, |this: &mut Self, key, cx| {
+            this.menu_key(key, cx);
+        });
+        own.track_focus(&self.focus)
             .key_context("AddonTimeline")
             .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
             .w_full()
@@ -808,7 +925,108 @@ mod tests {
     }
 
     fn drag(what: What, id: &str, start: f64, length: f64) -> Drag {
-        Drag { what, id: id.into(), from: px(0.), start, length, at: start, long: length, index: None, moved: true }
+        Drag { what, id: id.into(), from: px(0.), start, length, at: start, long: length, index: None, moved: true, base: timeline() }
+    }
+
+    fn sheet() -> Sheet {
+        Sheet { model: timeline(), latest: timeline(), ..Sheet::default() }
+    }
+
+    fn length(timeline: &Timeline, id: &str) -> f64 {
+        timeline.segment(id).unwrap().length
+    }
+
+    #[test]
+    fn a_second_drag_starts_from_the_end_of_the_first() {
+        let mut sheet = sheet();
+        sheet.press(What::Resize, "a", px(0.), 0.);
+        sheet.drag_to(-2., 0.);
+        // The add-on follows, and its view has the last length before the release.
+        let shorter = sheet.shown();
+        assert!(sheet.follow(&shorter).is_none());
+        sheet.release(false);
+        sheet.follow(&shorter);
+        sheet.press(What::Resize, "a", px(0.), 0.);
+        sheet.drag_to(0.2, 0.);
+        assert_eq!(sheet.news().unwrap().1["length"], 3.2);
+        assert_eq!(sheet.shown().segment("b").unwrap().start, 3.2);
+    }
+
+    #[test]
+    fn an_undo_just_after_a_drag_is_seen_at_once() {
+        let mut sheet = sheet();
+        sheet.press(What::Resize, "a", px(0.), 0.);
+        sheet.drag_to(-2., 0.);
+        let shorter = sheet.shown();
+        sheet.follow(&shorter);
+        sheet.release(false);
+        assert_eq!(length(&sheet.shown(), "a"), 3.);
+        sheet.follow(&timeline());
+        assert_eq!(length(&sheet.shown(), "a"), 5.);
+    }
+
+    #[test]
+    fn what_is_dragged_stays_until_the_view_has_it() {
+        let mut sheet = sheet();
+        sheet.press(What::Resize, "a", px(0.), 0.);
+        sheet.drag_to(-2., 0.);
+        sheet.release(false);
+        sheet.follow(&timeline());
+        assert_eq!(length(&sheet.shown(), "a"), 3.);
+    }
+
+    #[test]
+    fn the_end_of_a_drag_is_always_told() {
+        let index = |news: News| news.map(|(event, value)| (event, value["index"].as_u64().unwrap()));
+        let mut sheet = sheet();
+        sheet.press(What::Move, "a", px(0.), 0.);
+        sheet.drag_to(9., 9.5);
+        assert_eq!(index(sheet.news()), Some(("move", 2)));
+        assert_eq!(index(sheet.release(true)), Some(("move", 0)), "Escape");
+        sheet.press(What::Move, "a", px(0.), 0.);
+        sheet.drag_to(9., 9.5);
+        sheet.drag_to(0.1, 1.);
+        assert_eq!(index(sheet.release(false)), Some(("move", 0)), "dropped where it was");
+        // A click is no drag.
+        sheet.press(What::Move, "a", px(0.), 0.);
+        assert_eq!(sheet.release(false), None);
+    }
+
+    #[test]
+    fn a_drag_in_a_sequence_leaves_its_order_and_no_other_trace() {
+        let index = |news: News| news.unwrap().1["index"].as_u64().unwrap();
+        let starts = |sheet: &Sheet| ["a", "b", "c"].map(|id| sheet.rest().segment(id).unwrap().start);
+        let mut sheet = sheet();
+        // Dropped just before the middle of `b`: it stays the first.
+        sheet.press(What::Move, "a", px(0.), 0.);
+        sheet.drag_to(5.9, 6.4);
+        assert_eq!(index(sheet.release(false)), 0);
+        assert_eq!(starts(&sheet), [0., 5., 8.]);
+        // Taken again before the view comes, and put back.
+        sheet.press(What::Move, "a", px(0.), 0.);
+        sheet.drag_to(0.3, 0.8);
+        assert_eq!(index(sheet.release(true)), 0, "Escape changes nothing");
+        assert_eq!(starts(&sheet), [0., 5., 8.]);
+        // Past `b`: those that follow close up.
+        sheet.press(What::Move, "a", px(0.), 0.);
+        sheet.drag_to(6.2, 6.7);
+        assert_eq!(index(sheet.release(false)), 1);
+        assert_eq!(starts(&sheet), [3., 0., 8.]);
+        sheet.press(What::Move, "a", px(0.), 0.);
+        sheet.drag_to(0.3, 4.);
+        assert_eq!(index(sheet.release(true)), 1, "the next drag starts from there");
+    }
+
+    #[test]
+    fn a_playhead_is_told_only_without_a_clock() {
+        let mut sheet = sheet();
+        sheet.press(What::Playhead, "", px(0.), 4.);
+        sheet.drag_to(0., 6.);
+        assert_eq!(sheet.news(), Some(("seek", json!(6.))));
+        assert_eq!(sheet.release(true), Some(("seek", json!(4.))));
+        sheet.model.clock = "main".into();
+        sheet.press(What::Playhead, "", px(0.), 4.);
+        assert_eq!(sheet.release(false), None);
     }
 
     #[test]

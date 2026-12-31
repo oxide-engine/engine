@@ -14,7 +14,7 @@ commands.spawn((
     Transform::from_xyz(0.0, 0.0, 0.9),
 )).with_children(|p| {
     // The glTF model (any child with Bevy's AnimationPlayer).
-    p.spawn((AssetInstance { path: "characters/mannequin/UAL1_Standard_RM.glb".into() }, Transform::from_xyz(0.0, 0.0, -0.9)));
+    p.spawn((AssetInstance { path: "characters/mannequin/Mannequin.glb".into() }, Transform::from_xyz(0.0, 0.0, -0.9)));
 });
 
 fn drive(mut q: Query<(&mut Animator, &CharacterState)>) {
@@ -285,8 +285,8 @@ runtime.curve("left_foot");                 // AnimatorRuntime: a curve of the c
   - to the `CharacterInput` of the first character controller from the
     entity upwards, as a velocity mixed with the one the game wants,
     according to the weight of the clips with root motion (during a roll the
-    clip drives, on exit the game takes over again). The rotation goes to the
-    `Transform`;
+    clip drives, on exit the game takes over again). The rotation goes there too, as
+    a speed (`RootMotion::turning`): the controller turns at its steps, and is drawn between them;
   - otherwise to the entity's `Transform`.
 
   `AnimatorRuntime::root_velocity` gives the applied velocity.
@@ -344,7 +344,10 @@ Then:
 - a foot that stands still in the clips that play (found when they are loaded: slow and low)
   stays where it is in the world until the pose is farther than `hold`, 15 cm, then goes
   back to it. What slides is the pose, when clips are mixed or the character does not go at
-  their speed; `hold: 0` leaves it so. In the air (the first `CharacterState` from the entity upwards is
+  their speed; `hold: 0` leaves it so. A layer that does not move the legs does not count,
+  and a floor that moves takes the held foot along (not where it turns: the body does not
+  turn with it either). Who goes at a very different speed from its clips has no foot to
+  hold: on the spot in the preview, taken away by something. In the air (the first `CharacterState` from the entity upwards is
   not `grounded`) the weight goes to zero.
 
 Rays ignore the animated entity, its ancestors (the capsule) and sensors;
@@ -431,7 +434,14 @@ like the other asset editors).
   **Show › Skeletons** in the viewport, and **Show › Motion Paths** for motion matching.
 - **Clips**: the clips with duration and notes (loop, root motion with the
   meters covered in one cycle, retarget, number of events). One click plays
-  a clip alone. "Whole Graph" goes back to the graph. For a glTF,
+  a clip alone. "Whole Graph" goes back to the graph. **+ Clips** chooses a file of the
+  Content (or drop it on the list) and adds all its animations that the graph does not have
+  yet, in one step to undo. If the file has another skeleton the new clips have Retarget on,
+  and Root motion too when the graph has a root bone; Loop is on for those that end in the pose
+  they start from. All can be changed in the Inspector. Clips with a name that says nothing
+  ("mixamo.com", "Take 001") take the one of the file.
+  **Delete**, there or on the keyboard, takes a clip out of the graph, unless a node, a state
+  or a motion set uses it, or a node reads a curve that only it has: then it says which. For a glTF,
   "+ Create Animation Graph" writes next to it an `.oxanim` with one clip per
   state.
 
@@ -459,7 +469,7 @@ has an icon for animated entities.
 | `animation.set_param` | `{entity, name, value}`; a `Target` takes `[x, y, z]`, `{"entity": id}` or `null` |
 | `animation.graph` | `{path}` |
 | `animation.save_graph` | `{path, graph}`: the whole definition |
-| `animation.edit` | `{path, edits: [{op, place, …}], then?}`: single edits, as the editor makes them |
+| `animation.edit` | `{path, edits: [{op, place, …}], then?}`: single edits, as the editor makes them. `{"op": "add_clips", "file": "movement/walks.glb"}` adds the animations of a file that the graph does not have, as **+ Clips** (`retarget` and `root_motion`, `true` or `false`, if the choice of the editor is not the right one) |
 | `animation.open` | `{path, place?, select?, watch?}`: opens the animation editor, on a state machine, the graph of a state or a blend space |
 | `animation.preview` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, steer?, restart?`: drives the preview and answers with its state (no image) |
 | `panel.show` | `"animation"` |

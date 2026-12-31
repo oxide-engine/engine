@@ -57,19 +57,20 @@ pub fn sample_quat(curve: &VariableCurve, t: f32) -> Option<Quat> {
     curve.0.sample_clamped(t).downcast::<Quat>().ok().map(|v| v.normalize())
 }
 
-/// The root bone track of a clip, for root motion.
+/// The root bone track of a clip, for root motion: in the space of the model, whatever
+/// scale and rotation the armature above the bone has.
 #[derive(Clone, Debug, Default)]
 pub struct RootTrack {
     pub fps: f32,
-    /// Position in the space of the bone's parent.
     pub translation: Vec<Vec3>,
     /// Rotation around Z from the rest pose (radians, unrolled).
     pub yaw: Vec<f32>,
 }
 
 impl RootTrack {
-    /// The track of a bone of a clip; `None` if the clip does not move it.
-    pub fn build(clip: &RawClip, bone: usize, rest: Transform) -> Option<Self> {
+    /// The track of a bone of a clip; `None` if the clip does not move it. `space`: from the
+    /// parent of the bone to the model, at rest.
+    pub fn build(clip: &RawClip, bone: usize, rest: Transform, space: Transform) -> Option<Self> {
         let track = &clip.tracks[bone];
         if track.translation.is_empty() && track.rotation.is_empty() {
             return None;
@@ -79,8 +80,8 @@ impl RootTrack {
         let mut previous: Option<f32> = None;
         for frame in 0..clip.frames {
             let local = clip.local(bone, rest, frame);
-            translation.push(local.translation);
-            let mut y = yaw_of(local.rotation * rest.rotation.inverse());
+            translation.push(space.transform_point(local.translation));
+            let mut y = yaw_of(space.rotation * local.rotation * (space.rotation * rest.rotation).inverse());
             // Unwrapped: no 2π jumps between one sample and the next.
             if let Some(p) = previous {
                 while y - p > std::f32::consts::PI {
@@ -151,13 +152,27 @@ pub fn strip_yaw(q: Quat, rest: Quat) -> Quat {
 mod tests {
     use super::*;
 
+    /// The armature of a model from another engine through Blender: in centimetres, lying down.
+    #[test]
+    fn the_track_is_in_the_space_of_the_model() {
+        let mut clip = RawClip::new(1.0, 1);
+        let space = Transform { rotation: Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), scale: Vec3::splat(0.01), ..Transform::IDENTITY };
+        let back = space.compute_affine().inverse();
+        let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
+        clip.tracks[0].translation = times.iter().map(|t| back.transform_point3(Vec3::new(1.5, 0.5, 0.1) * *t)).collect();
+        clip.tracks[0].rotation = times.iter().map(|t| space.rotation.inverse() * Quat::from_rotation_z(*t) * space.rotation).collect();
+        let track = RootTrack::build(&clip, 0, Transform::default(), space).unwrap();
+        let (place, yaw) = track.at(1.0);
+        assert!(place.distance(Vec3::new(1.5, 0.5, 0.1)) < 1e-3 && (yaw - 1.0).abs() < 1e-3, "{place} {yaw}");
+    }
+
     #[test]
     fn track_and_delta_with_loop() {
         let mut clip = RawClip::new(1.0, 1);
         let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
         clip.tracks[0].translation = times.iter().map(|t| Vec3::new(2.0, 0.0, 0.5) * *t).collect();
         clip.tracks[0].rotation = times.iter().map(|t| Quat::from_rotation_z(*t)).collect();
-        let track = RootTrack::build(&clip, 0, Transform::default()).unwrap();
+        let track = RootTrack::build(&clip, 0, Transform::default(), Transform::default()).unwrap();
         assert!((track.distance() - 2.0).abs() < 1e-4);
         // It slides along X of the clip while it turns: at 0.25 that is 0.25 rad to its left.
         let (d, yaw) = track.delta(0.25, 0.75, 0);
@@ -177,7 +192,7 @@ mod tests {
         let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
         clip.tracks[0].translation = times.iter().map(|t| Vec3::new((t * turn).sin(), 1.0 - (t * turn).cos(), 0.0) * radius).collect();
         clip.tracks[0].rotation = times.iter().map(|t| Quat::from_rotation_z(t * turn)).collect();
-        let track = RootTrack::build(&clip, 0, Transform::default()).unwrap();
+        let track = RootTrack::build(&clip, 0, Transform::default(), Transform::default()).unwrap();
         // Frame by frame, as a character does, for two times around the clip: back to the start.
         let (mut place, mut yaw, mut time) = (Vec3::ZERO, 0.0f32, 0.0f32);
         for _ in 0..120 {

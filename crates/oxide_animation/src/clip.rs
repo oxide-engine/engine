@@ -59,9 +59,10 @@ impl RawClip {
         self.duration * frame as f32 / (self.frames - 1) as f32
     }
 
-    /// Reads a clip of Bevy on the bones of `skeleton`.
+    /// Reads a clip of Bevy on the bones of `skeleton`. One with a single key is a pose
+    /// that stands still.
     pub fn from_bevy(fields: &TransformFields, skeleton: &Skeleton, clip: &AnimationClip) -> Self {
-        let mut out = Self::new(clip.duration(), skeleton.bones.len());
+        let mut out = Self::new(clip.duration().max(1.0 / RAW_FPS), skeleton.bones.len());
         let times: Vec<f32> = (0..out.frames).map(|i| out.time_of(i)).collect();
         for (bone, track) in skeleton.bones.iter().zip(&mut out.tracks) {
             for curve in clip.curves_for_target(bone.target).into_iter().flatten() {

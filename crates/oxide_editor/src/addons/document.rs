@@ -29,7 +29,17 @@ const MAX_UNDO: usize = 200;
 struct Step {
     data: Value,
     label: String,
-    merge: Option<String>,
+    /// What can still join it.
+    group: Option<Group>,
+}
+
+/// The changes that are one step of Undo.
+#[derive(Debug, PartialEq)]
+enum Group {
+    /// All that a hand does from the press to the release, or in a text box until it leaves it.
+    Gesture(u64),
+    /// Those that the add-on calls with the same name.
+    Named(String),
 }
 
 struct Open {
@@ -43,8 +53,42 @@ struct Open {
 }
 
 impl Open {
+    fn file(&self) -> DocumentFile {
+        DocumentFile { addon: self.addon.clone(), kind: self.kind.clone(), data: self.data.clone() }
+    }
+
     fn text(&self) -> String {
-        DocumentFile { addon: self.addon.clone(), kind: self.kind.clone(), data: self.data.clone() }.text()
+        self.file().text()
+    }
+
+    /// The content is the one of the file, however that is written: git may change the ends of
+    /// its lines.
+    fn is_saved(&self) -> bool {
+        DocumentFile::read(&self.on_disk).is_ok_and(|file| file == self.file())
+    }
+
+    /// The content becomes `data`: a new step of Undo, or a part of the last one.
+    fn change(&mut self, data: Value, label: String, group: Option<Group>) {
+        let joins = group.is_some() && self.redo.is_empty() && self.undo.last().is_some_and(|step| step.group == group);
+        let before = std::mem::replace(&mut self.data, data);
+        self.redo.clear();
+        if !joins {
+            if self.undo.len() == MAX_UNDO {
+                self.undo.remove(0);
+            }
+            self.undo.push(Step { data: before, label, group });
+        } else if self.undo.last().is_some_and(|step| step.data == self.data) {
+            // A drag that went back to where it began leaves nothing to undo.
+            self.undo.pop();
+        }
+    }
+
+    /// The content is in the file. What comes next is another step: Undo can come back here.
+    fn saved(&mut self) {
+        self.on_disk = self.text();
+        if let Some(step) = self.undo.last_mut() {
+            step.group = None;
+        }
     }
 }
 
@@ -289,9 +333,8 @@ pub fn edit(addon: &str, params: &Value, cx: &mut App) -> Result<Value> {
         return Ok(Value::Null);
     }
     // One just made: what the add-on puts in it is where it starts from, not a change.
-    let first = open.data.is_null() && open.undo.is_empty();
-    let before = std::mem::replace(&mut open.data, edit.data);
-    if first {
+    if open.data.is_null() && open.undo.is_empty() {
+        open.data = edit.data;
         let text = open.text();
         open.on_disk.clone_from(&text);
         if let Some(file) = file_of(&edit.document, cx) {
@@ -299,14 +342,8 @@ pub fn edit(addon: &str, params: &Value, cx: &mut App) -> Result<Value> {
         }
         return Ok(Value::Null);
     }
-    let same_gesture = edit.merge.is_some() && open.undo.last().is_some_and(|step| step.merge == edit.merge) && open.redo.is_empty();
-    if !same_gesture {
-        if open.undo.len() == MAX_UNDO {
-            open.undo.remove(0);
-        }
-        open.undo.push(Step { data: before, label: edit.label, merge: edit.merge });
-    }
-    open.redo.clear();
+    let group = edit.gesture.map(Group::Gesture).or(edit.merge.map(Group::Named));
+    open.change(edit.data, edit.label, group);
     changed(&edit.document, cx);
     Ok(Value::Null)
 }
@@ -314,11 +351,10 @@ pub fn edit(addon: &str, params: &Value, cx: &mut App) -> Result<Value> {
 /// The draft follows the content; the same as the file is no draft.
 fn changed(path: &str, cx: &mut App) {
     if let Some(open) = cx.default_global::<Documents>().0.get(path) {
-        let text = open.text();
-        if text == open.on_disk {
+        if open.is_saved() {
             asset_document::discard_draft(path);
         } else {
-            asset_document::set_draft(path, text);
+            asset_document::set_draft(path, open.text());
         }
     }
     cx.refresh_windows();
@@ -329,7 +365,7 @@ pub fn step(path: &str, back: bool, cx: &mut App) -> Option<String> {
     let open = cx.default_global::<Documents>().0.get_mut(path)?;
     let step = if back { open.undo.pop() } else { open.redo.pop() }?;
     let now = std::mem::replace(&mut open.data, step.data);
-    let kept = Step { data: now, label: step.label.clone(), merge: None };
+    let kept = Step { data: now, label: step.label.clone(), group: None };
     if back { open.redo.push(kept) } else { open.undo.push(kept) }
     changed(path, cx);
     tell(path, methods::DOCUMENT_TEXT, cx);
@@ -347,12 +383,10 @@ pub fn revert(path: &str, cx: &mut App) {
     let Some(open) = cx.default_global::<Documents>().0.get_mut(path) else { return };
     let Ok(file) = DocumentFile::read(&open.on_disk) else { return };
     if file.data == open.data {
-        return;
+        return changed(path, cx);
     }
-    let before = std::mem::replace(&mut open.data, file.data);
     // Undo brings back what was thrown away.
-    open.undo.push(Step { data: before, label: "Revert".into(), merge: None });
-    open.redo.clear();
+    open.change(file.data, "Revert".into(), None);
     changed(path, cx);
     tell(path, methods::DOCUMENT_TEXT, cx);
 }
@@ -365,7 +399,7 @@ pub fn save(path: &str, cx: &mut App) {
 /// The draft was written in the file.
 pub fn saved(path: &str, cx: &mut App) {
     if let Some(open) = cx.default_global::<Documents>().0.get_mut(path) {
-        open.on_disk = open.text();
+        open.saved();
         cx.refresh_windows();
     }
 }
@@ -392,13 +426,16 @@ pub fn follow_disk(cx: &mut App) {
         }
         let Ok(file) = DocumentFile::read(&text) else { continue };
         open.on_disk = text;
-        // With changes of the user on top, theirs stay: Revert goes to the new file.
-        if dirty || file.data == open.data {
+        if file.data == open.data {
+            // The file has caught up with what the user did, too.
+            changed(&path, cx);
             continue;
         }
-        let before = std::mem::replace(&mut open.data, file.data);
-        open.undo.push(Step { data: before, label: "Changed on disk".into(), merge: None });
-        open.redo.clear();
+        // With changes of the user on top, theirs stay: Revert goes to the new file.
+        if dirty {
+            continue;
+        }
+        open.change(file.data, "Changed on disk".into(), None);
         tell(&path, methods::DOCUMENT_TEXT, cx);
         cx.refresh_windows();
     }
@@ -452,6 +489,68 @@ pub fn bar(spot: &Spot, cx: &App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn open(data: Value) -> Open {
+        let mut open = Open { addon: "acme.sway".into(), kind: "sway".into(), data, on_disk: String::new(), undo: Vec::new(), redo: Vec::new() };
+        open.saved();
+        open
+    }
+
+    fn steps(open: &Open) -> Vec<&Value> {
+        open.undo.iter().map(|step| &step.data).collect()
+    }
+
+    #[test]
+    fn a_gesture_is_one_step_and_the_next_one_another() {
+        let mut open = open(json!(5));
+        for (seconds, gesture) in [(4, 1), (3, 1), (2, 2), (1, 2)] {
+            open.change(json!(seconds), "Change the Duration".into(), Some(Group::Gesture(gesture)));
+        }
+        assert_eq!(steps(&open), [&json!(5), &json!(3)]);
+    }
+
+    #[test]
+    fn after_a_save_the_same_gesture_is_another_step() {
+        let mut open = open(json!("a"));
+        open.change(json!("a walk"), String::new(), Some(Group::Gesture(1)));
+        open.saved();
+        open.change(json!("a tired walk"), String::new(), Some(Group::Gesture(1)));
+        open.change(json!("a very tired walk"), String::new(), Some(Group::Gesture(1)));
+        assert_eq!(steps(&open), [&json!("a"), &json!("a walk")]);
+    }
+
+    #[test]
+    fn a_drag_that_is_put_back_leaves_no_step() {
+        let mut open = open(json!(5));
+        open.change(json!(6), "Add".into(), None);
+        open.change(json!(7), String::new(), Some(Group::Gesture(1)));
+        open.change(json!(6), String::new(), Some(Group::Gesture(1)));
+        assert_eq!(steps(&open), [&json!(5)]);
+    }
+
+    #[test]
+    fn the_work_of_an_addon_has_its_own_steps() {
+        let mut open = open(json!(0));
+        let named = |name: &str| Some(Group::Named(name.into()));
+        open.change(json!(1), String::new(), named("generate-1"));
+        open.change(json!(2), String::new(), named("generate-1"));
+        open.change(json!(3), String::new(), named("generate-2"));
+        open.change(json!(4), String::new(), None);
+        open.change(json!(5), String::new(), None);
+        assert_eq!(steps(&open), [&json!(0), &json!(2), &json!(3), &json!(4)]);
+    }
+
+    #[test]
+    fn a_file_with_other_line_ends_is_the_same_document() {
+        let mut open = open(json!({ "leans": [1, 2] }));
+        open.on_disk = open.on_disk.replace('\n', "\r\n");
+        assert!(open.on_disk.contains("\r\n") && open.is_saved());
+        open.change(json!({ "leans": [1] }), String::new(), None);
+        assert!(!open.is_saved());
+        open.change(json!({ "leans": [1, 2] }), String::new(), None);
+        assert!(open.is_saved());
+    }
 
     #[test]
     fn a_new_document_says_whose_it_is() {

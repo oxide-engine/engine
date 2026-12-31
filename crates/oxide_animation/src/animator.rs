@@ -22,7 +22,7 @@ use crate::correct::Ground;
 use crate::correct::Surroundings;
 use crate::library::{AnimGraphLibrary, GraphRequests, GraphStatus};
 use crate::graph::{self, ClipCursor, FrameOutput, ParamValues, ProgramState};
-use crate::matching::Steering;
+use crate::matching::{Steering, follow_wish};
 use crate::pose::{Pose, PosePool};
 use bevy::animation::{AnimationPlayer, AnimationTargetId};
 use bevy::ecs::entity::{EntityMapper, MapEntities};
@@ -193,9 +193,12 @@ pub struct AnimatorRuntime {
     pub player: Option<Entity>,
     /// Entity of each bone of the model's skeleton (indices of `Skeleton`).
     pub bones: Vec<Option<Entity>>,
-    /// Root motion of the last update, in the space of the parent of the root
-    /// bone: movement on the ground (X and Y) and rotation around Z.
+    /// Root motion of the last update, in the space of the model: movement on the
+    /// ground (X and Y) and rotation around Z.
     pub root_delta: (Vec3, f32),
+    /// The same movement for the clips that move the legs, whether or not they are given
+    /// to the character: how it has to go for its feet to stay where they stand.
+    went: Vec3,
     /// How much the clips with root motion weigh in the first layer (0–1).
     pub root_weight: f32,
     /// How much of it comes from motion matching: those clips also turn the character.
@@ -203,12 +206,13 @@ pub struct AnimatorRuntime {
     /// Where the preview sends the character: metres per second ahead and to the right,
     /// degrees per second.
     pub steer: Option<[f32; 3]>,
+    /// How fast it should go by now, there: see [`follow_wish`].
+    steered: Vec2,
     /// Root motion speed in the world (m/s), after it is applied.
     pub root_velocity: Vec3,
     /// An inertial transition: the root motion of the old animation, and how it leaves.
     root_ease: Option<RootEase>,
-    /// Movement and rotation per second of the last update, and their weight.
-    root_speed: (Vec3, f32, f32),
+    root_speed: RootSpeed,
     /// The character that the root motion was given to, until it is taken back.
     pub root_given: Option<Entity>,
     /// Events fired in the last update.
@@ -230,16 +234,36 @@ impl AnimatorRuntime {
         let index = self.compiled.as_ref()?.program.curve_index(name)?;
         self.pose.curves.get(index).copied().filter(|v| !v.is_nan())
     }
+
+    /// Rotation and scale from the model to the world, by where the armature above the root
+    /// bone is and where it is at rest.
+    pub(crate) fn model_frame(&self, global: impl Fn(Entity) -> Option<GlobalTransform>) -> Option<(Quat, Vec3)> {
+        let compiled = self.compiled.as_ref()?;
+        let root = compiled.root_bone?;
+        let (entity, own) = match compiled.skeleton.bones[root].parent.and_then(|parent| self.bones[parent]) {
+            Some(parent) => (parent, compiled.skeleton.above_at_rest(root)),
+            None => (self.player?, self.pose.bones.get(root).copied().unwrap_or_default()),
+        };
+        let (scale, rotation, _) = global(entity)?.to_scale_rotation_translation();
+        Some((rotation * own.rotation.inverse(), scale / own.scale.abs().max(Vec3::splat(1e-6))))
+    }
+}
+
+/// Movement and rotation per second of the root in an update.
+#[derive(Clone, Copy, Debug, Default)]
+struct RootSpeed {
+    velocity: Vec3,
+    yaw: f32,
+    weight: f32,
+    /// See [`AnimatorRuntime::went`].
+    went: Vec3,
 }
 
 /// The speed of the character goes from the old animation to the new one in the
 /// time of the inertial transition.
 #[derive(Clone, Copy, Debug)]
 struct RootEase {
-    /// Per second: movement, rotation; and the weight.
-    velocity: Vec3,
-    yaw: f32,
-    weight: f32,
+    from: RootSpeed,
     elapsed: f32,
     duration: f32,
 }
@@ -388,7 +412,7 @@ pub(crate) fn update_animators(
             runtime.values = graph::default_params(def);
             runtime.dt = 0.0;
             graph::update(def, &mut runtime.state, &mut runtime.values, 0.0, &mut runtime.output);
-            runtime.root_delta = (Vec3::ZERO, 0.0);
+            (runtime.root_delta, runtime.went) = ((Vec3::ZERO, 0.0), Vec3::ZERO);
             runtime.root_weight = 0.0;
             runtime.fired.clear();
             return;
@@ -414,15 +438,21 @@ pub(crate) fn update_animators(
         let dt = if animator.paused { 0.0 } else { (if runtime.real_time { dt_real } else { dt_game }) * animator.speed.max(0.0) };
         runtime.dt = dt;
         if let Some([ahead, right, turn]) = runtime.steer {
-            let (velocity, yaw, _) = runtime.root_speed;
+            let RootSpeed { velocity, yaw, weight, .. } = runtime.root_speed;
+            let wanted = Vec2::new(ahead, right);
+            // As a character of the game does. Clips that do not move it do not hold it back.
+            let real = if weight > 0.0 { velocity.truncate() } else { runtime.steered };
+            runtime.steered = follow_wish(runtime.steered, real, wanted, 0.2, dt);
             runtime.state.steering = Steering {
-                velocity: velocity.truncate(),
-                wanted_velocity: Vec2::new(ahead, right),
+                velocity: runtime.steered,
+                wanted_velocity: wanted,
                 turning: yaw,
                 wanted_turn: turn.to_radians() * 0.5,
                 velocity_halflife: 0.2,
                 turn_halflife: 0.15,
             };
+        } else {
+            runtime.steered = Vec2::ZERO;
         }
         graph::update(def, &mut runtime.state, &mut runtime.values, dt, &mut runtime.output);
         // Triggers last one update: they are also turned off in the component.
@@ -436,7 +466,7 @@ pub(crate) fn update_animators(
             }
         }
         if dt <= 0.0 {
-            runtime.root_delta = (Vec3::ZERO, 0.0);
+            (runtime.root_delta, runtime.went) = ((Vec3::ZERO, 0.0), Vec3::ZERO);
             runtime.root_weight = 0.0;
             runtime.fired.clear();
             return;
@@ -478,24 +508,35 @@ pub(crate) fn update_animators(
             matched += if c.matched { c.root } else { 0.0 };
         }
         runtime.root_matched = matched;
+        // Where the legs go, for the feet that are held.
+        let (mut went, mut legs) = (Vec3::ZERO, 0.0);
+        let feet = def.standing.len();
+        for c in runtime.output.contributions.iter().filter(|_| feet > 0) {
+            let weight = c.feet[..feet].iter().sum::<f32>();
+            legs += weight;
+            if let Some(track) = compiled.clips[c.clip].root.as_ref().filter(|_| weight > 0.0) {
+                went += track.delta(c.cursor.prev, c.cursor.time, c.cursor.wraps).0 * weight;
+            }
+        }
+        went /= f32::max(legs, 1e-4);
         let mut weight = weight.min(1.0);
         if let Some(duration) = runtime.output.root_cut {
-            let (velocity, yaw, weight) = runtime.root_speed;
-            runtime.root_ease = Some(RootEase { velocity, yaw, weight, elapsed: 0.0, duration });
+            runtime.root_ease = Some(RootEase { from: runtime.root_speed, elapsed: 0.0, duration });
         }
         if let Some(ease) = &mut runtime.root_ease {
             ease.elapsed += dt;
             let k = (ease.elapsed / ease.duration).min(1.0);
             let k = k * k * (3.0 - 2.0 * k);
-            delta = (ease.velocity * dt).lerp(delta, k);
-            yaw = ease.yaw * dt * (1.0 - k) + yaw * k;
-            weight = ease.weight * (1.0 - k) + weight * k;
+            delta = (ease.from.velocity * dt).lerp(delta, k);
+            went = (ease.from.went * dt).lerp(went, k);
+            yaw = ease.from.yaw * dt * (1.0 - k) + yaw * k;
+            weight = ease.from.weight * (1.0 - k) + weight * k;
             if k >= 1.0 {
                 runtime.root_ease = None;
             }
         }
-        runtime.root_speed = (delta / dt, yaw / dt, weight);
-        runtime.root_delta = (delta, yaw);
+        runtime.root_speed = RootSpeed { velocity: delta / dt, yaw: yaw / dt, weight, went: went / dt };
+        (runtime.root_delta, runtime.went) = ((delta, yaw), went);
         runtime.root_weight = weight;
     });
 }
@@ -523,7 +564,7 @@ pub(crate) struct WorldAround<'w, 's> {
     parents: Query<'w, 's, &'static ChildOf>,
     globals: Query<'w, 's, &'static GlobalTransform>,
     #[cfg(feature = "physics")]
-    characters: Query<'w, 's, &'static oxide_physics::CharacterState>,
+    characters: Query<'w, 's, (&'static oxide_physics::CharacterState, Option<&'static oxide_physics::StandingOn>)>,
     #[cfg(feature = "physics")]
     physics: oxide_physics::PhysicsQuery<'w, 's>,
 }
@@ -561,9 +602,12 @@ impl WorldAround<'_, '_> {
                 _ => None,
             })
             .collect();
+        let going = model.rotation * (runtime.went * model.scale);
         #[cfg(feature = "physics")]
         {
-            let airborne = line.iter().find_map(|e| self.characters.get(*e).ok()).is_some_and(|c| !c.grounded);
+            let character = line.iter().find_map(|e| self.characters.get(*e).ok());
+            let airborne = character.is_some_and(|(state, _)| !state.grounded);
+            let carried = character.and_then(|(_, floor)| floor).map_or(Vec3::ZERO, |floor| floor.taken);
             let filter = oxide_physics::QueryFilter::excluding(line).without_sensors();
             let ground = |origin: Vec3, reach: f32, layers: Option<u32>| {
                 let filter = oxide_physics::QueryFilter { layers, ..filter.clone() };
@@ -571,12 +615,12 @@ impl WorldAround<'_, '_> {
                 // Started inside a collider: the ground is higher than the ray.
                 (hit.distance > 0.0).then_some(Ground { height: hit.point.z, normal: hit.normal })
             };
-            let around = Surroundings { model, body: world(entity), airborne, targets: &targets, ground: &ground };
+            let around = Surroundings { model, body: world(entity), airborne, carried, going, targets: &targets, ground: &ground };
             graph::evaluate(program, &mut runtime.state, &around, runtime.dt, pool, &mut runtime.pose);
         }
         #[cfg(not(feature = "physics"))]
         {
-            let around = Surroundings { model, body: world(entity), targets: &targets, ..Surroundings::NOTHING };
+            let around = Surroundings { model, body: world(entity), going, targets: &targets, ..Surroundings::NOTHING };
             graph::evaluate(program, &mut runtime.state, &around, runtime.dt, pool, &mut runtime.pose);
         }
     }
@@ -633,15 +677,10 @@ pub(crate) fn apply_root_motion(
         if let Some(mut input) = runtime.root_given.take().and_then(|given| inputs.get_mut(given).ok()) {
             input.root_motion = default();
         }
-        let Some(compiled) = runtime.compiled.clone() else { continue };
-        let Some(root) = compiled.root_bone else { continue };
         if animator.root_motion == RootMotionMode::Ignore || runtime.in_place || runtime.root_weight <= 0.0 || runtime.dt <= 0.0 {
             continue;
         }
-        // From the space of the root bone's parent (the armature) to the world.
-        let parent = compiled.skeleton.bones[root].parent.and_then(|p| runtime.bones[p]).or(runtime.player);
-        let Some(frame) = parent.and_then(|p| globals.get(p).ok()) else { continue };
-        let (scale, rotation, _) = frame.to_scale_rotation_translation();
+        let Some((rotation, scale)) = runtime.model_frame(|e| globals.get(e).ok().copied()) else { continue };
         let (delta, yaw) = runtime.root_delta;
         let world = rotation * (delta * scale);
         let world = world.with_z(0.0);
@@ -654,14 +693,15 @@ pub(crate) fn apply_root_motion(
             let mut moved = false;
             while let Some(e) = cursor {
                 if let Ok(mut input) = inputs.get_mut(e) {
-                    // Mixed at the step with what the character wants by then.
-                    input.root_motion = oxide_physics::RootMotion { velocity, weight: runtime.root_weight, turns: runtime.root_matched.min(1.0) * MATCHED_TURNS };
+                    // Mixed at the step with what the character wants by then. It turns at
+                    // the step too: what is drawn is between two of them, and is put back.
+                    input.root_motion = oxide_physics::RootMotion {
+                        velocity,
+                        weight: runtime.root_weight,
+                        turning: yaw / runtime.dt,
+                        turns: runtime.root_matched.min(1.0) * MATCHED_TURNS,
+                    };
                     runtime.root_given = Some(e);
-                    if yaw != 0.0
-                        && let Ok(mut t) = transforms.get_mut(e)
-                    {
-                        t.rotate_z(yaw);
-                    }
                     moved = true;
                     break;
                 }

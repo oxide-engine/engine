@@ -22,7 +22,7 @@ use crate::blend::{BlendSpace2D, Weights, weights_1d};
 use crate::clip::ClipData;
 use crate::correct::{FootIkRt, FootIkState, LookAtRt, LookAtState, Surroundings, TwoBoneIkRt, TwoBoneIkState};
 use crate::inertia::Inertializer;
-use crate::matching::{Found, NEVER, PoseSet, SET_FPS, Steering, Watched, global_of};
+use crate::matching::{Found, NEVER, PoseSet, Steering, Watched, global_of};
 use crate::pose::{Pose, PosePool};
 use crate::skeleton::Skeleton;
 use bevy::math::{Vec2, Vec3};
@@ -128,7 +128,12 @@ pub struct MaskRt {
     pub bones: Arc<[f32]>,
     /// The value on the root motion bone.
     pub root: f32,
+    /// The values on the feet of [`Program::standing`].
+    pub feet: [f32; MAX_FEET],
 }
+
+/// The feet that a graph can hold where they stand.
+pub const MAX_FEET: usize = 8;
 
 #[derive(Clone, Debug)]
 pub enum NodeRt {
@@ -348,6 +353,8 @@ pub struct Share {
     pub weight: f32,
     /// In the root motion.
     pub root: f32,
+    /// In the movement of each foot of [`Program::standing`].
+    pub feet: [f32; MAX_FEET],
     /// Inside its state machine.
     pub local: f32,
     /// It is in the current state, not in one that goes away.
@@ -360,15 +367,26 @@ pub struct Share {
 impl Default for Share {
     /// Nothing.
     fn default() -> Self {
-        Self { weight: 0.0, root: 0.0, local: 0.0, newest: false, machine: None, speed: 1.0 }
+        Self { weight: 0.0, root: 0.0, feet: [0.0; MAX_FEET], local: 0.0, newest: false, machine: None, speed: 1.0 }
     }
 }
 
 impl Share {
-    const FULL: Self = Self { weight: 1.0, root: 1.0, local: 1.0, newest: true, machine: None, speed: 1.0 };
+    const FULL: Self = Self { weight: 1.0, root: 1.0, feet: [1.0; MAX_FEET], local: 1.0, newest: true, machine: None, speed: 1.0 };
 
     fn scaled(self, k: f32) -> Self {
-        Self { weight: self.weight * k, root: self.root * k, ..self }
+        Self { weight: self.weight * k, root: self.root * k, feet: self.feet.map(|foot| foot * k), ..self }
+    }
+
+    /// What is left of it where a layer takes `w`, with its mask; and what the layer has.
+    fn split(self, w: f32, mask: Option<&MaskRt>) -> (Self, Self) {
+        let root = mask.map_or(w, |m| w * m.root);
+        let taken = |foot: usize| mask.map_or(w, |m| w * m.feet[foot]);
+        let below = if mask.is_none() { 1.0 - w } else { 1.0 };
+        (
+            Self { weight: self.weight * below, root: self.root * (1.0 - root), feet: std::array::from_fn(|k| self.feet[k] * (1.0 - taken(k))), ..self },
+            Self { weight: self.weight * w, root: self.root * root, feet: std::array::from_fn(|k| self.feet[k] * taken(k)), ..self },
+        )
     }
 
     /// Another node takes the same input.
@@ -376,6 +394,7 @@ impl Share {
         *self = Self {
             weight: (self.weight + other.weight).min(1.0),
             root: (self.root + other.root).min(1.0),
+            feet: std::array::from_fn(|k| (self.feet[k] + other.feet[k]).min(1.0)),
             local: self.local.max(other.local),
             newest: self.newest || other.newest,
             ..other
@@ -398,7 +417,7 @@ pub struct PlayerState {
 
 impl PlayerState {
     fn new(player: &PlayerRt) -> Self {
-        Self { phase: 0.0, cycles: 0, cursors: SmallVec::from_elem(ClipCursor::default(), player.motion.clips().len()), share: Share { weight: 0.0, root: 0.0, ..Share::FULL }, rate: 0.0, wraps: 0 }
+        Self { phase: 0.0, cycles: 0, cursors: SmallVec::from_elem(ClipCursor::default(), player.motion.clips().len()), share: Share { newest: true, local: 1.0, ..Share::default() }, rate: 0.0, wraps: 0 }
     }
 
     /// Fraction of the cycle: a clip that does not restart stays at 1.
@@ -429,8 +448,8 @@ pub struct MatchState {
     pub share: Share,
     /// What plays: the clip and its time; `None`: it was not on the screen.
     pub playing: Option<(usize, ClipCursor)>,
-    /// The row where what plays started.
-    from: usize,
+    /// How much of the clip was played since it jumped there: seconds.
+    played: f32,
     /// The rows played a moment ago, and how long ago: going back there would be a stutter.
     recent: SmallVec<[(std::ops::Range<usize>, f32); 6]>,
     /// Seconds since the last search.
@@ -691,6 +710,9 @@ pub struct Contribution {
     pub local: f32,
     /// In the root motion.
     pub root: f32,
+    /// In the movement of each foot of [`Program::standing`]: a layer that does not move the
+    /// legs says nothing of them.
+    pub feet: [f32; MAX_FEET],
     pub cursor: ClipCursor,
     pub newest: bool,
     /// The heaviest clip of its player.
@@ -774,7 +796,7 @@ pub fn update(program: &Program, state: &mut ProgramState, params: &mut ParamVal
     if let Some((clip, cursor)) = &mut state.preview {
         let rt = &program.clips[*clip];
         advance_cursor(cursor, rt, dt * rt.speed);
-        out.contributions.push(Contribution { machine: None, clip: *clip, weight: 1.0, local: 1.0, root: 1.0, cursor: *cursor, newest: true, dominant: true, matched: false });
+        out.contributions.push(Contribution { machine: None, clip: *clip, weight: 1.0, local: 1.0, root: 1.0, feet: [1.0; MAX_FEET], cursor: *cursor, newest: true, dominant: true, matched: false });
         clear_triggers(program, params);
         return;
     }
@@ -808,9 +830,14 @@ pub fn update(program: &Program, state: &mut ProgramState, params: &mut ParamVal
         }
     }
     clear_triggers(program, params);
-    let all: f32 = out.contributions.iter().map(|c| c.weight).sum();
-    let stands = |foot: usize| out.contributions.iter().filter(|c| program.clips[c.clip].stands(foot, c.cursor.time)).map(|c| c.weight).sum::<f32>();
-    state.standing = (0..program.standing.len()).map(|foot| stands(foot) / all.max(1e-4)).collect();
+    let stands = |foot: usize| {
+        let (stands, all) = out.contributions.iter().fold((0.0, 0.0), |(stands, all), c| {
+            let weight = c.feet[foot];
+            (stands + if program.clips[c.clip].stands(foot, c.cursor.time) { weight } else { 0.0 }, all + weight)
+        });
+        stands / f32::max(all, 1e-4)
+    };
+    state.standing = (0..program.standing.len()).map(stands).collect();
 }
 
 fn clear_triggers(program: &Program, params: &mut ParamValues) {
@@ -822,7 +849,7 @@ fn clear_triggers(program: &Program, params: &mut ParamValues) {
 }
 
 fn prepare(graph: &GraphRt, state: &mut GraphState, share: Share, main: bool, cx: &mut Update) {
-    let nothing = Share { weight: 0.0, root: 0.0, local: 0.0, newest: false, ..share };
+    let nothing = Share { machine: share.machine, speed: share.speed, ..Share::default() };
     let mut shares: SmallVec<[Share; 8]> = SmallVec::from_elem(nothing, graph.nodes.len());
     let Some(output) = shares.get_mut(graph.output) else { return };
     *output = share;
@@ -835,16 +862,14 @@ fn prepare(graph: &GraphRt, state: &mut GraphState, share: Share, main: bool, cx
             (NodeRt::Match(_), NodeState::Match(state)) => state.share = own,
             (NodeRt::Machine(machine), NodeState::Machine(state)) => prepare_machine(machine, state, own, cx),
             (NodeRt::Blend { base, pose, weight, mask }, NodeState::Weight { now, cut }) => {
-                let w = weight.follow(now, cut, cx);
-                let root = mask.as_ref().map_or(w, |m| w * m.root);
-                let below = if mask.is_none() { 1.0 - w } else { 1.0 };
-                shares[*base].join(Share { weight: own.weight * below, root: own.root * (1.0 - root), ..own });
-                shares[*pose].join(Share { weight: own.weight * w, root: own.root * root, ..own });
+                let (below, above) = own.split(weight.follow(now, cut, cx), mask.as_ref());
+                shares[*base].join(below);
+                shares[*pose].join(above);
             }
             (NodeRt::Additive { base, pose, weight, .. }, NodeState::Weight { now, cut }) => {
                 let w = weight.follow(now, cut, cx);
                 shares[*base].join(own);
-                shares[*pose].join(Share { root: 0.0, ..own.scaled(w) });
+                shares[*pose].join(Share { root: 0.0, feet: [0.0; MAX_FEET], ..own.scaled(w) });
             }
             (NodeRt::Inertia { pose, .. }, _) => shares[*pose].join(own),
             (NodeRt::Saved(node), _) => cx.saved.push((*node, Share { machine: None, local: 1.0, newest: true, speed: 1.0, ..own })),
@@ -976,6 +1001,9 @@ fn advance(graph: &GraphRt, state: &mut GraphState, cx: &mut Update) {
 const NEW_WISH: (f32, f32) = (0.8, 0.5);
 /// A pose this close in time to the one that plays is the same movement: seconds.
 const SAME: f32 = 0.2;
+/// Two poses as close as this are the same to who looks: it is no reason to go from one to
+/// the other, as who stands still would do all the time.
+const SLIGHT: f32 = 0.1;
 /// For how long the poses that were played are not played again, unless they are what plays:
 /// seconds. A start would start again and again.
 const AGAIN: f32 = 0.7;
@@ -1009,7 +1037,8 @@ fn advance_match(node: &MatchRt, state: &mut MatchState, cx: &mut Update) {
             }
         }
         advance_cursor(cursor, clip, cx.dt * rate);
-        over = set.row_at(*index, cursor.time).is_none() || (!clip.looping && cursor.time >= clip.duration);
+        state.played += cx.dt * rate;
+        over = set.is_over(*index, cursor.time);
     }
     state.since += cx.dt;
     let new_wish = (steering.wanted_velocity - state.wanted.wanted_velocity).length() > NEW_WISH.0 || (steering.wanted_turn - state.wanted.wanted_turn).abs() > NEW_WISH.1;
@@ -1033,28 +1062,34 @@ fn advance_match(node: &MatchRt, state: &mut MatchState, cx: &mut Update) {
         // What plays goes on, unless something else is closer by enough.
         let stays = now.filter(|&row| !over && set.tags[row] & with == with && set.tags[row] & (without & !NEVER) == 0);
         let stay = stays.map_or(f32::MAX, |row| set.cost(&state.query, row));
-        let limit = if stays.is_some() { stay * (1.0 - node.keep.min(1.0)) } else { f32::MAX };
+        let limit = if stays.is_some() { (stay * (1.0 - node.keep.min(1.0))).min(stay - SLIGHT) } else { f32::MAX };
         let mut avoid: SmallVec<[std::ops::Range<usize>; 8]> = state.recent.iter().map(|(rows, _)| rows.clone()).collect();
         // What just played of the clip that plays, too.
-        avoid.extend(now.map(|row| row.saturating_sub((AGAIN * SET_FPS) as usize).max(state.from.min(row))..row));
-        let mut found = set.search(&state.query, with, without, &avoid, Found { row: usize::MAX, cost: limit });
-        if found.row == usize::MAX && stays.is_none() {
-            // Nothing has those tags: better a wrong pose than none.
-            found = set.search(&state.query, 0, 0, &[], Found { row: usize::MAX, cost: f32::MAX });
+        avoid.extend(now.into_iter().flat_map(|row| set.behind(row, state.played.min(AGAIN))));
+        let mut found = set.search(&state.query, with, without, &avoid, false, Found { row: usize::MAX, cost: limit });
+        if stays.is_none() {
+            // Better the last moments of a clip than none, and better a pose without those
+            // tags than none.
+            for (with, without) in [(with, without), (0, 0)] {
+                if found.row == usize::MAX {
+                    found = set.search(&state.query, with, without, &[], true, Found { row: usize::MAX, cost: f32::MAX });
+                }
+            }
         }
         state.last.searches = state.last.searches.wrapping_add(1);
         (state.last.stay, state.last.seconds) = (if stays.is_some() { stay } else { 0.0 }, state.since);
         (state.since, state.wanted) = (0.0, steering);
         if found.row != usize::MAX {
             let (clip, time) = set.place(found.row);
-            let near = !over && state.playing.is_some_and(|(now, cursor)| now == clip && (cursor.time - time).abs() < SAME);
+            let near = !over && state.playing.and_then(|(now, cursor)| set.apart(found.row, now, cursor.time)).is_some_and(|apart| apart < SAME);
             if !near {
                 (state.last.row, state.last.cost) = (found.row, found.cost);
                 state.last.jumps = state.last.jumps.wrapping_add(1);
                 if let Some(row) = now {
-                    state.recent.push((state.from.min(row)..row + 1, 0.0));
+                    state.recent.push((row..row + 1, 0.0));
+                    state.recent.extend(set.behind(row, state.played).map(|rows| (rows, 0.0)));
                 }
-                state.from = found.row;
+                state.played = 0.0;
                 state.playing = Some((clip, ClipCursor { time, prev: time, wraps: 0, weight: 1.0 }));
                 // A transition that brings here has its own way to blend.
                 if !entering {
@@ -1075,6 +1110,7 @@ fn advance_match(node: &MatchRt, state: &mut MatchState, cx: &mut Update) {
             weight: share.weight,
             local: share.local,
             root: share.root,
+            feet: share.feet,
             cursor,
             newest: share.newest,
             dominant: true,
@@ -1120,6 +1156,7 @@ fn advance_player(player: &PlayerRt, state: &mut PlayerState, cx: &mut Update) {
                 weight,
                 local: share.local * cursor.weight,
                 root: share.root * cursor.weight,
+                feet: share.feet.map(|foot| foot * cursor.weight),
                 cursor: *cursor,
                 newest: share.newest,
                 dominant: dominant == Some(k),

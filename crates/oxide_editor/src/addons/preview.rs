@@ -12,7 +12,7 @@ use crate::project::ProjectState;
 use crate::session::Session;
 use crate::ui;
 use gpui::{
-    App, Bounds, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Render, RenderImage,
+    App, Bounds, Context, DispatchPhase, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Render, RenderImage,
     ScrollEvent, SharedString, Subscription, Window, canvas, div, img, point, prelude::*, px, rgb,
 };
 use oxide_axes::glam::{Quat, Vec2, Vec3};
@@ -238,9 +238,7 @@ impl PreviewView {
                 open["size"] = json!(self.wanted_size);
             }
             self.sent_size = self.wanted_size;
-            // Without a character only its bones can be seen.
-            let mut shown = self.show;
-            shown.skeleton |= self.model.character.is_empty();
+            let shown = self.parts();
             let mut state = self.play_state(cx);
             state["orbit"] = json!(self.orbit);
             state["show"] = json!(shown);
@@ -333,6 +331,11 @@ impl PreviewView {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
+    }
+
+    /// What is shown of the character.
+    fn parts(&self) -> PreviewShow {
+        seen(self.show, self.model.character.is_empty())
     }
 
     // ---- The hand --------------------------------------------------------------------
@@ -460,6 +463,12 @@ impl PreviewView {
             }
         }
     }
+}
+
+/// Without a character only the bones can be seen: they are there, whatever is chosen for when
+/// there is one.
+fn seen(chosen: PreviewShow, alone: bool) -> PreviewShow {
+    PreviewShow { skeleton: chosen.skeleton || alone, ..chosen }
 }
 
 fn distance(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
@@ -615,15 +624,30 @@ impl Render for PreviewView {
             (None, _) => tr("Loading the preview…"),
         };
         let host = cx.entity().downgrade();
+        let measured = host.clone();
         let area = self.area.clone();
         let measure = canvas(
             move |bounds, window, cx| {
                 area.set(bounds);
                 let scale = window.scale_factor();
                 let size = [bounds.size.width, bounds.size.height].map(|side| (f32::from(side) * scale).round().max(0.) as u32);
-                let _ = host.update(cx, |this, _| this.wanted_size = size);
+                let _ = measured.update(cx, |this, _| this.wanted_size = size);
             },
-            |_, _, _, _| {},
+            move |_, _, window, _| {
+                // What the hand holds follows it, and is left, also outside of the picture.
+                let moved = host.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = moved.update(cx, |this, cx| if this.hand.is_some() { this.drag(event, cx) });
+                    }
+                });
+                let released = host.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let _ = released.update(cx, |this, cx| if this.hand.is_some() { this.release(cx) });
+                    }
+                });
+            },
         );
         let paint = self.paint();
         let overlay = canvas(|_, _, _| {}, move |bounds, _, window, _| window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| paint(bounds, window)));
@@ -664,10 +688,11 @@ impl Render for PreviewView {
                 })
                 .tooltip(ui::tooltip(if playing { tr("Pause") } else { tr("Play") })),
             )
-            .child(show_menu(self.show, move |show, cx| {
+            .child(show_menu(self.parts(), move |show, cx| {
                 me.update(cx, |this, cx| {
-                    this.show = show;
-                    this.send(json!({ "show": show }), cx);
+                    let bones = if this.model.character.is_empty() { this.show.skeleton } else { show.skeleton };
+                    this.show = PreviewShow { skeleton: bones, ..show };
+                    this.send(json!({ "show": this.parts() }), cx);
                     cx.notify();
                 });
             }))
@@ -686,8 +711,6 @@ impl Render for PreviewView {
             .when(!waiting, |this| this.child(overlay.absolute().top_0().left_0().size_full()))
             .children(names)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event, _, cx| this.press(event, cx)))
-            .on_mouse_move(cx.listener(|this, event, _, cx| this.drag(event, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.release(cx)))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let by = f32::from(event.delta.pixel_delta(window.line_height()).y);
                 this.orbit[2] = (this.orbit[2] * (1. - by * 0.002)).clamp(0.8, 20.);
@@ -733,6 +756,14 @@ mod tests {
             assert!(found.distance(place) < 0.01, "{found} {place}");
         }
         assert!(lens.ground(point(px(300.), px(60.))).is_none(), "the sky");
+    }
+
+    #[test]
+    fn the_bones_are_seen_when_there_is_nothing_else() {
+        let chosen = PreviewShow { skeleton: false, ..PreviewShow::default() };
+        assert!(seen(chosen, true).skeleton);
+        assert!(!seen(chosen, false).skeleton);
+        assert_eq!(PreviewShow { skeleton: false, ..seen(chosen, true) }, chosen, "the rest is as chosen");
     }
 
     #[test]

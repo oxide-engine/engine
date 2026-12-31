@@ -79,6 +79,11 @@ impl Skeleton {
         self.by_target.get(target).copied()
     }
 
+    /// From the parent of a bone to the model, at rest.
+    pub fn above_at_rest(&self, bone: usize) -> Transform {
+        self.bones[bone].parent.map_or(Transform::IDENTITY, |parent| self.above_at_rest(parent) * self.bones[parent].rest)
+    }
+
     /// `true` if `bone` is `ancestor` or one of its descendants.
     pub fn is_under(&self, bone: usize, ancestor: usize) -> bool {
         let mut cursor = Some(bone);

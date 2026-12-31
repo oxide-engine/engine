@@ -18,13 +18,14 @@ use crate::session::Session;
 use crate::toasts::{Toast, ToastId, Toasts};
 use crate::workspace::Workspace;
 use anyhow::{Context as _, Result, anyhow, bail};
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui::{App, AppContext as _, Context, Entity, Global, WeakEntity};
 use oxide_addon_host::fetch::{self, Fetch};
 use oxide_addon_host::program::{Event, Program, built};
+use oxide_addon_host::store::find_update;
 use oxide_addon_host::{Addon, Store};
 use oxide_protocol::addon::{
-    API, CommandRun, DocumentText, DownloadState, DownloadStatus, Element, Hello, Manifest, Message, PanelEvent, PanelRef, PanelSet, Place, ProjectPaths, Task,
-    TaskState, TaskUpdate, methods,
+    API, CommandRun, DocumentText, DownloadState, DownloadStatus, Element, Hello, Manifest, Message, PanelEvent, PanelRef, PanelSet, Place, ProjectPaths, Release,
+    Task, TaskState, TaskUpdate, methods,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -102,6 +103,33 @@ pub enum Health {
     NotAnswering,
     /// It ended by itself: the last lines it wrote.
     Stopped(String),
+    /// The user stopped it: it starts again only for who asks for it.
+    Halted,
+}
+
+/// An element and what is done to it.
+type Touched = (Spot, String, String);
+
+/// The numbers of the gestures ([`PanelEvent::gesture`]).
+#[derive(Default)]
+struct Gestures {
+    last: u64,
+    /// Those that go on.
+    open: HashMap<Touched, u64>,
+}
+
+impl Gestures {
+    /// The one that an event belongs to.
+    fn number(&mut self, touched: &Touched, done: bool) -> u64 {
+        let number = self.open.remove(touched).unwrap_or_else(|| {
+            self.last += 1;
+            self.last
+        });
+        if !done {
+            self.open.insert(touched.clone(), number);
+        }
+        number
+    }
 }
 
 struct TaskEntry {
@@ -123,13 +151,19 @@ pub struct Addons {
     words: HashMap<String, HashMap<String, String>>,
     running: HashMap<String, Running>,
     stopped: HashMap<String, String>,
+    halted: HashSet<String>,
     logs: HashMap<String, VecDeque<String>>,
     views: HashMap<Spot, Arc<Element>>,
     tasks: Vec<TaskEntry>,
     pub(crate) fetches: HashMap<(String, String), Arc<Fetch>>,
+    /// The newer versions that were found.
+    updates: HashMap<String, Release>,
+    /// The add-ons whose address is being read.
+    looking: HashSet<String>,
     /// The latest of what the hand is doing, when it is too early to tell it.
-    later: HashMap<(Spot, String, String), PanelEvent>,
-    told: HashMap<(Spot, String, String), Instant>,
+    later: HashMap<Touched, PanelEvent>,
+    told: HashMap<Touched, Instant>,
+    gestures: Gestures,
     /// The panels on the screen, also of add-ons that do not run.
     on_screen: HashSet<Spot>,
     next: u64,
@@ -189,6 +223,18 @@ struct PanelEntities(HashMap<&'static str, Entity<AddonPanel>>);
 
 impl Global for PanelEntities {}
 
+/// All the panels there are, those of the documents and of the dialogs too.
+#[derive(Default)]
+struct MadePanels(Vec<WeakEntity<AddonPanel>>);
+
+impl Global for MadePanels {}
+
+fn made(panel: WeakEntity<AddonPanel>, cx: &mut App) {
+    let panels = &mut cx.default_global::<MadePanels>().0;
+    panels.retain(|panel| panel.upgrade().is_some());
+    panels.push(panel);
+}
+
 /// The panel of the dock; it was made when its name became known ([`add_panel`]).
 pub fn panel_entity(def: &AddonPanelDef, cx: &App) -> Entity<AddonPanel> {
     cx.global::<PanelEntities>().0[def.name].clone()
@@ -242,6 +288,9 @@ pub fn keep_place(name: &str, cx: &mut App) {
 pub fn init(cx: &mut App) {
     let (events, receiver) = channel();
     let store = Store::of_user().ok();
+    if let Some(store) = store.clone() {
+        std::thread::spawn(move || store.clean());
+    }
     let hub = cx.new(|_| Addons {
         store,
         stamp: None,
@@ -249,12 +298,16 @@ pub fn init(cx: &mut App) {
         words: HashMap::new(),
         running: HashMap::new(),
         stopped: HashMap::new(),
+        halted: HashSet::new(),
         logs: HashMap::new(),
         views: HashMap::new(),
         tasks: Vec::new(),
         fetches: HashMap::new(),
+        updates: HashMap::new(),
+        looking: HashSet::new(),
         later: HashMap::new(),
         told: HashMap::new(),
+        gestures: Gestures::default(),
         on_screen: HashSet::new(),
         next: 1,
         events,
@@ -275,6 +328,8 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+    // At once: a command that comes just after must not work in the project of before.
+    cx.observe(&ProjectState::global(cx), |_, cx| follow_project(cx)).detach();
     cx.on_app_quit(|cx| {
         // They are asked to end, all together, and do not hold the editor back for long.
         let running: Vec<Running> = global(cx).update(cx, |hub, _| hub.running.drain().map(|(_, running)| running).collect());
@@ -331,7 +386,7 @@ fn pump(receiver: Receiver<(String, u64, Event)>, cx: &mut App) {
 fn follow_disk(cx: &mut App) {
     document::follow_disk(cx);
     let hub = global(cx);
-    let (changed, rebuilt, project) = {
+    let (changed, rebuilt) = {
         let hub = hub.read(cx);
         let Some(store) = &hub.store else { return };
         let linked = hub.list.iter().filter(|addon| addon.is_linked());
@@ -346,8 +401,7 @@ fn follow_disk(cx: &mut App) {
             })
             .map(|addon| addon.id.clone())
             .collect();
-        let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from);
-        (changed, rebuilt, (project != hub.project).then_some(project))
+        (changed, rebuilt)
     };
     if changed {
         refresh(cx);
@@ -356,14 +410,20 @@ fn follow_disk(cx: &mut App) {
         log(&addon, Level::Info, &tr("the program was built again: it starts again"), cx);
         restart(&addon, cx);
     }
-    if let Some(project) = project {
-        hub.update(cx, |hub, _| hub.project = project);
-        let paths = project_paths(None, cx);
-        let ids: Vec<String> = hub.read(cx).running.keys().cloned().collect();
-        for id in ids {
-            let paths = paths.clone().map(|paths| with_temp(paths, &id));
-            hub.update(cx, |hub, _| hub.tell(&id, methods::PROJECT_CHANGED, json!(paths)));
-        }
+}
+
+/// Another project was opened: those that run hear of it.
+fn follow_project(cx: &mut App) {
+    let hub = global(cx);
+    let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from);
+    if project == hub.read(cx).project {
+        return;
+    }
+    hub.update(cx, |hub, _| hub.project = project);
+    let ids: Vec<String> = hub.read(cx).running.keys().cloned().collect();
+    for id in ids {
+        let paths = open_paths(&id, cx);
+        hub.update(cx, |hub, _| hub.tell(&id, methods::PROJECT_CHANGED, json!(paths)));
     }
 }
 
@@ -385,7 +445,11 @@ pub fn refresh(cx: &mut App) {
     });
     let language = crate::settings::Settings::global(cx).language.clone();
     let words = list.iter().filter_map(|addon| Some((addon.id.clone(), read_words(addon, &language)?))).collect();
-    hub.update(cx, |hub, _| hub.words = words);
+    hub.update(cx, |hub, _| {
+        hub.words = words;
+        // Turned off, or removed: when it is back it is as new.
+        hub.halted.retain(|id| list.iter().any(|addon| addon.id == *id && addon.active().is_some()));
+    });
     read_icons(&list);
     register(&list, cx);
     document::register_types(cx);
@@ -413,6 +477,10 @@ pub fn refresh(cx: &mut App) {
     let gone: Vec<String> = hub.read(cx).running.keys().filter(|id| !list.iter().any(|addon| addon.id == **id)).cloned().collect();
     for id in gone {
         stop(&id, cx);
+    }
+    let gone: HashSet<String> = hub.read(cx).fetches.keys().map(|(id, _)| id.clone()).filter(|id| !list.iter().any(|addon| addon.id == *id)).collect();
+    for id in gone {
+        drop_downloads(&id, cx);
     }
     // The panels on the screen of one that was just turned on.
     let waiting: HashSet<String> = hub.read(cx).on_screen.iter().map(|spot| spot.addon.clone()).collect();
@@ -535,18 +603,61 @@ pub fn log(addon: &str, level: Level, text: &str, cx: &mut App) {
     log_editor(level, format!("[{name}] {text}"), cx);
 }
 
+// ---- Newer versions ------------------------------------------------------------
+
+/// What the address for the updates is asked for: not for a folder that the user works on.
+fn looks_for_updates(addon: &Addon) -> Option<&Manifest> {
+    addon.manifest.as_ref().ok().filter(|manifest| manifest.update.is_some() && !addon.is_linked())
+}
+
+/// It was found for the version that was there then: this may be another one.
+fn is_update(release: &Release, addon: &Addon) -> bool {
+    looks_for_updates(addon).is_some_and(|manifest| release.updates(&manifest.version))
+}
+
+/// Reads the addresses that announce the versions of the installed add-ons. A server that does
+/// not answer is not worth a word: the next time will do.
+pub fn look_for_updates(cx: &mut App) {
+    let hub = global(cx);
+    let manifests: Vec<Manifest> = hub.read(cx).list.iter().filter_map(looks_for_updates).cloned().collect();
+    for manifest in manifests {
+        let id = manifest.id.clone();
+        if !hub.update(cx, |hub, _| hub.looking.insert(id.clone())) {
+            continue;
+        }
+        cx.spawn(async move |cx| {
+            let found = cx.background_executor().spawn(async move { find_update(&manifest) }).await;
+            cx.update(|cx| {
+                let wrong = global(cx).update(cx, |hub, cx| {
+                    hub.looking.remove(&id);
+                    cx.notify();
+                    match found {
+                        Ok(Some(release)) => drop(hub.updates.insert(id.clone(), release)),
+                        Ok(None) => drop(hub.updates.remove(&id)),
+                        Err(error) => return (!error.is::<ureq::Error>()).then(|| format!("{error:#}")),
+                    }
+                    None
+                });
+                if let Some(wrong) = wrong {
+                    log(&id, Level::Warn, &trf("cannot look for a newer version: {error}", &[("error", &wrong)]), cx);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 // ---- The program ---------------------------------------------------------------
 
-fn project_paths(addon: Option<&str>, cx: &App) -> Option<ProjectPaths> {
+/// The open project for an add-on, with the folder for its temporary files, which is made.
+fn open_paths(addon: &str, cx: &App) -> Option<ProjectPaths> {
     let state = ProjectState::global(cx).read(cx);
     let open = state.current.as_ref()?;
     let text = |path: PathBuf| path.to_string_lossy().replace('\\', "/");
-    let paths = ProjectPaths { name: open.project.name().to_owned(), root: text(open.project.root.clone()), content: text(open.content_dir()), temp: String::new() };
-    Some(addon.map_or(paths.clone(), |addon| with_temp(paths, addon)))
-}
-
-fn with_temp(paths: ProjectPaths, addon: &str) -> ProjectPaths {
-    ProjectPaths { temp: format!("{}/.oxide/addons/{addon}", paths.root), ..paths }
+    let root = text(open.project.root.clone());
+    let temp = format!("{root}/.oxide/addons/{addon}");
+    std::fs::create_dir_all(&temp).ok();
+    Some(ProjectPaths { name: open.project.name().to_owned(), content: text(open.content_dir()), root, temp })
 }
 
 /// Starts an add-on that is on and does not run.
@@ -572,13 +683,11 @@ fn try_start(id: &str, cx: &mut App) -> Result<()> {
     if !addon.entry.enabled {
         bail!("{} is off", addon.name());
     }
-    let project = project_paths(Some(id), cx);
-    if let Some(project) = &project {
-        std::fs::create_dir_all(&project.temp).ok();
-    }
+    let project = open_paths(id, cx);
     let language = crate::settings::Settings::global(cx).language.clone();
     let (generation, events) = hub.update(cx, |hub, _| {
         hub.stopped.remove(id);
+        hub.halted.remove(id);
         hub.next += 1;
         (hub.next, hub.events.clone())
     });
@@ -638,6 +747,13 @@ pub fn stop(id: &str, cx: &mut App) {
         log(id, Level::Info, &tr("stopped"), cx);
     }
     cx.refresh_windows();
+}
+
+/// Stops it for the user: its panels do not start it again, only their button does, or
+/// something else of it that is asked for, such as a command.
+pub fn halt(id: &str, cx: &mut App) {
+    global(cx).update(cx, |hub, _| hub.halted.insert(id.to_owned()));
+    stop(id, cx);
 }
 
 pub fn restart(id: &str, cx: &mut App) {
@@ -806,7 +922,7 @@ fn own_method(id: &str, method: &str, params: &Value, cx: &mut App) -> Option<Re
         }),
         methods::DOWNLOADS_NEED => {
             let download = params.get("id").and_then(Value::as_str).context("`id` is missing");
-            download.and_then(|download| window::ask_download(id, download, cx)).map(|()| Value::Null)
+            download.and_then(|download| window::need_download(id, download, cx)).map(|()| Value::Null)
         }
         methods::LOG => {
             let level = match params.get("level").and_then(Value::as_str) {
@@ -899,14 +1015,37 @@ pub fn on_screen(spot: &Spot, shown: bool, cx: &mut App) {
     }
 }
 
+/// What is being typed in the panel `own` ends before an event of `spot`: they are of the same
+/// window. A dialog is a window of its own, and keeps its values until it is accepted.
+fn ends_typing(own: &Spot, spot: &Spot) -> bool {
+    own.addon == spot.addon && own.document == spot.document && !own.panel.starts_with(window::DIALOG)
+}
+
 /// The user did something in a panel. While it is not `done` only the latest counts.
 pub fn event(spot: &Spot, element: &str, event: &str, value: Value, done: bool, cx: &mut App) {
     if spot.panel.starts_with(window::DIALOG) {
         return window::dialog_event(spot, element, value, cx);
     }
-    let event = PanelEvent { panel: spot.panel.clone(), document: spot.document.clone(), element: element.to_owned(), event: event.to_owned(), value, done };
+    // The words left in a box belong to what is chosen now: they go before the event that may
+    // choose something else.
+    let panels: Vec<_> = cx.default_global::<MadePanels>().0.iter().filter_map(WeakEntity::upgrade).collect();
+    for panel in panels {
+        let own = panel.read(cx).spot.clone();
+        if ends_typing(&own, spot) {
+            let besides = (own == *spot).then_some(element);
+            for (element, event, value, done) in AddonPanel::end_typing(&panel, besides, cx) {
+                send_event(&own, &element, event, value, done, cx);
+            }
+        }
+    }
+    send_event(spot, element, event, value, done, cx);
+}
+
+fn send_event(spot: &Spot, element: &str, event: &str, value: Value, done: bool, cx: &mut App) {
     global(cx).update(cx, |hub, _| {
-        let key = (spot.clone(), event.element.clone(), event.event.clone());
+        let key = (spot.clone(), element.to_owned(), event.to_owned());
+        let gesture = hub.gestures.number(&key, done);
+        let event = PanelEvent { panel: spot.panel.clone(), document: spot.document.clone(), element: element.to_owned(), event: event.to_owned(), value, done, gesture };
         let early = !done && hub.told.get(&key).is_some_and(|told| told.elapsed() < EVENT_EVERY);
         if early {
             hub.later.insert(key, event);
@@ -925,27 +1064,50 @@ pub fn event(spot: &Spot, element: &str, event: &str, value: Value, done: bool, 
 
 // ---- Commands and tasks --------------------------------------------------------
 
-/// A command chosen by a person: if it needs something it opens the panel where to say it.
+/// What a command does when a person chooses it.
+#[derive(Debug, PartialEq)]
+enum Choice<'a> {
+    Run,
+    /// Its arguments are said in this panel.
+    Panel(&'a str),
+    /// They are missing, and there is no panel where to say them.
+    Refused(String),
+}
+
+/// With no arguments it opens its panel also when none is required: the add-on may need one of
+/// two, which the manifest cannot say.
+fn choice<'a>(manifest: &'a Manifest, def: &'a oxide_protocol::addon::CommandDef, args: &Map<String, Value>) -> Choice<'a> {
+    if let Some(panel) = &def.panel
+        && args.is_empty()
+        && !def.args.is_empty()
+    {
+        return Choice::Panel(panel);
+    }
+    match (def.arguments(args), def.panel.as_ref().or(manifest.panels.first().map(|panel| &panel.id))) {
+        (Ok(_), _) => Choice::Run,
+        (Err(_), Some(panel)) => Choice::Panel(panel),
+        (Err(error), None) => Choice::Refused(error),
+    }
+}
+
+/// A command chosen by a person, from a menu, the palette or with its key.
 pub fn run_from_menu(id: &str, args: Map<String, Value>, cx: &mut App) {
     let Some((addon, manifest, command)) = global(cx).read(cx).find_command(id) else { return };
     let Some(def) = manifest.command(&command) else { return };
-    if let Err(error) = def.arguments(&args) {
-        match def.panel.as_ref().or(manifest.panels.first().map(|panel| &panel.id)) {
-            Some(panel) => {
-                if let Some(def) = panel_def(&format!("{addon}/{panel}"))
-                    && let Some(workspace) = Workspace::try_global(cx)
-                {
-                    workspace.update(cx, |workspace, cx| workspace.show_panel(PanelKind::Addon(def), cx));
-                }
-            }
-            None => {
-                Toast::warning(def.label.clone()).text(error).show(cx);
+    match choice(&manifest, def, &args) {
+        Choice::Run => {
+            if let Err(error) = run_command(id, args, None, cx) {
+                Toast::error(def.label.clone()).text(format!("{error:#}")).show(cx);
             }
         }
-        return;
-    }
-    if let Err(error) = run_command(id, args, None, cx) {
-        Toast::error(def.label.clone()).text(format!("{error:#}")).show(cx);
+        Choice::Panel(panel) => {
+            if let Some(def) = panel_def(&format!("{addon}/{panel}"))
+                && let Some(workspace) = Workspace::try_global(cx)
+            {
+                workspace.update(cx, |workspace, cx| workspace.show_panel(PanelKind::Addon(def), cx));
+            }
+        }
+        Choice::Refused(error) => drop(Toast::warning(def.label.clone()).text(error).show(cx)),
     }
 }
 
@@ -1096,7 +1258,7 @@ fn tick(cx: &mut App) {
                 toasts.push((entry.task.clone(), entry.toast, wanted));
             }
         }
-        if hub.fetches.values().any(|fetch| matches!(fetch.state().state, DownloadStatus::Downloading | DownloadStatus::Checking)) {
+        if hub.fetches.values().any(|fetch| fetch.is_going()) {
             cx.notify();
         }
     });
@@ -1163,8 +1325,7 @@ pub fn start_download(id: &str, download: &str, cx: &mut App) -> Result<()> {
         bail!("the licences of \"{}\" were not accepted", def.name);
     }
     let key = (id.to_owned(), download.to_owned());
-    let going = |fetch: &Arc<Fetch>| matches!(fetch.state().state, DownloadStatus::Downloading | DownloadStatus::Checking);
-    if hub.read(cx).fetches.get(&key).is_some_and(going) {
+    if hub.read(cx).fetches.get(&key).is_some_and(|fetch| fetch.is_going()) {
         return Ok(());
     }
     let (sender, over) = channel();
@@ -1181,6 +1342,10 @@ pub fn start_download(id: &str, download: &str, cx: &mut App) -> Result<()> {
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
         cx.update(|cx| {
+            // Its add-on was removed in the meantime.
+            if !global(cx).read(cx).fetches.get(&key).is_some_and(|own| Arc::ptr_eq(own, &fetch)) {
+                return;
+            }
             let state = fetch.state();
             global(cx).update(cx, |hub, cx| {
                 if state.state != DownloadStatus::Failed {
@@ -1213,6 +1378,26 @@ pub fn pause_download(id: &str, download: &str, cx: &mut App) {
     }
 }
 
+/// A download that is not going is looked for again on the disk.
+pub(super) fn forget_download(id: &str, download: &str, cx: &mut App) {
+    let key = (id.to_owned(), download.to_owned());
+    global(cx).update(cx, |hub, _| {
+        if hub.fetches.get(&key).is_some_and(|fetch| !fetch.is_going()) {
+            hub.fetches.remove(&key);
+        }
+    });
+}
+
+/// Stops the downloads of an add-on that goes away. Nothing more is said of them; they may take
+/// a moment to end.
+fn drop_downloads(id: &str, cx: &mut App) -> Vec<Arc<Fetch>> {
+    let fetches: Vec<Arc<Fetch>> = global(cx).update(cx, |hub, _| hub.fetches.extract_if(|(addon, _), _| addon == id).map(|(_, fetch)| fetch).collect());
+    for fetch in &fetches {
+        fetch.pause();
+    }
+    fetches
+}
+
 fn downloads_changed(id: &str, cx: &mut App) {
     global(cx).update(cx, |hub, cx| {
         let downloads = hub.downloads(id);
@@ -1234,6 +1419,12 @@ impl Addons {
 
     pub fn addon(&self, id: &str) -> Option<&Addon> {
         self.list.iter().find(|addon| addon.id == id)
+    }
+
+    /// The newer version that is there for an add-on, if the editor has looked and found one.
+    pub fn update_of(&self, id: &str) -> Option<&str> {
+        let release = self.updates.get(id).filter(|release| self.addon(id).is_some_and(|addon| is_update(release, addon)))?;
+        Some(&release.version)
     }
 
     /// The add-ons that are on, with their manifest.
@@ -1292,6 +1483,9 @@ impl Addons {
         if let Some(last) = self.stopped.get(id) {
             return Health::Stopped(last.clone());
         }
+        if self.halted.contains(id) {
+            return Health::Halted;
+        }
         match self.running.get(id) {
             None => Health::Idle,
             Some(running) if !running.ready => Health::Starting,
@@ -1303,9 +1497,14 @@ impl Addons {
     pub fn downloads(&self, id: &str) -> Vec<DownloadState> {
         let (Some(store), Some(addon)) = (&self.store, self.addon(id)) else { return Vec::new() };
         let Ok(manifest) = &addon.manifest else { return Vec::new() };
-        let state = |def: &oxide_protocol::addon::DownloadDef| match self.fetches.get(&(id.to_owned(), def.id.clone())) {
-            Some(fetch) => fetch.state(),
-            None => fetch::on_disk(store, addon, def),
+        let state = |def: &oxide_protocol::addon::DownloadDef| {
+            let on_disk = || fetch::on_disk(store, addon, def);
+            match self.fetches.get(&(id.to_owned(), def.id.clone())).map(|fetch| fetch.state()) {
+                // Another editor may have brought it since.
+                Some(state) if state.state == DownloadStatus::Failed => Some(on_disk()).filter(|now| now.state == DownloadStatus::Ready).unwrap_or(state),
+                Some(state) => state,
+                None => on_disk(),
+            }
         };
         manifest.downloads.iter().map(state).collect()
     }
@@ -1387,6 +1586,8 @@ impl Addons {
     pub(crate) fn forget_document(&mut self, path: &str, cx: &mut Context<Self>) {
         self.views.retain(|spot, _| spot.document.as_deref() != Some(path));
         self.on_screen.retain(|spot| spot.document.as_deref() != Some(path));
+        self.later.retain(|(spot, _, _), _| spot.document.as_deref() != Some(path));
+        self.gestures.open.retain(|(spot, _, _), _| spot.document.as_deref() != Some(path));
         for running in self.running.values_mut() {
             running.shown.retain(|spot| spot.document.as_deref() != Some(path));
         }
@@ -1405,6 +1606,66 @@ mod tests {
         translate(&mut view, &words);
         let field = &view["children"][0];
         assert_eq!((field["label"].as_str(), field["value"].as_str(), field["id"].as_str()), (Some("Cammina"), Some("Walk"), Some("Walk")));
+    }
+
+    #[test]
+    fn a_gesture_has_one_number_up_to_its_end() {
+        let on = |element: &str| (Spot { addon: "acme.sway".into(), panel: "p".into(), document: None }, element.to_owned(), "change".to_owned());
+        let mut gestures = Gestures::default();
+        let drag = [false, false, true].map(|done| gestures.number(&on("degrees"), done));
+        assert_eq!(drag, [1, 1, 1]);
+        assert_eq!(gestures.number(&on("degrees"), false), 2, "the next drag");
+        assert_eq!(gestures.number(&on("label"), true), 3, "a click");
+        assert_eq!(gestures.number(&on("degrees"), true), 2);
+        assert!(gestures.open.is_empty());
+    }
+
+    fn manifest(value: Value) -> Manifest {
+        let mut manifest = json!({ "id": "acme.sway", "name": "Sway", "version": "0.9.0", "api": API, "program": "a.exe" });
+        manifest.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
+        serde_json::from_value(manifest).unwrap()
+    }
+
+    #[test]
+    fn a_command_without_its_arguments_opens_its_panel() {
+        let manifest = manifest(json!({
+            "panel": [{ "id": "first", "title": "First" }, { "id": "quick", "title": "Quick" }],
+            "command": [
+                { "id": "generate", "label": "Generate", "panel": "quick", "args": [{ "name": "prompt", "type": "string" }, { "name": "asset", "type": "asset" }] },
+                { "id": "clean", "label": "Clean", "panel": "quick" },
+                { "id": "tidy", "label": "Tidy", "args": [{ "name": "deep", "type": "bool" }] },
+                { "id": "convert", "label": "Convert", "args": [{ "name": "to", "type": "string", "required": true }] },
+            ],
+        }));
+        let chosen = |command: &str, args: Value| choice(&manifest, manifest.command(command).unwrap(), args.as_object().unwrap());
+        assert_eq!(chosen("generate", json!({})), Choice::Panel("quick"), "none is required, and it still needs one");
+        assert_eq!(chosen("generate", json!({ "asset": "a.oxanim" })), Choice::Run, "from the menu of a file");
+        assert_eq!(chosen("clean", json!({})), Choice::Run, "there is nothing to say");
+        assert_eq!(chosen("tidy", json!({})), Choice::Run, "it names no panel");
+        assert_eq!(chosen("convert", json!({})), Choice::Panel("first"));
+        let alone = Manifest { panels: Vec::new(), ..manifest.clone() };
+        assert!(matches!(choice(&alone, alone.command("convert").unwrap(), &Map::new()), Choice::Refused(error) if error.contains("\"to\"")));
+    }
+
+    #[test]
+    fn an_update_is_for_the_version_that_is_there_now() {
+        let release = Release { id: "acme.sway".into(), version: "0.10.0".into(), api: API, file: "a.zip".into(), size: 1, sha256: String::new() };
+        let addon = |value: Value| Addon { id: "acme.sway".into(), folder: PathBuf::new(), manifest: Ok(manifest(value)), entry: Default::default() };
+        let address = "https://example.com/release.json";
+        let old = addon(json!({ "update": address }));
+        assert!(is_update(&release, &old));
+        assert!(!is_update(&release, &addon(json!({ "update": address, "version": "0.10.0" }))), "it was installed");
+        assert!(looks_for_updates(&addon(json!({}))).is_none(), "it says no address");
+        let entry = oxide_addon_host::Entry { link: Some("C:/sway".into()), ..Default::default() };
+        assert!(!is_update(&release, &Addon { entry, ..old }), "a folder that the user works on");
+    }
+
+    #[test]
+    fn a_dialog_keeps_what_is_typed_in_it() {
+        let spot = |panel: &str, document: Option<&str>| Spot { addon: "acme.sway".into(), panel: panel.into(), document: document.map(str::to_owned) };
+        assert!(ends_typing(&spot("quick", None), &spot("quick", None)) && ends_typing(&spot("other", None), &spot("quick", None)));
+        assert!(!ends_typing(&spot("controls", Some("a.sway.oxdoc")), &spot("quick", None)), "another window");
+        assert!(!ends_typing(&spot(&format!("{}3", window::DIALOG), None), &spot("quick", None)));
     }
 
     #[test]

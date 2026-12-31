@@ -1517,7 +1517,7 @@ pub(crate) fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step
             }
             done(documents_json(cx))
         }
-        methods::ANIMATION_EDIT => done(crate::control_animation::edit(&params, cx)?),
+        methods::ANIMATION_EDIT => crate::control_animation::edit(params, cx),
         methods::ANIMATION_PREVIEW => {
             let client = client(cx)?;
             let has_params = params.as_object().is_some_and(|o| !o.is_empty());

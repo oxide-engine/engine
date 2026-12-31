@@ -61,6 +61,17 @@ impl Group {
     fn index(self) -> usize {
         self as usize
     }
+
+    /// What is worth telling apart, in metres, metres per second and parts of a turn. In a
+    /// set that varies less than this in something, the little that it varies says nothing.
+    fn least(self) -> f32 {
+        match self {
+            Self::FeetPosition => 0.05,
+            Self::FeetVelocity | Self::HipsVelocity => 0.2,
+            Self::PathPosition => 0.1,
+            Self::PathDirection => 0.15,
+        }
+    }
 }
 
 /// A stretch of a clip in the set.
@@ -71,6 +82,26 @@ pub struct Stretch {
     /// Its rows, and the second of the clip that the first one is.
     pub rows: Range<usize>,
     pub start: f32,
+    /// A whole looping clip: after its last row comes the first.
+    pub around: bool,
+}
+
+impl Stretch {
+    /// The row of a second of the clip, which may be up to one past the last. `None`: outside.
+    fn row_at(&self, seconds: f32) -> Option<usize> {
+        let count = self.rows.len();
+        let row = ((seconds - self.start) * SET_FPS).round();
+        if row < 0.0 || (row as usize > count && !self.around) {
+            return None;
+        }
+        Some(self.rows.start + if self.around { row as usize % count } else { (row as usize).min(count - 1) })
+    }
+
+    /// There is something to play after this second.
+    fn goes_on(&self, seconds: f32) -> bool {
+        let last = self.start + (self.rows.len() - 1) as f32 / SET_FPS;
+        seconds >= self.start - 0.5 / SET_FPS && (self.around || seconds < last)
+    }
 }
 
 /// What a stretch is made from.
@@ -98,6 +129,9 @@ pub struct PoseSet {
     pub stretches: Vec<Stretch>,
     /// One per row.
     pub tags: Vec<u32>,
+    /// The rows too close to the end of their clip to know where it goes: nobody jumps there,
+    /// if there is something else.
+    ends: Vec<bool>,
     /// Numbers of a row, the padding included.
     width: usize,
     dimensions: usize,
@@ -107,6 +141,9 @@ pub struct PoseSet {
     scale: Vec<f32>,
     small: Vec<f32>,
     large: Vec<f32>,
+    /// The least and the most of each number in the whole set.
+    low: Vec<f32>,
+    high: Vec<f32>,
 }
 
 /// Where the character is going, seen from itself: it is, and it wants to be.
@@ -298,14 +335,11 @@ impl PoseSet {
                 self.values.extend(Vec2::from_angle(then_yaw - yaw).to_array());
             }
             self.values.extend(std::iter::repeat_n(0.0, self.width - self.dimensions));
-            let mut tags = clip.tags.iter().filter(|(a, b, _)| (*a..*b).contains(&seconds)).fold(0, |all, (.., tag)| all | tag);
-            // Too close to the end to know where it goes.
-            if !clip.looping && seconds + horizon > raw.duration {
-                tags |= NEVER;
-            }
-            self.tags.push(tags);
+            self.tags.push(clip.tags.iter().filter(|(a, b, _)| (*a..*b).contains(&seconds)).fold(0, |all, (.., tag)| all | tag));
+            self.ends.push(!clip.looping && seconds + horizon > raw.duration);
         }
-        self.stretches.push(Stretch { clip: clip.clip, rows: first..self.tags.len(), start: from });
+        let around = clip.looping && from <= 0.0 && to >= raw.duration;
+        self.stretches.push(Stretch { clip: clip.clip, rows: first..self.tags.len(), start: from, around });
     }
 
     fn normalize(&mut self, weights: [f32; 5]) {
@@ -324,9 +358,9 @@ impl PoseSet {
                 if d >= self.dimensions {
                     return 0.0;
                 }
-                let group = Group::of(d).index();
-                let size = sizes[group].0 / sizes[group].1.max(1.0);
-                weights[group] / size.max(1e-3)
+                let group = Group::of(d);
+                let (sum, count) = sizes[group.index()];
+                weights[group.index()] / (sum / count.max(1.0)).max(group.least())
             })
             .collect();
         for row in self.values.chunks_exact_mut(self.width) {
@@ -357,6 +391,9 @@ impl PoseSet {
         };
         self.small = around(&self.values, SMALL);
         self.large = around(&self.values, SMALL * LARGE);
+        let mut all = around(&self.values, self.rows().max(1));
+        self.high = all.split_off(all.len() / 2);
+        self.low = all;
     }
 
     pub fn rows(&self) -> usize {
@@ -368,7 +405,7 @@ impl PoseSet {
     }
 
     pub fn bytes(&self) -> usize {
-        (self.values.len() + self.small.len() + self.large.len() + self.tags.len()) * 4
+        (self.values.len() + self.small.len() + self.large.len() + self.tags.len()) * 4 + self.ends.len()
     }
 
     pub fn row(&self, row: usize) -> &[f32] {
@@ -383,10 +420,44 @@ impl PoseSet {
 
     /// The row closest to a second of a clip; `None`: it is not in the set.
     pub fn row_at(&self, clip: usize, seconds: f32) -> Option<usize> {
-        self.stretches.iter().filter(|s| s.clip == clip).find_map(|s| {
-            let row = ((seconds - s.start) * SET_FPS).round();
-            (row >= 0.0 && (row as usize) < s.rows.len()).then(|| s.rows.start + row as usize)
-        })
+        let of_clip = || self.stretches.iter().filter(|s| s.clip == clip);
+        // One that goes on from there first: it may be the end of another.
+        of_clip().filter(|s| s.goes_on(seconds)).chain(of_clip()).find_map(|s| s.row_at(seconds))
+    }
+
+    /// What plays a clip has nothing left to play of what is in the set.
+    pub fn is_over(&self, clip: usize, seconds: f32) -> bool {
+        !self.stretches.iter().any(|s| s.clip == clip && s.goes_on(seconds) && s.row_at(seconds).is_some())
+    }
+
+    /// The rows played in the last `seconds` before this one, and not this one.
+    pub fn behind(&self, row: usize, seconds: f32) -> [Range<usize>; 2] {
+        let Some(stretch) = self.stretches.iter().find(|s| s.rows.contains(&row)) else { return [0..0, 0..0] };
+        let count = (seconds * SET_FPS).round() as usize;
+        let here = row - stretch.rows.start;
+        let before = if stretch.around { count.saturating_sub(here).min(stretch.rows.len() - 1 - here) } else { 0 };
+        [row - count.min(here)..row, stretch.rows.end - before..stretch.rows.end]
+    }
+
+    /// How far a row is from a second of a clip: seconds, the short way around a loop.
+    /// `None`: another clip.
+    pub fn apart(&self, row: usize, clip: usize, seconds: f32) -> Option<f32> {
+        let stretch = self.stretches.iter().find(|s| s.rows.contains(&row)).filter(|s| s.clip == clip)?;
+        let apart = (self.place(row).1 - seconds).abs();
+        Some(if stretch.around { apart.min((stretch.rows.len() as f32 / SET_FPS - apart).abs()) } else { apart })
+    }
+
+    /// Some row can be jumped to.
+    pub fn can_start(&self) -> bool {
+        self.tags.iter().any(|tags| tags & NEVER == 0)
+    }
+
+    /// A number that is wanted, in the size of the rows. What nobody in the set does is no
+    /// reason to choose one or the other: it counts as the closest that somebody does. It
+    /// would hide how the poses differ in the rest.
+    fn wanted(&self, d: usize, value: f32) -> f32 {
+        let value = (value - self.mean[d]) * self.scale[d];
+        if self.low.is_empty() { value } else { value.max(self.low[d]).min(self.high[d]) }
     }
 
     /// Writes what is wanted for the way ahead in a row that has a pose.
@@ -396,7 +467,7 @@ impl PoseSet {
             let direction = Vec2::from_angle(yaw);
             for (d, value) in [place.x, place.y, direction.x, direction.y].into_iter().enumerate() {
                 let d = POSE + k * AHEAD + d;
-                query[d] = (value - self.mean[d]) * self.scale[d];
+                query[d] = self.wanted(d, value);
             }
         }
     }
@@ -407,7 +478,7 @@ impl PoseSet {
     pub fn want_speed(&self, velocity: Vec2, query: &mut [f32]) {
         for (k, value) in velocity.to_array().into_iter().enumerate() {
             let d = POSE - 3 + k;
-            query[d] = (value - self.mean[d]) * self.scale[d];
+            query[d] = self.wanted(d, value);
         }
     }
 
@@ -456,8 +527,9 @@ impl PoseSet {
     }
 
     /// The row closest to `query` among those with all the tags of `with` and none of
-    /// `without`, outside the rows of `avoid`, if it is closer than `best`.
-    pub fn search(&self, query: &[f32], with: u32, without: u32, avoid: &[Range<usize>], best: Found) -> Found {
+    /// `without`, outside the rows of `avoid`, if it is closer than `best`. `to_ends`: also
+    /// among those too close to the end of their clip.
+    pub fn search(&self, query: &[f32], with: u32, without: u32, avoid: &[Range<usize>], to_ends: bool, best: Found) -> Found {
         let (width, without) = (self.width, without | NEVER);
         let mut best = best;
         let box_size = width * 2;
@@ -471,7 +543,7 @@ impl PoseSet {
                 }
                 for row in s * SMALL..((s + 1) * SMALL).min(self.rows()) {
                     let tags = self.tags[row];
-                    if tags & with != with || tags & without != 0 {
+                    if tags & with != with || tags & without != 0 || (self.ends[row] && !to_ends) {
                         continue;
                     }
                     let cost = distance(query, self.row(row), best.cost);
@@ -556,7 +628,7 @@ pub(crate) mod tests {
         }
         raw.tracks[0].translation = places;
         raw.tracks[0].rotation = turns;
-        let root = RootTrack::build(&raw, 0, Transform::IDENTITY).unwrap();
+        let root = RootTrack::build(&raw, 0, Transform::IDENTITY, Transform::IDENTITY).unwrap();
         let track = &mut raw.tracks[0];
         track.translation.iter_mut().for_each(|p| *p = Vec3::ZERO);
         track.rotation.iter_mut().for_each(|q| *q = strip_yaw(*q, Quat::IDENTITY));
@@ -609,11 +681,11 @@ pub(crate) mod tests {
         let set = set(&moves(), false, Vec::new());
         assert_eq!(set.rows(), 4 * 121);
         for row in (0..set.rows()).step_by(17) {
-            if set.tags[row] & NEVER != 0 {
+            if set.ends[row] {
                 continue;
             }
             let query = set.row(row).to_vec();
-            let found = set.search(&query, 0, 0, &[], FAR);
+            let found = set.search(&query, 0, 0, &[], false, FAR);
             assert!(found.cost < 1e-6, "{row}: {found:?}");
         }
         let (clip, time) = set.place(121 + 30);
@@ -629,8 +701,8 @@ pub(crate) mod tests {
         for k in 0..60 {
             let mut query = set.row((k * 7) % set.rows()).to_vec();
             set.want_way(&going(Vec2::new((k % 9) as f32 * 0.6, (k % 5) as f32 * 0.3 - 0.6), (k % 7) as f32 * 0.4 - 1.2), &mut query);
-            let by_hand = (0..set.rows()).filter(|row| set.tags[*row] & NEVER == 0).map(|row| set.cost(&query, row)).fold(f32::MAX, f32::min);
-            assert!((set.search(&query, 0, 0, &[], FAR).cost - by_hand).abs() < 1e-4 * by_hand.max(1.0));
+            let by_hand = (0..set.rows()).filter(|row| !set.ends[*row]).map(|row| set.cost(&query, row)).fold(f32::MAX, f32::min);
+            assert!((set.search(&query, 0, 0, &[], false, FAR).cost - by_hand).abs() < 1e-4 * by_hand.max(1.0));
             let costs: f32 = set.costs(&query, 40).iter().sum();
             assert!((costs - set.cost(&query, 40)).abs() < 1e-3 * costs.max(1.0));
         }
@@ -643,7 +715,7 @@ pub(crate) mod tests {
         let find = |mut query: Vec<f32>, steering: Steering| {
             set.want_way(&steering, &mut query);
             set.want_speed(steering.velocity_at(0.25), &mut query);
-            set.place(set.search(&query, 0, 0, &[], FAR).row).0
+            set.place(set.search(&query, 0, 0, &[], false, FAR).row).0
         };
         assert_eq!(find(from(1), going(Vec2::new(1.5, 0.0), 0.0)), 1, "it goes on walking");
         assert_eq!(find(from(1), going(Vec2::new(4.0, 0.0), 0.0)), 2, "faster: it runs");
@@ -658,11 +730,11 @@ pub(crate) mod tests {
         let mut query = set.row(set.row_at(0, 1.5).unwrap()).to_vec();
         set.want_way(&going(Vec2::ZERO, 0.0), &mut query);
         let place = |found: Found| set.place(found.row);
-        let (clip, time) = place(set.search(&query, 1, 0, &[], FAR));
+        let (clip, time) = place(set.search(&query, 1, 0, &[], false, FAR));
         assert!(clip == 0 && time < 1.0, "{clip} {time}");
-        let (clip, time) = place(set.search(&query, 0, 1, &[], FAR));
+        let (clip, time) = place(set.search(&query, 0, 1, &[], false, FAR));
         assert!(clip == 0 && time >= 1.99, "not where it must never go: {time}");
-        assert_eq!(set.search(&query, 2, 0, &[], FAR).row, usize::MAX, "nothing has that tag");
+        assert_eq!(set.search(&query, 2, 0, &[], false, FAR).row, usize::MAX, "nothing has that tag");
     }
 
     #[test]
@@ -670,7 +742,13 @@ pub(crate) mod tests {
         let clips = vec![walker(1.0, 1.5, FRAC_PI_2)];
         let looped = set(&clips, true, Vec::new());
         assert_eq!(looped.rows(), 30);
-        assert!(looped.tags.iter().all(|tag| tag & NEVER == 0));
+        assert!(looped.ends.iter().all(|end| !end));
+        // Its last moments come before its first ones.
+        assert_eq!((looped.row_at(0, 0.97), looped.row_at(0, 0.99)), (Some(29), Some(0)));
+        assert!(!looped.is_over(0, 0.999));
+        assert!((looped.apart(1, 0, 0.95).unwrap() - 0.083).abs() < 0.01);
+        assert_eq!(looped.behind(3, 0.2), [0..3, 27..30]);
+        assert_eq!(looped.behind(3, 9.0), [0..3, 4..30], "all but itself");
         // A second later it is a quarter of a turn to the right, from the end of the clip too.
         for row in [0, 15, 29] {
             let (_, yaw) = looped.way_of(row)[2];
@@ -691,12 +769,21 @@ pub(crate) mod tests {
 
     impl Player {
         fn new(looping: bool, tags: Vec<(f32, f32, u32)>) -> Self {
+            Self::with(moves(), looping, tags)
+        }
+
+        fn jumps(&self) -> u32 {
+            let mut jumps = 0;
+            self.state.graph.for_each_match(&self.program.graph, &mut |_, _, state| jumps = state.last.jumps);
+            jumps
+        }
+
+        fn with(clips: Vec<(RawClip, RootTrack)>, looping: bool, tags: Vec<(f32, f32, u32)>) -> Self {
             use crate::clip::{ClipData, MorphLayout, reaches};
             use oxide_protocol::animation::*;
-            let clips = moves();
             let skeleton = std::sync::Arc::new(skeleton());
             let data = clips.iter().map(|(raw, _)| ClipData::compress(raw, &skeleton, &reaches(&skeleton), &MorphLayout::default())).collect();
-            let names = ["idle", "walk", "run", "turn"];
+            let names = &["idle", "walk", "run", "turn"][..clips.len()];
             let crouch = SetTagDef { name: "low".into(), from: 0.0, to: 1.0 };
             let node = NodeKind::MotionMatching(MotionMatchingDef {
                 set: "moves".into(),
@@ -763,6 +850,66 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_loop_is_played_around() {
+        let clips = vec![walker(1.0, 0.0, 0.0), walker(1.0, 1.5, 0.0), walker(0.99, 4.0, 0.0)];
+        for (speed, clip) in [(1.5, 1), (4.0, 2)] {
+            let mut player = Player::with(clips.clone(), true, Vec::new());
+            assert_eq!(player.go(1.5, going(Vec2::new(speed, 0.0), 0.0)).0, clip);
+            let jumps = player.jumps();
+            player.go(10.0, going(Vec2::new(speed, 0.0), 0.0));
+            assert_eq!(player.jumps(), jumps, "at {speed} m/s it has what it wants");
+        }
+    }
+
+    #[test]
+    fn a_set_that_only_goes_straight_answers_to_who_turns() {
+        for degrees in [30.0f32, 90.0, 180.0] {
+            let mut player = Player::with(moves()[..3].to_vec(), true, Vec::new());
+            player.go(1.0, going(Vec2::ZERO, 0.0));
+            // The game turns it as it does with who has clips that turn: a little at a time.
+            let started = (0..120).position(|frame| {
+                let t = frame as f32 / 60.0;
+                let turn = degrees.to_radians() * (-2.4 * t).exp();
+                let wanted = Vec2::from_angle(turn) * 4.0;
+                let steering = Steering { velocity: wanted * (1.0 - (-3.5 * t).exp()), wanted_velocity: wanted, turning: -2.4 * turn, wanted_turn: turn, velocity_halflife: 0.2, turn_halflife: 0.15 };
+                player.go(1.01 / 60.0, steering).0 != 0
+            });
+            assert!(started.is_some_and(|frame| frame < 60), "at {degrees} degrees it goes after {started:?} frames");
+        }
+    }
+
+    #[test]
+    fn clips_shorter_than_the_way_ahead_are_played() {
+        let mut player = Player::with(vec![walker(0.6, 1.5, 0.0)], false, Vec::new());
+        player.go(0.3, going(Vec2::new(1.5, 0.0), 0.0));
+        let time = player.out.contributions[0].cursor.time;
+        player.go(0.1, going(Vec2::new(1.5, 0.0), 0.0));
+        assert!(player.out.contributions[0].cursor.time != time, "it plays");
+        player.go(2.0, going(Vec2::new(1.5, 0.0), 0.0));
+        assert_eq!(player.out.contributions.len(), 1, "and starts again at its end");
+    }
+
+    #[test]
+    fn a_part_ends_where_it_says() {
+        let (raw, root) = walker(4.0, 1.5, 0.0);
+        let recorded = |from, to| Recorded { clip: 0, looping: false, raw: &raw, root: &root, from, to, tags: Vec::new() };
+        let set = PoseSet::build("test", &skeleton(), WATCHED, &[recorded(0.0, 1.0), recorded(1.0, 2.0), recorded(3.0, 3.5)], &[0.33], [1.0; 5]);
+        assert!(!set.is_over(0, 0.5) && !set.is_over(0, 1.0), "another part goes on from there");
+        assert!(set.is_over(0, 2.0) && set.is_over(0, 2.5) && set.is_over(0, 3.5) && !set.is_over(0, 3.2));
+        assert_eq!(set.row_at(0, 2.01), Some(set.stretches[1].rows.end - 1), "it knows where it was");
+    }
+
+    #[test]
+    fn who_stands_does_not_change_pose_for_nothing() {
+        let mut player = Player::with(vec![walker(4.0, 0.0, 0.0), walker(4.0, 0.06, 0.0), walker(4.0, 1.5, 0.0)], true, Vec::new());
+        player.go(0.5, going(Vec2::new(0.06, 0.0), 0.0));
+        let jumps = player.jumps();
+        player.go(5.0, going(Vec2::ZERO, 0.0));
+        assert_eq!(player.jumps(), jumps, "six centimetres a second are nothing to see");
+        assert_eq!(player.go(1.0, going(Vec2::new(1.5, 0.0), 0.0)).0, 2, "a walk is");
+    }
+
+    #[test]
     fn a_new_wish_does_not_wait() {
         let mut player = Player::new(false, Vec::new());
         player.go(0.5, going(Vec2::ZERO, 0.0));
@@ -797,7 +944,7 @@ pub(crate) mod tests {
         for k in 0..2000 {
             query.copy_from_slice(set.row((k * 9) % set.rows()));
             set.want_way(&going(Vec2::new((k % 9) as f32 * 0.6, (k % 5) as f32 * 0.3 - 0.6), (k % 7) as f32 * 0.4 - 1.2), &mut query);
-            sum += set.search(&query, 0, 0, &[], FAR).cost;
+            sum += set.search(&query, 0, 0, &[], false, FAR).cost;
         }
         println!("a search: {:.1} µs ({sum})", started.elapsed().as_secs_f64() * 1e6 / 2000.0);
     }

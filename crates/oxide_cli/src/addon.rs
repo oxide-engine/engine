@@ -5,6 +5,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use oxide_addon_host::fetch::gigabytes;
 use oxide_addon_host::store::{pack, read_package};
 use oxide_addon_host::{Addon, Staged, Store};
+use oxide_protocol::addon::Manifest;
 use serde_json::json;
 use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ const USAGE: &str = "usage: oxide addon list [--json]
        oxide addon enable | disable | remove <id>
        oxide addon new <folder>            a small add-on that works, to start from
        oxide addon build <folder>          builds it (cargo) and puts the program in the package
-       oxide addon link <folder>           uses it from there, while writing it
+       oxide addon link <folder>           uses it from there, while writing it; asks the first time
        oxide addon pack <folder> [--out <file.zip>]
 (restart, log, commands: oxide editor addon.restart | addon.log | command.run)";
 
@@ -38,15 +39,7 @@ pub fn run(args: AddonArgs) -> Result<()> {
         Some("remove") => remove(second()?),
         Some("new") => new(Path::new(second()?), &args.engine?),
         Some("build") => build(Path::new(second()?)),
-        Some("link") => {
-            let addon = Store::of_user()?.link(&package_folder(Path::new(second()?))?)?;
-            println!("{} is used from {}", addon.name(), addon.folder.display());
-            let program = addon.manifest.as_ref().map(|manifest| addon.folder.join(&manifest.program)).unwrap_or_default();
-            if !program.is_file() {
-                println!("its program is not built yet: oxide addon build {}", args.positional[1]);
-            }
-            Ok(())
-        }
+        Some("link") => link(second()?),
         Some("pack") => {
             let folder = package_folder(Path::new(second()?))?;
             let manifest = read_package(&folder)?;
@@ -102,9 +95,10 @@ fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// A question that only a person at the keyboard can answer.
-fn ask(question: &str) -> Result<bool> {
-    ensure!(std::io::stdin().is_terminal(), "this is a question for a person: run it in a terminal, or use Edit > Add-ons in the editor");
+/// A question that only a person at the keyboard can answer; `or`: where else they find it, in
+/// the editor.
+fn ask(question: &str, or: &str) -> Result<bool> {
+    ensure!(std::io::stdin().is_terminal(), "this is a question for a person: run it in a terminal, or use {or} in the editor");
     print!("{question} [y/N] ");
     std::io::stdout().flush()?;
     let mut answer = String::new();
@@ -121,7 +115,7 @@ fn install(from: &str) -> Result<()> {
         store.prepare_zip(Path::new(from), &std::path::absolute(from)?.to_string_lossy())?
     };
     describe(&staged);
-    if !ask("Install it?")? {
+    if !ask("Install it?", "Edit > Add-ons > Install")? {
         bail!("not installed");
     }
     let addon = store.install(staged)?;
@@ -129,12 +123,45 @@ fn install(from: &str) -> Result<()> {
     Ok(())
 }
 
-fn describe(staged: &Staged) {
-    let manifest = &staged.manifest;
+/// Uses a folder as it is. It turns on a program, as an install does, and asks the same: the
+/// first time only, for who builds it and links it again all day.
+fn link(from: &str) -> Result<()> {
+    let store = Store::of_user()?;
+    let folder = std::path::absolute(package_folder(Path::new(from))?)?;
+    let manifest = read_package(&folder)?;
+    if !store.is_linked_to(&manifest.id, &folder)? {
+        describe_manifest(&manifest);
+        println!("  used from {}", folder.display());
+        if let Ok(now) = store.get(&manifest.id) {
+            println!("  it takes the place of the one in {}", now.folder.display());
+        }
+        warn();
+        if !ask("Use it from there?", "Edit > Add-ons > Install > Use a Folder, While Writing One")? {
+            bail!("not linked");
+        }
+    }
+    let addon = store.link(&folder)?;
+    println!("{} is used from {}", addon.name(), addon.folder.display());
+    if !folder.join(&manifest.program).is_file() {
+        println!("its program is not built yet: oxide addon build {from}");
+    }
+    Ok(())
+}
+
+fn describe_manifest(manifest: &Manifest) {
     println!("{} {}, by {}", manifest.name, manifest.version, if manifest.publisher.is_empty() { "an unknown publisher" } else { &manifest.publisher });
     if !manifest.description.is_empty() {
         println!("  {}", manifest.description);
     }
+}
+
+fn warn() {
+    println!("An add-on is a program that runs with your rights: it can read your files, use the");
+    println!("network and start other programs. Install only those of people you trust.");
+}
+
+fn describe(staged: &Staged) {
+    describe_manifest(&staged.manifest);
     println!("  from {} ({})", staged.origin, gigabytes(staged.size()));
     if let Some(version) = &staged.replaces {
         println!("  it takes the place of {version}");
@@ -142,8 +169,7 @@ fn describe(staged: &Staged) {
     if let Some(license) = staged.license() {
         println!("\n{license}\n");
     }
-    println!("An add-on is a program that runs with your rights: it can read your files, use the");
-    println!("network and start other programs. Install only those of people you trust.");
+    warn();
 }
 
 fn turn(id: &str, on: bool) -> Result<()> {
@@ -156,21 +182,11 @@ fn remove(id: &str) -> Result<()> {
     let store = Store::of_user()?;
     let addon = store.get(id)?;
     let size = store.data_size(id);
-    if !ask(&format!("Remove {}?", addon.name()))? {
+    if !ask(&format!("Remove {}?", addon.name()), "Edit > Add-ons > Remove")? {
         bail!("not removed");
     }
-    let data = size > 0 && ask(&format!("Its data takes {} (models, caches, settings) in {}. Remove it too?", gigabytes(size), store.data_folder(id).display()))?;
-    // An editor that is open lets go of its program when it sees it off.
-    store.set_enabled(id, false)?;
-    let mut removed = Ok(());
-    for _ in 0..25 {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        removed = store.remove(id, data || size == 0);
-        if removed.is_ok() {
-            break;
-        }
-    }
-    removed?;
+    let data = size > 0 && ask(&format!("Its data takes {} (models, caches, settings) in {}. Remove it too?", gigabytes(size), store.data_folder(id).display()), "Edit > Add-ons > Remove")?;
+    store.remove(id, data || size == 0)?;
     println!("{} was removed", addon.name());
     Ok(())
 }
@@ -245,6 +261,7 @@ fn new(folder: &Path, engine: &Path) -> Result<()> {
     read_package(&folder.join("package"))?;
     println!("{} is ready:", folder.display());
     println!("  oxide addon build {0}\n  oxide addon link {0}", folder.display());
-    println!("then open the editor: Window > Sway. Change src/main.rs, build again: it starts again by itself.");
+    println!("`link` asks you, the first time: an add-on is a program. An agent cannot answer: in the editor it is Edit > Add-ons > Install > Use a Folder, While Writing One.");
+    println!("Then open the editor: Window > Sway. Change src/main.rs, build again: it starts again by itself.");
     Ok(())
 }

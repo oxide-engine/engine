@@ -6,9 +6,10 @@ use crate::control::Step;
 use crate::win32;
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    AnyWindowHandle, App, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, point, px,
+    AnyWindowHandle, App, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px,
 };
 use serde_json::{Value, json};
+use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
 /// Between an event and the next: the window is drawn again in the meantime, as
@@ -16,25 +17,74 @@ use std::time::Duration;
 const STEP: Duration = Duration::from_millis(40);
 /// Moves that make a drag.
 const DRAG_MOVES: usize = 6;
+const ONLY_THE_USER: &str = "the window asks something that only the user can answer";
 
 /// The window that is asked for, and where its client area begins in the pixels of
 /// `editor.screenshot`.
 fn window(params: &Value, cx: &mut App) -> Result<(AnyWindowHandle, (f32, f32))> {
     let hwnd = match params.get("window").and_then(Value::as_str) {
         Some(name @ ("addons" | "addon_dialog")) => {
-            // Installing a program and accepting a licence are answers of a person.
-            if name == "addons" && crate::addons::window::asks_the_user(cx) {
-                bail!("the window asks something that only the user can answer");
-            }
             let own = crate::addons::window::handle(name, cx).context("the window is not open: addon.open")?;
             own.update(cx, |_, window, _| win32::hwnd_of(window)).ok().flatten().context("the window is closed")?
         }
         _ => crate::control::target_hwnd(params.get("window"), cx)?,
     };
     let handle = cx.windows().into_iter().find(|handle| handle.update(cx, |_, window, _| win32::hwnd_of(window)).ok().flatten() == Some(hwnd));
+    if handle.is_some_and(|handle| is_for_the_user(handle, cx)) {
+        bail!(ONLY_THE_USER);
+    }
     let (x, y) = win32::client_origin(hwnd).context("the window has no place on screen")?;
     let (left, top) = win32::window_origin(hwnd).context("the window has no place on screen")?;
     Ok((handle.context("the window is closed")?, ((x - left) as f32, (y - top) as f32)))
+}
+
+/// Installing a program, accepting a licence and removing are answers of a person.
+fn is_for_the_user(window: AnyWindowHandle, cx: &App) -> bool {
+    let addons = crate::addons::window::handle("addons", cx);
+    addons.is_some_and(|addons| addons.window_id() == window.window_id()) && crate::addons::window::asks_the_user(cx)
+}
+
+/// Sends the events one after the other; the answer comes when they are over.
+fn send<E: 'static>(window: AnyWindowHandle, events: Vec<E>, mut dispatch: impl FnMut(E, &mut Window, &mut App) + 'static, cx: &mut App) -> Step {
+    let (over, wait) = sync_channel(1);
+    cx.spawn(async move |cx| {
+        let mut sent = 0;
+        for event in events {
+            let done = window.update(cx, |_, own, cx| {
+                // Before each one: a question may have come up since the last, and a click that
+                // began before it would answer.
+                let refused = is_for_the_user(window, cx);
+                if !refused {
+                    dispatch(event, own, cx);
+                }
+                !refused
+            });
+            match done {
+                Ok(true) => sent += 1,
+                Ok(false) => {
+                    let _ = over.send(Err(sent));
+                    return;
+                }
+                // It closed: that is what a click may do.
+                Err(_) => break,
+            }
+            cx.background_executor().timer(STEP).await;
+        }
+        let _ = over.send(Ok(sent));
+    })
+    .detach();
+    Step::Offload {
+        work: Box::new(move || match wait.recv() {
+            Ok(Ok(sent)) => {
+                // The window is drawn again.
+                std::thread::sleep(STEP * 2);
+                Ok(json!({ "events": sent }))
+            }
+            Ok(Err(sent)) => bail!("stopped after {sent} events: {ONLY_THE_USER}"),
+            Err(_) => bail!("the editor is closing"),
+        }),
+        after: None,
+    }
 }
 
 fn place(value: &Value) -> Result<(f32, f32)> {
@@ -86,32 +136,22 @@ pub fn mouse(params: &Value, cx: &mut App) -> Result<Step> {
     let scroll = params.get("scroll").map(place).transpose()?.unwrap_or_default();
     let modifiers = modifiers(params);
     let (handle, border) = window(params, cx)?;
-    let count = events.len();
-    cx.spawn(async move |cx| {
-        let mut clicks = 0;
-        for (what, (x, y)) in events {
-            if what == "down" {
-                clicks += 1;
-            }
-            let done = handle.update(cx, |_, window, cx| {
-                let scale = window.scale_factor();
-                let position: Point<Pixels> = point(px((x - border.0) / scale), px((y - border.1) / scale));
-                let event = match what {
-                    "down" => PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: clicks, first_mouse: false }),
-                    "up" => PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }),
-                    "scroll" => PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Lines(point(scroll.0, scroll.1)), modifiers, ..Default::default() }),
-                    _ => PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: (what == "drag").then_some(button), modifiers }),
-                };
-                window.dispatch_event(event, cx);
-            });
-            if done.is_err() {
-                return;
-            }
-            cx.background_executor().timer(STEP).await;
+    let mut clicks = 0;
+    let dispatch = move |(what, (x, y)): (&'static str, (f32, f32)), window: &mut Window, cx: &mut App| {
+        if what == "down" {
+            clicks += 1;
         }
-    })
-    .detach();
-    Ok(after(count))
+        let scale = window.scale_factor();
+        let position: Point<Pixels> = point(px((x - border.0) / scale), px((y - border.1) / scale));
+        let event = match what {
+            "down" => PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: clicks, first_mouse: false }),
+            "up" => PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }),
+            "scroll" => PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Lines(point(scroll.0, scroll.1)), modifiers, ..Default::default() }),
+            _ => PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: (what == "drag").then_some(button), modifiers }),
+        };
+        window.dispatch_event(event, cx);
+    };
+    Ok(send(handle, events, dispatch, cx))
 }
 
 /// `editor.key`.
@@ -129,38 +169,16 @@ pub fn key(params: &Value, cx: &mut App) -> Result<Step> {
         bail!("key (\"ctrl-z\", \"delete\", \"f\") or text required");
     }
     let (handle, _) = window(params, cx)?;
-    let count = keys.len();
-    cx.spawn(async move |cx| {
-        for keystroke in keys {
-            let done = handle.update(cx, |_, window, cx| {
-                // What is typed in a field goes through its input, the rest is a key.
-                if keystroke.key_char.is_some() {
-                    window.dispatch_keystroke(keystroke, cx);
-                } else {
-                    window.dispatch_event(PlatformInput::KeyDown(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);
-                    window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
-                }
-            });
-            if done.is_err() {
-                return;
-            }
-            cx.background_executor().timer(STEP).await;
+    let dispatch = |keystroke: Keystroke, window: &mut Window, cx: &mut App| {
+        // What is typed in a field goes through its input, the rest is a key.
+        if keystroke.key_char.is_some() {
+            window.dispatch_keystroke(keystroke, cx);
+        } else {
+            window.dispatch_event(PlatformInput::KeyDown(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);
+            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
         }
-    })
-    .detach();
-    Ok(after(count))
-}
-
-/// The answer comes when the events are over.
-fn after(events: usize) -> Step {
-    let wait = STEP * (events as u32 + 3);
-    Step::Offload {
-        work: Box::new(move || {
-            std::thread::sleep(wait);
-            Ok(json!({ "events": events }))
-        }),
-        after: None,
-    }
+    };
+    Ok(send(handle, keys, dispatch, cx))
 }
 
 #[cfg(test)]

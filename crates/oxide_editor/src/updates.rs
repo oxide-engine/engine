@@ -18,7 +18,7 @@ use crate::win32::AppInstances;
 use crate::workspace::{Workspace, unsaved};
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
-use oxide_addon_host::download::{Download, checksum};
+use oxide_addon_host::download::{Download, checksum, list_path};
 use oxide_protocol::editor_control::methods;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,6 +33,8 @@ const DOWNLOAD_PAGE: &str = "https://oxideengine.com/#download";
 /// Another address for the manifest, to try an update before publishing it.
 const ENV_MANIFEST_URL: &str = "OXIDE_UPDATE_URL";
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The add-ons change less often, and each has a server of its own.
+const CHECK_ADDONS_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const SPEED_WINDOW: Duration = Duration::from_secs(5);
 /// No installer gets near this: a larger answer is not one.
 const MAX_SIZE: u64 = 2 * 1024 * 1024 * 1024;
@@ -139,9 +141,14 @@ pub fn init(cx: &mut App) {
         .detach();
     }
     cx.spawn(async move |cx| {
+        let mut addons: Option<Instant> = None;
         loop {
             if cx.update(|cx| Settings::global(cx).check_updates) {
                 cx.update(|cx| check(false, cx));
+                if addons.is_none_or(|last| last.elapsed() >= CHECK_ADDONS_EVERY) {
+                    addons = Some(Instant::now());
+                    cx.update(crate::addons::look_for_updates);
+                }
             }
             cx.background_executor().timer(CHECK_EVERY).await;
         }
@@ -390,7 +397,7 @@ fn download(release: &Release, received: &AtomicU64, cancel: &AtomicBool) -> Res
     let partial = setup.with_extension("part");
     // Those of other releases; the parts of this one are used.
     for entry in std::fs::read_dir(&dir)?.flatten() {
-        if entry.path() != partial && entry.path() != setup.with_extension("parts") {
+        if entry.path() != partial && entry.path() != list_path(&partial) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
