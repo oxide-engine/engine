@@ -1,0 +1,390 @@
+# Add-ons
+
+Status: **design, not built yet** (issue #210). To be approved before any code. The first real add-on will be Text to
+Animation (#204); the last section checks this design against what it needs.
+
+An add-on is a **program of its own** that brings panels, commands and asset types into the editor. It describes them as
+data; the editor draws them, in its own style, docked like its own panels.
+
+A program apart and not a library, because Rust has no stable binary interface: a library would have to be rebuilt for
+every build of the editor, and its crash would take the editor down. The editor and the game already live side by side
+this way. It also means that an add-on can be written in any language and can have a licence of its own.
+
+## In one page
+
+```text
+ editor ── starts it when needed, stdin/stdout, JSON Lines ──► add-on ──► its own backends, if any
+   │                                                             │
+   │ ◄── view of a panel, progress, results ─────────────────────┤
+   │ ──► events (a click, a segment dragged), commands ─────────►│
+   │ ◄── methods of the control API (content.import, …) ─────────┘
+```
+
+- One folder, one manifest: `addon.toml`. Installed for the user, never carried by a project.
+- The same JSON-RPC 2.0 both ways, over the pipes of the process. No port is opened.
+- What an add-on asks of the editor are the methods of the control API that exist already: no second way to do things.
+- What an add-on offers is in `command.list`, in the palette and in `oxide editor …`, like the editor's own commands.
+- The interface never waits for an add-on: one that hangs or crashes leaves a message in its panel, and nothing else.
+
+## The package
+
+```text
+text-to-animation/
+  addon.toml
+  bin/…              the program and its libraries
+  icons/*.svg        one colour, drawn in the colour of the editor
+  locales/it.json    { "English text": "translation" }, as in the editor
+  licenses/*
+```
+
+```toml
+id = "altercode.text_to_animation"   # publisher.name: never changes
+name = "Text to Animation"
+version = "1.0.0"
+api = 1                              # the version of this protocol
+publisher = "Altercode"
+description = "Animation clips from a prompt, on your machine."
+icon = "text-to-animation"           # icons/text-to-animation.svg
+license = "licenses/EULA.md"
+website = "https://…"
+update = "https://…/release.json"    # optional: where newer versions are announced
+program = "bin/text_to_animation.exe"
+
+[[panel]]
+id = "library"
+title = "Text to Animation"
+icon = "text-to-animation"
+place = "right"                      # left, right, bottom, center: where it opens the first time
+
+[[asset]]                            # a type of file in Content, see "Assets of an add-on"
+id = "text2anim"
+name = "Text to Animation"
+color = "#c07be0"
+icon = "text-to-animation"
+new = "Animation"                    # the category of the Add menu of the Content Browser
+panels = [                           # its window, like that of an .oxanim
+  { id = "takes", title = "Takes", place = "left" },
+  { id = "preview", title = "Preview", place = "center" },
+  { id = "timeline", title = "Timeline", place = "bottom" },
+]
+
+[[command]]
+id = "generate"
+label = "Generate Animation"
+icon = "generate"
+tooltip = "Make a clip from a prompt"
+menu = ["window", "content:anim_graph"]   # also in the menu of the .oxanim files
+key = "ctrl-shift-g"
+args = [
+  { name = "prompt", type = "string", required = true },
+  { name = "seconds", type = "number", default = 5, min = 1, max = 10 },
+  { name = "loop", type = "bool", default = false },
+]
+
+[[setting]]                          # a page of its own in the Editor Preferences
+id = "memory"
+label = "Memory"
+type = "choice"
+default = "balanced"
+options = [{ id = "balanced", label = "Balanced" }, { id = "gpu", label = "All on the GPU" }]
+
+[[download]]                         # see "Large downloads"
+id = "models"
+name = "Kimodo and text encoder"
+```
+
+Everything that can be known without starting the program is in the manifest: menus, icons, shortcuts, panels and
+settings are there before the program runs, and cost nothing.
+
+`api` is a plain number. As everywhere in the engine there is no compatibility with the past: an editor that speaks
+another version says "made for another version of the editor" and does not start it.
+
+### Where things are
+
+| What | Where |
+|---|---|
+| Installed add-ons | `%LOCALAPPDATA%\OxideEngine\addons\<id>\<version>\` |
+| Data of an add-on: models, caches | `%LOCALAPPDATA%\OxideEngine\addon-data\<id>\`, or a folder chosen by the user |
+| Temporary files for a project | `<project>\.oxide\addons\<id>\` |
+| On or off, settings | the editor's preferences |
+| Its log | *Output Log*, with the name of the add-on as its source, and a file next to the editor's |
+
+With `OXIDE_EDITOR_CONFIG_DIR` set, the first two move into that folder: tests never touch the user's.
+
+### Install, turn off, remove
+
+From **Edit › Add-ons**, or from the CLI:
+
+| | |
+|---|---|
+| `oxide addon install <file.oxaddon \| address>` | a zip with the manifest at its top; an address gives a `release.json` with size and SHA-256, like the updates of the editor |
+| `oxide addon link <folder>` | uses a folder as it is, for who writes one; `restart` starts the new build |
+| `oxide addon list`, `enable`, `disable`, `remove`, `restart`, `log` | |
+| `oxide addon new <folder>` | a small add-on that works, to start from |
+| `oxide addon pack <folder>` | checks it and makes the `.oxaddon` |
+
+Turning one off stops its program and takes away panels, menus and commands at once, with no restart of the editor.
+Removing asks what to do with the data, and says how much it is: models of 9 GB must not stay forgotten on a disk.
+
+A saved layout may name a panel whose add-on is missing or off. Its place is kept, with "This panel belongs to Text to
+Animation" and a button to turn it on: the layout comes back as it was.
+
+### Trust
+
+An add-on runs with the rights of the user, and nothing here is a cage: it can read files, use the network, start other
+programs. So:
+
+- The install says it in plain words, with publisher, version, licence and origin, and waits for the user. Neither an
+  agent nor the CLI can accept in their place: from the CLI the question is asked in the terminal, with no `--yes`.
+- **A project never carries a program and never starts one.** It may say which add-ons it uses (`[addons] uses = ["altercode.text_to_animation"]`
+  in the `.oxideprj`): who opens it without them sees a message with an *Install…* that asks as always.
+- An add-on starts only when it is needed: its panel is shown, one of its files is opened, one of its commands is run.
+
+## The program
+
+The editor starts it with its pipes, no console window, in a job object: it dies with the editor, and so does every
+program it started. `stdin` and `stdout` carry the protocol, one JSON object per line, UTF-8; `stderr` goes to the log.
+
+The editor opens with `hello`, and waits 10 s for the answer:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"api":1,"build":"2026123114","language":"en",
+ "project":{"root":"N:/…/MyGame","content":"N:/…/MyGame/Content"},"data":"C:/…/addon-data/altercode.text_to_animation",
+ "temp":"N:/…/MyGame/.oxide/addons/altercode.text_to_animation","settings":{"memory":"balanced"}}}
+{"jsonrpc":"2.0","id":1,"result":{"version":"1.0.0"}}
+```
+
+| From the editor | |
+|---|---|
+| `command.run { command, args, task }` | a command, from a menu, a key, an agent |
+| `panel.show`, `panel.hide { panel, document? }` | a panel is on screen, or no longer |
+| `panel.event { panel, document?, element, event, … }` | the user did something, see below |
+| `document.open`, `document.text`, `document.close` | a file of the add-on's type |
+| `task.cancel { task }` | stop what is going on |
+| `settings.changed`, `project.changed`, `selection.changed`, `downloads.changed` | news |
+| `shutdown` | 3 s to end by itself, then it is closed |
+
+| From the add-on | |
+|---|---|
+| `panel.set { panel, document?, view }` | what the panel shows now |
+| `document.edit { document, text, label, merge? }` | a change to its file |
+| `task.update { task, stage, fraction?, left? }`, `task.done { task, result }`, `task.failed { task, error }` | work that takes time |
+| `downloads.need { id }` | asks for a download: the editor shows size and licences |
+| `dialog.open { title, view, accept }` | a small window with the same elements as a panel; the answer is the values, or nothing if the user closed it |
+| `log { level, text }` | |
+| any method of the control API | `content.import`, `content.create_folder`, `animation.edit`, `entity.list`, `toast.show`… |
+
+The methods of the control API go through the same function as those that come from the CLI: same names, same checks, same
+errors. They run in the editor that started the add-on, so with two editors open there is no doubt about which one.
+A task belongs to a command or is opened by the add-on. While its panel is out of sight, a task shows as a notice with progress
+and *Cancel*, as the import does.
+
+**When something goes wrong.** An add-on that ends by itself leaves in its panels "Text to Animation stopped", the last lines of
+its log and *Restart*; it is not started again by itself. One that does not answer for 10 s says "is not answering", with *Stop*;
+long work is a task and is not subject to this. A view with a mistake is refused whole, with the element and
+the reason, in the log and in the answer: the panel keeps the last good one.
+
+## Panels
+
+A panel is a tree of elements. The add-on owns the state and sends the whole view when it changes; the editor finds what is
+different and redraws that. Every element that the user can touch has an `id`, which must stay the same from a view to the next.
+
+```json
+{"type":"column","children":[
+  {"type":"notice","kind":"warning","text":"The take no longer matches the prompt.","action":{"id":"regenerate","label":"Generate Again"}},
+  {"type":"text_input","id":"prompt","label":"Prompt","value":"a tired walk","lines":3,"placeholder":"What does the character do?"},
+  {"type":"number","id":"seconds","label":"Duration","value":5,"min":1,"max":10,"step":0.1,"unit":"s","slider":true},
+  {"type":"row","children":[
+    {"type":"button","id":"generate","label":"Generate","icon":"generate","primary":true,"tooltip":"About 4 s on this machine"},
+    {"type":"toggle","id":"loop","label":"Loop","value":true}]}]}
+```
+
+| Element | For |
+|---|---|
+| `column`, `row`, `section` (opens and closes), `split`, `spacer`, `separator` | order |
+| `text` (title, normal, dim, code), `link`, `image`, `badge` | to read |
+| `notice` (info, warning, error) with an action | what the user must know, and the button that solves it |
+| `button`, `icon_button` (tooltip compulsory), `menu_button` | to do |
+| `text_input`, `number` (field or slider), `toggle`, `choice`, `color`, `asset` (chosen from Content, by type), `save_as` (a folder of Content and a new name) | to set |
+| `list` | rows with icon, title, second line, badges, buttons, menu; one or many chosen |
+| `progress` | how far, the stage, how long is left, *Cancel* |
+| `timeline` | below |
+| `preview` | below |
+
+There is no free drawing and no HTML in a panel: it is what keeps every add-on in the style of the editor, readable by an agent and
+right on every screen. What is missing is added to this list, for everyone.
+
+**Typing and dragging are the editor's.** While the user writes in a field or drags a handle, the editor shows
+their value at once and does not let an older view overwrite it. The add-on gets `change` events with `done: false`,
+at most 30 per second and only the latest, then one with `done: true`. So a slow add-on never makes the hand feel slow.
+
+The texts of the add-on are its own: the editor looks them up in the `locales/` of the package, with the same rule as its own strings
+(English is the key). Icons are the names of the package or those of the editor.
+
+### The timeline
+
+For segments one after another (a sequence of actions), or free on several tracks (events, sounds, cameras).
+
+```json
+{"type":"timeline","id":"segments","clock":"main","unit":"seconds","sequence":true,"add":true,"tracks":[{"id":"main","segments":[
+  {"id":"s1","label":"walks forward","start":0,"length":5,"min":1,"max":10,"snap":0.1,"color":"#5b8def","badge":"3"},
+  {"id":"s2","label":"stops and looks around","start":5,"length":3,"overlap":0.33,"state":"stale","tooltip":"The segment before it changed"},
+  {"id":"s3","label":"sits down","start":8,"length":2,"state":"empty"}]}],
+ "markers":[{"id":"step","at":1.2,"label":"footstep"}],
+ "menu":[{"id":"duplicate","label":"Duplicate","key":"ctrl-d"},{"id":"delete","label":"Delete","key":"delete"}]}
+```
+
+- Ruler in seconds or frames, wheel to zoom, middle button to move, as in the timelines of the editor.
+- Drag the edge of a segment for its length, the segment to move it (with `sequence`, to change its place in the order),
+  the ruler to move the playhead. *Escape* during a drag puts it back.
+- `overlap` is the part shared with the segment before, drawn as a fade. `state`: normal, `stale` (yellow edge), `empty` (dashed), `busy`.
+- Events: `select`, `resize`, `move`, `add`, `open` (double click), `menu`, `seek`.
+
+### The preview
+
+The animation studio of the editor, inside the panel of an add-on: the character that moves, orbit, zoom, play, loop, bones,
+as for an `.oxanim`.
+
+```json
+{"type":"preview","id":"stage","clock":"main","character":"characters/mannequin/mannequin.oxanim",
+ "clip":{"file":"C:/…/take_03/clip.glb","name":"take","retarget":true},
+ "overlays":[
+  {"type":"path","id":"walked","points":[[0,0,0],[0.4,0,0]],"color":"#5b8def","ticks":0.5},
+  {"type":"path","id":"asked","points":[[0,0,0],[3,1,0]],"color":"#5b8def","dashed":true},
+  {"type":"marker","id":"heading_s2","shape":"arrow","at":[3,1,0],"yaw":90,"drag":"turn","snap":15},
+  {"type":"marker","id":"goal_s2","shape":"point","at":[4,3,0],"drag":"floor"}]}
+```
+
+- `character` is an `.oxanim` or a model of Content; without it, the skeleton of the clip is shown.
+- `clip.file` may be **outside Content**, in the folders of the add-on: a take is seen on the character before it becomes
+  an asset. The retarget is the engine's own, the one the game will use.
+- `overlays` are lines and handles in the space of the character, metres, Z up, X forward ([axes.md](axes.md)). `drag` says how one moves: along the
+  `floor`, or `turn` on itself. The editor draws them over the image with the camera of that very image, so they stay on the character while it moves.
+- Events: `change` for a handle, `floor` for a double click on the ground (with the point), `select`.
+- A timeline and a preview with the same `clock` go together: play, seek and loop are the editor's, with no message in between.
+
+The studio is in the game, so the preview is there when the game is running in the editor, as for the other animation windows.
+
+## Assets of an add-on
+
+What the user makes with an add-on is often a document: the prompt, the takes, the settings. It is a file in Content like the others, with its
+colour, icon, window, rename, duplicate, delete and references.
+
+- The name ends with the type and `.oxdoc`: `tired_walk.text2anim.oxdoc`. One extension for all, so that Content knows the file also
+  where the add-on is not installed: it shows "Made with Text to Animation" with *Install…*, and touches nothing.
+- The file is JSON: `{ "addon": "altercode.text_to_animation", "type": "text2anim", "data": { … } }`. Only `data` is the add-on's.
+- Large files go beside it, in the folder `tired_walk.text2anim.oxdocdata/`, which moves, is copied and is deleted with the document
+  (the *companions* that landscapes and music already have).
+- Neither ends up in the packaged game: the game uses what the add-on made, such as a `.glb`.
+
+**Draft, undo and save are the editor's.** The add-on gets the content with `document.open`, sends views for the panels of that window, and changes
+the document with `document.edit`: the whole new `data` and a label ("Change Duration"). The editor keeps the history. Undo sends back the content of before with
+`document.text`, and the add-on shows it. So every add-on has Ctrl+Z, the dot on the tab, Save, Revert and the question at closing with no code. `merge` joins the
+steps of one gesture. A file changed on disk by git or by another program arrives in the same way.
+
+## Commands and agents
+
+A command of an add-on is `<id of the add-on>.<id>`: in the palette, among the shortcuts, in the menus asked for by the manifest, in `command.list`
+with its arguments, and in `command.run`:
+
+```powershell
+oxide editor command.run command=altercode.text_to_animation.generate prompt="a tired walk" loop=true wait=true
+```
+
+With `wait`, the answer comes at the end with the result (`{ "clip": "animations/tired_walk.glb" }`); without, the number of the task, for `task.list` and `task.cancel`.
+From a menu, a command with a required argument opens its panel instead.
+
+New methods: `addon.list`, `addon.enable`, `addon.disable`, `addon.restart`, `addon.log`, `addon.downloads`, `task.list`, `task.cancel`, and
+`addon.view` / `addon.event`, which read a panel as data and act on one of its elements. An agent, and our tests, use a panel exactly as
+a hand does, without the mouse.
+
+## Large downloads
+
+Models and libraries that would make the package too big. The editor does them, because it does them well already for its updates
+(in parts, from where it had stopped, with the checksum).
+
+```toml
+[[download]]
+id = "models"
+name = "Kimodo and text encoder"
+licenses = [
+  { name = "NVIDIA Open Model License", file = "licenses/nvidia.txt", url = "https://…" },
+  { name = "Meta Llama 3 Community License", file = "licenses/llama3.txt", url = "https://…", notice = "Built with Meta Llama 3" },
+]
+files = [
+  { url = "https://…/motion.gguf", path = "motion.gguf", size = 1080000000, sha256 = "…" },
+  { url = "https://…/text-q8.gguf", path = "text-q8.gguf", size = 8100000000, sha256 = "…" },
+]
+```
+
+- Nothing starts by itself. The dialog says what it is, how much it weighs, how much space is left, in which folder, and
+  shows the licences. **Only the user accepts them**: an agent that asks for it opens the dialog, and is told so.
+- The licences accepted are remembered with their text; a new text is asked again.
+- Pause, cancel, resume after a restart of the editor; a file gets its name only once its checksum is right.
+- The folder can be changed, also to one that already has the files: they are checked and used.
+- Only `https`, and no file without its `sha256`.
+- `notice` is always in view in the panels of the add-on, where a licence demands it.
+
+## Writing one
+
+The types of the protocol are in `oxide_protocol::addon`; the crate `oxide_addon` is the loop on the pipes, a builder for the views and the calls to the
+editor. Neither depends on Bevy or GPUI. In another language it is enough to read and write lines of JSON.
+
+The sample in the repository, `samples/addon_sway`, makes a clip that sways, without models: prompt box, duration, a timeline of segments,
+a preview on the Mannequin with a handle, a document, a task with progress and a `.glb` in Content. It is what the tests
+run, and what `oxide addon new` starts from.
+
+## What changes in the editor
+
+| Today | With add-ons |
+|---|---|
+| `PanelKind`: a fixed list of 25 | one more case, `Addon`, with the id; the list comes from the panels that are there |
+| `COMMANDS`: a table in the code | the same table and the commands of the add-ons, seen as one by palette, shortcuts, help and `command.list` |
+| `AssetKind`: known extensions | `AddonDocument` for `.oxdoc`, with its companion folder |
+| `DocumentKind::Asset`: windows of the engine | the panels of the manifest |
+| Icons built in | also those of the packages |
+| `updates.rs` with its own download | the download becomes a part of its own, used by both |
+| The preview plays the clips of Content | also a clip from a file, and the camera comes with the image |
+
+## Steps
+
+1. **Program and commands.** Manifest, install and link, start, `hello`, commands and tasks, log, crash and hang; CLI; the sample without panels.
+2. **Panels.** The elements, typing and dragging, icons and texts, *Edit › Add-ons*, saved layouts, `addon.view` and `addon.event`.
+3. **Documents, timeline, preview.** `.oxdoc` with draft, undo and save; the timeline; the preview with a clip from a file and its handles.
+4. **Downloads.** With a small server for the tests that breaks connections, as for the updates.
+5. **Docs.** This page as it is built, a guide to write one, the sample.
+
+Tests: the protocol and the views in `oxide_protocol`; the program (crash, hang, half lines, one that writes nonsense) with a fake add-on; the rest in a real
+editor with the sample, by mouse and by `addon.event`.
+
+## Not in this design
+
+- A shop or a list of add-ons in the editor: they are installed from a file or from an address.
+- A cage for add-ons that are not trusted, and signatures.
+- Parts of an add-on that run **in the game**. A game takes Rust code as a crate, already today.
+- Painting in the viewport of the level, and new kinds of nodes in the graphs.
+
+## Against Text to Animation
+
+What the plugin for another engine does today, and where it finds its place here.
+
+| It needs | Here |
+|---|---|
+| The model in a process of its own, that dies with the editor: a failure on the card aborts the process | the backend is started by the add-on, in the same job object; if it dies, the add-on lives, says so and starts it again |
+| Prompt, duration, seed, list of takes with the one in use | `text_input`, `number`, `list` with badges and menu |
+| Up to 16 segments, with length, order, transitions, "to generate again" | `timeline` with `sequence`, `overlap` and `state` |
+| Direction and arrival point of a segment, dragged in the view; path asked and path obtained | `preview` with `marker` (`turn`, `floor`) and `path` (`dashed`, `ticks`) |
+| A take seen on the user's own character before it is saved | `clip.file` outside Content, with the retarget of the engine |
+| Loops: the cycle found, how good its seam is, whole take or cycle only | computed by the add-on; `notice`, `toggle`, and the clip of the cycle as `clip.file` |
+| Raw data of every take (about 0.3 MB for 5 s), to go on from it with the next segment | the companion folder of the document |
+| Progress by steps, time left, cancel | `task.update` with `stage`, `fraction`, `left`; `task.cancel` |
+| 9.2 GB of models with two licences, and "Built with Meta Llama 3" in view | `download` with `licenses` and `notice` |
+| One library for NVIDIA, or Vulkan for every card | a `download` of its own; the choice is a `setting` |
+| 8 GB of memory while the model is loaded: *Start* and *Stop* | buttons of the add-on; its program is light, its backend is not |
+| *Create Animation*: name, folder, character, with or without root motion | `dialog.open` with `save_as`, `asset`, `choice` |
+| The clip in Content, at once in an `.oxanim`; the same file updated | write the `.glb`, `content.import`, `animation.edit` |
+| "A tired walk, looping", asked by an agent; many clips from a list | `command.run` with arguments and `wait` |
+| Code that is not public | a repository of its own; from the engine it uses only `oxide_addon`, which is open |
+
+Two things of #204 stay in the engine and are not of the add-ons: the retarget of a skeleton that has both `Leg` and `Shin`
+(`retarget::role_of`), and the clip read from a file by the preview, built in step 3.
