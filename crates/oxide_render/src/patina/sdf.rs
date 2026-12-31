@@ -50,6 +50,9 @@ pub struct MeshData {
     pub chunks: Vec<ChunkData>,
     /// How many times its voxels were doubled, to make room (`sdf_fit`).
     pub level: u8,
+    /// A tree of the foliage: one solid shape with the outline of its crown, which the
+    /// rays of diffuse light take as letting part of the sky through (`light_of_hit`).
+    pub foliage: bool,
 }
 
 impl MeshData {
@@ -112,7 +115,7 @@ impl MeshSdfLibrary {
     pub(super) fn put_ready(&mut self, id: AssetId<Mesh>, cards: Vec<Card>) {
         let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
         let sdf = mesh_sdf::bake(&[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], &[0, 1, 2], &MeshSdfSettings::default()).unwrap();
-        let data = Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards }], level: 0 });
+        let data = Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards }], level: 0, foliage: false });
         self.entries.insert(id, Entry::Ready(Ready { data, kind, bricks: Bricks::default(), again: None, fixed: false }));
         self.revision += 1;
     }
@@ -360,7 +363,7 @@ fn bake(positions: Vec<[f32; 3]>, indices: Vec<u32>, Kind { unit, two_sided, fol
                 chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
                 started.elapsed().as_secs_f64() * 1000.0
             );
-            (Arc::new(MeshData { chunks, level }), shelf.unsaved.into_inner().ok().flatten())
+            (Arc::new(MeshData { chunks, level, foliage }), shelf.unsaved.into_inner().ok().flatten())
         })
     })
 }

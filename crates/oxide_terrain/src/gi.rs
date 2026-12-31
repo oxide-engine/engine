@@ -38,6 +38,14 @@ const QUIET: f32 = 3.0;
 /// about 3 m: for the diffuse light of hills and valleys that is enough. In the
 /// demo valley the frame goes from 22.9 ms (8 m units) to 8.9 ms.
 const UNIT: f32 = 32.0;
+/// How far under the ground its stand-in lies at least, in metres: a quarter of its voxels,
+/// that much a ray takes a distance field to be thicker than it is (`trace_mesh_sdf`).
+///
+/// A ray that leaves the ground to look for the sky must not start inside the stand-in, or it
+/// stops where it starts. With one vertex every eight metres, on the ground, two fifths of the
+/// Landscape template were under the stand-in, some places by a metre: no light of the sky ever
+/// reached them.
+const CLEARANCE: f32 = 0.025 * UNIT;
 /// Blocks farther than this from every camera have no stand-in: the rays of Patina go
 /// 200 m, and the 64 blocks of a valley of four kilometres took the whole atlas of the
 /// distance fields, leaving the trees without.
@@ -69,7 +77,25 @@ fn distance(scale: &Scale, quads: UVec2, block: UVec2, point: Vec2) -> f32 {
     point.distance(point.clamp(a.min(b), a.max(b)))
 }
 
-/// The surface of a block, in terrain space.
+/// How far the ground of a cell of the stand-in goes under the two triangles that stand for it.
+fn dip(height: &impl Fn(u32, u32) -> f32, cell: UVec2) -> f32 {
+    let low = cell * STEP;
+    let corner = |x: u32, y: u32| height(low.x + x * STEP, low.y + y * STEP);
+    let (a, b, c, d) = (corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1));
+    let mut dip = 0.0f32;
+    for y in 0..=STEP {
+        for x in 0..=STEP {
+            let (u, v) = (x as f32 / STEP as f32, y as f32 / STEP as f32);
+            // The diagonal of `block_mesh`: from the second corner to the third.
+            let plane = if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) };
+            dip = dip.max(plane - height(low.x + x, low.y + y));
+        }
+    }
+    dip
+}
+
+/// The surface of a block, in terrain space: under the ground everywhere, by [`CLEARANCE`] or
+/// more.
 fn block_mesh(data: &TerrainData, scale: &Scale, block: UVec2) -> Mesh {
     let quads = data.chunks() * CHUNK_QUADS;
     let size = (quads + 1).as_vec2();
@@ -77,6 +103,21 @@ fn block_mesh(data: &TerrainData, scale: &Scale, block: UVec2) -> Mesh {
     let high = (low + BLOCK * CHUNK_QUADS).min(quads);
     let count = (high - low) / STEP + 1;
     let height = |x: u32, y: u32| scale.height(data.heights[data.index(x, y)]);
+    // A vertex goes down by the deepest dip of the cells around it: so do all three of a
+    // triangle, at least by its own. Those of the next blocks count too, or there would be a
+    // step where two blocks meet.
+    let cells = quads / STEP;
+    let first = (low / STEP).saturating_sub(UVec2::ONE);
+    let last = (high / STEP + 1).min(cells);
+    let across = (last - first).x;
+    let dips: Vec<f32> = (first.y..last.y).flat_map(|y| (first.x..last.x).map(move |x| UVec2::new(x, y))).map(|cell| dip(&height, cell)).collect();
+    let lowered = |vertex: UVec2| {
+        let around = [UVec2::ZERO, UVec2::X, UVec2::Y, UVec2::ONE].into_iter().filter_map(|back| {
+            let cell = UVec2::new(vertex.x.checked_sub(back.x)?, vertex.y.checked_sub(back.y)?);
+            cell.cmplt(cells).all().then(|| dips[((cell.y - first.y) * across + cell.x - first.x) as usize])
+        });
+        CLEARANCE + around.fold(0.0, f32::max)
+    };
     let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
     for j in 0..count.y {
         for i in 0..count.x {
@@ -87,7 +128,7 @@ fn block_mesh(data: &TerrainData, scale: &Scale, block: UVec2) -> Mesh {
                 (height(b.x, cell.y) - height(a.x, cell.y)) / ((b.x - a.x) as f32 * scale.spacing),
                 (height(cell.x, b.y) - height(cell.x, a.y)) / ((b.y - a.y) as f32 * scale.spacing),
             );
-            positions.push((over_ground(plane, height(cell.x, cell.y)) / UNIT).to_array());
+            positions.push((over_ground(plane, height(cell.x, cell.y) - lowered(cell / STEP)) / UNIT).to_array());
             normals.push(normal_of(slope).to_array());
             uvs.push(((cell.as_vec2() + 0.5) / size).to_array());
         }
@@ -242,5 +283,60 @@ mod tests {
         let Some(Indices::U32(indices)) = mesh.indices() else { panic!() };
         let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(positions[indices[i] as usize]));
         assert!((b - a).cross(c - a).z > 0.0);
+    }
+
+    #[test]
+    fn the_stand_in_is_under_the_ground_everywhere() {
+        let def = TerrainDef { chunks: [5, 5], ..Default::default() };
+        let scale = Scale::new(&def);
+        let mut data = TerrainData::flat(&def);
+        let size = data.chunks() * CHUNK_QUADS + 1;
+        for y in 0..size.y {
+            for x in 0..size.x {
+                let (a, b) = (x as f32, y as f32);
+                let hill = 20.0 + 6.0 * (a * 0.13).sin() * (b * 0.09).cos() + 1.5 * (a * 1.1).sin() + (b * 1.7).cos();
+                let index = data.index(x, y);
+                data.heights[index] = scale.value(hill).round() as u16;
+            }
+        }
+        let mut edges: Vec<(IVec2, f32)> = Vec::new();
+        for block in [UVec2::ZERO, UVec2::X] {
+            let mesh = block_mesh(&data, &scale, block);
+            let positions: Vec<Vec3> = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().map(|p| Vec3::from(*p) * UNIT).collect();
+            let Some(Indices::U32(indices)) = mesh.indices() else { panic!() };
+            let mut over = 0;
+            for triangle in indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| positions[triangle[i] as usize]);
+                let normal = (b - a).cross(c - a);
+                let (low, high) = (a.min(b).min(c), a.max(b).max(c));
+                for y in 0..size.y {
+                    let at_y = scale.to_local(UVec2::new(0, y).as_vec2()).y;
+                    if at_y < low.y - 1e-3 || at_y > high.y + 1e-3 {
+                        continue;
+                    }
+                    for x in 0..size.x {
+                        let at = scale.to_local(UVec2::new(x, y).as_vec2());
+                        if at.x < low.x - 1e-3 || at.x > high.x + 1e-3 {
+                            continue;
+                        }
+                        // On the triangle, not beside it.
+                        let side = |p: Vec3, q: Vec3| (q - p).truncate().perp_dot(at - p.truncate()) * normal.z.signum();
+                        if side(a, b).min(side(b, c)).min(side(c, a)) < -1e-2 {
+                            continue;
+                        }
+                        let copy = a.z - (normal.x * (at.x - a.x) + normal.y * (at.y - a.y)) / normal.z;
+                        let ground = scale.height(data.heights[data.index(x, y)]);
+                        assert!(ground - copy > CLEARANCE - 0.02, "{at}: {copy} under {ground}");
+                        over += 1;
+                    }
+                }
+            }
+            assert!(over > 1000);
+            edges.extend(positions.iter().map(|p| ((p.truncate() * 8.0).round().as_ivec2(), p.z)));
+        }
+        // Two blocks meet at the same heights.
+        edges.sort_by_key(|(at, _)| (at.x, at.y));
+        let shared: Vec<_> = edges.windows(2).filter(|pair| pair[0].0 == pair[1].0).collect();
+        assert!(!shared.is_empty() && shared.iter().all(|pair| (pair[0].1 - pair[1].1).abs() < 1e-3));
     }
 }

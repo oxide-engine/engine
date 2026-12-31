@@ -472,10 +472,11 @@ mod tests {
         assert_eq!(streaming.mode(Some(&off), Some(Visualization::RtCompare)), 2);
     }
 
-    /// The surface cache has no light from the environment map: without it a surface in the
-    /// shade is reflected black. Every hit adds it, those of the hardware rays too.
+    /// A hit seen in a reflection has the light of the surface cache, sky included, for the
+    /// hardware rays as for the others. The water's shader still has a term for the
+    /// environment map next to it, which `patina_gather` gives an intensity of zero.
     #[test]
-    fn every_hit_seen_in_a_reflection_has_the_light_of_the_environment() {
+    fn every_hit_seen_in_a_reflection_has_the_light_of_the_cache() {
         for (name, source) in [
             ("reflections", include_str!("shaders/reflections.wesl")),
             ("water_reflections", include_str!("shaders/water_reflections.wesl")),
@@ -487,7 +488,7 @@ mod tests {
                 if samples.iter().any(|sample| line.contains(sample)) {
                     hits += 1;
                     let light = lines.next().unwrap_or_default();
-                    assert!(light.contains("s.lighting + s.albedo * environment_irradiance("), "{name}: {light}");
+                    assert!(light.contains("s.lighting"), "{name}: {light}");
                 }
             }
             assert_eq!(hits, samples.len(), "{name}: hardware, mesh and global hits");

@@ -332,6 +332,37 @@ fn compute_multiscatter(
     return MultiscatterResult(FssEss, FmsEms, Edss);
 }
 
+/// Oxide: what lies on an opaque surface (a decal) gets the light that surface gets, where the view
+/// knows it (`ViewSurfaceLight` in `mesh_view_bindings.rs`), and not the whole environment map, that
+/// a porch or a room hides from it. What it mirrors is dimmed as much: the map says what is around,
+/// not how much of it is seen.
+fn on_surface(open: EnvironmentMapRadiances, world_position: vec3<f32>) -> EnvironmentMapRadiances {
+    let clip = bindings::view.clip_from_world * vec4(world_position, 1.0);
+    // (An orthographic view has no such light.)
+    if clip.w <= 0.0 || bindings::view.clip_from_view[3][3] == 1.0 {
+        return open;
+    }
+    let uv = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5;
+    let pixel = vec2<i32>(bindings::view.viewport.xy + uv * bindings::view.viewport.zw);
+    // On its edge what lies on a surface covers pixels that show what is behind: the light of the
+    // pixel beside is that of the surface.
+    var light = vec4(0.0);
+    for (var i = 0u; i < 5u; i++) {
+        let aside = vec2<i32>(select(0, 1, i == 1u) - select(0, 1, i == 2u), select(0, 1, i == 3u) - select(0, 1, i == 4u));
+        let here = textureLoad(bindings::surface_light, pixel + aside, 0);
+        if here.a > 0.0 && abs(here.a - clip.w) <= 0.03 + 0.01 * clip.w {
+            light = here;
+            break;
+        }
+    }
+    if light.a <= 0.0 {
+        return open;
+    }
+    let luminance = vec3(0.2126, 0.7152, 0.0722);
+    let seen = saturate(dot(light.rgb, luminance) / max(dot(open.irradiance, luminance), 1e-6));
+    return EnvironmentMapRadiances(light.rgb, open.radiance * seen);
+}
+
 fn environment_map_light(
     input: ptr<function, LightingInput>,
     clusterable_object_index_ranges: ptr<function, ClusterableObjectIndexRanges>,
@@ -349,12 +380,13 @@ fn environment_map_light(
 
     var out: EnvironmentMapLight;
 
-    let radiances = compute_radiances(
+    // Oxide: `on_surface`.
+    let radiances = on_surface(compute_radiances(
         (*input).layers[LAYER_BASE],
         clusterable_object_index_ranges,
         world_position,
         found_diffuse_indirect,
-    );
+    ), world_position);
 
     if (all(radiances.irradiance == vec3(0.0)) && all(radiances.radiance == vec3(0.0))) {
         out.diffuse = vec3(0.0);

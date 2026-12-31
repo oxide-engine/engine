@@ -153,9 +153,9 @@ all. Now the atmosphere goes only on the cameras that are on
 | Patina | 48 / 40 / 34 | 65 / 70 / 79 |
 
 The value stays the same after changes of sky, GI and bloom, Play, Eject and Stop.
-[Image](patina/template_dopo.jpg). Limit: the physical sky light is added by
-Bevy without occlusion, so Patina does not trace it and interiors can
-look flat and blue.
+[Image](patina/template_dopo.jpg). The sky light was then added by Bevy without
+occlusion, and interiors looked flat and blue: since 29 December 2026 it is Patina's
+(see "The light of the sky").
 
 ## Usage
 
@@ -521,7 +521,7 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
     per texel of the block), one in each of 4×4 cells of the hemisphere,
     moved at every update by the R2 sequence;
   - hits shaded with the previous frame's final cache light;
-  - misses: sky, that is `GlobalAmbientLight` as radiance;
+  - misses: the sky (`sky_light`: the view's environment map, plus `GlobalAmbientLight` as radiance), so the cache has the light of the sky and passes it on;
   - ray intensity limit;
   - temporal accumulation `1/(1+n)` per tile. n ≤ 4 while the lights change;
     once they stand still it grows until the average covers 128 frames, what 4
@@ -605,7 +605,8 @@ What exists (`patina::gather`, shaders `gather.wesl` and `composite.wesl`):
   (R01-23).
 - Patina cameras receive `AmbientLight { brightness: 0 }`: Bevy's constant
   ambient light is removed, the gather replaces it (the sky enters
-  from the rays).
+  from the rays). Bevy's environment map is not added to them either: see
+  "The light of the sky".
 - `--oxide-timing` (any game with Patina) writes the passes' GPU times to the log.
 
 Verification on `patina_test`:
@@ -715,7 +716,7 @@ Differences and limits:
 - **Uniform cost**: no half or double resolution probes by distance
   (§2.3.4) and no "force downsample".
 - **No `T²/…` correction** of the intensity in the parallax.
-- **No adaptive probes**, sky aside (sky visibility), and no instances for
+- **No adaptive probes** and no instances for
   translucency and the irradiance field.
 - **Reflections do not read the cache yet**: they trace to the end.
 - The cache is per view: two Patina cameras have two caches.
@@ -907,19 +908,14 @@ What exists (`reflections.wesl`, in the gather system):
   chrome sphere next to a mirror floor reflects as chrome, not as the coarse,
   black shape of its distance field (metals have no diffuse albedo in the
   cache).
-- **Views lit by an environment map** (the sky of the atmosphere, with
-  `AtmosphereEnvironmentMapLight`): Bevy already adds the specular of its
-  environment map. A ray that reaches the sky then brings no light. Next to
-  the light of the hits the accumulation and the filter carry the share of
-  the rays that hit something, and the composite takes that share away from
-  the sky Bevy added: same map, same direction, same roughness level, same
-  occlusion. The object takes the place of the sky behind it, and what is left
-  never goes below zero (#138, see below). With these rays the settings do not
-  also turn on Bevy's screen-space reflections: the rays look on the screen
-  first already, and the same reflection would be added twice. Hits
-  from the distance fields also get albedo × the environment's irradiance
-  map, the diffuse sky light Bevy gives the same surface on screen and the
-  cache does not have (its sky is `GlobalAmbientLight`).
+- **The sky**: a ray that nothing stops brings back the environment map along
+  its direction (`sky_light`), read as wide as the roughness of the surface
+  makes its reflection; what the rays hit has the light of the sky from the
+  surface cache. Bevy adds no environment map on a view with Patina, so there
+  is nothing to take away from it (see "The light of the sky"; #138 below is
+  the story of when there was). The settings do not also turn on Bevy's
+  screen-space reflections on a camera with Patina: the rays look on the
+  screen first already, and the same reflection would be added twice.
 - **Reconstruction** at full resolution from the valid rays of the nearby 2×2
   blocks, weighted by distance and taken only from the same surface (plane
   and normal of the traced pixel).
@@ -1002,7 +998,7 @@ ground has 4 m chunks with 10 cm voxels like any large mesh.
   out `PatinaInternal` and `RenderInternal` entities.
 - With the atmosphere's environment map the rays that reached the sky added
   `GlobalAmbientLight`, about nothing next to the real sky, and Bevy's sky
-  was added on top without objects: see the environment map bullet above.
+  was added on top without objects. They read the environment map now.
 
 **Yellow, red and black reflections under an overcast sky (#138).** A ray that
 hit something stored its light minus the sky behind it, read from the sharp
@@ -1011,8 +1007,9 @@ ones, and the clouds are laid over the sharp one (`weather/overcast.rs`) in the
 main pass, after Patina's rays had read it. So a clear blue sky was taken away
 from the light of a grey one, and blue, then green, then red went below zero.
 Ambient occlusion was not counted either: at a contact Bevy adds less sky than
-the whole. Now the rays read no sky at all, and the composite takes away a share
-of what Bevy added.
+the whole. The rays then read no sky at all, and the composite took away a share
+of what Bevy added; since 29 December 2026 Bevy adds none and the rays read the
+filtered map, the one Bevy lights with (see "The light of the sky").
 
 **Objects vanishing from reflections for a moment.** When the camera moved
 and a card changed resolution, its old rectangle was freed at once and the
@@ -1048,19 +1045,40 @@ Separate problems, not Patina's:
 - In the Megascans the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
 
-## Sky occlusion
+## The light of the sky
 
-The light of the sky does not come from Patina: Bevy lights every surface with the environment map of the atmosphere (diffuse and specular), the same amount in an open meadow, under a tree and inside a crown. With the sun high that was 60-70% of the brightness of a tree, with no shape in it: the reason the Landscape template looked "unlit" (20 December 2026; turning the sky off in the same picture gave the trees their volume back).
+Until 29 December 2026 the light of the sky did not come from Patina: Bevy lit every surface with the environment map of the atmosphere (diffuse and specular), the same amount in an open meadow, under a tree and in a room, and the composite took away an estimate of the hidden share, never more than 81% of it (nothing at Low quality). Measured against another engine and a path trace of the same scenes (`research_notes/Resa piatta Oxide contro another engine`): the shaded colonnade of Sponza was 6.4 times brighter than another engine's, 93% of the light in it was sky that the occlusion could not remove, and creases and contacts were up to 50% brighter than the path trace.
 
-Patina now says how much of the sky each surface sees, and the composite takes away the rest:
+Now the sky is a light of Patina's, and what is in the way hides exactly its part of it:
 
-- the rays of the radiance cache write 1 in the alpha of their texel when they reach the sky and 0 when the scene stops them; the alpha is filtered and accumulated with the radiance (`radiance_cache.wesl`, `sample_radiance_cache_sky`);
-- every screen probe has a fourth SH L1, of the open sky along its 64 rays (a hit is 0, a miss is 1, past the handoff it is what the cache saw). `sky_visibility` turns it into the share of sky a pixel sees: what the rays found over what the same rays would give with nothing in the way, so a pixel whose normal differs from the probe's is not darkened for that alone;
-- the share is accumulated over time like the irradiance, in the green of the gather's frame texture (now `Rg32Float`);
-- `composite.wesl` evaluates what Bevy added from the environment map (the irradiance map along the normal times the diffuse colour, less what the surface mirrors; the radiance map along the reflection, blurred by the roughness, where no reflection ray was traced) and subtracts the hidden share. The pass is additive, so this is a negative term: it is 0.9 of an estimate that stays below Bevy's own, or leaves seen edge on would go below zero (they did, in the first version, as blue specks).
-- It never takes away more than Bevy added. With `ambient_occlusion` on, the short-range occlusion (below) dims what is left of the sky as it dims Patina's light: Bevy adds the sky without it, and the composite takes that share away too. And while Bevy's lighting pipeline compiles (one or two seconds, more than seven for the heaviest variants, the first time that a setting asks for another variant of it) nothing was added, so nothing is taken away; before this the light went below zero and the picture came out with inverted colours. With Patina High and Ultra the last lit scene (`SceneColorHistory`) takes the place of the unlit one as long as the camera stands still: the picture waits for the new setting instead of turning flat grey. The grey is still there when the camera moves (a picture that does not follow it would look like a hang), for a camera that has no lit picture yet (the first one of a level) and with the lower qualities, which do not keep it. Lighting with the previous variant meanwhile is not possible: the layout of Bevy's view bindings changes with ambient occlusion, fog, reflections and contact shadows.
+- **Bevy adds no environment map on a view with Patina.** `light_without_environment` (`gather.rs`) replaces the pipeline of Bevy's deferred lighting of the view with the same one compiled without `ENVIRONMENT_MAP` (same key, same layout, so the bind groups of the view fit): direct light, shadows and fog are unchanged. Translucent materials, which Bevy draws by itself, keep the map; so do the cameras without Patina. Reflection probes light only those too.
+- **A ray that leaves the scene brings back the sky.** `sky_light(dir, blur)` in `sdf_scene.wesl` reads the environment map of the view Patina lights (the filtered one, as Bevy lights with it: clouds, overcast and the ground of the planet below the horizon are in it), plus `GlobalAmbientLight` as before. `blur` reads a wider part of the sky for the rays that stand for many. The map, its sampler and its numbers are in the global bind group of the scene (group 2), so every tracing shader has them: the screen probes (`gather.wesl`), the radiance cache, the radiosity of the surface cache (`lighting.wesl`) and the reflections. Without an environment map the sky is the ambient light alone, as it always was.
+- **The cache has the sky.** The radiosity of a card reads it where its rays leave the scene, so a surface lit by the sky sends that light on: a room is lit by its window, and the shade outdoors by the ground around it. What a ray hits is no longer given the environment's irradiance on top (the reflections did, for lack of it in the cache).
+- **Low quality has it too**: the probes of the irradiance field see the sky where nothing is in their way. `sg.overall Low` no longer makes the picture brighter by removing the occlusion.
+- **Where Patina has nothing yet** (the gather has not run on the view, a pixel has no probe and no field) the composite and the gather use the open sky, as Bevy would have added it.
+- **What a surface mirrors without rays of its own** (roughness above 0.4, or Medium and Low) is the irradiance of the gather as before. The share of it that comes straight from the sky is shaped by the environment map (the sky along the reflection over the sky the surface scatters), as far as the surface is under the open sky, so a wet road still mirrors the horizon; the amount stays the gather's.
+- **The crown of a tree lets part of the sky through.** The trees of the foliage are in the scene as solid shapes with the outline of their crowns (`MeshData::foliage`, bit 0 of `SdfObject.info.w`): no ray that ends in one reached the sky, and with the exact occlusion the ground of a wood would be black. A ray of diffuse light that goes up and ends in a crown brings back `PatinaSettings::crown_openness` of the sky behind it (`r.patina.crown_openness`, default 0.2, 0 = solid crowns; `light_of_hit`). It is a number for all crowns, not a measure of each.
+- **The ground is under its real surface, never over it.** The stand-in of the terrain (`oxide_terrain/src/gi.rs`) has a vertex every four samples, eight metres in the Landscape template: two fifths of the real ground were under it, some places by a metre, and every ray that left that soil for the sky stopped where it started. Those hollows were black pools in the wood (0.0004, against 0.0034 now and 0.0034 with the old limit; no clouds, tone mapper off), and had been a dark stain on rocks before that. Its vertices now go down by the deepest dip of the cells around them, and by a quarter of a voxel more, which is how much thicker than it is a ray takes a distance field to be.
+- **A decal has the light of its surface** (`ViewSurfaceLight` in our `bevy_pbr`, written by the composite): Bevy lights a translucent material with the whole map wherever it is, and the stains on the walls of Sponza were light patches in its porch. What does not lie on an opaque surface (a pane, smoke) still has the whole map.
+- **A level can let some sky leak in** (`GlobalIlluminationSettings::sky_leaking`, 0): that share of the open sky is added where there is less light than under it. A room lit by a far window is as dark as in a photograph taken for the daylight outside; with 0.05 its walls can be read.
 
-`PatinaSettings::sky_occlusion` (`r.patina.sky_occlusion`, default 0.9, 0 = off) scales it. Low quality (irradiance field, no screen probe rays) has no visibility and leaves the sky as it is. What hides the sky is what Patina traces: terrain, meshes, and the nearest trees (`foliage_rt_distance`, `foliage_rt_max_instances`), as solid fallback meshes (a real crown lets some sky through; the default below 1 stands for that). Grass is not there: the plants carry their own occlusion per vertex (see [facet.md](facet.md)).
+What hides the sky is what Patina traces: terrain, meshes and the nearest trees (`foliage_rt_distance`, `foliage_rt_max_instances`). Grass is not there: the plants carry their own occlusion per vertex (see [facet.md](facet.md)). The scene and its caches are one for all the views, so the sky is the map of one of them (`scene_sky`): two cameras with Patina and different skies share the first one's.
+
+Checked against a path trace of Sponza (Cycles, 512 samples, same sun, a physical sky; light over that of the floor in
+the sun, as a multiple of the reference, 31 December 2026):
+
+| | Before | Now | another engine |
+|---|---|---|---|
+| Niche at the end of the porch | 25 | 0.8 to 0.95 | 2.7 |
+| Vault | 31 | 0.94 | 1.4 |
+| Wall of the porch | 22 | 1.14 | 1.8 |
+| Floor in the shade | 4.0 | 1.28 | 1.1 |
+| Facade in the shade | 7.4 | 0.82 | 1.3 |
+| Upper gallery | 4.4 | 0.58 | 0.8 |
+
+The shade is still too blue (blue over red 1.2 where the reference has 0.7). It costs nothing on the GPU: in the Landscape 6.5 and 7.4 ms a frame in two places, against 6.2 and 7.5.
+
+Still to do: translucent materials that do not lie on a surface are lit by Bevy with the whole environment map, as before (limit 3 of [renderer-strategy.md](renderer-strategy.md)). At Low quality a probe of the irradiance field on the other side of a thin vault lights a patch of it. The water's traced reflections have their own shader (`water_reflections.wesl`) that added the environment's irradiance to what its rays hit; `patina_gather` gives that term an intensity of zero now that the cache has the sky, and the term itself can go. The fog volume (`translucency_volume.wesl`) still reads only the ambient light on a miss. The foliage subsurface pass adds the sky through a leaf from the environment map without occlusion. The sun in the cache has no atmospheric tint yet.
 
 ## Short-range occlusion
 
@@ -1069,8 +1087,8 @@ The final gather has a probe every 16 pixels and distance fields with voxels of 
 `ShortRangeOcclusion` (a component of the camera; the rendering settings put it there from `ambient_occlusion`, on by default) runs a pass of Patina's own, `short_range_occlusion.wesl`, after the gather:
 
 - horizon-based (Jimenez et al. 2016): for 2 directions on the screen (1 at Low, 3 at Ultra), turned per pixel by a pattern that repeats every 4×4 pixels, the highest thing on each side of the pixel within the radius (4 samples a side at High, 3 below, 6 at Ultra), and the cosine-weighted arc left between the two horizons. Depth and normal come from the G-buffer; the directions are walked in view space and projected, so a mirrored view needs nothing special;
-- **the radius is the spacing of the screen probes, 16 pixels**, and `radius` metres at most. Everything larger is already in the gather, and darkening it again leaves a dark halo in every corner;
-- the composite averages the 4×4 pixels around each pixel that are on its plane (the pattern of the directions comes out even), then dims what the surface scatters, with the multi-bounce fit so that a bright surface is not left grey, and what a rough surface mirrors (Lagarde's specular occlusion), in Patina's light and in what is left of the sky Bevy added. Not the traced reflections, and never the direct light;
+- **the radius is the spacing of the screen probes, 16 pixels**, and `radius` metres at most. Everything larger is already in the gather: with the exact occlusion of the sky the creases of the calibration scene are on the path-traced reference without any of it, and Bevy's SSAO on top (0.73 m) took them 20–40% below it, with a dark halo in every corner;
+- the composite averages the 4×4 pixels around each pixel that are on its plane (the pattern of the directions comes out even), then dims what the surface scatters, with the multi-bounce fit so that a bright surface is not left grey, and what a rough surface mirrors (Lagarde's specular occlusion). Not the traced reflections, and never the direct light;
 - an open surface is 1: unlike Bevy's SSAO, whose six sectors per direction take about a tenth of the ambient light off every flat surface.
 
 Why not Bevy's SSAO for this: its radius is in metres, one for the whole view, so near the camera it repeats what the gather has and far away it sees nothing; its bias on open surfaces would dim all of Patina's light; and it costs more (measured below). A camera without Patina still gets it.

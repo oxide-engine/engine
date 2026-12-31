@@ -122,6 +122,9 @@ const VISIBILITY_RANGE_UNIFORM_BUFFER_SIZE: u32 = 64u;
 }
 @if(ENVIRONMENT_MAP)
 @group(1) @binding(2) var environment_map_sampler: sampler;
+// Oxide: `ViewSurfaceLight`.
+@if(ENVIRONMENT_MAP)
+@group(1) @binding(8) var surface_light: texture_2d<f32>;
 
 @if(IRRADIANCE_VOLUME && IRRADIANCE_VOLUMES_ARE_USABLE && MULTIPLE_LIGHT_PROBES_IN_ARRAY)
 @group(1) @binding(3) var irradiance_volumes: binding_array<texture_3d<f32>, 8u>;

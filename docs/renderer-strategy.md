@@ -90,7 +90,7 @@ about 23,900 of shaders. The game UI (`oxide_ui`, on `bevy_ui`) and the gizmos a
 
 | # | Limit | Evidence | Layer | Way out |
 |---|---|---|---|---|
-| 1 | The light of the sky has no occlusion: Patina estimates what Bevy added and subtracts it | `docs/patina.md` (sky occlusion), `patina/shaders/composite.wesl` | Bevy | Our lighting pass |
+| 1 | Solved without a lighting pass of ours: on a view with Patina Bevy's deferred lighting runs without its environment map, and Patina's rays bring the sky back where nothing hides it. Left: translucent materials, lit by the whole map | `docs/patina.md` (the light of the sky), `patina/gather.rs` (`light_without_environment`) | Bevy | Limit 3 |
 | 2 | A setting that needs another variant of the lighting takes 1–2 s to compile, over 7 for the worst, with no light meanwhile (reported) | `docs/patina.md`, `patina/gather.rs:147`, `36b9737` | Bevy | Our lighting pass, or variants compiled ahead |
 | 3 | Transparent materials do not receive Patina's light | `docs/patina.md`, "What is missing" | Bevy | Our include in their shader, or a small fork |
 | 4 | The pass of the sky is private: we find it by its place in the graph | `clouds.rs:119`; same on Bevy main | Bevy | One word upstream (`pub`) |

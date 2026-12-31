@@ -20,8 +20,9 @@ use bevy::pbr::deferred::deferred_lighting;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::camera::CameraMainTextureUsages;
-use bevy::pbr::DfgLut;
-use bevy::pbr::deferred::DeferredLightingPipeline;
+use bevy::pbr::{DfgLut, MeshPipelineKey, ViewKeyCache, ViewSurfaceLight};
+use bevy::pbr::deferred::{DeferredLightingLayout, DeferredLightingPipeline, prepare_deferred_lighting_pipelines};
+use bevy::shader::ShaderDefVal;
 use bevy::pbr::generate::RenderEnvironmentMap;
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_sized, texture_2d, texture_cube, texture_depth_2d, texture_storage_2d, uniform_buffer,
@@ -57,10 +58,8 @@ struct GpuReflectionParams {
     values: [f32; 4],
     sky: [f32; 4],
     /// x: frames the history averages over at most; y: strength of the spatial
-    /// filter (0 off); z: intensity of the view's environment map.
+    /// filter (0 off).
     temporal: [f32; 4],
-    /// Rotation of the view's environment map, world to cubemap (quaternion).
-    environment_rotation: [f32; 4],
 }
 
 /// `WaterReflectionParams` in `water_reflections.wesl`: the reflection
@@ -100,9 +99,11 @@ struct GpuOcclusionParams {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuCompositeParams {
+    /// x: split screen; y: the view has the short-range occlusion; z: the gather has lit
+    /// this view.
     flags: [u32; 4],
     /// x: pre-exposure; y: maximum roughness with traced reflections; z: intensity
-    /// of the view's environment map (0: none); w: `PatinaSettings::sky_occlusion`.
+    /// of the view's environment map (0: none).
     values: [f32; 4],
     /// Rotation of the view's environment map, world to cubemap (quaternion).
     environment_rotation: [f32; 4],
@@ -140,6 +141,9 @@ pub struct GatherTextures {
     occlusion: (Texture, TextureView),
     /// The pass has written it (its pipeline is compiled and the view asks for it).
     occlusion_drawn: AtomicBool,
+    /// The light from all around that each surface gets, which the composite leaves for the
+    /// decals on it ([`ViewSurfaceLight`]).
+    surface_light: (Texture, TextureView),
     frame: AtomicU32,
 }
 
@@ -223,7 +227,9 @@ pub(super) fn build(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<CompositePipelines>()
+        .init_resource::<LightingWithoutEnvironment>()
         .add_systems(Render, prepare_gather.in_set(RenderSystems::PrepareResources))
+        .add_systems(Render, light_without_environment.in_set(RenderSystems::Prepare).after(prepare_deferred_lighting_pipelines))
         .add_systems(
             Core3d,
             (
@@ -247,6 +253,54 @@ fn no_ambient_on_patina_cameras(mut commands: Commands, cameras: Query<Entity, (
     for camera in &cameras {
         commands.entity(camera).insert(AmbientLight { brightness: 0.0, ..default() });
     }
+}
+
+/// Bevy's deferred lighting for the views with Patina, by the key of the view: the same
+/// pipeline without the environment map.
+#[derive(Resource, Default)]
+pub(crate) struct LightingWithoutEnvironment(bevy::platform::collections::HashMap<MeshPipelineKey, CachedRenderPipelineId>);
+
+/// On a view with Patina the light of the sky is Patina's: its rays bring it back where
+/// nothing stops them, and the composite adds it with the rest of the indirect light. So
+/// Bevy's deferred lighting must not add the environment map of the view as well, the same
+/// on every surface: its pass runs with a variant of its pipeline that has no environment
+/// map (the direct light, the shadows and the fog are unchanged). The materials Bevy draws
+/// by itself after it (the translucent ones) keep the map, and so do the views without Patina.
+/// The reflection probes of a level light those too, and not the opaque surfaces of a view
+/// with Patina, whose reflections are Patina's.
+///
+/// After Bevy has chosen its own variant for the view, which this one replaces. The layout
+/// is that of the key, map included: the bind groups of the view fit both.
+fn light_without_environment(
+    mut commands: Commands,
+    pipeline_cache: Res<PipelineCache>,
+    view_keys: Res<ViewKeyCache>,
+    layout: Option<Res<DeferredLightingLayout>>,
+    mut pipelines: ResMut<LightingWithoutEnvironment>,
+    views: Query<(Entity, &ExtractedView), (With<Patina>, With<DeferredLightingPipeline>)>,
+) {
+    let Some(layout) = layout else { return };
+    for (entity, view) in &views {
+        let Some(key) = view_keys.get(&view.retained_view_entity) else { continue };
+        if !key.contains(MeshPipelineKey::ENVIRONMENT_MAP) {
+            continue;
+        }
+        let pipeline_id = *pipelines.0.entry(*key).or_insert_with(|| {
+            let mut descriptor = layout.specialize(*key);
+            descriptor.label = Some("deferred_lighting_pipeline_without_environment".into());
+            without_environment(&mut descriptor.vertex.shader_defs);
+            if let Some(fragment) = &mut descriptor.fragment {
+                without_environment(&mut fragment.shader_defs);
+            }
+            pipeline_cache.queue_render_pipeline(descriptor)
+        });
+        commands.entity(entity).insert(DeferredLightingPipeline { pipeline_id });
+    }
+}
+
+/// Takes the environment map out of what a shader of Bevy's lighting is compiled with.
+fn without_environment(shader_defs: &mut Vec<ShaderDefVal>) {
+    shader_defs.retain(|def| *def != ShaderDefVal::Bool("ENVIRONMENT_MAP".into(), true));
 }
 
 /// The last lit scene can be copied back into the picture of a Patina camera.
@@ -341,9 +395,7 @@ pub(super) fn init_gather(
                     c.3,
                     c.4,
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
-                    sampler(SamplerBindingType::Filtering),
                     texture_2d(TextureSampleType::Float { filterable: false }),
-                    texture_cube(TextureSampleType::Float { filterable: true }),
                 )
             },
         ),
@@ -465,16 +517,18 @@ pub(super) fn init_gather(
                 texture_depth_2d(),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
-                // Frames and open sky of the gather; the view's environment
-                // map as Bevy lights with it (irradiance, radiance).
+                // Frames and open sky of the gather; the view's environment map as Bevy
+                // filters it (irradiance, radiance).
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
-                // Short-range occlusion.
-                texture_2d(TextureSampleType::Float { filterable: false }),
                 // Bevy's table of the reflectance.
                 texture_2d(TextureSampleType::Float { filterable: true }),
+                // Short-range occlusion.
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                // The light of the surfaces, for the decals on them.
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
             ),
         ),
     );
@@ -580,7 +634,12 @@ fn prepare_gather(
     device: Res<RenderDevice>,
     views: Query<(Entity, &ExtractedCamera, Option<&GatherTextures>), With<Patina>>,
     targets: Query<(Entity, &ViewTarget, Option<&SceneColorHistory>), With<Patina>>,
+    left: Query<Entity, (With<ViewSurfaceLight>, Without<Patina>)>,
 ) {
+    // A view that Patina lights no more has Bevy's light again, decals included.
+    for entity in &left {
+        commands.entity(entity).remove::<(ViewSurfaceLight, GatherTextures)>();
+    }
     for (entity, target, existing) in &targets {
         let source = target.main_texture();
         if existing.is_some_and(|h| h.texture.size() == source.size() && h.texture.format() == source.format()) {
@@ -609,6 +668,8 @@ fn prepare_gather(
         let buffer = |label: &'static str, bytes: u64| {
             device.create_buffer(&BufferDescriptor { label: Some(label), size: bytes, usage: BufferUsages::STORAGE, mapped_at_creation: false })
         };
+        let surface_light = storage_texture(&device, "patina_surface_light", size);
+        commands.entity(entity).insert(ViewSurfaceLight(surface_light.1.clone()));
         commands.entity(entity).insert(GatherTextures {
             size,
             probes,
@@ -640,6 +701,7 @@ fn prepare_gather(
             reflection_denoised: storage_texture(&device, "patina_reflection_denoised", size),
             occlusion: storage_texture_with(&device, "patina_short_range_occlusion", size, TextureFormat::R32Float),
             occlusion_drawn: AtomicBool::new(false),
+            surface_light,
             frame: AtomicU32::new(0),
         });
     }
@@ -899,8 +961,10 @@ pub(crate) fn patina_gather(
                 _ => pipeline_cache.get_compute_pipeline(pipelines.water_trace),
             };
             if let Some(pipeline) = pipeline {
+                // What the water's rays hit has the light of the sky from the surface cache
+                // by now: its shader adds that of the environment map with intensity zero.
                 let (irradiance_view, environment_intensity, environment_rotation) = match environment {
-                    Some(env) => (&env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
+                    Some(env) => (&env.diffuse_map.texture_view, 0.0, env.rotation.inverse()),
                     None => (&pipelines.no_environment, 0.0, Quat::IDENTITY),
                 };
                 let water_params = GpuWaterReflectionParams {
@@ -969,19 +1033,12 @@ pub(crate) fn patina_gather(
     };
     let reflect_trace_hw = pipelines.reflect_trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
     let reflect_rt_mode = if reflect_trace_hw.is_some() { rt_mode } else { 0 };
-    // With an environment map Bevy already lights the view with its sky: the
-    // rays only replace it where they hit something (see reflections.wesl).
-    let (irradiance_view, environment_intensity, environment_rotation) = match environment {
-        Some(env) => (&env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
-        None => (&pipelines.no_environment, 0.0, Quat::IDENTITY),
-    };
     let history_view = history.filter(|h| h.valid.load(Ordering::Relaxed)).map(|h| &h.view);
     let reflection_params = GpuReflectionParams {
-        counts: [frame, reflect_rt_mode, environment.is_some() as u32, history_view.is_some() as u32],
+        counts: [frame, reflect_rt_mode, 0, history_view.is_some() as u32],
         values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, MAX_ROUGHNESS_TO_TRACE],
         sky: params.sky,
-        temporal: [reflection_max_frames, reflection_denoise, environment_intensity, 0.0],
-        environment_rotation: environment_rotation.into(),
+        temporal: [reflection_max_frames, reflection_denoise, 0.0, 0.0],
     };
     let reflection_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_reflection_params"),
@@ -999,9 +1056,7 @@ pub(crate) fn patina_gather(
             gbuffer,
             motion,
             &gather.reflection_rays.1,
-            &pipelines.environment_sampler,
             history_view.unwrap_or(&pipelines.no_history),
-            irradiance_view,
         )),
     );
     let (read, write) =
@@ -1082,12 +1137,13 @@ pub(crate) fn patina_composite(
         &GatherTextures,
         &Patina,
         Option<&RenderEnvironmentMap>,
-        Option<&DeferredLightingPipeline>,
+        &ExtractedView,
         Has<ShortRangeOcclusion>,
     )>,
     pipelines: Option<Res<GatherPipelines>>,
     mut composite_pipelines: ResMut<CompositePipelines>,
     pipeline_cache: Res<PipelineCache>,
+    view_keys: Res<ViewKeyCache>,
     view_uniforms: Res<ViewUniforms>,
     active: Res<ActiveVisualization>,
     settings: Option<Res<PatinaSettings>>,
@@ -1096,7 +1152,11 @@ pub(crate) fn patina_composite(
     fallback: Res<FallbackImage>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, gather, patina, environment, bevy_lighting, occlusion) = view.into_inner();
+    let (target, prepass, view_offset, gather, patina, environment, extracted, occlusion) = view.into_inner();
+    // The map of a view whose environment lighting was turned off stays on it: the key
+    // of the view says whether Bevy would light with one (as for `scene_sky`).
+    let environment = environment
+        .filter(|_| view_keys.get(&extracted.retained_view_entity).is_some_and(|key| key.contains(MeshPipelineKey::ENVIRONMENT_MAP)));
     // Without reflection rays (Medium, Low) the specular is all rough.
     let max_roughness = if patina.quality >= PatinaQuality::High { MAX_ROUGHNESS_TO_TRACE } else { 0.0 };
     let Some(pipelines) = pipelines else { return };
@@ -1129,18 +1189,15 @@ pub(crate) fn patina_composite(
         return;
     };
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
-    let sky_occlusion = settings.as_ref().map(|s| s.sky_occlusion).unwrap_or(0.0).clamp(0.0, 1.0);
     let compare = active.0 == Some(Visualization::PatinaCompare);
-    // The composite takes away the hidden share of the sky that Bevy added. The first
-    // time that a setting asks for another variant of Bevy's lighting, its pipeline
-    // compiles for a second or two and Bevy lights nothing: there is nothing to take
-    // away, or the light goes below zero and the colors come out inverted.
-    let bevy_lights = bevy_lighting.is_some_and(|lighting| pipeline_cache.get_render_pipeline(lighting.pipeline_id).is_some());
     let table = images.get(&reflectance_table.texture);
-    let sky_intensity = environment.filter(|_| bevy_lights && table.is_some()).map(|env| env.intensity).unwrap_or(0.0);
+    // Until the gather has lit the view once (its pipelines compile, the scene is not on
+    // the GPU yet) the composite stands in with the open sky of the view's environment map.
+    let lit = gather.frame.load(Ordering::Relaxed) > 0;
+    let sky_intensity = environment.filter(|_| table.is_some()).map(|env| env.intensity).unwrap_or(0.0);
     let params = GpuCompositeParams {
-        flags: [compare as u32, (occlusion && gather.occlusion_drawn.load(Ordering::Relaxed)) as u32, 0, 0],
-        values: [pre_exposure, max_roughness, sky_intensity, sky_occlusion],
+        flags: [compare as u32, (occlusion && gather.occlusion_drawn.load(Ordering::Relaxed)) as u32, lit as u32, 0],
+        values: [pre_exposure, max_roughness, sky_intensity, patina.sky_leaking.clamp(0.0, 1.0)],
         environment_rotation: environment.map(|env| env.rotation.inverse()).unwrap_or(Quat::IDENTITY).into(),
     };
     // The gather of this frame wrote the history at this index (see `patina_gather`).
@@ -1166,8 +1223,9 @@ pub(crate) fn patina_composite(
             environment.map(|env| &env.diffuse_map.texture_view).unwrap_or(&pipelines.no_environment),
             environment.map(|env| &env.specular_map.texture_view).unwrap_or(&pipelines.no_environment),
             &pipelines.environment_sampler,
-            &gather.occlusion.1,
             table.map(|table| &table.texture_view).unwrap_or(&fallback.d2.texture_view),
+            &gather.occlusion.1,
+            &gather.surface_light.1,
         )),
     );
     let diagnostics = ctx.diagnostic_recorder();
@@ -1234,5 +1292,33 @@ mod tests {
         IntoSystem::into_system(patina_scene_history).initialize(&mut World::new());
         IntoSystem::into_system(patina_composite).initialize(&mut World::new());
         IntoSystem::into_system(let_history_go_back).initialize(&mut World::new());
+        IntoSystem::into_system(light_without_environment).initialize(&mut World::new());
+    }
+
+    /// The lighting of a view with Patina is Bevy's without its environment map, and with
+    /// everything else it was compiled with.
+    #[test]
+    fn the_lighting_of_a_patina_view_has_no_environment_map() {
+        let mut shader_defs: Vec<ShaderDefVal> = vec!["DEFERRED_PREPASS".into(), "ENVIRONMENT_MAP".into(), "ATMOSPHERE".into()];
+        without_environment(&mut shader_defs);
+        assert_eq!(shader_defs, vec!["DEFERRED_PREPASS".into(), "ATMOSPHERE".into()] as Vec<ShaderDefVal>);
+    }
+
+    /// The gather, the radiance cache and the surface cache read the sky where a ray leaves
+    /// the scene, and nothing adds the environment map on top of what they hit: it is in
+    /// the cache.
+    #[test]
+    fn every_ray_of_diffuse_light_reads_the_sky() {
+        for (name, source, rays) in [
+            ("gather", include_str!("shaders/gather.wesl"), 2),
+            ("radiance_cache", include_str!("shaders/radiance_cache.wesl"), 1),
+            ("lighting", include_str!("shaders/lighting.wesl"), 1),
+            ("reflections", include_str!("shaders/reflections.wesl"), 1),
+        ] {
+            let misses = source.lines().filter(|line| line.contains("sky_light(dir, ") && !line.contains("light_of_hit")).count();
+            assert_eq!(misses, rays, "{name}: a ray that nothing stops");
+            assert!(!source.contains("params.sky.rgb"), "{name}: the ambient light is part of `sky_light`");
+            assert!(!source.contains("environment_irradiance"), "{name}: the cache has the sky");
+        }
     }
 }

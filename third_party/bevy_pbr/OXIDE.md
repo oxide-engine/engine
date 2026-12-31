@@ -5,7 +5,7 @@
 place of the published one with `[patch.crates-io]`; opening a project in the editor adds the
 line where it is missing.
 
-Every change is marked `Oxide:`. There is one.
+Every change is marked `Oxide:`. There are two.
 
 ## The cascades of a directional light
 
@@ -23,6 +23,17 @@ the limit of the usual classic cascades (`r.Shadow.CSM.MaxCascades`).
 
 Nothing else changes: a light with four cascades or fewer is drawn as before. The data of the
 lights is 5 kB larger.
+
+## The light of the surface under a decal
+
+`ViewSurfaceLight` (`src/render/mesh_view_bindings.rs` and `.wesl`, group 1 binding 8, on the
+views with an environment map) and `on_surface` (`src/light_probe/environment_map.wesl`).
+
+Bevy lights a translucent material with the environment map of the view, the whole of it wherever
+it is. On a view with Patina the opaque surfaces have the light that gets to them, and a stain on
+the wall of a porch, lit as if it were in the open, was a light patch on it (issue #178). Patina
+leaves the light of each surface in a texture, and a material that lies on that surface takes it.
+A view without the texture gets a black one, which changes nothing.
 
 ## When it goes
 

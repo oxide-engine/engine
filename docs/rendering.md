@@ -41,7 +41,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 
 Notes:
 - Bloom, automatic exposure and physical sky turn on the camera's HDR; SSAO and TAA turn off MSAA (deferred cameras already are).
-- Ambient occlusion is on by default. With Patina it dims only the ambient light (Patina's and what is left of the sky), and only at the scale the final gather cannot see (never farther than the 16 pixels between its probes, and never farther than `radius`): `thickness` is not used there. Bevy's SSAO, which a camera without Patina gets, reaches as far as `radius` says and takes about a tenth of the ambient light off open flat surfaces too.
+- Ambient occlusion is on by default. With Patina it dims only Patina's light, and only at the scale the final gather cannot see (never farther than the 16 pixels between its probes, and never farther than `radius`): `thickness` is not used there. Bevy's SSAO, which a camera without Patina gets, reaches as far as `radius` says and takes about a tenth of the ambient light off open flat surfaces too.
 - TAA uses the motion vectors, including those written by Facet.
 - Bevy's `ColorGrading` cannot be saved (it contains a `Range`): `color_grading` is a copy of it with the same fields. Temperature is very sensitive: ±0.1 is already an obvious shift.
 - Everything works with the deferred path, Facet and Patina.
@@ -66,7 +66,7 @@ Notes:
 With `sky.mode = Atmosphere`:
 - the renderer creates an internal "Atmosphere" entity (the planet, center at −6360 km on Z, ground at z = 0), hidden from the editor and not saved;
 - the sun is the most intense `DirectionalLight` in the scene: it receives the disk (`SunDisk`) and, with volumetric fog, the `VolumetricLight`; if the light changes, the disk moves to the new one;
-- `environment_lighting` generates ambient light and reflections from the atmosphere. The filtered maps of the sky (and of the reflection probes) are done again every four frames, one map at a time, and at once when they are new (`environment_pace.rs`): Bevy alone does all of them at every frame.
+- `environment_lighting` generates ambient light and reflections from the atmosphere. On a camera with Patina that light is Patina's: Bevy's lighting adds no environment map to the opaque surfaces, and the rays of the gather bring the sky back where nothing is in their way (see [patina.md](patina.md), "The light of the sky"). Translucent materials and cameras without Patina are lit by the map as it is. The filtered maps of the sky (and of the reflection probes) are done again every four frames, one map at a time, and at once when they are new (`environment_pace.rs`): Bevy alone does all of them at every frame.
 
 The sky is physical: with the sun in realistic lux (100,000 lux) it needs an outdoor exposure (`ev100` ≈ 14–15) or the automatic one. A `Sky` with `auto_exposure` gives it by the height of the sun (`sky::daylight_ev100`): 13.6 with the sun high, 10.5 on the horizon, 5 at night, one stop more open under full clouds, for a neutral tone curve. `AcesFitted` shows the middle grey of the scene half a stop darker, and under it the exposure is a third of a stop more open (`settings::daylight_opening`). The numbers were measured on the calibration scene of the study of 2026-12-29 (a slab of albedo 0.18 with a wall, a cube and spheres, sun at 40°, clear sky) and on the start level of a first-person demo: ground of middle grey in the sun stays where a neutral curve shows it (code 135 of 255 against 133) and the shaded front of a crate keeps 0.049 of the display's luminance (0.036 without the opening, 0.088 under the neutral curve), while the full half stop takes the red channel of a saturated red sphere in the sun to 255 on 12.5 % of a close-up (6.7 % at a third of a stop; another engine has 8.3 % on the same view, a path tracer 15.6 %). For now only Earth's atmosphere: Bevy's Martian one needs a dust phase texture.
 
@@ -126,7 +126,7 @@ A component on a dedicated entity (`crates/oxide_render/src/decals.rs`):
 
 ## Reflection probes (`ReflectionProbe`)
 
-A volume (1×1×1 cube scaled by the `Transform`): the surfaces inside take reflections and ambient light from its cubemap, filtered on the GPU by Bevy (`GeneratedEnvironmentMapLight`). Fields: `cubemap` (`.ktx2` path in Content), `intensity` (cd/m²), `bake_resolution`.
+A volume (1×1×1 cube scaled by the `Transform`): the surfaces inside take reflections and ambient light from its cubemap, filtered on the GPU by Bevy (`GeneratedEnvironmentMapLight`). Not the opaque surfaces of a camera with Patina, whose ambient light and reflections are Patina's: there a probe lights only what Bevy draws by itself (translucent materials). Fields: `cubemap` (`.ktx2` path in Content), `intensity` (cd/m²), `bake_resolution`.
 
 **Bake** (`oxide.render.bake_probe {entity}`):
 1. Six 90° HDR cameras at the probe's position, without tonemapping or rendering settings, render the scene for 30 frames, the time for Facet to load pages and for Patina to update the light.

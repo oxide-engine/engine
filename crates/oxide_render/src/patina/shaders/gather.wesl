@@ -5,15 +5,15 @@
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
-    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, shade_mesh_hit, global_voxel_size,
-    cull_slice, cull_cell, cull_objects,
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, sample_global_hit, sample_mesh_hit, global_voxel_size,
+    cull_slice, cull_cell, cull_objects, sky_light, light_of_hit,
 };
 import package::patina::shaders::radiance_cache_lookup::{
     radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache_sky, sample_radiance_cache_irradiance,
 };
 import package::patina::shaders::radiance_cache_common::rc_square_to_sphere;
 @if(HARDWARE_RT)
-import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
+import package::patina::shaders::hardware_rt::{hw_trace, hw_sample};
 
 struct GatherParams {
     // x, y: probes per axis; z: frame; w: hardware ray tracing (0 no, 1 yes,
@@ -21,7 +21,6 @@ struct GatherParams {
     size: vec4<u32>,
     // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: max frames accumulated.
     values: vec4<f32>,
-    // Sky radiance (linear).
     // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
     // x: strength of the spatial denoise (0 off).
@@ -70,6 +69,9 @@ const HISTORY_DEPTH_TOLERANCE: f32 = 0.1;
 // Plane weight between screen probes in the spatial filter: looser than the
 // per-pixel one, so probes on bumpy surfaces (rock, foliage) still average.
 const PROBE_FILTER_PLANE_WEIGHT: f32 = 1000.0;
+// How wide a part of the sky a ray of a probe reads (see `sky_light`): one of 64 over a
+// hemisphere stands for about a tenth of a steradian.
+const SKY_BLUR: f32 = 0.5;
 // Plane weight and spacing (pixels) of the taps of the spatial denoise.
 const DENOISE_PLANE_WEIGHT: f32 = 1000.0;
 const DENOISE_STRIDE: i32 = 6;
@@ -163,8 +165,9 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // Radiance along a probe ray (R07-07): SDF meshes of its froxel up to the
 // mesh distance, then global SDF, then radiance cache, then sky. Light
-// from the surface cache. `a`: 1 if the ray reaches the sky, 0 if the scene
-// stops it (what the radiance cache saw, past the handoff).
+// from the surface cache, and from the sky itself for a ray that nothing stops: what
+// is in the way of the sky takes exactly its own part of it away. `a`: 1 if the ray
+// reaches the sky, 0 if the scene stops it (what the radiance cache saw, past the handoff).
 fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec4<f32> {
     let packed = bitcast<u32>(probe.normal.w);
     let pixel = vec2(packed & 0xFFFFu, packed >> 16u);
@@ -199,15 +202,14 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec4<f32> {
         }
     }
     if best.hit {
-        return vec4(shade_mesh_hit(best.object, origin + dir * best.t, best.normal).rgb, 0.0);
+        return vec4(light_of_hit(sample_mesh_hit(best.object, origin + dir * best.t, best.normal), dir, SKY_BLUR), 0.0);
     }
     // Without SDF meshes (Medium) the global SDF starts at two voxels of the finest
     // clipmap: closer it would hit the surface the ray starts from.
     let global_start = max(mesh_distance - 0.1, 2.0 * global_voxel_size(0u));
     let global = trace_global_sdf(origin, dir, global_start, max_distance);
     if global.hit {
-        let shaded = shade_global_hit(global.clipmap, origin + dir * global.t, global.normal);
-        return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
+        return vec4(light_of_hit(sample_global_hit(global.clipmap, origin + dir * global.t, global.normal), dir, SKY_BLUR), 0.0);
     }
     if level >= 0 {
         let cached = sample_radiance_cache_sky(level, probe.position.xyz, dir);
@@ -217,11 +219,10 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec4<f32> {
         // Probes still empty: the ray continues all the way.
         let far = trace_global_sdf(origin, dir, max_distance, params.values.z);
         if far.hit {
-            let shaded = shade_global_hit(far.clipmap, origin + dir * far.t, far.normal);
-            return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
+            return vec4(light_of_hit(sample_global_hit(far.clipmap, origin + dir * far.t, far.normal), dir, SKY_BLUR), 0.0);
         }
     }
-    return vec4(params.sky.rgb * params.values.x, 1.0);
+    return vec4(sky_light(dir, SKY_BLUR), 1.0);
 }
 
 // The same ray against the TLAS (F7): hardware hit up to the handoff to the
@@ -230,8 +231,7 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec4<f32> {
 fn trace_radiance_hw(probe_position: vec3<f32>, origin: vec3<f32>, dir: vec3<f32>, level: i32, max_distance: f32) -> vec4<f32> {
     let near = hw_trace(origin, dir, 0.0, max_distance);
     if near.hit {
-        let shaded = hw_shade(near);
-        return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
+        return vec4(light_of_hit(hw_sample(near), dir, SKY_BLUR), 0.0);
     }
     if level >= 0 {
         let cached = sample_radiance_cache_sky(level, probe_position, dir);
@@ -240,11 +240,10 @@ fn trace_radiance_hw(probe_position: vec3<f32>, origin: vec3<f32>, dir: vec3<f32
         }
         let far = hw_trace(origin, dir, max_distance, params.values.z);
         if far.hit {
-            let shaded = hw_shade(far);
-            return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
+            return vec4(light_of_hit(hw_sample(far), dir, SKY_BLUR), 0.0);
         }
     }
-    return vec4(params.sky.rgb * params.values.x, 1.0);
+    return vec4(sky_light(dir, SKY_BLUR), 1.0);
 }
 
 var<workgroup> sh_r: array<vec4<f32>, 64>;
@@ -361,6 +360,13 @@ fn filter_probes(@builtin(global_invocation_id) id: vec3<u32>) {
     probe_sh_out[index * SH_STRIDE + 3u] = s;
 }
 
+// What the sky gives a surface with normal `n` that nothing shades: the widest reading
+// of the sky along the normal, as if it filled the hemisphere. For the pixels that have
+// neither a probe nor the irradiance field to ask.
+fn open_sky_irradiance(n: vec3<f32>) -> vec3<f32> {
+    return PI * sky_light(n, 1.0);
+}
+
 // Irradiance from SH L1 for a normal (convolution with the cosine: π and 2π/3).
 fn sh_irradiance(probe: u32, n: vec3<f32>) -> vec3<f32> {
     let basis = vec4(0.282095 * PI, 0.488603 * n.y * 2.0 * PI / 3.0, 0.488603 * n.z * 2.0 * PI / 3.0, 0.488603 * n.x * 2.0 * PI / 3.0);
@@ -456,6 +462,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
         irradiance = fallback / fallback_weight;
         sky = fallback_sky / fallback_weight;
     } else {
+        // No probe to ask: the sky as an open surface would have it.
+        irradiance = open_sky_irradiance(n);
         sky = 1.0;
     }
 
@@ -529,7 +537,9 @@ fn integrate_field(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = world_position(pixel, depth);
     let n = gbuffer_normal(pixel);
     let linear_depth = view.clip_from_view[3][2] / depth;
-    var irradiance = vec3(0.0);
+    // The probes of the field see the sky where nothing is in their way, so the field
+    // has its light and its shade; where there is no field yet, the open sky.
+    var irradiance = open_sky_irradiance(n);
     let level = radiance_cache_level(p);
     if level >= 0 {
         let field = sample_radiance_cache_irradiance(level, p + n * 0.05, n);
@@ -537,7 +547,6 @@ fn integrate_field(@builtin(global_invocation_id) id: vec3<u32>) {
             irradiance = field.rgb;
         }
     }
-    // The irradiance field does not say how much sky is open: all of it.
     accumulate(id.xy, size, irradiance, 1.0, linear_depth);
 }
 

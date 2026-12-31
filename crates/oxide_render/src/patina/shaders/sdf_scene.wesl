@@ -17,7 +17,7 @@ struct SdfObject {
     volume_to_world: mat4x4<f32>,
     // xyz: centre of the sphere that contains the volume (world); w: radius.
     sphere: vec4<f32>,
-    // x: index of the asset.
+    // x: index of the asset; w: 1 for the crown of a tree (see `sky_through`).
     info: vec4<u32>,
     // x: minimum world/volume scale (converts the distances); y: maximum.
     scale: vec4<f32>,
@@ -367,13 +367,65 @@ const GLOBAL_GRID_CELLS: u32 = 16u;
 // have well over 24, and half of the hits came back black.
 const GLOBAL_GRID_OBJECTS: u32 = 128u;
 
+// ---- The sky (group 2) -------------------------------------------------------
+
+struct SkyInfo {
+    // Rotation of the environment map (quaternion, world to cubemap).
+    rotation: vec4<f32>,
+    // rgb: the ambient light, a sky of one colour (`GlobalAmbientLight`).
+    ambient: vec4<f32>,
+    // x: intensity of the environment map (0: the scene has none); y: pre-exposure of the
+    // cache; z: the share of the sky that the crown of a tree lets through.
+    values: vec4<f32>,
+};
+
+// The environment map of the view Patina lights, as Bevy filters it for what surfaces
+// mirror: sharp in its first level, blurred as for a rough surface in the last.
+@group(2) @binding(5) var sky_map: texture_cube<f32>;
+@group(2) @binding(6) var sky_map_sampler: sampler;
+@group(2) @binding(7) var<uniform> sky_info: SkyInfo;
+
+// The light of the sky along `dir`, as the cache keeps light (pre-exposed): what a ray that
+// leaves the scene brings back. With an environment map (the sky of the atmosphere, its
+// clouds, the ground of its planet below the horizon) it is the sky Bevy draws, so what is in
+// the way of a ray hides exactly its part of it; the ambient light adds to it, as in Bevy.
+// `blur` (0..1) reads a wider part of the sky at once, for the rays that stand for many.
+fn sky_light(dir: vec3<f32>, blur: f32) -> vec3<f32> {
+    let q = sky_info.rotation;
+    let t = 2.0 * cross(q.xyz, dir);
+    let towards = dir + q.w * t + cross(q.xyz, t);
+    let level = blur * f32(textureNumLevels(sky_map) - 1u);
+    let map = textureSampleLevel(sky_map, sky_map_sampler, towards.yzx, level).rgb;
+    return (sky_info.ambient.rgb + map * sky_info.values.x) * sky_info.values.y;
+}
+
 // The surface cache at a hit: final light and albedo, averaged by `weight`
-// (0 = no sample).
+// (0 = no sample). `open`: 1 where the hit is on the crown of a tree.
 struct HitSample {
     lighting: vec3<f32>,
     albedo: vec3<f32>,
     weight: f32,
+    open: f32,
 };
+
+// What a ray of diffuse light brings back from a hit: the light of the surface, and through
+// the crown of a tree part of the sky behind it. A tree is in the scene as one solid shape
+// with the outline of its crown, and under a wood no ray would ever reach the sky: the ground
+// there was black where a real crown lets the sky through its gaps. Only for a ray that
+// goes up: behind a crown seen from the side or from above there are more trees and the ground.
+fn light_of_hit(hit: HitSample, dir: vec3<f32>, blur: f32) -> vec3<f32> {
+    var light = select(vec3(0.0), hit.lighting, hit.weight > 0.0);
+    let through = hit.open * sky_info.values.z * smoothstep(0.0, 0.3, dir.z);
+    if through > 0.0 {
+        light += sky_light(dir, blur) * through;
+    }
+    return light;
+}
+
+// Whether the object is the crown of a tree (1) or anything else (0).
+fn object_open(object: u32) -> f32 {
+    return f32(sdf_objects[object].info.w & 1u);
+}
 
 // Surface cache radiance at a global SDF hit (ch. 05 §5.5): the
 // objects of the clipmap cell close to the point (within two voxels) are
@@ -384,7 +436,7 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
 }
 
 fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
-    var result = HitSample(vec3(0.0), vec3(0.0), 0.0);
+    var result = HitSample(vec3(0.0), vec3(0.0), 0.0, 0.0);
     let uvw = global_uvw(clipmap, p);
     if any(uvw < vec3(0.0)) || any(uvw >= vec3(1.0)) {
         return result;
@@ -404,6 +456,7 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
         if dot(offset, offset) > reach * reach || object_distance(object, p) > 2.0 * voxel {
             continue;
         }
+        result.open = max(result.open, object_open(object));
         let s = sample_surface_cache(object, p, n, voxel);
         if s.weight > 0.0 {
             result.lighting += s.lighting * s.weight;
@@ -431,17 +484,20 @@ fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
 }
 
 fn sample_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
+    let open = object_open(object);
     let s = sample_surface_cache(object, p, n, 0.2);
     if s.weight > 0.0 {
-        return HitSample(s.lighting, s.albedo, s.weight);
+        return HitSample(s.lighting, s.albedo, s.weight, open);
     }
     for (var clipmap = 0u; clipmap < u32(global_info.params.y); clipmap++) {
         let uvw = global_uvw(clipmap, p);
         if all(uvw > vec3(0.0)) && all(uvw < vec3(1.0)) {
-            return sample_global_hit(clipmap, p, n);
+            var near = sample_global_hit(clipmap, p, n);
+            near.open = max(near.open, open);
+            return near;
         }
     }
-    return HitSample(vec3(0.0), vec3(0.0), 0.0);
+    return HitSample(vec3(0.0), vec3(0.0), 0.0, open);
 }
 
 fn global_voxel_size(clipmap: u32) -> f32 {

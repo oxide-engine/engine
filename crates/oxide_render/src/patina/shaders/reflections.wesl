@@ -19,25 +19,20 @@
 // shape and material (a chrome sphere stays chrome in a mirror floor). Rays that
 // leave the screen or pass behind everything go on to the distance fields.
 //
-// With an environment map on the view (the sky of the atmosphere) Bevy already
-// adds its specular: then a ray that reaches the sky brings no light. Next to
-// the light of the hits goes the share of the rays that hit something (`covered`):
-// the composite takes that share away from the sky Bevy added, read as Bevy reads
-// it, so the object takes the place of the sky behind it. Subtracting the sky here,
-// ray by ray, took away more than there was: the map it was read from is not the one
-// Bevy lights with, and reflections went below zero (yellow, red, black).
+// A ray that nothing stops brings back the sky along its direction (`sky_light`), read as
+// wide as the roughness of the surface makes its reflection; the surface cache has the
+// light of the sky on what the other rays hit.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, MeshSdfHit, trace_global_sdf, GlobalSdfHit, sample_global_hit, sample_mesh_hit, global_voxel_size,
-    cull_slice, cull_cell, cull_objects,
+    cull_slice, cull_cell, cull_objects, sky_light,
 };
 @if(HARDWARE_RT)
 import package::patina::shaders::hardware_rt::{hw_trace, hw_sample};
 
 struct ReflectionParams {
-    // x: frame; y: hardware ray tracing (0 no, 1 yes, 2 right half); z: 1 when
-    // Bevy lights the view with an environment map; w: 1 when
+    // x: frame; y: hardware ray tracing (0 no, 1 yes, 2 right half); w: 1 when
     // `scene_history` holds the previous frame.
     counts: vec4<u32>,
     // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: maximum roughness.
@@ -45,10 +40,8 @@ struct ReflectionParams {
     // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
     // x: frames the history averages over at most; y: strength of the spatial
-    // filter; z: intensity of the environment map.
+    // filter.
     temporal: vec4<f32>,
-    // Rotation of the environment map (quaternion, world to cubemap).
-    environment_rotation: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -59,14 +52,9 @@ struct ReflectionParams {
 
 @if(PASS_TRACE)
 @group(0) @binding(5) var rays_out: texture_storage_2d<rgba16float, write>;
-@if(PASS_TRACE)
-@group(0) @binding(6) var sky_sampler: sampler;
 // The lit scene of the previous frame (Bevy's main texture, view exposure).
 @if(PASS_TRACE)
-@group(0) @binding(7) var scene_history: texture_2d<f32>;
-// Irradiance map of the view's environment (Bevy's diffuse sky light).
-@if(PASS_TRACE)
-@group(0) @binding(8) var sky_irradiance: texture_cube<f32>;
+@group(0) @binding(6) var scene_history: texture_2d<f32>;
 
 @if(PASS_RESOLVE)
 @group(0) @binding(5) var rays_in: texture_2d<f32>;
@@ -146,18 +134,6 @@ fn sample_ggx(n: vec3<f32>, roughness: f32, u: vec2<f32>) -> vec3<f32> {
     let b1 = normalize(cross(n, t));
     let b2 = cross(n, b1);
     return normalize(b1 * (sin_theta * cos(phi)) + b2 * (sin_theta * sin(phi)) + n * cos_theta);
-}
-
-// The diffuse light Bevy gives a surface with normal `n` from the environment
-// map, pre-exposed, for an albedo of 1. The surface cache does not have it (its
-// sky is the ambient light), so a hit off screen adds it, or it would look much
-// darker than the same surface on screen.
-@if(PASS_TRACE)
-fn environment_irradiance(n: vec3<f32>) -> vec3<f32> {
-    let q = params.environment_rotation;
-    let t = 2.0 * cross(q.xyz, n);
-    let d = n + q.w * t + cross(q.xyz, t);
-    return textureSampleLevel(sky_irradiance, sky_sampler, d.yzx, 0.0).rgb * params.temporal.z * params.values.x;
 }
 
 // Screen trace: steps along the ray projected on screen, up to this distance in metres.
@@ -308,7 +284,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let origin = p + n * 0.05;
     let linear_depth = view.clip_from_view[3][2] / depth;
     let cell = cull_cell(vec2<u32>(pixel), cull_slice(linear_depth));
-    var radiance = params.sky.rgb * params.values.x;
+    var radiance = sky_light(dir, roughness);
     var distance = params.values.z;
     var hit_something = false;
     var on_screen = false;
@@ -347,7 +323,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
             let hit = hw_trace(origin, dir, 0.0, params.values.z);
             if hit.hit {
                 let s = hw_sample(hit);
-                radiance = select(vec3(0.0), s.lighting + s.albedo * environment_irradiance(hit.normal), s.weight > 0.0);
+                radiance = select(vec3(0.0), s.lighting, s.weight > 0.0);
                 distance = hit.t;
                 hit_something = true;
             }
@@ -363,14 +339,14 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     if hardware || on_screen {
     } else if best.hit {
         let s = sample_mesh_hit(best.object, origin + dir * best.t, best.normal);
-        radiance = s.lighting + s.albedo * environment_irradiance(best.normal);
+        radiance = s.lighting;
         distance = best.t;
         hit_something = true;
     } else {
         let global = trace_far(p, n, origin, dir);
         if global.hit {
             let s = sample_global_hit(global.clipmap, origin + dir * global.t, global.normal);
-            radiance = select(vec3(0.0), s.lighting + s.albedo * environment_irradiance(global.normal), s.weight > 0.0);
+            radiance = select(vec3(0.0), s.lighting, s.weight > 0.0);
             distance = global.t;
             hit_something = true;
         }
@@ -378,10 +354,6 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     // Intensity limit of the rays (R08-15).
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
-    // Bevy already adds the sky of its environment map: only what covers it.
-    if params.counts.z == 1u && !hit_something {
-        radiance = vec3(0.0);
-    }
     // The distance also says whether the ray hit something: less than the maximum.
     distance = select(params.values.z, min(distance, 0.999 * params.values.z), hit_something);
     textureStore(rays_out, vec2<i32>(id.xy), vec4(radiance, distance));
