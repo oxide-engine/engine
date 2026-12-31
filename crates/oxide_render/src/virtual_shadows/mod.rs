@@ -1894,6 +1894,8 @@ mod tests {
     #[test]
     fn the_lighting_picks_levels_as_the_marking_does() {
         let body = |source: &str| {
+            // (Git may have written the files with the line endings of Windows.)
+            let source = source.replace("\r\n", "\n");
             let start = source.find("fn vsm_level_of").expect("the function");
             source[start..start + source[start..].find("\n}\n").expect("its end")].to_owned()
         };
