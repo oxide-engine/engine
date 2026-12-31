@@ -15,8 +15,8 @@ use bevy::math::{Affine3A, Mat4};
 use bevy::prelude::*;
 
 use super::asset::FacetAsset;
-use super::bulk::{RangeAllocator, margin_flags};
-use super::material::{ExtractedMaterials, InstanceMaterial};
+use super::bulk::{RangeAllocator, motion_flags};
+use super::material::{ExtractedMaterials, InstanceMaterial, Motion};
 use super::render::{FacetGpuMeshes, GpuInstance, NO_MESH};
 
 /// Instances in a page: as many as a workgroup of `cull_instances` examines.
@@ -77,8 +77,8 @@ pub(crate) struct Settled {
     at: EntityHashMap<(usize, usize)>,
     /// Pages to write again.
     changed: BTreeSet<usize>,
-    /// How many instances use each material, and the margin it had when they were written.
-    materials: HashMap<InstanceMaterial, (u32, f32)>,
+    /// How many instances use each material, and how it moved them when they were written.
+    materials: HashMap<InstanceMaterial, (u32, Option<Motion>)>,
     /// Those nobody used before.
     pub(crate) new_materials: Vec<InstanceMaterial>,
     /// The page to look at again next ([`Self::look_over`]).
@@ -108,6 +108,11 @@ impl Settled {
 
     pub(crate) fn uses(&self, material: &InstanceMaterial) -> bool {
         self.materials.contains_key(material)
+    }
+
+    /// A material goes on moving some of them.
+    pub(crate) fn sways(&self) -> bool {
+        self.materials.values().any(|(_, motion)| motion.is_some_and(|motion| motion.by_itself))
     }
 
     /// Puts an instance in the page of the place it stands in. `end`: the length of the part
@@ -256,8 +261,8 @@ impl Settled {
     }
 
     fn count_material(&mut self, material: InstanceMaterial, by: i32) {
-        // Not written yet: whatever its margin is, it is not another one.
-        let (count, _) = self.materials.entry(material).or_insert((0, f32::NAN));
+        // Not written yet: however it moves them, it is not in another way.
+        let (count, _) = self.materials.entry(material).or_insert((0, None));
         if *count == 0 {
             self.new_materials.push(material);
         }
@@ -282,13 +287,13 @@ impl Settled {
         self.changed.extend(self.pages.iter().enumerate().filter(|(_, page)| page.is_some()).map(|(index, _)| index));
     }
 
-    /// The materials whose vertices move farther than when their instances were written.
-    pub(crate) fn follow_margins(&mut self, extracted: &ExtractedMaterials) {
+    /// The materials that move their vertices in another way than when their instances were
+    /// written.
+    pub(crate) fn follow_motions(&mut self, extracted: &ExtractedMaterials) {
         let mut any = false;
-        for (material, (_, margin)) in &mut self.materials {
-            let now = extracted.margin(material);
-            let was = std::mem::replace(margin, now);
-            any |= !was.is_nan() && was != now;
+        for (material, (_, motion)) in &mut self.materials {
+            let now = extracted.motion(material);
+            any |= motion.replace(now).is_some_and(|was| was != now);
         }
         if any {
             self.renumber();
@@ -314,10 +319,10 @@ impl Settled {
                     continue;
                 };
                 let mesh = gpu.mesh_index(still.asset, still.mesh);
-                let margin = extracted.margin(&still.material);
+                let motion = extracted.motion(&still.material);
                 if let Some((low, high)) = mesh.and_then(|mesh| gpu.mesh_aabb(mesh)) {
                     let (low, high) = super::bulk::world_aabb(&still.world_from_local, low, high);
-                    let (low, high) = (low - margin, high + margin);
+                    let (low, high) = (low - motion.margin, high + motion.margin);
                     bounds = Some(bounds.map_or((low, high), |(a, b)| (a.min(low), b.max(high))));
                 }
                 let mut local_from_world = Mat4::from(still.world_from_local.inverse()).to_cols_array_2d();
@@ -327,7 +332,7 @@ impl Settled {
                     world_from_local: Mat4::from(still.world_from_local).to_cols_array_2d(),
                     local_from_world,
                     mesh: mesh.unwrap_or(NO_MESH),
-                    _pad: [slot(still.material), 0, margin_flags(margin)],
+                    _pad: [slot(still.material), 0, motion_flags(motion, 0.0)],
                 };
             }
             page.bounds = bounds;

@@ -31,7 +31,7 @@ pub use commands::{
 };
 pub use reflected::{CvarAppExt, register_resource_cvars};
 pub use registry::{
-    CvarAccess, CvarApplied, CvarChanged, CvarDesc, CvarError, CvarFlags, CvarHelp, CvarInfo, CvarRegistry, CvarSetReport, CvarSkip,
+    CvarAccess, CvarApplied, CvarChanged, CvarDesc, CvarError, CvarFlags, CvarHelp, CvarInfo, CvarName, CvarRegistry, CvarSetReport, CvarSkip,
     CvarSource, cvar_info, list_cvars, preset_cvar, register_cvar, reset_cvar, set_cvar,
 };
 pub use value::{CvarKind, CvarRange, CvarValue, IntType};

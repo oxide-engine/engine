@@ -94,6 +94,11 @@ impl CvarFlags {
 #[derive(Reflect, Clone, Copy, Debug)]
 pub struct CvarHelp(pub &'static str);
 
+/// The name of a variable whose field cannot have it, `virtual` say, which is a keyword:
+/// `#[reflect(@CvarName("virtual"))]` on `virtual_maps`.
+#[derive(Reflect, Clone, Copy, Debug)]
+pub struct CvarName(pub &'static str);
+
 /// Excludes a field from the console variables: `#[reflect(@CvarSkip)]`.
 #[derive(Reflect, Clone, Copy, Debug)]
 pub struct CvarSkip;

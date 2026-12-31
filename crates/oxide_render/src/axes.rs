@@ -164,6 +164,12 @@ const PATCHES: &[Patch] = &[
                 "utils::interleaved_gradient_noise(frag_coord, view_bindings::globals.frame_count)",
                 "utils::interleaved_gradient_noise(frag_coord, select(0u, view_bindings::globals.frame_count, view_bindings::view.mip_bias < 0.0))",
             ),
+            // A surface turned away from a sun with a virtual shadow map (`virtual_shadows`) has
+            // none of its light, and no shadow worth looking up.
+            (
+                "            shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);\n",
+                "            let sun_from = view_bindings::lights.directional_lights[i].direction_to_light.xyz;\n            if shadows::vsm_is_virtual(view_bindings::lights.directional_lights[i].shadow_depth_bias) && max(dot(in.world_normal, sun_from), dot(in.N, sun_from)) <= 0.0 {\n                shadow = 0.0;\n            } else {\n                shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);\n            }\n",
+            ),
         ],
     },
     // Not about the mirror: sharpening looks for the room left before black and white in the
@@ -181,12 +187,44 @@ const PATCHES: &[Patch] = &[
     // Not about the mirror: the shadows of the sun end at the last cascade with a cut that
     // slides over a landscape with the camera. They fade out over its last part instead.
     // And they are as soft as the size of the sun makes them (`sun_shadows`).
+    // Bevy's volumetric fog looks in the cascades by itself: a sun with a virtual shadow map
+    // (`virtual_shadows`) has none.
+    Patch {
+        file: "bevy_pbr/volumetric_fog/volumetric_fog.wesl",
+        edits: &[
+            (
+                "import package::render::shadows::{get_cascade_index, world_to_directional_light_local};",
+                "import package::render::shadows::{get_cascade_index, world_to_directional_light_local, vsm_is_virtual, vsm_point_shadow};",
+            ),
+            // (The bias of a virtual sun is a mark and not a distance, `VIRTUAL_BIAS`: this is where the
+            // fog also asks the atmosphere for the colour of the sun.)
+            (
+                "        let depth_offset = (*light).shadow_depth_bias * L;\n",
+                "        let virtual_sun = vsm_is_virtual((*light).shadow_depth_bias);\n        let depth_offset = select((*light).shadow_depth_bias, 0.0, virtual_sun) * L;\n",
+            ),
+            (
+                "            var local_light_attenuation = f32(light_local.w != 0.0);\n",
+                "            var local_light_attenuation = f32(light_local.w != 0.0);\n            if virtual_sun {\n                local_light_attenuation = 0.0;\n            }\n",
+            ),
+            (
+                "            if (local_light_attenuation != 0.0) {\n                let light_attenuation = exp(",
+                "            if virtual_sun {\n                local_light_attenuation = vsm_point_shadow(P_world);\n            }\n            if (local_light_attenuation != 0.0) {\n                let light_attenuation = exp(",
+            ),
+        ],
+    },
+    // And a sun may have a virtual shadow map in the place of the cascades (`virtual_shadows`). The
+    // code that reads it goes in only when it is on (`virtual_shadows::read_pages`).
     Patch {
         file: "bevy_pbr/render/shadows.wesl",
         edits: &[
             ("    mesh_view_bindings as view_bindings,\n", "    mesh_view_bindings as view_bindings,\n    utils,\n"),
             ("        sample_shadow_map, sample_shadow_map_pcss,\n", "        sample_shadow_map, sample_shadow_map_pcss, sample_shadow_map_castano_thirteen,\n"),
-            ("fn sample_directional_cascade(\n", concat!(include_str!("shaders/sun_shadow.wesl"), "fn sample_directional_cascade(\n")),
+            ("fn sample_directional_cascade(\n", concat!(include_str!("shaders/sun_shadow.wesl"), include_str!("virtual_shadows/none.wesl"), "fn sample_directional_cascade(\n")),
+            // A sun with a virtual shadow map (`virtual_shadows`) has no cascades to look in.
+            (
+                "    let light = &view_bindings::lights.directional_lights[light_id];\n    let cascade_index = get_cascade_index(light_id, view_z);\n",
+                "    let light = &view_bindings::lights.directional_lights[light_id];\n    if vsm_is_virtual((*light).shadow_depth_bias) {\n        return vsm_sun_shadow(frag_position.xyz, surface_normal, frag_coord_xy, (*light).soft_shadow_size);\n    }\n    let cascade_index = get_cascade_index(light_id, view_z);\n",
+            ),
             (
                 "        return sample_shadow_map_pcss(\n            light_local.xy,\n            light_local.z,\n            array_index,\n            frag_coord_xy,\n            texel_size,\n            (*light).soft_shadow_size,\n        );",
                 "        let towards = (*cascade).clip_from_world;\n        let metres = 1.0 / length(vec3(towards[0].z, towards[1].z, towards[2].z));\n        return sample_shadow_map_sun(light_local.xyz, array_index, metres, texel_size, (*light).soft_shadow_size, frag_coord_xy);",
@@ -315,7 +353,12 @@ fn apply(patch: &Patch, source: &str) -> Result<String, &'static str> {
 }
 
 /// Corrects Bevy's shaders in the frame they load, before the renderer sees them.
-fn patch_shaders(mut events: MessageReader<AssetEvent<Shader>>, mut shaders: ResMut<Assets<Shader>>, mut done: Local<Vec<AssetId<Shader>>>) {
+pub(crate) fn patch_shaders(
+    mut events: MessageReader<AssetEvent<Shader>>,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut done: Local<Vec<AssetId<Shader>>>,
+    mut pages: Option<ResMut<crate::virtual_shadows::ShadersReadPages>>,
+) {
     for event in events.read() {
         let AssetEvent::Added { id } = event else { continue };
         let Some(shader) = shaders.get(*id) else { continue };
@@ -327,6 +370,11 @@ fn patch_shaders(mut events: MessageReader<AssetEvent<Shader>>, mut shaders: Res
         match apply(patch, source) {
             Ok(text) => {
                 done.push(*id);
+                if text.contains(crate::virtual_shadows::NOT_IN_SHADERS)
+                    && let Some(pages) = &mut pages
+                {
+                    pages.shader = Some(*id);
+                }
                 if let Some(mut shader) = shaders.get_mut(*id) {
                     shader.source = Source::Wesl(text.into());
                 }

@@ -26,7 +26,8 @@
 //! real derivatives of the raster, grouped by material by `shaders/bins.wesl`.
 //! The fragment calls `oxmat_opacity` (only the nodes that lead to Opacity
 //! Mask) and discards below the graph's threshold. The materials pass is then
-//! that of the opaques.
+//! that of the opaques. In the pages of a virtual shadow map the same vertices
+//! go to `graph_virtual_fragment` (`render/virtual_shadows.rs`).
 //!
 //! **World Position Offset.** The offset is graph code like the
 //! mask: the clusters of graphs with WPO go through the same per-material
@@ -291,8 +292,26 @@ fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(ve
     let time = wind_time();
     let bent = place(instance, local, wind_phase());
     let world = bent + oxmat_facet_offset(item.x, instance, page, c, corner, local, bent, time);
+@if(!VIRTUAL_SHADOWS) {
     out.position = view.clip_from_world * vec4(world, 1.0);
     out.packed_ids = (index << 7u) | triangle;
+}
+@if(VIRTUAL_SHADOWS) {
+    // The culling gave the large clusters a square of pages to be drawn into. The small ones
+    // are in the list of the software raster and have none: theirs begins a page before
+    // their first vertex, and holds them whole (they are a page wide at most).
+    let large = index >= VISIBLE_CAPACITY / 2u;
+    vsm_level = select(item.w, item.w >> 16u, large);
+    var block = vsm_block(item.w) >> vec2(7u);
+    if !large {
+        let first = place(instance, decode_position(page, c, 0u, meshes[instance.mesh].grid), wind_phase());
+        block = vec2<i32>(floor(vsm_pixel(first).xy / f32(VSM_PAGE))) - 1;
+    }
+    out.position = vsm_in_block(vsm_pixel(world), block * VSM_PAGE);
+    // The square may begin some pages outside of the window.
+    let packed = vec2<u32>(block + 256);
+    out.packed_ids = packed.x | (packed.y << 9u) | (vsm_level << 18u);
+}
     out.instance = item.x;
     out.world = world;
     out.local = local;
@@ -375,6 +394,24 @@ fn graph_shadow_fragment(in: OxFacetRaster, @builtin(front_facing) front: bool) 
     if masked_out || (in.fade < 1.0 && in.fade <= bayer4(pixel)) {
         discard;
     }
+}
+
+/// The pages of a virtual shadow map: the mask and the distance fade, and the depth into the
+/// page the texel is in.
+@if(VIRTUAL_SHADOWS)
+@fragment
+fn graph_virtual_fragment(in: OxFacetRaster, @builtin(front_facing) front: bool) {
+    // The rows of a level go up, those of the light view of a shadow map go down: what faces
+    // the light is wound the other way.
+    let masked_out = OXMAT_FACET_CUTOFF > 0.0 && oxmat_opacity(oxmat_facet_raster_inputs(in, !front)) < OXMAT_FACET_CUTOFF;
+    vsm_level = in.packed_ids >> 18u;
+    let block = vec2<i32>(vec2(in.packed_ids & 0x1ffu, (in.packed_ids >> 9u) & 0x1ffu)) - 256;
+    let at = vec2<i32>(in.position.xy) + block * VSM_PAGE;
+    let pixel = vec2<u32>(at);
+    if masked_out || any(at < vec2(0)) || (in.fade < 1.0 && in.fade <= bayer4(pixel)) {
+        discard;
+    }
+    write_pixel(pixel, in.position.z, 0u);
 }
 
 /// The pass of a graph material: a full-screen triangle at the material's
@@ -553,7 +590,7 @@ mod tests {
         assert!(super::compatible(&compiled) && super::masked(&compiled));
         let module = super::module(&compiled, false);
         assert!(module.contains("const OXMAT_FACET_CUTOFF: f32 = 0.4;"));
-        for entry in ["fn graph_raster_vertex", "fn graph_raster_fragment", "fn graph_shadow_fragment", "fn oxmat_opacity"] {
+        for entry in ["fn graph_raster_vertex", "fn graph_raster_fragment", "fn graph_shadow_fragment", "fn graph_virtual_fragment", "fn oxmat_opacity"] {
             assert!(module.contains(entry), "{entry}");
         }
     }

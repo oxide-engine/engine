@@ -288,3 +288,20 @@ fn lines_split_on_spaces_outside_quotes() {
     assert_eq!(split_line(r#"a """#), vec!["a", ""]);
     assert!(split_line("   ").is_empty());
 }
+
+/// A variable named after a keyword.
+#[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Resource)]
+struct NamedSettings {
+    #[reflect(@CvarName("virtual"))]
+    virtual_maps: bool,
+}
+
+#[test]
+fn a_variable_may_have_a_name_its_field_cannot() {
+    let mut app = App::new();
+    app.add_plugins(CvarPlugin).register_cvars::<NamedSettings>("n");
+    set_cvar(app.world_mut(), "n.virtual", "1", CvarSource::Runtime).unwrap();
+    assert!(app.world().resource::<NamedSettings>().virtual_maps);
+    assert!(set_cvar(app.world_mut(), "n.virtual_maps", "0", CvarSource::Runtime).is_err());
+}

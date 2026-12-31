@@ -203,6 +203,18 @@ visualizations! {
     /// How far what is there is from what each pixel would like: green to red.
     VirtualTextureMissing = "virtual_texture.missing",
 
+    // The virtual shadow map of the sun.
+    /// The shadow of the sun by itself.
+    VirtualShadowMask = "virtual_shadow.mask",
+    /// The level each pixel reads: how fine its shadow is.
+    VirtualShadowLevels = "virtual_shadow.levels",
+    /// Each page of a colour of its own.
+    VirtualShadowPages = "virtual_shadow.pages",
+    /// Which pages are kept, and which are being drawn.
+    VirtualShadowCache = "virtual_shadow.cache",
+    /// The memory of the pages, all of them side by side.
+    VirtualShadowPool = "virtual_shadow.physical_pages",
+
     // Optimization: what the pixels cost (the usual Optimization Viewmodes).
     /// Each pixel coloured by the estimated cost of the shaders that draw it,
     /// green to red to white; translucent layers add up.

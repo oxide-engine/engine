@@ -17,7 +17,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 
 use super::asset::FacetAsset;
-use super::material::{ExtractedMaterials, InstanceMaterial};
+use super::material::{ExtractedMaterials, InstanceMaterial, Motion};
 use super::render::{FacetGpuMeshes, GpuInstance, NO_MESH};
 use super::settled::{PAGE, Settled};
 use crate::material_graph::GraphMaterialAsset;
@@ -112,11 +112,19 @@ pub struct Foot {
     pub tall: f32,
 }
 
-/// Bits 16–25 of the instances' `flags`: by how much the vertices can move, in tenths of
-/// a metre, rounded up (`wpo_growth` in `cull.wesl`).
-pub(crate) fn margin_flags(metres: f32) -> u32 {
-    ((metres * 10.0).ceil().clamp(0.0, 1023.0) as u32) << 16
+/// Bits 16–25 of the instances' `flags`: by how much the material and the relief of the
+/// ground (`relief`, in metres) can move the vertices, rounded up (`moved` in `cull.wesl`), and
+/// whether the material goes on moving them by itself. In tenths of a metre up to 25.6 m, and
+/// four tenths at a time from there on: a material may ask for a hundred metres.
+pub(crate) fn motion_flags(motion: Motion, relief: f32) -> u32 {
+    let metres = motion.margin + relief;
+    let tenths = (metres * 10.0).ceil().max(0.0);
+    let steps = if tenths <= 256.0 { tenths } else { (256.0 + ((metres - 25.6) * 2.5).ceil()).min(511.0) };
+    ((steps as u32) << 16) | if motion.by_itself { MOVES_ITSELF } else { 0 }
 }
+
+/// Its shadow in the pages of a virtual shadow map near the camera is drawn at every frame.
+const MOVES_ITSELF: u32 = 1 << 25;
 
 /// Bits 26–30: how many tenths of a metre above the ground the blend with it goes, and
 /// whether the instance follows its relief (`facet.wesl`).
@@ -139,8 +147,8 @@ struct Batch {
     bounds: Option<(Vec3, Vec3)>,
     /// Maximum draw distance across instances (`0.0` = at least one has no limit).
     max_draw_distance: f32,
-    /// The World Position Offset margin of the material, to detect live edits.
-    margin: f32,
+    /// Of the material, to detect live edits.
+    motion: Motion,
     /// Its instances have just come: [`BulkInstance::shift`] counts for one frame.
     fresh: bool,
 }
@@ -168,6 +176,9 @@ pub(crate) struct BulkInstances {
     wind_phase: f64,
     revision: u64,
     buffer: Option<Buffer>,
+    /// The meshes have other numbers (some have just come, or gone): for the shadow maps
+    /// that stay.
+    renumbered: bool,
 }
 
 impl Default for BulkInstances {
@@ -185,6 +196,7 @@ impl Default for BulkInstances {
             prev_wind: [0.0; 4],
             wind_phase: 0.0,
             revision: 0,
+            renumbered: false,
             buffer: None,
         }
     }
@@ -221,7 +233,7 @@ pub(crate) fn extract_bulk(
                 range,
                 bounds: None,
                 max_draw_distance: 0.0,
-                margin: 0.0,
+                motion: Motion::default(),
                 fresh,
             },
         );
@@ -241,6 +253,11 @@ impl BulkInstances {
             self.dirty.push(range.clone());
             self.free.free(range);
         }
+    }
+
+    /// Whether the meshes got other numbers since the last call.
+    pub(crate) fn take_renumbered(&mut self) -> bool {
+        std::mem::take(&mut self.renumbered)
     }
 
     /// Instances of the buffer that stay, including 0.
@@ -286,6 +303,12 @@ impl BulkInstances {
         }
     }
 
+    /// Something of what stays moves without going anywhere: the wind bends it, or its material
+    /// waves it.
+    pub(crate) fn sways(&self) -> bool {
+        self.settled.sways() || self.batches.values().any(|batch| !batch.range.is_empty() && (batch.source.wind > 0.0 || batch.motion.by_itself))
+    }
+
     pub(crate) fn buffer(&self) -> Option<&Buffer> {
         self.buffer.as_ref()
     }
@@ -307,23 +330,31 @@ impl BulkInstances {
     ) {
         if self.revision != gpu.revision() {
             self.revision = gpu.revision();
+            self.renumbered = true;
             self.changed = self.batches.keys().copied().collect();
             self.settled.renumber();
         }
         self.changed.append(&mut self.shifted);
-        self.settled.follow_margins(extracted_materials);
-        // Detect live edits to a graph material's margin so bounds and flags stay in sync.
+        self.settled.follow_motions(extracted_materials);
+        // Detect live edits to a graph material's motion so bounds and flags stay in sync.
         for (&id, batch) in &self.batches {
             if !batch.range.is_empty() {
                 let mat = batch.source.instance_material();
-                if extracted_materials.margin(&mat) != batch.margin {
+                if extracted_materials.motion(&mat) != batch.motion {
                     self.changed.push(id);
                 }
             }
         }
         if self.is_empty() && self.changed.is_empty() && self.mirror.len() > 1 {
             // Nothing stays: the memory is freed.
-            *self = Self { revision: self.revision, limit: self.limit, prev_wind: wind, wind_phase: self.wind_phase, ..default() };
+            *self = Self {
+                revision: self.revision,
+                limit: self.limit,
+                prev_wind: wind,
+                wind_phase: self.wind_phase,
+                renumbered: self.renumbered,
+                ..default()
+            };
         }
         let mut changed = std::mem::take(&mut self.changed);
         changed.sort();
@@ -380,14 +411,13 @@ impl BulkInstances {
             };
             let mat = source.instance_material();
             let material = materials.slot(mat);
-            let material_margin = extracted_materials.margin(&mat);
+            let motion = extracted_materials.motion(&mat);
             let relief = source.on_ground.relief.max(0.0);
-            let margin = margin_flags(material_margin + relief);
             let wind_bits = ((source.wind.clamp(0.0, 7.96875) * 32.0).round() as u32).min(0x00ff);
             let subsurface_bits = ((source.subsurface.clamp(0.0, 1.0) * 15.0).round() as u32).min(0x0f) << 8;
             let variation_bits = ((source.color_variation.clamp(0.0, 0.5) * 30.0).round() as u32).min(0x0f) << 12;
-            let flags = wind_bits | subsurface_bits | variation_bits | margin | ground_flags(source.on_ground) | if source.cast_shadows { 0 } else { NO_SHADOW };
-            let moved = material_margin + relief;
+            let flags = wind_bits | subsurface_bits | variation_bits | motion_flags(motion, relief) | ground_flags(source.on_ground) | if source.cast_shadows { 0 } else { NO_SHADOW };
+            let moved = motion.margin + relief;
             let wind_margin = if source.wind > 0.0 { (source.wind * 2.0).clamp(0.5, 4.0) } else { 0.0 };
             let mesh_aabb = mesh.and_then(|idx| gpu.mesh_aabb(idx));
             let mut bmin = Vec3::splat(f32::INFINITY);
@@ -437,7 +467,7 @@ impl BulkInstances {
                 batch.range = range;
                 batch.bounds = bounds;
                 batch.max_draw_distance = if unlimited { 0.0 } else { max_draw };
-                batch.margin = material_margin;
+                batch.motion = motion;
             }
         }
 
@@ -646,7 +676,8 @@ mod tests {
     #[test]
     fn the_flags_of_an_instance_do_not_overlap() {
         assert_eq!(ground_flags(OnGround::default()), 0);
-        let margin = margin_flags(1e9);
+        let still = |margin| motion_flags(Motion { margin, by_itself: false }, 0.0);
+        let margin = motion_flags(Motion { margin: 1e9, by_itself: true }, 0.0);
         let blend = ground_flags(OnGround { relief: 0.0, blend: 99.0 });
         let relief = ground_flags(OnGround { relief: 0.2, blend: 0.0 });
         assert_eq!((margin, relief), (0x03ff_0000, ON_RELIEF));
@@ -656,7 +687,14 @@ mod tests {
         assert_eq!(margin & blend | margin & relief | blend & relief | (margin | blend | relief) & NO_SHADOW, 0);
         assert_eq!((margin | blend | relief) & 0xffff, 0, "wind, subsurface and colour are below");
         // Rounded up: what moves by less than a step still moves.
-        assert_eq!(margin_flags(0.01) >> 16, 1);
+        assert_eq!(still(0.01) >> 16, 1);
+        assert_eq!((still(1e9), margin ^ still(1e9)), (0x01ff_0000, MOVES_ITSELF));
+        // As `moved` reads it: never less than asked for, up to the most a material may ask.
+        for metres in [0.0, 0.05, 1.0, 25.55, 25.6, 25.7, 51.2, 99.9, 100.0, 127.0] {
+            let steps = (still(metres) >> 16) as f32;
+            let read = if steps <= 256.0 { steps * 0.1 } else { 25.6 + (steps - 256.0) * 0.4 };
+            assert!(read >= metres - 1e-4 && read <= metres + 0.4001, "{metres} is read as {read}");
+        }
     }
 
     #[test]
@@ -728,7 +766,7 @@ mod tests {
             range,
             bounds: Some((min, max)),
             max_draw_distance,
-            margin: 0.0,
+            motion: Motion::default(),
             fresh: false,
         };
 

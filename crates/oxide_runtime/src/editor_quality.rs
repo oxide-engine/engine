@@ -83,6 +83,7 @@ fn resolution(asked: u32, percentage: f32, temporal: bool, super_resolution: boo
 fn apply_to_shadows(
     state: Option<Res<EditorState>>,
     scalability: Option<Res<RenderScalability>>,
+    support: Option<Res<oxide_render::facet::FacetSupport>>,
     directional: Option<ResMut<DirectionalLightShadowMap>>,
     point: Option<ResMut<PointLightShadowMap>>,
 ) {
@@ -95,9 +96,13 @@ fn apply_to_shadows(
         QualityLevel::Medium => 2,
         QualityLevel::Low => 4,
     };
-    let (sun, lamps) = scalability.shadows.sizes();
+    let virtual_sun = oxide_render::virtual_shadows::wanted(&scalability.shadows, support.as_deref());
+    let (sun, lamps) = scalability.shadows.sizes(virtual_sun);
+    // A virtual shadow map draws what the view shows and no more, whatever this size is: a
+    // smaller one only cuts its pool into more pieces.
+    let of_the_sun = if virtual_sun { 1 } else { divisor };
     // The minimum of the editor view never raises the game's shadows.
-    let wanted = ((sun / divisor).max(256.min(sun)), (lamps / divisor).max(128.min(lamps)));
+    let wanted = ((sun / of_the_sun).max(256.min(sun)), (lamps / divisor).max(128.min(lamps)));
     if (directional.size, point.size) != wanted {
         directional.size = wanted.0;
         point.size = wanted.1;

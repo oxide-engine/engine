@@ -315,6 +315,11 @@ impl FarShadowMaps {
         }
     }
 
+    /// No light has a far cascade any more: their memory goes.
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
     pub(crate) fn begin(&mut self) {
         self.0.values_mut().for_each(|map| map.unused = true);
     }
