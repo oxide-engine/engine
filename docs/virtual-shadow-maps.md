@@ -426,7 +426,7 @@ Each next to the cascades, at the same moment (pictures in `C:\oxide-vsm\shots`)
 | Landscape | three viewpoints on the ground, 300 to 1000 m from above | same shadows; from 400 m each tree has its own instead of a blot |
 | Landscape | objects of Facet and of Bevy that move, stop, appear, go away, or go away while the camera turns or the shadows are off | nothing is left behind |
 | Landscape | grass that casts, in a meadow and under the trees | same shadows, and no line where they end |
-| Landscape | sculpting the terrain in the editor, and undoing it | the shadow is that of the new ground, and goes with the undo |
+| Landscape | the terrain sculpted in the editor and undone; hidden, shown again, moved | the shadow is that of the ground as it is |
 | Large World | walking, running, flying, cells that stream in | pages kept for 12 s of flight are the same as pages drawn anew |
 | Third Person | the player and the walker (skins), platforms that move | as with the cascades |
 | Third Person | a flag and a cut-out panel, of Facet and of Bevy, with graph materials | the shadow waves with the flag |
