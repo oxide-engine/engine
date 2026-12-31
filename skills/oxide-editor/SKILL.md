@@ -183,6 +183,9 @@ oxide editor viewport.view_mode mode=unlit          # the colours without the li
   the last bound of the Cascade Shadow Config of the light. Plants of
   the landscape cast shadows when `cast_shadows` is on: turn it on for grass and flowers too,
   `foliage.set name=Grass cast_shadows=true`. How far each one casts goes with its height.
+- **Dark rooms.** With global illumination a surface gets only the sky it sees: a room far from its
+  windows is dark. Try automatic exposure and lamps first; `global_illumination.sky_leaking` of the
+  `RenderSettings` (0.05) lifts everything the sky does not reach, evenly.
 - **Blurred or flickering detail.** The default of the templates is TSR, which draws fewer
   pixels and fills in the rest from the frames before. `r.temporal_sharpness` makes it sharper
   or softer. To know whether it is the cause, look once with `viewport.quality anti_aliasing=off`,
