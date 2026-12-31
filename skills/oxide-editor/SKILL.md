@@ -175,8 +175,12 @@ oxide editor viewport.view_mode mode=unlit          # the colours without the li
   casts) goes in the level: its `RenderSettings`, its sky, its lights. Console variables are
   the quality of the machine that plays: a value set from the console lasts for the session
   (with `save=true` it stays on this computer), and a level must not count on it.
-- **Shadows of the sun.** The level says how far they reach (the last bound of the Cascade
-  Shadow Config of the light) and the engine decides how many cascades that takes. Plants of
+- **Shadows of the sun.** From the Medium level of the shadows up they are virtual shadow maps:
+  as fine as the screen at any distance, with nothing to set. `viewport.view_mode
+  mode=virtual_shadow.mask` shows the shadow by itself, `virtual_shadow.cache` what is drawn
+  again; `cvar.set name=r.shadows.virtual value=0` goes back to the cascades, to compare. With
+  those (at Low, or on a card without Virtual Geometry) the level says how far shadows reach, in
+  the last bound of the Cascade Shadow Config of the light. Plants of
   the landscape cast shadows when `cast_shadows` is on: turn it on for grass and flowers too,
   `foliage.set name=Grass cast_shadows=true`. How far each one casts goes with its height.
 - **Blurred or flickering detail.** The default of the templates is TSR, which draws fewer
