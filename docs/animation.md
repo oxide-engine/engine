@@ -179,6 +179,7 @@ of brackets. From code: `AnimGraphDef::from_ron` and `to_ron`.
 | `root_bone` | root motion bone (empty: none) |
 | `parameters` | `(name, default: Float(x) \| Bool(b) \| Trigger \| Target)` |
 | `clips` | `(name, source: "file.glb#Animation", looping, speed, root_motion, retarget, events: [(time, name, sound)], curves: [(name, keys: [(second, value)])])` |
+| `motion_sets` | recorded movement for the `MotionMatching` nodes: see [motion-matching.md](motion-matching.md) |
 | `graph` | `(nodes: [(name, at, node)], output: "name", comments)` |
 
 ```ron
@@ -205,11 +206,12 @@ editor finds a place.
 | `StateMachine` | `default_state`, `states`, `transitions` |
 | `Blend` | `base`, `pose`, `weight`, `weight_by`, `fade`, `mask`, `mask_exclude`, `mask_steps` |
 | `Additive` | as `Blend`, and `reference: Some("clip", second)` (without: the first frame of each clip) |
+| `MotionMatching` | `set`, `every`, `blend`, `keep`, `stretch`, `rules: [(tag, param)]`: [motion-matching.md](motion-matching.md) |
 | `Inertialization` | `pose`, `duration` |
 | `SavedPose` | `node`: inside a state, the pose of a node of the main graph |
 | `TwoBoneIk` | `pose`, `root`, `mid`, `tip`, `target: Param("p") \| Bone(bone, offset)`, `pole`, `tip_rotation: Follow \| Keep \| Target`, `weight`, `weight_by`, `fade` |
 | `LookAt` | `pose`, `target`, `offset`, `bones: [("bone", part)]`, `max_angle`, `forward`, `smoothing`, `weight`, `weight_by` |
-| `FootIk` | `pose`, `pelvis`, `legs: [(thigh, calf, foot)]`, `ray_above`, `ray_below`, `max_pelvis_drop`, `max_foot_raise`, `max_foot_angle`, `smoothing`, `ground_layers`, `weight`, `weight_by` |
+| `FootIk` | `pose`, `pelvis`, `legs: [(thigh, calf, foot)]`, `ray_above`, `ray_below`, `max_pelvis_drop`, `max_foot_raise`, `max_foot_angle`, `smoothing`, `ground_layers`, `hold`, `weight`, `weight_by` |
 
 | in a state machine | |
 |---|---|
@@ -303,7 +305,8 @@ runtime.curve("left_foot");                 // AnimatorRuntime: a curve of the c
   (another engine, Mixamo, Rigify, Unity), chains of different length matched in
   proportion, body axes aligned, rest directions of limbs corrected (A-pose
   versus T-pose), pelvis scaled with the heights and horizontal displacement
-  passed to the root bone (root motion also for clips that do not have it).
+  passed to the root bone (root motion also for clips that do not have it), and with
+  root motion the turning too, without the sway of the steps.
   It is computed at load time, at 60 samples per second.
 - **Hot reload.** The `.oxanim` is an `AssetServer` asset: saved by the
   editor (or by another program, through the editor's watcher), the game
@@ -337,7 +340,11 @@ Then:
   plane the leg stays as it is animated;
 - the foot turns towards the ground normal, within `max_foot_angle`;
 - height differences, normals and weight are smoothed over `smoothing`
-  seconds. In the air (the first `CharacterState` from the entity upwards is
+  seconds;
+- a foot that stands still in the clips that play (found when they are loaded: slow and low)
+  stays where it is in the world until the pose is farther than `hold`, 15 cm, then goes
+  back to it. What slides is the pose, when clips are mixed or the character does not go at
+  their speed; `hold: 0` leaves it so. In the air (the first `CharacterState` from the entity upwards is
   not `grounded`) the weight goes to zero.
 
 Rays ignore the animated entity, its ancestors (the capsule) and sensors;
@@ -421,7 +428,7 @@ like the other asset editors).
   (always above the mesh), bone names and the root motion path.
 - **Skeleton** (tab next to Clips): the bone tree. The chosen bone is
   highlighted in the preview. For entities in the scene there is
-  **Show › Skeletons** in the viewport.
+  **Show › Skeletons** in the viewport, and **Show › Motion Paths** for motion matching.
 - **Clips**: the clips with duration and notes (loop, root motion with the
   meters covered in one cycle, retarget, number of events). One click plays
   a clip alone. "Whole Graph" goes back to the graph. For a glTF,
@@ -454,7 +461,7 @@ has an icon for animated entities.
 | `animation.save_graph` | `{path, graph}`: the whole definition |
 | `animation.edit` | `{path, edits: [{op, place, …}], then?}`: single edits, as the editor makes them |
 | `animation.open` | `{path, place?, select?, watch?}`: opens the animation editor, on a state machine, the graph of a state or a blend space |
-| `animation.preview` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, restart?`: drives the preview and answers with its state (no image) |
+| `animation.preview` | `clip?, playing?, looping?, time?, speed?, params?, orbit?, in_place?, steer?, restart?`: drives the preview and answers with its state (no image) |
 | `panel.show` | `"animation"` |
 
 ```powershell
@@ -497,7 +504,6 @@ sphere, look-at between two characters (`docs/animation/animtest-mocap-ik-lookat
 
 ## What is missing
 
-- Motion matching (issue #203), which the evenly spaced samples and inertialization are for.
 - Morph targets are played from the clips of a glTF; there is no curve that drives one.
 - Characters far away are updated as often as near ones.
 - Blend profiles: a transition takes the same time on every bone.

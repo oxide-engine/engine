@@ -308,7 +308,7 @@ pub mod methods {
     /// sees, a Camera Rail included. `{ "off": true }` goes back to the
     /// editor's own view. Without parameters only answers `{ entity }`.
     pub const VIEWPORT_LOOK_THROUGH: &str = "viewport.look_through";
-    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
+    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "motion_paths"?, "icons"?,
     /// "volumes"?, "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"?,
     /// "ai_sight"?, "ai_memory"?, "ai_noises"?, "ai_queries"?, "ai_all"? }`
     /// (bool): what is shown over the scene (`icons`: the actor icons;
@@ -646,7 +646,8 @@ pub mod methods {
     /// `pin`?), `disconnect` (`to`, `pin`), `rename` (`old`, `new`), `remove`
     /// (`nodes` | `states` | `transition`), `add_state` (`name`, `clip` | `motion`),
     /// `add_transition` (`from`, `to`), `add_clip` (`value`: name, source, retarget…), `add_param` (`name`, `default`),
-    /// `remove_param` (`name`), `set` (`node` | `state` | `transition` | `clip`,
+    /// `add_motion_set` (`name`?, `value`?: clips, weights…; without it, all the clips), `remove_motion_set` (`name`),
+    /// `remove_param` (`name`), `set` (`node` | `state` | `transition` | `clip` | `motion_set`,
     /// `value`: the fields to change). All of them, or none.
     pub const ANIMATION_EDIT: &str = "animation.edit";
     /// Controls the animation editor preview: `{ "clip"?: <name,
@@ -1608,7 +1609,7 @@ pub mod methods {
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa" | "tsr", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 0 (what the antialiasing wants) | 50 | 75 | 100 }"#),
         (VIEWPORT_LOOK_THROUGH, r#"{ "entity"?: <id> | "name"?: string } | { "off": true } | {}"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "volumes"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool, "ai_sight"?: bool, "ai_memory"?: bool, "ai_noises"?: bool, "ai_queries"?: bool, "ai_all"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "motion_paths"?: bool, "icons"?: bool, "volumes"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool, "ai_sight"?: bool, "ai_memory"?: bool, "ai_noises"?: bool, "ai_queries"?: bool, "ai_all"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
         (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
         (PREFERENCES_GET, r#"{ "key": "<section>.<name>" }"#),
@@ -1646,8 +1647,8 @@ pub mod methods {
         (ANIMATION_GRAPH, r#"{ "path": <.oxanim or glTF> }"#),
         (ANIMATION_SAVE, r#"{ "path": <.oxanim>, "graph": <definition> }"#),
         (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips>, "place"?: <"Body/Combat">, "select"?: [names] | {"transition": n}, "watch"?: <entity> | null }"#),
-        (ANIMATION_EDIT, r#"{ "path": <.oxanim>, "edits": [{ "op": "add_node" | "connect" | "disconnect" | "rename" | "remove" | "add_state" | "add_transition" | "add_clip" | "add_param" | "remove_param" | "set", "place"?: <"Body">, .. }], "then"?: "save" | "revert" | "undo" | "redo" }"#),
-        (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = whole graph>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
+        (ANIMATION_EDIT, r#"{ "path": <.oxanim>, "edits": [{ "op": "add_node" | "connect" | "disconnect" | "rename" | "remove" | "add_state" | "add_transition" | "add_clip" | "add_param" | "remove_param" | "add_motion_set" | "remove_motion_set" | "set", "place"?: <"Body">, .. }], "then"?: "save" | "revert" | "undo" | "redo" }"#),
+        (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = whole graph>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "steer"?: [metres per second ahead, to the right, degrees per second] (motion matching), "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
         (ACTOR_LIST, "{}"),
         (ACTOR_CREATE, r#"{ "path": <.oxactor>, "entities"?: [id], "base"?: <actor> }"#),

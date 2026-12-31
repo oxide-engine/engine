@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>motion-set</title>
+  <!-- A path on the ground with the steps along it, and the way that was chosen. -->
+  <path d="M8 54 C16 40 22 34 34 32 C46 30 52 22 55 11" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+  <path d="M46 15 L56 9 L60 20" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="14" cy="22" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="28" cy="14" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="40" cy="50" r="5" fill="#ffffff" opacity="0.55"/>
+  <circle cx="54" cy="40" r="5" fill="#ffffff" opacity="0.55"/>
+</svg>

@@ -6,7 +6,7 @@ use crate::panels::anim_document::{AnimSession, Selection};
 use crate::panels::anim_edit::{self, Inside, NewNode, Place};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::App;
-use oxide_protocol::animation::{AnimGraphDef, ClipDef, Motion, ParamValue};
+use oxide_protocol::animation::{AnimGraphDef, ClipDef, Motion, MotionSetDef, ParamValue};
 use serde_json::{Value, json};
 
 /// What is open in the editor of `path`: the place, the choice, the state of the draft.
@@ -22,6 +22,7 @@ fn view(path: &str, cx: &mut App) -> Value {
         Selection::Comment(index) => json!({ "comment": index }),
         Selection::Param(index) => json!({ "param": index }),
         Selection::Clip(index) => json!({ "clip": index }),
+        Selection::MotionSet(index) => json!({ "motion_set": index }),
     };
     json!({
         "path": path,
@@ -64,6 +65,7 @@ pub fn show(path: &str, params: &Value, cx: &mut App) -> Result<Value> {
                 Some("point") => Selection::Point(index().context("point: a number")?),
                 Some("param") => Selection::Param(index().context("param: a number")?),
                 Some("clip") => Selection::Clip(index().context("clip: a number")?),
+                Some("motion_set") => Selection::MotionSet(index().context("motion_set: a number")?),
                 _ if names(wanted).is_empty() => Selection::Nothing,
                 _ if matches!(session.place.inside, Inside::Machine(_)) => Selection::States(names(wanted)),
                 _ => Selection::Nodes(names(wanted)),
@@ -186,6 +188,24 @@ fn apply(def: &mut AnimGraphDef, edit: &Value, bones: &[String]) -> Result<Value
             }
             Ok(Value::Null)
         }
+        "add_motion_set" => {
+            let index = match edit.get("value") {
+                Some(value) => {
+                    def.motion_sets.push(serde_json::from_value::<MotionSetDef>(value.clone()).map_err(|err| err.to_string())?);
+                    def.motion_sets.len() - 1
+                }
+                None => anim_edit::add_motion_set(def),
+            };
+            if !given("name").is_empty() {
+                anim_edit::rename_motion_set(def, index, &given("name"))?;
+            }
+            Ok(json!(def.motion_sets[index].name))
+        }
+        "remove_motion_set" => {
+            let name = need("name")?;
+            let index = def.motion_sets.iter().position(|set| set.name == name).ok_or_else(|| format!("no motion set {name:?}"))?;
+            anim_edit::remove_motion_set(def, index).map(|()| Value::Null)
+        }
         "add_param" => {
             let value = serde_json::from_value::<ParamValue>(edit.get("default").cloned().unwrap_or(json!({ "Float": 0.0 }))).map_err(|err| err.to_string())?;
             let index = anim_edit::add_param(def, value);
@@ -225,12 +245,17 @@ fn apply(def: &mut AnimGraphDef, edit: &Value, bones: &[String]) -> Result<Value
                 let mut new = merged(clip, patch)?;
                 new.name = name.to_owned();
                 *clip = new;
+            } else if let Some(name) = edit.get("motion_set").and_then(Value::as_str) {
+                let set = def.motion_sets.iter_mut().find(|set| set.name == name).ok_or_else(|| format!("no motion set {name:?}"))?;
+                let mut new = merged(set, patch)?;
+                new.name = name.to_owned();
+                *set = new;
             } else {
-                return Err("set: node, state, transition or clip".into());
+                return Err("set: node, state, transition, clip or motion_set".into());
             }
             Ok(Value::Null)
         }
-        op => Err(format!("no operation {op:?}: add_node, connect, disconnect, rename, remove, add_state, add_transition, add_param, remove_param, set")),
+        op => Err(format!("no operation {op:?}: add_node, connect, disconnect, rename, remove, add_state, add_transition, add_clip, add_param, remove_param, add_motion_set, remove_motion_set, set")),
     }
 }
 
@@ -306,6 +331,9 @@ mod tests {
             { "op": "add_clip", "value": { "name": "Wave", "source": "clips/wave.glb#wave", "retarget": true } },
             { "op": "add_state", "place": "Body", "name": "Run", "clip": "Run" },
             { "op": "add_param", "name": "speed" },
+            { "op": "add_motion_set", "name": "Walks", "value": { "clips": [{ "clip": "Wave", "tags": [{ "name": "never", "from": 1.0 }] }] } },
+            { "op": "set", "motion_set": "Walks", "value": { "weights": { "feet_position": 2.0 } } },
+            { "op": "add_node", "kind": "motion matching", "name": "Legs" },
             { "op": "add_transition", "place": "Body", "from": "Idle", "to": "Run" },
             { "op": "set", "place": "Body", "transition": 0, "value": { "when": [{ "param": "speed", "test": { "Greater": 1.0 } }], "exit_time": null, "blend": "Inertial" } },
             { "op": "add_node", "kind": "look at", "name": "Eyes", "inputs": { "pose": "Body" } },
@@ -324,6 +352,8 @@ mod tests {
         let look = serde_json::to_value(&def.graph.node("Eyes").unwrap().node).unwrap();
         assert_eq!((look["LookAt"]["max_angle"].as_f64(), look["LookAt"]["pose"].as_str()), (Some(60.0), Some("Body")));
         assert!(def.clip("Run").unwrap().root_motion);
+        let walks = def.motion_set("Walks").unwrap();
+        assert_eq!((walks.clips.len(), walks.weights.feet_position, walks.weights.path_direction), (1, 2.0, 1.5));
         assert!(def.clip("Wave").is_some_and(|clip| clip.retarget && clip.looping));
     }
 

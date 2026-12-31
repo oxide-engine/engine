@@ -200,6 +200,7 @@ pub enum Selection {
     Comment(usize),
     Param(usize),
     Clip(usize),
+    MotionSet(usize),
 }
 
 pub struct AnimSession {
@@ -212,6 +213,9 @@ pub struct AnimSession {
     /// Replaced images, to be removed from the GPU at the next draw.
     stale: Vec<Arc<RenderImage>>,
     pub show: PreviewShow,
+    /// Where the preview sends a character with motion matching: metres per second, degrees
+    /// to the right of where it looks, degrees per second.
+    pub steer: [f32; 3],
     pub bone: Option<String>,
     /// Physical pixels of the panel, and those of the last image requested.
     wanted_size: [u32; 2],
@@ -266,6 +270,26 @@ struct AnimSessions {
     sessions: HashMap<String, Entity<AnimSession>>,
     /// The preview asset in the game and the BRP port of that game.
     owner: Option<(String, Option<u16>)>,
+    /// The window that shows it, and when it last did.
+    used: Option<(gpui::WindowId, Instant)>,
+    /// A panel of this window waits for its turn.
+    waiting: bool,
+}
+
+/// A window that has not drawn the studio for this long does not need it any more.
+const LEFT: Duration = Duration::from_millis(800);
+
+/// The game has one studio: with an animation in more windows it is of the one in use, and the
+/// others keep their last image. `true`: this window can take it.
+pub fn use_studio(window: &Window, mine: bool, cx: &mut App) -> bool {
+    let own = window.window_handle().window_id();
+    let sessions = cx.default_global::<AnimSessions>();
+    let theirs = sessions.used.is_some_and(|(other, when)| other != own && when.elapsed() < LEFT);
+    if !mine && theirs && !window.is_window_active() {
+        return false;
+    }
+    sessions.used = Some((own, Instant::now()));
+    true
 }
 
 impl Global for AnimSessions {}
@@ -288,6 +312,7 @@ impl AnimSession {
             image: None,
             stale: Vec::new(),
             show: PreviewShow::default(),
+            steer: [0.0; 3],
             bone: None,
             wanted_size: [0; 2],
             sent_size: [0; 2],
@@ -364,6 +389,15 @@ impl AnimSession {
     }
 
     /// Shows the live values of a character of the level, or of the preview.
+    /// Sends the character of the preview somewhere, to try motion matching.
+    pub fn steer(&mut self, steer: [f32; 3], cx: &mut Context<Self>) {
+        self.steer = steer;
+        let [speed, side, turn] = steer;
+        let way = side.to_radians();
+        self.set(json!({ "clip": "", "playing": true, "steer": [speed * way.cos(), speed * way.sin(), turn] }), cx);
+        cx.notify();
+    }
+
     pub fn watch(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
         self.watch = entity;
         self.watch_name = entity.and_then(|entity| self.characters.iter().find(|row| row.entity == entity)).map(|row| row.name.clone());
@@ -463,7 +497,7 @@ impl AnimSession {
 
     /// Asks the game for images and the definition, at the right pace. It is called by the
     /// `render` of the panels (only visible panels are drawn).
-    pub fn tick(&mut self, cx: &mut Context<Self>) {
+    pub fn tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Draft saved or thrown away elsewhere (document closed, control API).
         if self.edited.is_some() && self.hold.is_none() && !super::asset_document::is_dirty(&self.path) {
             let edited = self.edited.take().expect("checked above");
@@ -494,7 +528,22 @@ impl AnimSession {
         // The game's studio: this document takes it (also after a
         // game restart, which changes the port).
         let owner = cx.global::<AnimSessions>().owner.clone();
-        if owner.as_ref().map(|(p, port_)| (p.as_str(), *port_)) != Some((self.path.as_str(), port)) && !self.opening {
+        let mine = owner.as_ref().map(|(p, port_)| (p.as_str(), *port_)) == Some((self.path.as_str(), port));
+        if !use_studio(window, mine, cx) {
+            // It looks again in a moment: the other window may close.
+            if !std::mem::replace(&mut cx.global_mut::<AnimSessions>().waiting, true) {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(LEFT).await;
+                    let _ = this.update(cx, |_, cx| {
+                        cx.global_mut::<AnimSessions>().waiting = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            return;
+        }
+        if !mine && !self.opening {
             self.opening = true;
             let size = (self.wanted_size[0] > 0).then_some(self.wanted_size);
             self.sent_size = self.wanted_size;
@@ -755,6 +804,7 @@ impl AnimSession {
             Selection::Comment(index) => graph.is_some_and(|g| *index < g.comments.len()),
             Selection::Param(index) => *index < def.parameters.len(),
             Selection::Clip(index) => *index < def.clips.len(),
+            Selection::MotionSet(index) => *index < def.motion_sets.len(),
         };
         if !holds {
             self.selection = Selection::Nothing;
@@ -786,6 +836,7 @@ impl AnimSession {
                     Ok(())
                 }
                 Selection::Param(index) => anim_edit::remove_param(def, *index),
+                Selection::MotionSet(index) => anim_edit::remove_motion_set(def, *index),
             },
             cx,
         );
@@ -927,7 +978,7 @@ anim_panel!(AnimPreviewPanel, PREVIEW_NAME, "Preview");
 impl Render for AnimPreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stale = self.session.update(cx, |s, cx| {
-            s.tick(cx);
+            s.tick(window, cx);
             std::mem::take(&mut s.stale)
         });
         for image in stale {
@@ -1132,8 +1183,8 @@ impl AnimSkeletonPanel {
 anim_panel!(AnimSkeletonPanel, SKELETON_NAME, "Skeleton");
 
 impl Render for AnimSkeletonPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.session.update(cx, |s, cx| s.tick(cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.session.update(cx, |s, cx| s.tick(window, cx));
         let session = self.session.read(cx);
         let selected = session.bone.clone();
         let bones = session.info.as_ref().map(|info| info.bones.clone()).unwrap_or_default();
@@ -1211,8 +1262,8 @@ fn starter_graph(model: &str, info: &GraphInfo) -> AnimGraphDef {
 }
 
 impl Render for AnimClipsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.session.update(cx, |s, cx| s.tick(cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.session.update(cx, |s, cx| s.tick(window, cx));
         let session = self.session.read(cx);
         let current = session.frame.as_ref().and_then(|f| f.clip.clone());
         let info = session.info.clone();
@@ -1293,6 +1344,44 @@ impl Render for AnimClipsPanel {
                                 })
                             }),
                     );
+                }
+                // What motion matching searches.
+                if let Some(def) = session.def().filter(|_| is_graph) {
+                    list = list.child(section(tr("Motion Sets")));
+                    for (index, set) in def.motion_sets.iter().enumerate() {
+                        let s = self.session.clone();
+                        let size = info.motion_sets.iter().find(|size| size.name == set.name);
+                        let told = size.map_or_else(
+                            || trf("{count} clips", &[("count", &set.clips.len())]),
+                            |size| trf("{seconds} s · {poses} poses", &[("seconds", &format!("{:.0}", size.seconds)), ("poses", &size.poses)]),
+                        );
+                        list = list.child(
+                            div()
+                                .id(("anim-motion-set", index))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_2()
+                                .py(px(3.))
+                                .cursor_pointer()
+                                .when(session.selection == Selection::MotionSet(index), |d| d.bg(rgb(0x1d3d5e)))
+                                .hover(|d| d.bg(rgb(ui::ROW_HOVER)))
+                                .child(crate::icons::icon("motion-set", 0x4fc3a1, 13.))
+                                .child(div().flex_1().text_sm().overflow_hidden().text_ellipsis().child(set.name.clone()))
+                                .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(told))
+                                .on_click(move |_, _, cx| s.update(cx, |s, cx| s.select(Selection::MotionSet(index), cx))),
+                        );
+                    }
+                    let s = self.session.clone();
+                    let add = ui::tool_button("anim-add-motion-set", tr("+ Motion Set"), false, move |_, _, cx| {
+                        s.update(cx, |s, cx| {
+                            if let Some(index) = s.try_edit(|def| Ok(anim_edit::add_motion_set(def)), cx) {
+                                s.select(Selection::MotionSet(index), cx);
+                            }
+                        })
+                    });
+                    let add = ui::with_tooltip("anim-add-motion-set-tip", add, tr("The recorded movement that a Motion Matching node searches: start from all the clips, then take out what does not belong"));
+                    list = list.child(div().px_2().py_1().flex().child(add));
                 }
                 for err in &info.errors {
                     list = list.child(div().p_2().text_xs().text_color(rgb(ui::ERROR)).child(err.clone()));
@@ -1381,7 +1470,7 @@ fn choice<T: Clone + 'static>(id: impl Into<gpui::ElementId>, label: String, ite
 
 impl Render for AnimGraphPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.session.update(cx, |s, cx| s.tick(cx));
+        self.session.update(cx, |s, cx| s.tick(window, cx));
         let session = self.session.read(cx);
         let def = session.def().cloned();
         let info = session.info.clone();

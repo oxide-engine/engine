@@ -16,6 +16,8 @@ use std::f32::consts::PI;
 const BONE: Color = Color::srgb(0.45, 0.85, 1.0);
 const SELECTED: Color = Color::srgb(1.0, 0.55, 0.1);
 const ROOT_PATH: Color = Color::srgb(0.4, 1.0, 0.4);
+const WANTED_PATH: Color = Color::WHITE;
+const FOUND_PATH: Color = Color::srgb(1.0, 0.55, 0.1);
 /// Height of the names relative to the distance from the camera.
 const LABEL_SIZE: f32 = 0.011;
 
@@ -124,7 +126,10 @@ fn draw_preview(
         gizmos.text(place, &bone.name, size, Vec2::new(-0.5, 0.0), if selected { SELECTED } else { Color::WHITE });
     }
     if show.root_motion {
-        draw_root_path(&mut gizmos, runtime, model, &transforms);
+        draw_motion_paths(&mut gizmos, runtime, &transforms);
+        if runtime.output.contributions.iter().all(|c| !c.matched) {
+            draw_root_path(&mut gizmos, runtime, model, &transforms);
+        }
     }
 }
 
@@ -159,6 +164,27 @@ fn draw_root_path(gizmos: &mut Gizmos<PreviewBones>, runtime: &AnimatorRuntime, 
     }
 }
 
+/// Where the motion matching of a character wants to go, and where its clip goes.
+fn draw_motion_paths<T: GizmoConfigGroup>(gizmos: &mut Gizmos<T>, runtime: &AnimatorRuntime, transforms: &Query<&GlobalTransform>) {
+    let Some(compiled) = &runtime.compiled else { return };
+    let Some(space) = runtime.player.and_then(|player| transforms.get(player).ok()) else { return };
+    let mut draw = |points: Vec<(Vec2, f32)>, color: Color, height: f32| {
+        let at = |place: Vec2| space.transform_point(place.extend(0.0)) + UP * height;
+        gizmos.linestrip(std::iter::once(Vec2::ZERO).chain(points.iter().map(|(place, _)| *place)).map(at), color);
+        for (place, yaw) in points {
+            let from = at(place);
+            gizmos.arrow(from, from + space.affine().transform_vector3(Vec2::from_angle(yaw).extend(0.0)).normalize_or_zero() * 0.25, color);
+        }
+    };
+    runtime.state.graph.for_each_match(&compiled.program.graph, &mut |_, node, state| {
+        let set = &compiled.program.sets[node.set];
+        draw(set.ahead.iter().map(|t| state.wanted().at(*t)).collect(), WANTED_PATH, 0.03);
+        if let Some(row) = state.playing.and_then(|(clip, cursor)| set.row_at(clip, cursor.time)) {
+            draw(set.way_of(row), FOUND_PATH, 0.02);
+        }
+    });
+}
+
 fn draw_scene(
     editor: Option<Res<EditorState>>,
     animators: Query<&AnimatorRuntime, Without<AnimPreviewModel>>,
@@ -166,7 +192,13 @@ fn draw_scene(
     transforms: Query<&GlobalTransform>,
     mut gizmos: Gizmos<SceneBones>,
 ) {
-    if !editor.is_some_and(|editor| editor.show.skeletons) || animators.is_empty() {
+    let Some(show) = editor.map(|editor| editor.show).filter(|_| !animators.is_empty()) else { return };
+    if show.motion_paths {
+        for runtime in &animators {
+            draw_motion_paths(&mut gizmos, runtime, &transforms);
+        }
+    }
+    if !show.skeletons {
         return;
     }
     let joints = joints(&skins);

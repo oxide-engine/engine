@@ -15,7 +15,8 @@ use gpui_component::button::Button;
 use gpui_component::dock::{BasePanel, PanelEvent};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use oxide_protocol::animation::{
-    ANY_STATE, AnimGraphDef, ClipDef, CurveDef, EventDef, IkTarget, LegDef, Motion, NodeKind, ParamValue, StateDef, Test, TipRotation, TransitionBlend, TransitionDef, TwoBoneIkDef,
+    ANY_STATE, AnimGraphDef, ClipDef, CurveDef, EventDef, IkTarget, LegDef, Motion, MotionMatchingDef, MotionSetDef, NodeKind, ParamValue, SetClipDef,
+    SetTagDef, SetWeights, StateDef, TAG_NEVER, TagRule, Test, TipRotation, TransitionBlend, TransitionDef, TwoBoneIkDef,
 };
 use serde_json::Value;
 use std::rc::Rc;
@@ -139,6 +140,24 @@ fn on_clip(index: usize, change: impl Fn(&mut ClipDef, &FieldEdit) + 'static) ->
         Ok(())
     })
 }
+
+fn on_set(index: usize, change: impl Fn(&mut MotionSetDef, &FieldEdit) + 'static) -> Change {
+    Rc::new(move |def, edit| {
+        if let Some(set) = def.motion_sets.get_mut(index) {
+            change(set, edit);
+        }
+        Ok(())
+    })
+}
+
+/// `0.33, 0.67, 1`: some seconds.
+fn parse_moments(text: &str) -> Result<Vec<f32>, String> {
+    let moments: Result<Vec<f32>, _> = text.split([',', ' ']).filter(|part| !part.is_empty()).map(str::parse).collect();
+    moments.map_err(|_| "Write the moments as seconds: 0.33, 0.67, 1".into())
+}
+
+/// What the costs of a pose are made of, in the order of the engine.
+const COSTS: [&str; 5] = ["Feet Position", "Feet Speed", "Hips Speed", "Path", "Direction"];
 
 fn number(edit: &FieldEdit) -> f32 {
     match edit {
@@ -522,6 +541,61 @@ impl AnimInspectorPanel {
                 });
                 rows.push(row(tr("Pose of"), self.choice(&format!("{key}-of"), &saved.node, nodes, pick, cx)));
             }
+            NodeKind::MotionMatching(matching) => {
+                fn of(node: &mut NodeKind) -> Option<&mut MotionMatchingDef> {
+                    if let NodeKind::MotionMatching(matching) = node { Some(matching) } else { None }
+                }
+                let sets = def.motion_sets.iter().map(|set| (SharedString::from(set.name.clone()), set.name.clone())).collect();
+                let pick = on_node(place, name, |node, edit| of(node).into_iter().for_each(|m| m.set = text(edit)));
+                rows.push(row_with(tr("Motion set"), Some(tr("The recorded movement it searches")), self.choice(&format!("{key}-set"), &matching.set, sets, pick, cx)));
+                if let Some(index) = def.motion_sets.iter().position(|set| set.name == matching.set) {
+                    let open = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.session.update(cx, |s, cx| s.select(Selection::MotionSet(index), cx)));
+                    rows.push(div().px_2().py_1().child(Button::new("anim-open-set").label(tr("Edit the Motion Set")).small().on_click(open)).into_any_element());
+                }
+                rows.push(title(tr("Search")));
+                type Slot = fn(&mut MotionMatchingDef) -> &mut f32;
+                let measures: [(&str, SharedString, SharedString, f32, NumberOptions, Slot); 4] = [
+                    ("every", tr("Every"), tr("How often it looks for a better pose. A sudden change of direction does not wait"), matching.every, seconds(), |m| &mut m.every),
+                    ("blend", tr("Blend"), tr("How long it takes to go from a pose to another"), matching.blend, seconds(), |m| &mut m.blend),
+                    ("keep", tr("Keep"), tr("How much better another pose must be to leave the one that plays: more jumps less, and answers later"), matching.keep, unit(), |m| &mut m.keep),
+                    ("stretch", tr("Stretch"), tr("How much slower or faster the clips can go to follow the speed of the character, when they do not move it themselves"), matching.stretch, unit(), |m| &mut m.stretch),
+                ];
+                for (id, label, hint, value, options, slot) in measures {
+                    let change = on_node(place, name, move |node, edit| of(node).into_iter().for_each(|m| *slot(m) = number(edit)));
+                    rows.push(row_with(label, Some(hint), self.number(&format!("{key}-{id}"), value, options, change, window, cx)));
+                }
+                let tags: Vec<(SharedString, String)> =
+                    def.motion_set(&matching.set).map(|set| set.tags().into_iter().map(|tag| (SharedString::from(tag.to_owned()), tag.to_owned())).collect()).unwrap_or_default();
+                rows.push(title(tr("Tags")));
+                if tags.is_empty() {
+                    rows.push(quiet(tr("Give a tag to a part of a clip in the motion set, then a parameter can ask for it: a crouch, a tired walk.")));
+                }
+                for (index, rule) in matching.rules.iter().enumerate() {
+                    let tag = on_node(place, name, move |node, edit| of(node).and_then(|m| m.rules.get_mut(index)).into_iter().for_each(|r| r.tag = text(edit)));
+                    let param = on_node(place, name, move |node, edit| of(node).and_then(|m| m.rules.get_mut(index)).into_iter().for_each(|r| r.param = text(edit)));
+                    let remove = on_node(place, name, move |node, _| of(node).filter(|m| index < m.rules.len()).into_iter().for_each(|m| drop(m.rules.remove(index))));
+                    let tag = self.choice(&format!("{key}-rule-{index}-tag"), &rule.tag, tags.clone(), tag, cx);
+                    let param = self.choice(&format!("{key}-rule-{index}-param"), &rule.param, self.params_of(&["bool", "float"], None, cx), param, cx);
+                    let remove = self.button(&format!("{key}-rule-{index}-x"), "trash", tr("Remove"), remove, cx);
+                    rows.push(div().flex().items_center().gap_1().px_2().py(px(2.)).child(tag).child(div().text_xs().child(tr("while"))).child(param).child(remove).into_any_element());
+                }
+                if let Some((_, first)) = tags.first().cloned() {
+                    let param = self.params_of(&["bool"], None, cx).first().map(|(_, name)| name.clone());
+                    let (place, name) = (place.clone(), name.to_owned());
+                    let add: Change = Rc::new(move |def, _| {
+                        let param = param.clone().unwrap_or_else(|| {
+                            let index = anim_edit::add_param(def, ParamValue::Bool(false));
+                            def.parameters[index].name.clone()
+                        });
+                        let node = place.graph_mut(def).and_then(|graph| graph.node_mut(&name));
+                        node.and_then(|node| of(&mut node.node)).into_iter().for_each(|m| m.rules.push(TagRule { tag: first.clone(), param: param.clone() }));
+                        Ok(())
+                    });
+                    rows.push(self.add_button(&format!("{key}-rule-add"), tr("Ask for a Tag"), add, cx));
+                }
+                let path = if place.text().is_empty() { name.to_owned() } else { format!("{}/{name}", place.text()) };
+                rows.extend(self.matching_rows(&path, cx));
+            }
             NodeKind::TwoBoneIk(ik) => {
                 rows.push(title(tr("Chain")));
                 for (id, label, now, slot) in [("root", tr("First bone"), &ik.root, 0), ("mid", tr("Middle bone"), &ik.mid, 1), ("tip", tr("End"), &ik.tip, 2)] {
@@ -619,11 +693,12 @@ impl AnimInspectorPanel {
                 rows.push(div().flex().child(self.add_button(&format!("{key}-leg-add"), tr("Add a Leg"), add, cx)).when(!feet.legs.is_empty(), |d| d.child(self.add_button(&format!("{key}-leg-x"), tr("Remove the Last"), remove, cx))).into_any_element());
                 rows.push(title(tr("Ground")));
                 type Slot = fn(&mut oxide_protocol::animation::FootIkDef) -> &mut f32;
-                let measures: [(&str, SharedString, SharedString, f32, Slot); 5] = [
+                let measures: [(&str, SharedString, SharedString, f32, Slot); 6] = [
                     ("above", tr("Steps up to"), tr("How far above the foot the ground is searched from: higher steps are not seen"), feet.ray_above, |f| &mut f.ray_above),
                     ("below", tr("Holes down to"), tr("How far below the feet the ground is searched"), feet.ray_below, |f| &mut f.ray_below),
                     ("drop", tr("Pelvis down by"), tr("How much the pelvis can go down for the lower foot"), feet.max_pelvis_drop, |f| &mut f.max_pelvis_drop),
                     ("raise", tr("Foot up by"), tr("How much a foot can go up from the animation"), feet.max_foot_raise, |f| &mut f.max_foot_raise),
+                    ("hold", tr("Hold within"), tr("A foot that stands still in the animation stays where it is on the ground, until it is this far from the pose. 0: it slides with the pose"), feet.hold, |f| &mut f.hold),
                     ("tilt", tr("Foot turns by"), tr("The largest angle of the foot on a slope"), feet.max_foot_angle, |f| &mut f.max_foot_angle),
                 ];
                 for (id, label, hint, value, slot) in measures {
@@ -902,6 +977,141 @@ impl AnimInspectorPanel {
         rows
     }
 
+    /// What a motion matching node is doing, and where to send the character of the preview.
+    fn matching_rows(&mut self, path: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let session = self.session.read(cx);
+        let (steer, watching) = (session.steer, session.watch.is_some());
+        let live = session.state().and_then(|state| state.matching.iter().find(|m| m.path == path)).cloned();
+        let mut rows = Vec::new();
+        if !watching {
+            rows.push(title(tr("Try It")));
+            let button = |id: &'static str, label: SharedString, to: [f32; 3], cx: &mut Context<Self>| {
+                let click = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| this.session.update(cx, |s, cx| s.steer(to, cx)));
+                ui::tool_button(id, label, steer == to, click)
+            };
+            let [speed, side, turn] = steer;
+            let line = || div().flex().flex_wrap().gap_1().px_2().py(px(2.));
+            // Another direction keeps the speed; the first one that is chosen walks.
+            let moving = if speed > 0.0 { speed } else { 1.0 };
+            let speeds = line()
+                .child(button("mm-stand", tr("Stand"), [0.0, side, 0.0], cx))
+                .child(button("mm-slow", tr("Slow Walk"), [0.8, side, turn], cx))
+                .child(button("mm-walk", tr("Walk"), [1.4, side, turn], cx))
+                .child(button("mm-run", tr("Run"), [3.5, side, turn], cx));
+            let ways = line()
+                .child(button("mm-ahead", tr("Ahead"), [moving, 0.0, turn], cx))
+                .child(button("mm-right", tr("To the Right"), [moving, 90.0, turn], cx))
+                .child(button("mm-back", tr("Back"), [moving, 180.0, turn], cx))
+                .child(button("mm-left", tr("To the Left"), [moving, -90.0, turn], cx));
+            let turns = line()
+                .child(button("mm-turn-left", tr("Turn Left"), [speed, side, -90.0], cx))
+                .child(button("mm-straight", tr("Straight"), [speed, side, 0.0], cx))
+                .child(button("mm-turn-right", tr("Turn Right"), [speed, side, 90.0], cx));
+            rows.extend([speeds, ways, turns].map(|line| line.into_any_element()));
+        }
+        let Some(live) = live else { return rows };
+        rows.push(title(tr("Now")));
+        rows.push(quiet(trf("{clip} at {time} s", &[("clip", &live.clip), ("time", &format!("{:.1}", live.time))]).into()));
+        rows.push(quiet(trf("{jumps} jumps in {searches} searches", &[("jumps", &live.jumps), ("searches", &live.searches)]).into()));
+        let all = live.costs.iter().sum::<f32>().max(1e-3);
+        rows.push(row_with(
+            tr("Distance"),
+            Some(tr("How far the chosen pose was from what was wanted: 0 is the same. Under it, what it is made of")),
+            div().text_xs().child(format!("{:.1}", live.cost)),
+        ));
+        for (label, cost) in COSTS.iter().zip(live.costs) {
+            let bar = div().flex_1().h(px(8.)).rounded(px(2.)).bg(rgb(0x2a2a2a)).child(div().h_full().rounded(px(2.)).bg(rgb(0x2f8f7a)).w(gpui::relative((cost / all).clamp(0.0, 1.0))));
+            rows.push(row(tr(label), div().flex().flex_1().items_center().gap_2().child(bar).child(div().w(px(34.)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(format!("{cost:.1}")))));
+        }
+        rows
+    }
+
+    /// A motion set: its clips with their parts and tags, and what counts in the search.
+    fn set_rows(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let def = self.def(cx);
+        let Some(set) = def.motion_sets.get(index) else { return Vec::new() };
+        let key = format!("set-{index}");
+        let rename: Change = Rc::new(move |def, edit| anim_edit::rename_motion_set(def, index, &text(edit)));
+        let mut rows = vec![title(tr("Motion Set")), row(tr("Name"), self.text(&format!("{key}-name"), &set.name, "", rename, window, cx))];
+        let size = self.session.read(cx).info.as_ref().and_then(|info| info.motion_sets.iter().find(|size| size.name == set.name).cloned());
+        if let Some(size) = size {
+            let told = [("seconds", &format!("{:.0}", size.seconds) as &dyn std::fmt::Display), ("poses", &size.poses), ("size", &format!("{:.1}", size.bytes as f64 / 1e6))];
+            rows.push(quiet(trf("{seconds} s, {poses} poses, {size} MB", &told).into()));
+        }
+        rows.push(title(tr("Clips")));
+        if set.clips.is_empty() {
+            rows.push(quiet(tr("Add the clips to search: some minutes of standing, walking, running, starts, stops and turns.")));
+        }
+        for (i, part) in set.clips.iter().enumerate() {
+            let on = move |change: fn(&mut SetClipDef, &FieldEdit)| on_set(index, move |set, edit| set.clips.get_mut(i).into_iter().for_each(|part| change(part, edit)));
+            let remove = on_set(index, move |set, _| if i < set.clips.len() { drop(set.clips.remove(i)) });
+            let tag = on_set(index, move |set, _| set.clips.get_mut(i).into_iter().for_each(|part| part.tags.push(SetTagDef { name: TAG_NEVER.into(), from: 0.0, to: 0.0 })));
+            let head = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .pt_1()
+                .child(div().flex_1().text_sm().overflow_hidden().text_ellipsis().child(part.clip.clone()))
+                .child(self.button(&format!("{key}-{i}-tag-add"), "tag", tr("Tag a Part of It"), tag, cx))
+                .child(self.button(&format!("{key}-{i}-x"), "trash", tr("Take Out of the Set"), remove, cx));
+            rows.push(head.into_any_element());
+            let from = self.number(&format!("{key}-{i}-from"), part.from, seconds(), on(|part, edit| part.from = number(edit)), window, cx);
+            let to = self.number(&format!("{key}-{i}-to"), part.to, seconds(), on(|part, edit| part.to = number(edit)), window, cx);
+            let span = div().flex().flex_1().items_center().gap_1().child(from).child(div().text_xs().child(tr("to"))).child(to);
+            rows.push(row_with(tr("Part"), Some(tr("The seconds of the clip that are used. To 0: up to the end")), span));
+            for (k, tag) in part.tags.iter().enumerate() {
+                let on = move |change: fn(&mut SetTagDef, &FieldEdit)| {
+                    on_set(index, move |set, edit| set.clips.get_mut(i).and_then(|part| part.tags.get_mut(k)).into_iter().for_each(|tag| change(tag, edit)))
+                };
+                let remove = on_set(index, move |set, _| set.clips.get_mut(i).filter(|part| k < part.tags.len()).into_iter().for_each(|part| drop(part.tags.remove(k))));
+                let line = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py(px(2.))
+                    .child(self.text(&format!("{key}-{i}-tag-{k}-n"), &tag.name, &tr("Tag"), on(|tag, edit| tag.name = text(edit)), window, cx))
+                    .child(div().w(px(70.)).flex_none().child(self.number(&format!("{key}-{i}-tag-{k}-a"), tag.from, seconds(), on(|tag, edit| tag.from = number(edit)), window, cx)))
+                    .child(div().w(px(70.)).flex_none().child(self.number(&format!("{key}-{i}-tag-{k}-b"), tag.to, seconds(), on(|tag, edit| tag.to = number(edit)), window, cx)))
+                    .child(self.button(&format!("{key}-{i}-tag-{k}-x"), "trash", tr("Remove"), remove, cx));
+                rows.push(line.into_any_element());
+            }
+        }
+        rows.push(quiet(tr("The parts with the tag \"never\" are played through, but the search does not jump there.")));
+        let mut others = self.clips_of(cx);
+        others.retain(|(_, clip)| !set.clips.iter().any(|part| part.clip == *clip));
+        if !others.is_empty() {
+            let add = on_set(index, |set, edit| set.clips.push(SetClipDef { clip: text(edit), ..Default::default() }));
+            rows.push(row(tr("Add"), self.choice(&format!("{key}-add"), "", others.clone(), add, cx)));
+            let all = on_set(index, move |set, _| set.clips.extend(others.iter().map(|(_, clip)| SetClipDef { clip: clip.clone(), ..Default::default() })));
+            rows.push(self.add_button(&format!("{key}-add-all"), tr("Add All the Others"), all, cx));
+        }
+        rows.push(title(tr("What Counts")));
+        type Slot = fn(&mut SetWeights) -> &mut f32;
+        let hints = [
+            tr("The feet are where they were: more makes the jumps less visible"),
+            tr("The feet go as fast as they went"),
+            tr("The body goes as fast as it is wanted to"),
+            tr("It goes where the character has to go: more answers sooner"),
+            tr("It turns to where the character has to look"),
+        ];
+        let slots: [Slot; 5] = [|w| &mut w.feet_position, |w| &mut w.feet_velocity, |w| &mut w.hips_velocity, |w| &mut w.path_position, |w| &mut w.path_direction];
+        for (((label, hint), value), slot) in COSTS.iter().zip(hints).zip(set.weights.all()).zip(slots) {
+            let options = NumberOptions { min: Some(0.0), ..Default::default() }.slider(0.0, 3.0, 1.0);
+            let change = on_set(index, move |set, edit| *slot(&mut set.weights) = number(edit));
+            rows.push(row_with(tr(label), Some(hint), self.number(&format!("{key}-w-{label}"), value, options, change, window, cx)));
+        }
+        let ahead: Change = Rc::new(move |def, edit| {
+            let moments = parse_moments(&text(edit))?;
+            def.motion_sets.get_mut(index).into_iter().for_each(|set| set.ahead.clone_from(&moments));
+            Ok(())
+        });
+        let now = set.ahead.iter().map(f32::to_string).collect::<Vec<_>>().join(", ");
+        rows.push(row_with(tr("Looks ahead"), Some(tr("The moments, in seconds from now, when where it goes is compared")), self.text(&format!("{key}-ahead"), &now, "0.33, 0.67, 1", ahead, window, cx)));
+        rows
+    }
+
     fn param_rows(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let def = self.def(cx);
         let Some(param) = def.parameters.get(index) else { return Vec::new() };
@@ -1021,7 +1231,7 @@ impl FieldHost for AnimInspectorPanel {
 
 impl Render for AnimInspectorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.session.update(cx, |s, cx| s.tick(cx));
+        self.session.update(cx, |s, cx| s.tick(window, cx));
         let session = self.session.read(cx);
         let (place, selection, is_graph) = (session.place.clone(), session.selection.clone(), session.is_graph);
         let now = (place.clone(), selection.clone());
@@ -1043,6 +1253,7 @@ impl Render for AnimInspectorPanel {
                     let clip = self.def(cx).clips.get(*index).cloned();
                     clip.map(|clip| self.clip_rows(*index, &clip, true, window, cx)).unwrap_or_default()
                 }
+                Selection::MotionSet(index) => self.set_rows(*index, window, cx),
                 Selection::Comment(index) => {
                     let index = *index;
                     let comment = place.graph(&self.def(cx)).and_then(|graph| graph.comments.get(index)).map(|c| c.title.clone()).unwrap_or_default();

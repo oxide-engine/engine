@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo run -p oxide_animation --example matching_bench -- --content <Content>
-//!     --graph characters/hero/hero.oxanim [--body] [--characters 1,50,200] [--trace out.csv]
+//!     --graph characters/hero/hero.oxanim [--body] [--walk 0.8] [--run 1.5] [--characters 1,50,200] [--trace out.csv]
 //! ```
 //!
 //! With `--clip <name>` only that clip plays: how much the feet slide in what was recorded.
@@ -22,23 +22,42 @@ use oxide_animation::{Animator, AnimatorRuntime, OxideAnimationPlugin, RootMotio
 use std::time::{Duration, Instant};
 
 const DT: f32 = 1.0 / 60.0;
+#[derive(Clone, Copy)]
+enum Pace {
+    Stand,
+    Walk,
+    Run,
+}
+use Pace::{Run as RUN, Stand as STAND, Walk as WALK};
+
 /// The speeds of the script, which the recordings have to know: metres per second.
-const WALK: f32 = 0.8;
-const RUN: f32 = 1.5;
-/// Seconds, then what is wanted from there on: metres per second and degrees of the world.
-const SCRIPT: [(f32, f32, f32); 12] = [
-    (0.0, 0.0, 0.0),
+static SPEEDS: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
+
+impl Pace {
+    fn speed(self) -> f32 {
+        let (walk, run) = SPEEDS.get().copied().unwrap_or((0.8, 1.5));
+        match self {
+            STAND => 0.0,
+            WALK => walk,
+            RUN => run,
+        }
+    }
+}
+
+/// Seconds, then what is wanted from there on: how fast, and to where in degrees of the world.
+const SCRIPT: [(f32, Pace, f32); 12] = [
+    (0.0, STAND, 0.0),
     (1.5, WALK, 0.0),
     (5.0, WALK, 90.0),
     (8.0, RUN, 90.0),
     (12.0, RUN, 180.0),
-    (15.0, 0.0, 180.0),
+    (15.0, STAND, 180.0),
     (17.0, RUN, 0.0),
     (20.0, WALK, 45.0),
     (23.0, WALK, -135.0),
-    (26.0, 0.0, -135.0),
+    (26.0, STAND, -135.0),
     (28.0, WALK, -45.0),
-    (31.0, 0.0, -45.0),
+    (31.0, STAND, -45.0),
 ];
 const END: f32 = 33.0;
 
@@ -135,7 +154,8 @@ struct Body {
 
 fn wish(t: f32) -> (usize, Vec2, f32) {
     let step = SCRIPT.iter().rposition(|(at, ..)| *at <= t).unwrap_or(0);
-    let (_, speed, degrees) = SCRIPT[step];
+    let (_, pace, degrees) = SCRIPT[step];
+    let speed = pace.speed();
     (step, Vec2::from_angle(degrees.to_radians()) * speed, degrees.to_radians())
 }
 
@@ -272,7 +292,7 @@ fn play(content: &str, graph: &str, model: &str, by_body: bool, trace: Option<&s
         return;
     }
     let answers: Vec<String> =
-        SCRIPT.iter().zip(&answers).map(|((_, speed, way), a)| format!("{speed} m/s {way}°: {}", a.map_or("never".into(), |(s, _)| format!("{s:.2} s")))).collect();
+        SCRIPT.iter().zip(&answers).map(|((_, pace, way), a)| format!("{} m/s {way}°: {}", pace.speed(), a.map_or("never".into(), |(s, _)| format!("{s:.2} s")))).collect();
     println!("answers: {}", answers.join(", "));
     let runtime = app.world().get::<AnimatorRuntime>(character).unwrap();
     let program = &runtime.compiled.as_ref().unwrap().program;
@@ -310,6 +330,8 @@ fn main() {
     let args = Args(std::env::args().skip(1).collect());
     let content = args.value("--content").expect("--content <folder>").to_owned();
     let graph = args.value("--graph").expect("--graph <path in Content>").to_owned();
+    let speed = |name: &str, or: f32| args.value(name).and_then(|v| v.parse().ok()).unwrap_or(or);
+    let _ = SPEEDS.set((speed("--walk", 0.8), speed("--run", 1.5)));
     let text = std::fs::read_to_string(std::path::Path::new(&content).join(&graph)).expect("read the graph");
     let model = oxide_protocol::animation::AnimGraphDef::from_ron(&text).expect("the graph").model;
     if let Some(counts) = args.value("--characters") {

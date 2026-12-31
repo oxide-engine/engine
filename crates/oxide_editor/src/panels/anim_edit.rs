@@ -3,8 +3,8 @@
 //! only, no interface.
 
 use oxide_protocol::animation::{
-    ANY_STATE, AdditiveDef, AnimGraphDef, BlendDef, ClipDef, Condition, FootIkDef, GraphPath, InertializationDef, LookAtDef, Motion, NodeKind, ParamDef, ParamValue,
-    PlayDef, PoseGraph, PoseNode, SavedPoseDef, StateDef, StateMachineDef, Test, TransitionDef, TwoBoneIkDef,
+    ANY_STATE, AdditiveDef, AnimGraphDef, BlendDef, ClipDef, Condition, FootIkDef, GraphPath, InertializationDef, LookAtDef, Motion, MotionMatchingDef, MotionSetDef, NodeKind, ParamDef, ParamValue,
+    PlayDef, PoseGraph, PoseNode, SavedPoseDef, SetClipDef, StateDef, StateMachineDef, Test, TransitionDef, TwoBoneIkDef,
 };
 
 /// `base`, or `base 2`, `base 3`… if the name is already taken.
@@ -232,14 +232,16 @@ pub enum NewNode {
     TwoBoneIk,
     LookAt,
     FootIk,
+    MotionMatching,
 }
 
 impl NewNode {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Clip,
         Self::BlendSpace1D,
         Self::BlendSpace2D,
         Self::StateMachine,
+        Self::MotionMatching,
         Self::RestPose,
         Self::Blend,
         Self::Layer,
@@ -264,12 +266,13 @@ impl NewNode {
             Self::TwoBoneIk => "Two Bone IK",
             Self::LookAt => "Look At",
             Self::FootIk => "Feet on the Ground",
+            Self::MotionMatching => "Motion Matching",
         }
     }
 
     pub fn category(self) -> &'static str {
         match self {
-            Self::Clip | Self::BlendSpace1D | Self::BlendSpace2D | Self::StateMachine | Self::RestPose => "Poses",
+            Self::Clip | Self::BlendSpace1D | Self::BlendSpace2D | Self::StateMachine | Self::MotionMatching | Self::RestPose => "Poses",
             Self::Blend | Self::Layer | Self::Additive | Self::Inertialization => "Mix",
             Self::TwoBoneIk | Self::LookAt | Self::FootIk => "Correct",
         }
@@ -289,6 +292,7 @@ impl NewNode {
             Self::TwoBoneIk => "An arm or a leg reaches a target: a hand on a handle",
             Self::LookAt => "The head, and the back if you want, turn towards a target",
             Self::FootIk => "The feet rest on slopes and steps",
+            Self::MotionMatching => "Finds in minutes of recorded movement the pose that goes where the character goes",
         }
     }
 
@@ -314,6 +318,7 @@ impl NewNode {
             Self::TwoBoneIk => NodeKind::TwoBoneIk(TwoBoneIkDef::default()),
             Self::LookAt => NodeKind::LookAt(LookAtDef::default()),
             Self::FootIk => NodeKind::FootIk(FootIkDef::default()),
+            Self::MotionMatching => NodeKind::MotionMatching(MotionMatchingDef::default()),
         }
     }
 }
@@ -364,6 +369,12 @@ pub fn add_node(def: &mut AnimGraphDef, place: &Place, new: NewNode, at: (f32, f
                 *slot = find_bone(bones, &names).unwrap_or_default();
             }
         }
+        NodeKind::MotionMatching(matching) => {
+            if def.motion_sets.is_empty() {
+                add_motion_set(def);
+            }
+            matching.set.clone_from(&def.motion_sets[0].name);
+        }
         NodeKind::FootIk(feet) => {
             if !bones.is_empty() && !bones.contains(&feet.pelvis) {
                 feet.pelvis = find_bone(bones, &["pelvis", "hips"]).unwrap_or_default();
@@ -377,6 +388,44 @@ pub fn add_node(def: &mut AnimGraphDef, place: &Place, new: NewNode, at: (f32, f
         _ => {}
     }
     push_node(place.graph_mut(def)?, new.title(), kind, at)
+}
+
+/// A new motion set with all the clips, to take out what does not belong. Gives its index.
+pub fn add_motion_set(def: &mut AnimGraphDef) -> usize {
+    let name = unique("Movement", def.motion_sets.iter().map(|set| set.name.as_str()));
+    let clips = def.clips.iter().map(|clip| SetClipDef { clip: clip.name.clone(), ..Default::default() }).collect();
+    def.motion_sets.push(MotionSetDef { name, clips, ..Default::default() });
+    def.motion_sets.len() - 1
+}
+
+/// The nodes that search a set keep it.
+pub fn rename_motion_set(def: &mut AnimGraphDef, set: usize, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("A motion set needs a name.".into());
+    }
+    if def.motion_sets.iter().enumerate().any(|(i, other)| i != set && other.name == name) {
+        return Err(format!("A motion set named \"{name}\" already exists."));
+    }
+    let Some(own) = def.motion_sets.get_mut(set) else { return Ok(()) };
+    let old = std::mem::replace(&mut own.name, name.to_owned());
+    def.for_each_motion_set(|text| {
+        if *text == old {
+            *text = name.to_owned();
+        }
+    });
+    Ok(())
+}
+
+pub fn remove_motion_set(def: &mut AnimGraphDef, set: usize) -> Result<(), String> {
+    let Some(name) = def.motion_sets.get(set).map(|set| set.name.clone()) else { return Ok(()) };
+    let mut used = false;
+    def.for_each_motion_set(|text| used |= *text == name);
+    if used {
+        return Err(format!("A Motion Matching node searches \"{name}\": change that first."));
+    }
+    def.motion_sets.remove(set);
+    Ok(())
 }
 
 /// The bone with one of these names, whatever its prefix (`mixamorig:Hips`). While the
@@ -904,6 +953,22 @@ mod tests {
         assert_eq!(new, ["Body 2".to_owned(), format!("{feet} 2")]);
         let pasted = def.graph.node(&new[1]).unwrap();
         assert_eq!((pasted.node.inputs()[0].1, pasted.at), ("Body 2", Some((30.0, 20.0))));
+        valid(&def);
+    }
+
+    #[test]
+    fn a_motion_set_follows_its_name() {
+        let mut def = graph();
+        let name = add_node(&mut def, &Place::default(), NewNode::MotionMatching, (0.0, 0.0), &[]).unwrap();
+        assert_eq!((def.motion_sets.len(), def.motion_sets[0].clips.len()), (1, def.clips.len()));
+        rename_motion_set(&mut def, 0, "Walks").unwrap();
+        let NodeKind::MotionMatching(matching) = &def.graph.node(&name).unwrap().node else { panic!() };
+        assert_eq!(matching.set, "Walks");
+        assert!(remove_motion_set(&mut def, 0).is_err(), "a node searches it");
+        assert_eq!(add_motion_set(&mut def), 1);
+        assert!(rename_motion_set(&mut def, 1, "Walks").is_err());
+        remove_motion_set(&mut def, 1).unwrap();
+        def.graph.output = name;
         valid(&def);
     }
 }

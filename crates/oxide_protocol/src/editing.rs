@@ -378,6 +378,8 @@ pub struct ShowFlags {
     pub gizmos: bool,
     /// The skeleton of animated entities.
     pub skeletons: bool,
+    /// Of the characters with motion matching: the way they want and the one of the clip.
+    pub motion_paths: bool,
     /// The icons of the actors that have no mesh (lights, cameras, sounds…).
     pub icons: bool,
     /// Game View (G): the scene as the game shows it, without
@@ -419,6 +421,7 @@ impl Default for ShowFlags {
             grid: true,
             gizmos: true,
             skeletons: false,
+            motion_paths: false,
             icons: true,
             game_view: false,
             outline: true,

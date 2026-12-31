@@ -7,7 +7,7 @@
 use super::Spot;
 use super::timeline::Clock;
 use crate::i18n::tr;
-use crate::panels::anim_document::{fetch_frame, show_menu, studio_owner, take_studio};
+use crate::panels::anim_document::{fetch_frame, show_menu, studio_owner, take_studio, use_studio};
 use crate::project::ProjectState;
 use crate::session::Session;
 use crate::ui;
@@ -206,7 +206,7 @@ impl PreviewView {
     }
 
     /// At every draw: the panel is on the screen.
-    fn tick(&mut self, cx: &mut Context<Self>) {
+    fn tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(Err(error)) = self.prepared.as_ref().and_then(|prepared| prepared.ready.as_ref()) {
             self.error = Some(error.clone());
             return;
@@ -225,6 +225,9 @@ impl PreviewView {
             return;
         };
         let mine = studio_owner(cx) == Some((key.clone(), port));
+        if !use_studio(window, mine, cx) {
+            return self.again(RETRY, cx);
+        }
         if !mine {
             if self.opening || self.last_frame.is_some_and(|last| last > Instant::now()) {
                 return self.again(RETRY, cx);
@@ -599,7 +602,7 @@ impl Lens {
 
 impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.tick(cx);
+        self.tick(window, cx);
         for image in std::mem::take(&mut self.stale) {
             let _ = window.drop_image(image);
         }

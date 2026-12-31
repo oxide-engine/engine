@@ -19,12 +19,15 @@ also = [
     "Animations take about a tenth of the memory, and a crowd of 1000 characters costs a quarter of the time.",
     "The Characters of the engine and of the templates rest their feet on slopes and steps, and turn their head to what the game says.",
     "LookAt, TwoBoneIk and FootIk are no longer components: they are nodes of the graph, and the game gives their target with set_entity or set_point.",
-    "Retarget knows skeletons that call the thigh Leg and the calf Shin.",
+    "Retarget knows skeletons that call the thigh Leg and the calf Shin, and those of BVH motion capture.",
+    "Feet on the Ground holds a foot that stands still where it is, so that it does not slide while animations mix: Hold within, 0 to turn it off.",
     "The .oxanim format changed: files of the previous version have to be converted.",
     "Rooms far from a window get darker than before. Render Settings > Global Illumination > Sky Leaking lets some light in: try 0.05.",
     "r.patina.crown_openness, how much sky gets through a tree, takes the place of r.patina.sky_occlusion.",
 ]
 fixed = [
+    "A clip with root motion that turns moves the character the way it turns.",
+    "A retargeted clip that walks far away no longer rises from the ground, and with root motion its turns turn the character.",
     "Dark stains on rocks and hollows of a landscape, lit by global illumination.",
     "Low global illumination no longer makes a level brighter.",
 ]
@@ -32,6 +35,11 @@ fixed = [
 [[release.highlight]]
 title = "The animation graph"
 text = "Double-click a .oxanim: state machines, layers, IK, look-at and feet are nodes, in the order you draw them. States and transitions are drawn too, and a double click goes inside. The game plays your changes at once, before you save."
+docs = "gameplay/animation"
+
+[[release.highlight]]
+title = "Motion matching"
+text = "A Motion Matching node finds, in minutes of recorded movement, the pose that goes where the character goes: starts, stops and turns with no transitions to draw. Try It, in the Inspector, sends the preview around."
 docs = "gameplay/animation"
 
 [[release.highlight]]

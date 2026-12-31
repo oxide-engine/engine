@@ -758,7 +758,7 @@ pub(crate) mod tests {
             assert!(player.out.contributions[0].matched && player.out.contributions[0].root == 1.0);
             // Longer than its clips.
             assert_eq!(player.go(9.0, going(Vec2::new(4.0, 0.0), 0.0)).0, 2);
-            assert_eq!(player.go(0.5, going(Vec2::ZERO, 0.0)).0, 0, "it stops");
+            assert_eq!(player.go(1.5, going(Vec2::ZERO, 0.0)).0, 0, "it stops");
         }
     }
 

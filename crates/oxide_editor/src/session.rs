@@ -370,6 +370,8 @@ pub enum ShowItem {
     Colliders,
     Navmesh,
     Skeletons,
+    /// Where motion matching wants to go, and where its clips go.
+    MotionPaths,
     /// The outlines of triggers, fog volumes and reflection probes.
     Volumes,
     /// A faint outline of every zone of the level, not only of the selected ones.
@@ -397,7 +399,7 @@ pub enum ShowItem {
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 18] = [
+    pub const ALL: [ShowItem; 19] = [
         Self::Grid,
         Self::Gizmos,
         Self::Icons,
@@ -408,6 +410,7 @@ impl ShowItem {
         Self::Colliders,
         Self::Navmesh,
         Self::Skeletons,
+        Self::MotionPaths,
         Self::AiSight,
         Self::AiMemory,
         Self::AiNoises,
@@ -426,6 +429,7 @@ impl ShowItem {
             Self::Colliders => "colliders",
             Self::Navmesh => "navmesh",
             Self::Skeletons => "skeletons",
+            Self::MotionPaths => "motion_paths",
             Self::Volumes => "volumes",
             Self::Zones => "zones",
             Self::ZoneWeights => "zone_weights",
@@ -473,6 +477,7 @@ impl ShowItem {
             Self::Colliders => "Colliders",
             Self::Navmesh => "Navmesh",
             Self::Skeletons => "Skeletons",
+            Self::MotionPaths => "Motion Paths",
             Self::Volumes => "Volumes",
             Self::Zones => "Zones",
             Self::ZoneWeights => "Zone Weights",
@@ -505,6 +510,7 @@ impl ShowItem {
             Self::Colliders => "The collision shapes of physics",
             Self::Navmesh => "Where characters can walk",
             Self::Skeletons => "The bones of animated characters",
+            Self::MotionPaths => "Of the characters with motion matching: where they want to go (white) and where the clip that plays takes them (orange)",
             Self::Volumes => "The outlines of what has a size but nothing to see: triggers, fog volumes, reflection probes",
             Self::Zones => "A faint outline of every zone of the level, not only of the selected ones",
             Self::ZoneWeights => "The weight of the zones painted over the ground, one colour per zone",
@@ -529,6 +535,7 @@ impl ShowItem {
             Self::Colliders => "physics-cube",
             Self::Navmesh => "player-start",
             Self::Skeletons => "skeleton",
+            Self::MotionPaths => "motion-set",
             Self::Volumes => "show-volumes",
             Self::Zones => "zone-sphere",
             Self::ZoneWeights => "zone-region",
@@ -2399,6 +2406,7 @@ impl Session {
             grid: self.shows(ShowItem::Grid),
             gizmos: self.shows(ShowItem::Gizmos),
             skeletons: self.shows(ShowItem::Skeletons),
+            motion_paths: self.shows(ShowItem::MotionPaths),
             icons: self.shows(ShowItem::Icons),
             game_view: self.shows(ShowItem::GameView),
             volumes: self.shows(ShowItem::Volumes),

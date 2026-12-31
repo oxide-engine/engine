@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>tag</title>
+  <!-- A label with its hole. -->
+  <path d="M8 12 C8 9.8 9.8 8 12 8 L31 8 L56 33 C57.6 34.6 57.6 37.1 56 38.7 L38.7 56 C37.1 57.6 34.6 57.6 33 56 L8 31 Z M20 15.5 A4.5 4.5 0 1 0 20 24.5 A4.5 4.5 0 1 0 20 15.5 Z" fill="#ffffff" fill-rule="evenodd"/>
+</svg>

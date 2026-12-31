@@ -53,6 +53,7 @@ pub fn kind_color(kind: &NodeKind) -> u32 {
         NodeKind::Play(_) => 0x3f7d4f,
         NodeKind::StateMachine(_) => MACHINE,
         NodeKind::RestPose => 0x5d6d3a,
+        NodeKind::MotionMatching(_) => 0x2f8f7a,
         NodeKind::SavedPose(_) => 0x4f7f8a,
         NodeKind::Blend(_) | NodeKind::Additive(_) | NodeKind::Inertialization(_) => 0x3b6ea5,
         NodeKind::TwoBoneIk(_) | NodeKind::LookAt(_) | NodeKind::FootIk(_) => 0xa5693b,
@@ -178,6 +179,7 @@ fn node_rows(node: &PoseNode, live: Option<&MachineState>) -> Vec<(SharedString,
         NodeKind::Additive(additive) => std::iter::once(weight(additive.weight, &additive.weight_by)).chain(mask(&additive.mask, &additive.mask_exclude)).collect(),
         NodeKind::Inertialization(inertia) => vec![(tr("Absorbs in"), format!("{:.2} s", inertia.duration).into())],
         NodeKind::SavedPose(saved) => vec![(tr("Pose of"), saved.node.clone().into())],
+        NodeKind::MotionMatching(matching) => vec![(tr("Set"), matching.set.clone().into())],
         NodeKind::TwoBoneIk(ik) => vec![
             (tr("Chain"), ik.tip.clone().into()),
             (tr("Target"), match &ik.target {
@@ -1349,8 +1351,8 @@ impl Entry {
 }
 
 impl Render for AnimCanvasPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.session.update(cx, |s, cx| s.tick(cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.session.update(cx, |s, cx| s.tick(window, cx));
         let place = self.place(cx);
         let loaded = self.session.read(cx).def().is_some();
         let space = matches!(place.inside, Inside::Space { .. });

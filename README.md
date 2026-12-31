@@ -58,6 +58,7 @@ OxideEngine pairs a Bevy runtime with an editor laid out: dockable panels, a lev
 | **Asset pipeline** | Asset database with GUIDs and dependencies, KTX2 textures, glTF import, hot reload, `.oxpak` archives, a Blender add-on that sends models to the open project | [docs/asset-pipeline.md](docs/asset-pipeline.md), [docs/blender.md](docs/blender.md) |
 | **Editor add-ons** | Programs apart that bring panels, commands and documents into the editor, in any language, with a Rust crate and a sample to start from | [docs/addons.md](docs/addons.md) |
 | **Text to Animation** | An add-on, free: write what a character does and get the clip on its own skeleton, with takes, sequences, directions and loops, all on your computer | [docs/text-to-animation.md](docs/text-to-animation.md) |
+| **Motion matching** | A node of the animation graph that finds, in minutes of recorded movement, the pose that goes where the character goes: starts, stops and turns with no transitions to draw | [docs/motion-matching.md](docs/motion-matching.md) |
 | **Tooling** | The `oxide` command, Windows packaging, profiler, console variables | [docs/profiler.md](docs/profiler.md), [docs/console-variables.md](docs/console-variables.md) |
 
 <table>
