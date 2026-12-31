@@ -54,6 +54,7 @@ fn def() -> AnimGraphDef {
         root_bone: "root".into(),
         parameters: vec![ParamDef { name: "speed".into(), default: ParamValue::Float(0.0) }, ParamDef { name: "wave".into(), default: ParamValue::Bool(false) }],
         clips: vec![clip("idle", "Idle"), walk, clip("wave", "Wave")],
+        motion_sets: Vec::new(),
         graph: PoseGraph {
             nodes: vec![
                 node(

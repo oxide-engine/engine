@@ -4,14 +4,14 @@
 
 use crate::animator::{AnimValue, Animator, AnimatorRuntime};
 use crate::asset::AnimGraphAsset;
-use crate::graph::{GraphRt, GraphState, NodeRt, NodeState};
+use crate::graph::{GraphRt, GraphState, NodeRt, NodeState, Program};
 use crate::library::{AnimGraphLibrary, GraphRequests, GraphStatus};
 use crate::preview::{self, AnimPreview, AnimPreviewModel};
 use crate::AnimationContent;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_protocol::animation::{
-    AnimGraphDef, AnimatorList, AnimatorRow, AnimatorState, ClipDef, ClipInfo, ClipState, EntityRef, GraphInfo, GraphRef, MachineState, Motion, NodeKind, ParamState,
+    AnimGraphDef, AnimatorList, AnimatorRow, AnimatorState, ClipDef, ClipInfo, ClipState, EntityRef, GraphInfo, GraphRef, MachineState, MatchingState, Motion, MotionSetInfo, NodeKind, ParamState,
     ParamValue, PlayDef, PoseGraph, PoseNode, PreviewControl, PreviewFrame, PreviewOpen, SaveGraph, SetParam, TryGraph, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
@@ -94,6 +94,9 @@ pub fn animator_state(world: &World, entity: Entity) -> Option<AnimatorState> {
     if runtime.state.preview.is_none() {
         node_weights(&program.graph, &runtime.state.graph, "", &mut state.nodes);
     }
+    if runtime.state.preview.is_none() {
+        matching_nodes(program, &program.graph, &runtime.state.graph, "", &mut state.matching);
+    }
     for (id, path) in program.machines.iter().enumerate() {
         let (Some(machine), Some(ms)) = (program.machine(id), runtime.state.graph.machine(&program.graph, id)) else { continue };
         let Some(current) = ms.stack.last() else { continue };
@@ -109,6 +112,39 @@ pub fn animator_state(world: &World, entity: Entity) -> Option<AnimatorState> {
         });
     }
     Some(state)
+}
+
+/// The motion matching nodes that play, by path.
+fn matching_nodes(program: &Program, graph: &GraphRt, state: &GraphState, above: &str, out: &mut Vec<MatchingState>) {
+    for ((node, state), name) in graph.nodes.iter().zip(&state.nodes).zip(&graph.names) {
+        let path = format!("{above}{name}");
+        match (node, state) {
+            (NodeRt::Machine(machine), NodeState::Machine(state)) => {
+                for instance in &state.stack {
+                    let inside = &machine.states[instance.state];
+                    matching_nodes(program, &inside.graph, &instance.graph, &format!("{path}/{}/", inside.name), out);
+                }
+            }
+            (NodeRt::Match(node), NodeState::Match(state)) => {
+                let (set, Some((clip, cursor))) = (&program.sets[node.set], state.playing) else { continue };
+                let point = |(place, yaw): (Vec2, f32)| [place.x, place.y, yaw.to_degrees()];
+                out.push(MatchingState {
+                    path,
+                    set: set.name.clone(),
+                    clip: program.clips[clip].name.clone(),
+                    time: cursor.time,
+                    cost: state.last.cost,
+                    stay: state.last.stay,
+                    costs: state.costs(set),
+                    searches: state.last.searches,
+                    jumps: state.last.jumps,
+                    wanted: set.ahead.iter().map(|t| point(state.wanted().at(*t))).collect(),
+                    found: set.row_at(clip, cursor.time).map(|row| set.way_of(row).into_iter().map(point).collect()).unwrap_or_default(),
+                });
+            }
+            _ => {}
+        }
+    }
 }
 
 /// How much each node of the active graphs counts, by path.
@@ -255,6 +291,12 @@ fn graph(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 bytes: c.bytes as u64,
                 events: d.events.clone(),
             })
+            .collect();
+        info.motion_sets = compiled
+            .program
+            .sets
+            .iter()
+            .map(|set| MotionSetInfo { name: set.name.clone(), poses: set.rows() as u32, seconds: set.seconds(), bytes: set.bytes() as u64 })
             .collect();
         info.bones = compiled.skeleton.bones.iter().map(|b| (b.name.clone(), b.parent)).collect();
     }
@@ -417,6 +459,9 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     if let Some(in_place) = request.in_place {
         preview.in_place = in_place;
+    }
+    if request.steer.is_some() {
+        preview.steer = request.steer;
     }
     if request.time.is_some() && request.playing.is_none() {
         preview.playing = false;

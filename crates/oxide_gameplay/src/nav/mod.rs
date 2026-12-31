@@ -950,7 +950,8 @@ fn follow_paths(
             }
         }
         if agent.face_movement && velocity.length_squared() > 1e-4 {
-            transform.rotation = transform.rotation.slerp(facing(velocity), (dt * 12.0).min(1.0));
+            let own = 1.0 - input.as_ref().map_or(0.0, |input| input.root_motion.turns.clamp(0.0, 1.0));
+            transform.rotation = transform.rotation.slerp(facing(velocity), (dt * 12.0 * own).min(1.0));
         }
         if let Some(mut input) = input {
             if input.velocity != velocity {

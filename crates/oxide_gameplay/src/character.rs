@@ -416,7 +416,8 @@ fn third_person_move(
         }
         // Its front (+X) goes where it walks.
         if wanted.length_squared() > 1e-4 {
-            let t = 1.0 - (-controller.turn_rate.max(0.0) * time.delta_secs()).exp();
+            let rate = controller.turn_rate.max(0.0) * (1.0 - character.root_motion.turns.clamp(0.0, 1.0));
+            let t = 1.0 - (-rate * time.delta_secs()).exp();
             transform.rotation = transform.rotation.slerp(facing(wanted), t);
         }
     }

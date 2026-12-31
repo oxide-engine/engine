@@ -27,6 +27,7 @@ pub mod curves;
 pub mod graph;
 pub mod inertia;
 pub mod library;
+pub mod matching;
 #[cfg(feature = "physics")]
 pub mod locomotion;
 pub mod pose;

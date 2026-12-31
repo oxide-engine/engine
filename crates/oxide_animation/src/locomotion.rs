@@ -3,7 +3,10 @@
 use crate::{AnimationControlSystems, Animator};
 use bevy::prelude::*;
 use oxide_axes::ground;
-use oxide_physics::{CharacterController, CharacterState};
+use crate::animator::AnimatorRuntime;
+use crate::curves::yaw_of;
+use crate::matching::{Steering, follow_wish};
+use oxide_physics::{CharacterController, CharacterInput, CharacterState};
 use oxide_remote::editor::EditorState;
 
 /// Drives the [`Animator`] of a character with how it really moves. The state machine gets
@@ -13,18 +16,28 @@ use oxide_remote::editor::EditorState;
 /// - `rate`: 1, and more when the character is faster than the fastest clip;
 /// - `grounded`: false in the air;
 /// - `jump`: a trigger, when it leaves the ground upwards (a jump, a jump pad).
+///
+/// The motion matching nodes get where it goes: how it moves now, and what
+/// [`CharacterInput`] asks for.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[require(CharacterMoves)]
 pub struct CharacterAnimation {
     /// The speed of the fastest clip (m/s): past it the step quickens.
     pub fastest_clip: f32,
+    /// It looks where it aims and walks sideways, instead of turning to where it goes.
+    pub strafes: bool,
+    /// How soon motion matching expects it to be at the speed that is wanted: seconds for
+    /// half of the way. Less is quicker to answer, more is heavier.
+    pub speed_halflife: f32,
+    /// The same, to turn.
+    pub turn_halflife: f32,
 }
 
 impl Default for CharacterAnimation {
     fn default() -> Self {
         // The sprint of the engine's Mannequin.
-        Self { fastest_clip: 8.25 }
+        Self { fastest_clip: 8.25, strafes: false, speed_halflife: 0.2, turn_halflife: 0.15 }
     }
 }
 
@@ -34,6 +47,28 @@ pub struct CharacterMoves {
     grounded: bool,
     /// It has touched the ground: before, it is only where the level put it.
     landed: bool,
+    yaw: Option<f32>,
+    /// How fast it should go by now, for motion matching: on the ground of the world.
+    wished: Vec2,
+}
+
+/// An angle between -π and π.
+fn wrapped(angle: f32) -> f32 {
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// Where the character goes, seen from itself.
+fn steering(settings: &CharacterAnimation, rotation: Quat, velocity: Vec3, wanted: Vec3, turning: f32) -> Steering {
+    let own = |velocity: Vec3| (Quat::from_rotation_z(-yaw_of(rotation)) * velocity).truncate();
+    let wanted = own(wanted);
+    Steering {
+        velocity: own(velocity),
+        wanted_velocity: wanted,
+        turning,
+        wanted_turn: if settings.strafes || wanted.length() < 0.1 { 0.0 } else { wanted.to_angle() },
+        velocity_halflife: settings.speed_halflife,
+        turn_halflife: settings.turn_halflife,
+    }
 }
 
 pub(crate) fn plugin(app: &mut App) {
@@ -43,12 +78,18 @@ pub(crate) fn plugin(app: &mut App) {
 /// Slower than this, upwards, is a step of the stairs and not a jump (m/s).
 const JUMP_SPEED: f32 = 1.0;
 
+#[allow(clippy::type_complexity)]
 fn follow(
     editor: Option<Res<EditorState>>,
-    mut characters: Query<(&CharacterAnimation, &CharacterState, &mut CharacterMoves, &mut Animator), With<CharacterController>>,
+    time: Option<Res<Time>>,
+    mut characters: Query<
+        (&CharacterAnimation, &CharacterState, Option<&CharacterInput>, Option<&Transform>, &mut CharacterMoves, &mut Animator, Option<&mut AnimatorRuntime>),
+        With<CharacterController>,
+    >,
 ) {
+    let dt = time.map_or(0.0, |time| time.delta_secs());
     let playing = editor.is_none_or(|editor| editor.playing);
-    for (settings, state, mut last, mut animator) in &mut characters {
+    for (settings, state, input, place, mut last, mut animator, runtime) in &mut characters {
         // While the level is edited the state machine keeps its own values, which a save must not find changed.
         if !playing {
             *last = CharacterMoves::default();
@@ -64,6 +105,22 @@ fn follow(
             animator.trigger("jump");
         }
         last.grounded = grounded;
+        let rotation = place.map_or(Quat::IDENTITY, |place| place.rotation);
+        let yaw = yaw_of(rotation);
+        if let Some(mut runtime) = runtime
+            && dt > 0.0
+        {
+            let turning = last.yaw.map_or(0.0, |before| wrapped(yaw - before) / dt);
+            let wanted = input.map_or(state.velocity, |input| input.velocity);
+            // Moved by its clips, it is them that have to go faster: see `follow_wish`.
+            let moved = input.map_or(0.0, |input| input.root_motion.turns.min(1.0));
+            let real = state.velocity.truncate();
+            last.wished = if moved > 0.0 { follow_wish(last.wished, real, wanted.truncate(), settings.speed_halflife, dt) } else { real };
+            runtime.state.steering = steering(settings, rotation, last.wished.extend(0.0), wanted, turning);
+        }
+        if dt > 0.0 {
+            last.yaw = Some(yaw);
+        }
     }
 }
 
@@ -110,6 +167,17 @@ mod tests {
         app.world_mut().resource_mut::<EditorState>().playing = true;
         app.update();
         assert!(!app.world().get::<Animator>(entity).unwrap().params.is_empty());
+    }
+
+    #[test]
+    fn where_it_goes_is_seen_from_itself() {
+        // It looks to the right (Y) and wants to go ahead of the world (X): that is its left.
+        let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let seen = steering(&CharacterAnimation::default(), turned, Vec3::Y * 2.0, Vec3::X * 3.0, 0.0);
+        assert!((seen.velocity - Vec2::new(2.0, 0.0)).length() < 1e-5 && (seen.wanted_velocity - Vec2::new(0.0, -3.0)).length() < 1e-5);
+        assert!((seen.wanted_turn + std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        let sideways = steering(&CharacterAnimation { strafes: true, ..default() }, turned, Vec3::Y * 2.0, Vec3::X * 3.0, 0.0);
+        assert_eq!(sideways.wanted_turn, 0.0);
     }
 
     #[test]

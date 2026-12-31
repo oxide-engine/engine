@@ -229,6 +229,18 @@ fn body_basis(skeleton: &Skeleton, human: &Humanoid, globals: &[Transform]) -> O
     (up != Vec3::ZERO && front != Vec3::ZERO).then(|| Mat3::from_cols(front, right, up))
 }
 
+/// The body axes of who stands: up is that of the world. The back of a model leans a little,
+/// each one by its own angle: taken as up it would lift who walks away from the origin, and
+/// tilt who turns.
+fn standing(body: Mat3) -> Mat3 {
+    let front = body.x_axis.with_z(0.0).normalize_or_zero();
+    // A model that lies down at rest keeps its own.
+    if body.z_axis.z < 0.7 || front == Vec3::ZERO {
+        return body;
+    }
+    Mat3::from_cols(front, Vec3::Z.cross(front), Vec3::Z)
+}
+
 /// The first child with a role, for the direction of a bone.
 fn role_child(skeleton: &Skeleton, children: &[Vec<usize>], human: &Humanoid, bone: usize) -> Option<usize> {
     let mapped = |b: usize| {
@@ -257,6 +269,43 @@ pub struct Retargeter {
     target_hips: usize,
     /// The target's root bone (root motion), if it is above the pelvis.
     target_root: Option<usize>,
+    /// Ahead and right of the target, at rest.
+    front: Vec3,
+    right: Vec3,
+}
+
+/// Whether the turning of the body goes to the root, as its movement does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turning {
+    /// It stays in the pelvis: a clip that plays in place turns on itself.
+    Pelvis,
+    /// Root motion: the character turns with it.
+    Root {
+        /// The clip starts again from its end: the first turn follows the last.
+        looping: bool,
+    },
+}
+
+/// How much the turning of the pelvis is smoothed to be that of the character: its sway at
+/// every step is not a turn. Seconds.
+const TURN_SMOOTHING: f32 = 0.2;
+
+/// Smooths angles without jumps, from a frame to the next.
+fn smooth_turns(turns: &[f32], fps: f32, looping: bool) -> Vec<f32> {
+    let (count, sigma) = (turns.len() as i64, TURN_SMOOTHING * fps);
+    let radius = (3.0 * sigma).ceil() as i64;
+    if count < 2 || radius < 1 {
+        return turns.to_vec();
+    }
+    let weights: Vec<f32> = (-radius..=radius).map(|k| (-(k as f32 / sigma).powi(2) / 2.0).exp()).collect();
+    let sum: f32 = weights.iter().sum();
+    // The last frame of a loop is the first one of the next time around.
+    let (period, whole) = (count - 1, turns[turns.len() - 1] - turns[0]);
+    let at = |frame: i64| match looping {
+        true => turns[frame.rem_euclid(period) as usize] + whole * frame.div_euclid(period) as f32,
+        false => turns[frame.clamp(0, count - 1) as usize],
+    };
+    (0..count).map(|frame| weights.iter().zip(-radius..).map(|(weight, k)| weight * at(frame + k)).sum::<f32>() / sum).collect()
 }
 
 impl Retargeter {
@@ -271,8 +320,8 @@ impl Retargeter {
         }
         let source_rest = source.rest_globals();
         let target_rest = target.rest_globals();
-        let bs = body_basis(source, &hs, &source_rest).ok_or("retarget: cannot find the body axes of the source")?;
-        let bt = body_basis(target, &ht, &target_rest).ok_or("retarget: cannot find the body axes of the model")?;
+        let bs = standing(body_basis(source, &hs, &source_rest).ok_or("retarget: cannot find the body axes of the source")?);
+        let bt = standing(body_basis(target, &ht, &target_rest).ok_or("retarget: cannot find the body axes of the model")?);
         let align = Quat::from_mat3(&(bt * bs.transpose())).normalize();
         let pairs = pair_bones(&hs, &ht);
         let source_children = source.children();
@@ -320,7 +369,7 @@ impl Retargeter {
         };
         let scale = if hs_h.abs() > 1e-5 { (ht_h / hs_h).abs() } else { 1.0 };
         let target_root = target_root.filter(|&r| r != target_hips && target.is_under(target_hips, r));
-        Ok(Self { pairs, fix, align, source_rest, target_rest, scale, source_hips, target_hips, target_root })
+        Ok(Self { pairs, fix, align, source_rest, target_rest, scale, source_hips, target_hips, target_root, front: bt.x_axis, right: bt.y_axis })
     }
 
     /// Height of the pelvis of the target over that of the source.
@@ -332,8 +381,37 @@ impl Retargeter {
         &self.pairs
     }
 
+    /// Where the body looks at each frame: radians from the rest pose, without jumps.
+    fn turns(&self, source: &Skeleton, clip: &RawClip, looping: bool) -> Vec<f32> {
+        let mut turns: Vec<f32> = Vec::with_capacity(clip.frames);
+        for frame in 0..clip.frames {
+            let mut rotation = Quat::IDENTITY;
+            let mut bone = Some(self.source_hips);
+            while let Some(b) = bone {
+                rotation = clip.local(b, source.bones[b].rest, frame).rotation * rotation;
+                bone = source.bones[b].parent;
+            }
+            let turn = self.align * rotation * self.source_rest[self.source_hips].rotation.inverse() * self.align.inverse();
+            // From its right side, which stays level when the body bends; and from its front
+            // when it is the side that points up.
+            let (front, right) = ((turn * self.front).truncate(), (turn * self.right).truncate());
+            let tilt = 1.0 - right.length().min(1.0);
+            let looks = Vec2::new(right.y, -right.x) + front * tilt * tilt;
+            let rest = self.front.truncate();
+            let angle = if looks.length() < 1e-3 { turns.last().copied().unwrap_or(0.0) } else { rest.angle_to(looks) };
+            let last = turns.last().copied().unwrap_or(angle);
+            let step = (angle - last + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            turns.push(last + step);
+        }
+        smooth_turns(&turns, (clip.frames - 1) as f32 / clip.duration.max(1e-4), looping)
+    }
+
     /// Converts `clip` (of the source skeleton) into a clip of the target.
-    pub fn retarget(&self, source: &Skeleton, target: &Skeleton, clip: &RawClip) -> RawClip {
+    pub fn retarget(&self, source: &Skeleton, target: &Skeleton, clip: &RawClip, turning: Turning) -> RawClip {
+        let turns = match (turning, self.target_root) {
+            (Turning::Root { looping }, Some(_)) => self.turns(source, clip, looping),
+            _ => Vec::new(),
+        };
         let mut out = RawClip { duration: clip.duration, frames: clip.frames, tracks: vec![default(); target.bones.len()] };
         let mut pair_of = vec![None; target.bones.len()];
         for (k, &(s, t)) in self.pairs.iter().enumerate() {
@@ -363,8 +441,16 @@ impl Retargeter {
                     out.tracks[i].rotation.push(local.rotation);
                 }
                 let place = if Some(i) == self.target_root {
-                    // The horizontal part of the movement of the pelvis goes here.
-                    Some(self.target_rest[i].translation + (hips - hips_rest).with_z(0.0))
+                    // The horizontal part of the movement of the pelvis goes here, and its turning:
+                    // the pelvis stays over it as it is at rest.
+                    let turn = Quat::from_rotation_z(turns.get(frame).copied().unwrap_or(0.0));
+                    if !turns.is_empty() {
+                        local.rotation = (parent.rotation.inverse() * turn * self.target_rest[i].rotation).normalize();
+                        out.tracks[i].rotation.push(local.rotation);
+                    }
+                    let at = self.target_rest[i].translation;
+                    let above = (hips_rest - at).with_z(0.0);
+                    Some((hips - turn * above).with_z(at.z))
                 } else {
                     (i == self.target_hips).then_some(hips)
                 };
@@ -488,7 +574,7 @@ mod tests {
         let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
         clip.tracks[source.index("pelvis").unwrap()].translation = times.iter().map(|t| Vec3::new(3.0 * t, 0.0, 1.5)).collect();
         let r = Retargeter::new(&source, &target, target.index("t_root")).unwrap();
-        let out = r.retarget(&source, &target, &clip);
+        let out = r.retarget(&source, &target, &clip, Turning::Pelvis);
         // Target pose at t = 0.5.
         let mut g: Vec<Transform> = Vec::new();
         for (i, bone) in target.bones.iter().enumerate() {
@@ -508,5 +594,63 @@ mod tests {
         let hips_t = target.index("pelvis").unwrap();
         assert!((g[root].translation.x - 1.0).abs() < 1e-3, "{}", g[root].translation);
         assert!((g[hips_t].translation - Vec3::new(1.0, 0.0, 1.0)).length() < 1e-3, "{}", g[hips_t].translation);
+    }
+
+    #[test]
+    fn a_turn_goes_to_the_root() {
+        let (source, target) = (rig("s_", 4, 1.5, 0.3), rig("t_", 2, 1.0, 0.0));
+        // A turn to the right by 90° a second, with the sway of the steps on top, around a circle.
+        let mut clip = RawClip::new(2.0, source.bones.len());
+        let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
+        let turn = |t: f32| t * std::f32::consts::FRAC_PI_2;
+        let pelvis = &mut clip.tracks[source.index("pelvis").unwrap()];
+        pelvis.rotation = times.iter().map(|t| Quat::from_rotation_z(turn(*t) + 0.1 * (t * 12.0).sin()) * Quat::from_rotation_y(0.3)).collect();
+        pelvis.translation = times.iter().map(|t| Vec3::new(turn(*t).sin(), 1.0 - turn(*t).cos(), 1.5)).collect();
+        let r = Retargeter::new(&source, &target, target.index("t_root")).unwrap();
+        let (root, foot) = (target.index("t_root").unwrap(), target.index("foot_r").unwrap());
+        let global = |clip: &RawClip, bone: usize, frame: usize| {
+            let mut out = clip.local(bone, target.bones[bone].rest, frame);
+            let mut above = target.bones[bone].parent;
+            while let Some(p) = above {
+                out = clip.local(p, target.bones[p].rest, frame).mul_transform(out);
+                above = target.bones[p].parent;
+            }
+            out
+        };
+        let still = r.retarget(&source, &target, &clip, Turning::Pelvis);
+        let moved = r.retarget(&source, &target, &clip, Turning::Root { looping: false });
+        for frame in [0, 40, 80, 120] {
+            // The pose in the world is the same: only who carries the turn changes.
+            let (a, b) = (global(&still, foot, frame), global(&moved, foot, frame));
+            assert!(a.translation.distance(b.translation) < 1e-3 && a.rotation.angle_between(b.rotation) < 1e-3, "{frame}: {a:?} {b:?}");
+        }
+        let yaw = |frame: usize| crate::curves::yaw_of(moved.tracks[root].rotation[frame]);
+        assert!(still.tracks[root].rotation.is_empty());
+        assert!((yaw(60) - turn(1.0)).abs() < 0.05, "without the sway: {}", yaw(60));
+        // A loop turns at the same speed over its end.
+        let looped = r.turns(&source, &clip, true);
+        let step = |a: f32, b: f32| (b - a) * 60.0;
+        assert!((step(looped[0], looped[1]) - step(looped[119], looped[120])).abs() < 0.1);
+    }
+
+    #[test]
+    fn who_walks_away_stays_on_the_ground() {
+        // The back of the source leans at rest, as that of a real model does.
+        let mut source = rig("s_", 4, 1.0, 0.3);
+        let spine = source.index("spine_01").unwrap();
+        source.bones[spine].rest.rotation = Quat::from_rotation_y(0.15);
+        let target = rig("t_", 2, 1.0, 0.0);
+        let mut clip = RawClip::new(1.0, source.bones.len());
+        let pelvis = source.index("pelvis").unwrap();
+        clip.tracks[pelvis].translation = (0..clip.frames).map(|i| Vec3::new(5.0 * clip.time_of(i), 2.0, 1.0)).collect();
+        clip.tracks[pelvis].rotation = vec![Quat::from_rotation_z(1.5); clip.frames];
+        let r = Retargeter::new(&source, &target, target.index("t_root")).unwrap();
+        let out = r.retarget(&source, &target, &clip, Turning::Root { looping: false });
+        let hips = target.index("pelvis").unwrap();
+        for frame in [0, 60] {
+            let place = out.local(hips, target.bones[hips].rest, frame);
+            assert!((place.translation.z - 1.0).abs() < 1e-4, "{frame}: {place:?}");
+            assert!((place.rotation * Vec3::Z).distance(Vec3::Z) < 1e-4, "it stands straight: {place:?}");
+        }
     }
 }

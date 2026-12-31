@@ -235,6 +235,52 @@ pub struct FootIkRt {
     pub forward: Vec3,
     pub smoothing: f32,
     pub ground_layers: Option<u32>,
+    /// How far from the pose a foot that stands still is held.
+    pub hold: f32,
+    /// For each leg, its place among [`crate::graph::Program::standing`].
+    pub standing: Vec<Option<usize>>,
+}
+
+/// A foot that is held where it stood.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Held {
+    on: bool,
+    /// From where the pose has it, on the ground.
+    offset: Vec2,
+    /// Where the pose had it at the last frame.
+    last: Option<Vec2>,
+}
+
+/// Seconds for half of the way back to the pose.
+const LET_GO: f32 = 0.06;
+/// A foot does not go this far in a frame: the character was put somewhere else (metres).
+const ELSEWHERE: f32 = 0.5;
+
+impl Held {
+    /// `place`: where the pose has the foot now. `stands`: how much of what plays has it
+    /// still. Gives how far from the pose it is.
+    fn follow(&mut self, place: Vec2, stands: f32, most: f32, dt: f32) -> Vec2 {
+        let moved = self.last.map_or(Vec2::ZERO, |last| place - last);
+        self.last = Some(place);
+        if moved.length() > ELSEWHERE {
+            (self.on, self.offset) = (false, Vec2::ZERO);
+            return Vec2::ZERO;
+        }
+        if !self.on {
+            // Not again before it is back, or it would never come back.
+            self.on = stands > 0.6 && self.offset.length() < 0.02;
+        } else if stands < 0.4 {
+            self.on = false;
+        }
+        if self.on {
+            self.offset -= moved;
+            self.on = self.offset.length() <= most;
+        }
+        if !self.on {
+            self.offset *= (-std::f32::consts::LN_2 * dt / LET_GO).exp();
+        }
+        self.offset
+    }
 }
 
 /// Values damped between one frame and the next.
@@ -245,6 +291,7 @@ pub struct FootIkState {
     pelvis: f32,
     /// Per leg: ground height difference and normal.
     feet: Vec<(f32, Vec3)>,
+    held: Vec<Held>,
 }
 
 /// Height differences of the feet from the plane of the animation, and drop of
@@ -282,7 +329,9 @@ pub fn knee_pole(hip: Vec3, knee: Vec3, foot: Vec3, forward: Vec3) -> Vec3 {
 }
 
 impl FootIkRt {
-    pub fn apply(&self, state: &mut FootIkState, weight: f32, skeleton: &Skeleton, bones: &mut [Transform], around: &Surroundings, dt: f32) {
+    /// `standing`: how much each foot stands still in what plays.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply(&self, state: &mut FootIkState, weight: f32, skeleton: &Skeleton, bones: &mut [Transform], around: &Surroundings, standing: &[f32], dt: f32) {
         let k = follow(dt, self.smoothing);
         let wanted = if around.airborne { 0.0 } else { weight };
         state.weight += (wanted - state.weight) * k;
@@ -290,6 +339,7 @@ impl FootIkRt {
         if state.weight <= 1e-3 {
             state.pelvis = 0.0;
             state.feet.iter_mut().for_each(|f| *f = (0.0, UP));
+            state.held.clear();
             return;
         }
         let mut posed = Posed { skeleton, bones, model: around.model };
@@ -318,10 +368,13 @@ impl FootIkRt {
             posed.bones[pelvis].translation += (parent.rotation.inverse() * drop) / parent.scale.max(Vec3::splat(1e-6));
         }
         // The legs: the animated foot moved by the height difference of its ground.
-        for (leg, &(delta, normal)) in self.legs.iter().zip(&state.feet) {
+        state.held.resize(self.legs.len(), Held::default());
+        for (i, (leg, &(delta, normal))) in self.legs.iter().zip(&state.feet).enumerate() {
             let [hip, knee, foot] = leg.map(|bone| posed.world(bone).translation);
+            let stands = self.standing.get(i).copied().flatten().and_then(|k| standing.get(k)).copied().unwrap_or(0.0);
+            let held = if self.hold > 0.0 { state.held[i].follow(foot.truncate(), stands, self.hold, dt) } else { Vec2::ZERO };
             // The pelvis took the animated foot down with it.
-            let target = foot - if self.pelvis.is_some() { drop } else { Vec3::ZERO } + UP * delta * w;
+            let target = foot - if self.pelvis.is_some() { drop } else { Vec3::ZERO } + UP * delta * w + held.extend(0.0) * w;
             let pole = knee_pole(hip, knee, foot, forward);
             let turn = Quat::IDENTITY.slerp(tilt(normal, self.max_foot_angle), w);
             posed.solve(*leg, target, pole, |animated, _| turn * animated.rotation);
@@ -461,9 +514,11 @@ mod tests {
             forward: FORWARD,
             smoothing: 0.0,
             ground_layers: None,
+            hold: 0.1,
+            standing: vec![Some(0)],
         };
         let around = Surroundings { airborne: false, ground: &|_, _, _| Some(Ground { height: 0.0, normal: UP }), ..Surroundings::NOTHING };
-        feet.apply(&mut default(), 1.0, &skeleton, &mut bones, &around, 0.1);
+        feet.apply(&mut default(), 1.0, &skeleton, &mut bones, &around, &[1.0], 0.1);
         for bone in 0..4 {
             let moved = world(&skeleton, &bones, Transform::IDENTITY, bone).translation.distance(world(&skeleton, &rest, Transform::IDENTITY, bone).translation);
             assert!(moved < 1e-3, "{}: {moved}", skeleton.bones[bone].name);
@@ -511,5 +566,29 @@ mod tests {
         let nb = hip + r_root * (knee - hip);
         let nc = nb + r_mid * (r_root * (foot - knee));
         assert!((nc - target).length() < 1e-3 && nb.x > 0.0 && nc.z > foot.z, "{nb} {nc}");
+    }
+
+    #[test]
+    fn a_foot_that_stands_is_held_and_let_go() {
+        let (mut held, dt) = (Held::default(), 1.0 / 60.0);
+        // The pose slides ahead at 1 m/s, a centimetre and a half a frame.
+        let at = |frame: usize| Vec2::new(frame as f32 / 60.0, 0.0);
+        let place = |held: &mut Held, frame: usize, stands: f32| at(frame) + held.follow(at(frame), stands, 0.1, dt);
+        let start = place(&mut held, 0, 1.0);
+        for frame in 1..6 {
+            assert!(place(&mut held, frame, 1.0).distance(start) < 1e-5, "it stays");
+        }
+        // Too far: it goes back to the pose, without a jump, even if the clip has it still.
+        let mut before = place(&mut held, 6, 1.0);
+        for frame in 7..18 {
+            let now = place(&mut held, frame, 1.0);
+            assert!(now.distance(before) < 0.04, "{frame}: {before} {now}");
+            before = now;
+        }
+        // And is held again there.
+        let steps: Vec<f32> = (18..40).map(|frame| { let now = place(&mut held, frame, 1.0); let step = now.distance(before); before = now; step }).collect();
+        assert!(steps.iter().any(|step| *step < 1e-5), "{steps:?}");
+        // Put somewhere else, it is not pulled back.
+        assert_eq!(held.follow(Vec2::new(50.0, 0.0), 1.0, 0.1, dt), Vec2::ZERO);
     }
 }

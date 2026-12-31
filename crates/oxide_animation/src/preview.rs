@@ -57,6 +57,8 @@ pub struct AnimPreview {
     /// moves to its own right), degrees above the horizon, metres.
     pub orbit: Vec3,
     pub in_place: bool,
+    /// Where motion matching has to go: see `AnimatorRuntime::steer`.
+    pub steer: Option<[f32; 3]>,
     pub clip: Option<String>,
     pub looping: bool,
     pub playing: bool,
@@ -105,6 +107,7 @@ impl Default for AnimPreview {
             size: DEFAULT_SIZE,
             orbit: Vec3::new(30.0, 8.0, 3.4),
             in_place: true,
+            steer: None,
             clip: None,
             looping: true,
             playing: true,
@@ -392,6 +395,7 @@ fn follow_preview_settings(mut preview: ResMut<AnimPreview>, mut models: Query<(
     for (mut animator, mut runtime) in &mut models {
         runtime.real_time = true;
         runtime.in_place = preview.in_place;
+        runtime.steer = Some(preview.steer.unwrap_or_default());
         if animator.paused == preview.playing {
             animator.paused = !preview.playing;
         }

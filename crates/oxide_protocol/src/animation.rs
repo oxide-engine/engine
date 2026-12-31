@@ -121,6 +121,9 @@ pub struct AnimatorState {
     pub clips: Vec<ClipState>,
     /// The curves of the clips that play, with their value.
     pub curves: Vec<(String, f32)>,
+    /// The motion matching nodes that play.
+    #[serde(default)]
+    pub matching: Vec<MatchingState>,
     /// Latest events (notifies), the most recent last.
     pub events: Vec<String>,
     /// Root motion displacement in the last update (m/s, world).
@@ -154,6 +157,37 @@ pub struct MachineState {
     pub clips: Vec<ClipState>,
 }
 
+/// What a motion matching node found, and why.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MatchingState {
+    /// Path of the node.
+    pub path: String,
+    pub set: String,
+    /// What plays: the clip, and its second.
+    pub clip: String,
+    pub time: f32,
+    /// How far the chosen pose was from what was wanted, and the pose that was playing.
+    pub cost: f32,
+    pub stay: f32,
+    /// The cost by feet position, feet velocity, hips velocity, path position, path direction.
+    pub costs: [f32; 5],
+    pub searches: u32,
+    pub jumps: u32,
+    /// Where the character wants to go and where the clip takes it: metres ahead and to the
+    /// right, degrees to the right.
+    pub wanted: Vec<[f32; 3]>,
+    pub found: Vec<[f32; 3]>,
+}
+
+/// The size of a motion set.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MotionSetInfo {
+    pub name: String,
+    pub poses: u32,
+    pub seconds: f32,
+    pub bytes: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ClipState {
     pub clip: String,
@@ -172,6 +206,8 @@ pub struct GraphInfo {
     pub errors: Vec<String>,
     pub ready: bool,
     pub clips: Vec<ClipInfo>,
+    #[serde(default)]
+    pub motion_sets: Vec<MotionSetInfo>,
     /// The bones of the model, in hierarchy order (name, index of the parent).
     pub bones: Vec<(String, Option<usize>)>,
 }
@@ -239,6 +275,9 @@ pub struct PreviewControl {
     pub orbit: Option<[f32; 3]>,
     /// The character stays still in the studio even with root motion.
     pub in_place: Option<bool>,
+    /// Where motion matching has to go, from the character: metres per second ahead and to the
+    /// right, degrees per second to the right.
+    pub steer: Option<[f32; 3]>,
     /// Restarts (state machine from the initial state, clips from 0).
     pub restart: bool,
     /// New size of the image in pixels.

@@ -4,12 +4,13 @@
 use crate::blend::BlendSpace2D;
 use crate::clip::{ClipData, CurveKeys};
 use crate::correct::{FootIkRt, LookAtRt, TargetRt, TwoBoneIkRt};
-use crate::graph::{ClipRt, EventRt, GraphRt, MachineRt, MaskRt, MotionRt, NodeRt, PlayerRt, Program, StateRt, TransitionRt, WeightBy, WeightRt};
+use crate::graph::{ClipRt, EventRt, GraphRt, MachineRt, MaskRt, MatchRt, MotionRt, NodeRt, PlayerRt, Program, StateRt, TransitionRt, WeightBy, WeightRt};
+use crate::matching::{PoseSet, Watched};
 use crate::pose::Pose;
 use crate::skeleton::Skeleton;
 use bevy::math::{Vec2, Vec3};
 use bevy::prelude::Transform;
-use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, GraphPath, IkTarget, Motion, NodeKind, PoseGraph, StateMachineDef, path_text};
+use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, GraphPath, IkTarget, Motion, NodeKind, PoseGraph, StateMachineDef, TagRule, path_text};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -36,10 +37,22 @@ struct Building {
     takers: Vec<usize>,
 }
 
+/// What is found in the clips before they are compressed.
+#[derive(Default)]
+pub struct Found {
+    /// The motion sets of the definition, in its order, and the bones they look at.
+    pub sets: Vec<Arc<PoseSet>>,
+    pub watched: Option<Watched>,
+    /// See [`Program::standing`] and [`ClipRt::standing`].
+    pub standing: Vec<usize>,
+    pub moments: Vec<Vec<Box<[bool]>>>,
+}
+
 /// Builds the program. `data` are the clips of the definition, in its order;
 /// the definition must be valid (`validate` empty).
-pub fn build(def: &AnimGraphDef, data: Vec<ClipData>, skeleton: &Arc<Skeleton>, root_bone: Option<usize>, morphs: usize) -> Result<Program, Vec<String>> {
+pub fn build(def: &AnimGraphDef, data: Vec<ClipData>, found: Found, skeleton: &Arc<Skeleton>, root_bone: Option<usize>, morphs: usize) -> Result<Program, Vec<String>> {
     let curves = def.curve_names();
+    let mut moments = found.moments.into_iter();
     let clips = def
         .clips
         .iter()
@@ -54,6 +67,7 @@ pub fn build(def: &AnimGraphDef, data: Vec<ClipData>, skeleton: &Arc<Skeleton>, 
                 root_motion: c.root_motion,
                 events: c.events.iter().map(|e| EventRt { time: e.time, name: e.name.clone(), sound: e.sound.clone() }).collect(),
                 data,
+                standing: moments.next().unwrap_or_default(),
             }
         })
         .collect();
@@ -63,6 +77,9 @@ pub fn build(def: &AnimGraphDef, data: Vec<ClipData>, skeleton: &Arc<Skeleton>, 
         rest: Pose { bones: skeleton.bones.iter().map(|b| b.rest).collect(), curves: vec![f32::NAN; curves.len()], morphs: vec![0.0; morphs] },
         zero: Pose::zero_difference(skeleton.bones.len(), curves.len(), morphs),
         curves,
+        sets: found.sets,
+        watched: found.watched,
+        standing: found.standing,
         skeleton: skeleton.clone(),
         ..Program::default()
     };
@@ -212,6 +229,19 @@ impl Builder<'_> {
             NodeKind::Inertialization(inertia) => {
                 NodeRt::Inertia { pose: self.node(graph, &inertia.pose, path, difference, building)?, duration: inertia.duration.max(0.0) }
             }
+            NodeKind::MotionMatching(matching) => {
+                let set = self.def.motion_sets.iter().position(|set| set.name == matching.set).ok_or_else(|| at(format!("there is no motion set \"{}\"", matching.set)))?;
+                let tags = self.def.motion_sets[set].tags();
+                let rule = |rule: &TagRule| Some((1u32 << tags.iter().position(|tag| *tag == rule.tag)?, self.param(&rule.param)?));
+                NodeRt::Match(MatchRt {
+                    set,
+                    every: matching.every,
+                    blend: matching.blend,
+                    keep: matching.keep,
+                    stretch: matching.stretch,
+                    rules: matching.rules.iter().filter_map(rule).collect(),
+                })
+            }
             NodeKind::SavedPose(saved) => NodeRt::Saved(*self.main.get(&saved.node).ok_or_else(|| at(format!("the main graph has no node \"{}\"", saved.node)))?),
             NodeKind::TwoBoneIk(ik) => {
                 let bone = |name: &str| self.bone(name).map_err(at);
@@ -240,11 +270,13 @@ impl Builder<'_> {
             },
             NodeKind::FootIk(feet) => {
                 let bone = |name: &str| self.bone(name).map_err(at);
-                let legs = feet.legs.iter().map(|leg| Ok([bone(&leg.thigh)?, bone(&leg.calf)?, bone(&leg.foot)?])).collect::<Result<_, String>>()?;
+                let legs: Vec<[usize; 3]> = feet.legs.iter().map(|leg| Ok([bone(&leg.thigh)?, bone(&leg.calf)?, bone(&leg.foot)?])).collect::<Result<_, String>>()?;
                 NodeRt::FootIk {
                     weight: self.weight(feet.weight, &feet.weight_by, 0.0),
                     feet: FootIkRt {
                         pelvis: if feet.pelvis.is_empty() { None } else { Some(bone(&feet.pelvis)?) },
+                        standing: legs.iter().map(|leg| self.program.standing.iter().position(|foot| *foot == leg[2])).collect(),
+                        hold: feet.hold,
                         legs,
                         ray_above: feet.ray_above,
                         ray_below: feet.ray_below,
@@ -415,7 +447,7 @@ mod tests {
             let skeleton = Arc::new(skeleton());
             // idle 2 s, walk 1 s, run 0.5 s, jump 1 s, wave 2 s.
             let clips = [2.0, 1.0, 0.5, 1.0, 2.0].iter().zip(ANGLES).map(|(d, a)| data(&skeleton, *d, a, 0.0)).collect();
-            let program = build(def, clips, &skeleton, Some(0), 0).unwrap();
+            let program = build(def, clips, Default::default(), &skeleton, Some(0), 0).unwrap();
             let state = ProgramState::new(&program);
             Self { params: default_params(&program), state, program, out: default(), pool: default(), pose: default() }
         }
@@ -754,7 +786,7 @@ mod tests {
         def.graph.output = "Feet".into();
         let skeleton = Arc::new(skeleton());
         let clips = [2.0, 1.0, 0.5, 1.0, 2.0].iter().zip(ANGLES).map(|(d, a)| data(&skeleton, *d, a, 0.0)).collect();
-        let errors = build(&def, clips, &skeleton, Some(0), 0).unwrap_err();
+        let errors = build(&def, clips, Default::default(), &skeleton, Some(0), 0).unwrap_err();
         assert!(errors[0].contains("\"Feet\"") && errors[0].contains("thigh_l"), "{errors:?}");
     }
 }

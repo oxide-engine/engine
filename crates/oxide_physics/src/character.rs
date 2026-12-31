@@ -74,6 +74,9 @@ pub struct RootMotion {
     pub velocity: Vec3,
     /// How much it counts instead of [`CharacterInput::velocity`], 0 to 1.
     pub weight: f32,
+    /// How much of the turning is the clip's too, 0 to 1: what turns the character towards
+    /// where it goes leaves it that much.
+    pub turns: f32,
 }
 
 impl CharacterInput {

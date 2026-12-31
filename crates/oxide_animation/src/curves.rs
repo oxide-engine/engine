@@ -107,20 +107,19 @@ impl RootTrack {
         (self.translation[i].lerp(self.translation[j], f), self.yaw[i] + (self.yaw[j] - self.yaw[i]) * f)
     }
 
-    /// Displacement (horizontal, in the parent's space) and rotation from `prev`
-    /// to `time`, with `wraps` full loops in between.
+    /// How the character moves from `prev` to `time`, with `wraps` full loops in between: over
+    /// the ground, seen from how it is turned at `prev`, and how much it turns.
     pub fn delta(&self, prev: f32, time: f32, wraps: u32) -> (Vec3, f32) {
-        let (p0, y0) = self.at(prev);
-        let (p1, y1) = self.at(time);
-        let (start, ys) = self.at(0.0);
-        let (end, ye) = (self.translation.last().copied().unwrap_or_default(), self.yaw.last().copied().unwrap_or_default());
-        let mut d = p1 - p0;
-        let mut dy = y1 - y0;
-        if wraps > 0 {
-            d += (end - start) * wraps as f32;
-            dy += (ye - ys) * wraps as f32;
+        let step = |from: (Vec3, f32), to: (Vec3, f32)| ((Quat::from_rotation_z(-from.1) * (to.0 - from.0)).with_z(0.0), to.1 - from.1);
+        let then = |a: (Vec3, f32), b: (Vec3, f32)| (a.0 + Quat::from_rotation_z(a.1) * b.0, a.1 + b.1);
+        let (from, to) = (self.at(prev), self.at(time));
+        if wraps == 0 {
+            return step(from, to);
         }
-        (d.with_z(0.0), dy)
+        let (start, end) = (self.at(0.0), self.at(f32::MAX));
+        // To the end of the clip, all of it again some times, and from its start.
+        let around = (1..wraps).fold(step(from, end), |sum, _| then(sum, step(start, end)));
+        then(around, step(start, to))
     }
 
     /// Horizontal distance covered in one cycle.
@@ -160,11 +159,36 @@ mod tests {
         clip.tracks[0].rotation = times.iter().map(|t| Quat::from_rotation_z(*t)).collect();
         let track = RootTrack::build(&clip, 0, Transform::default()).unwrap();
         assert!((track.distance() - 2.0).abs() < 1e-4);
+        // It slides along X of the clip while it turns: at 0.25 that is 0.25 rad to its left.
         let (d, yaw) = track.delta(0.25, 0.75, 0);
-        assert!((d.x - 1.0).abs() < 1e-3 && d.z == 0.0 && (yaw - 0.5).abs() < 1e-3, "{d} {yaw}");
+        assert!(d.distance(Quat::from_rotation_z(-0.25) * Vec3::X) < 1e-3 && (yaw - 0.5).abs() < 1e-3, "{d} {yaw}");
         // From 0.9 to 0.1 going through the end: 0.2 of a cycle.
-        let (d, _) = track.delta(0.9, 0.1, 1);
-        assert!((d.x - 0.4).abs() < 1e-3, "{d}");
+        let (d, yaw) = track.delta(0.9, 0.1, 1);
+        // It starts again along X, which is by then ahead of where the first part left it.
+        let expected = (Quat::from_rotation_z(-0.9) * Vec3::X + Quat::from_rotation_z(0.1) * Vec3::X) * 0.2;
+        assert!(d.distance(expected) < 1e-3 && (yaw - 0.2).abs() < 1e-3, "{d} {expected}");
+    }
+
+    #[test]
+    fn a_clip_that_turns_goes_around_a_circle() {
+        // Ahead at 2 m/s and to the right by half a turn a second.
+        let mut clip = RawClip::new(1.0, 1);
+        let (radius, turn) = (2.0 / std::f32::consts::PI, std::f32::consts::PI);
+        let times: Vec<f32> = (0..clip.frames).map(|i| clip.time_of(i)).collect();
+        clip.tracks[0].translation = times.iter().map(|t| Vec3::new((t * turn).sin(), 1.0 - (t * turn).cos(), 0.0) * radius).collect();
+        clip.tracks[0].rotation = times.iter().map(|t| Quat::from_rotation_z(t * turn)).collect();
+        let track = RootTrack::build(&clip, 0, Transform::default()).unwrap();
+        // Frame by frame, as a character does, for two times around the clip: back to the start.
+        let (mut place, mut yaw, mut time) = (Vec3::ZERO, 0.0f32, 0.0f32);
+        for _ in 0..120 {
+            let next = time + 1.0 / 60.0;
+            let (d, y) = track.delta(time, next.fract(), next as u32);
+            assert!(d.x > 0.0 && d.y.abs() < d.x * 0.1, "always ahead of itself: {d}");
+            place += Quat::from_rotation_z(yaw) * d;
+            yaw += y;
+            time = next.fract();
+        }
+        assert!(place.length() < 0.02 && (yaw - 2.0 * turn).abs() < 1e-2, "{place} {yaw}");
     }
 
     #[test]

@@ -66,6 +66,9 @@ pub struct AnimGraphDef {
     pub root_bone: String,
     pub parameters: Vec<ParamDef>,
     pub clips: Vec<ClipDef>,
+    /// Recorded movement that the motion matching nodes search.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub motion_sets: Vec<MotionSetDef>,
     pub graph: PoseGraph,
 }
 
@@ -155,6 +158,96 @@ impl ClipDef {
     }
 }
 
+/// Minutes of recorded movement in which motion matching looks for the next pose.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MotionSetDef {
+    pub name: String,
+    pub clips: Vec<SetClipDef>,
+    /// Where the character is going is compared at these moments ahead, in seconds.
+    pub ahead: Vec<f32>,
+    pub weights: SetWeights,
+    /// The two feet and the hips. Empty: found by their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub feet: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hips: String,
+}
+
+impl Default for MotionSetDef {
+    fn default() -> Self {
+        Self { name: String::new(), clips: Vec::new(), ahead: vec![0.33, 0.67, 1.0], weights: SetWeights::default(), feet: Vec::new(), hips: String::new() }
+    }
+}
+
+/// A clip in a set, or a part of it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SetClipDef {
+    /// Its name in [`AnimGraphDef::clips`].
+    pub clip: String,
+    /// Seconds. `to` 0: up to the end.
+    #[serde(skip_serializing_if = "is_default")]
+    pub from: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub to: f32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<SetTagDef>,
+}
+
+/// A name for a part of a clip in a set, for [`TagRule`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SetTagDef {
+    /// [`TAG_NEVER`]: the search does not go there, what plays can go through.
+    pub name: String,
+    /// Seconds of the clip. `to` 0: up to the end.
+    pub from: f32,
+    pub to: f32,
+}
+
+/// The tag of the parts where the search never goes.
+pub const TAG_NEVER: &str = "never";
+/// How many tags a set can have, that one left out.
+pub const MAX_TAGS: usize = 31;
+
+/// How much each thing counts when two poses are compared. They are brought to the same
+/// size first: 1 is a normal weight for all of them.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SetWeights {
+    pub feet_position: f32,
+    pub feet_velocity: f32,
+    pub hips_velocity: f32,
+    pub path_position: f32,
+    pub path_direction: f32,
+}
+
+impl Default for SetWeights {
+    fn default() -> Self {
+        Self { feet_position: 0.75, feet_velocity: 1.0, hips_velocity: 1.0, path_position: 1.0, path_direction: 1.5 }
+    }
+}
+
+impl SetWeights {
+    pub fn all(&self) -> [f32; 5] {
+        [self.feet_position, self.feet_velocity, self.hips_velocity, self.path_position, self.path_direction]
+    }
+}
+
+impl MotionSetDef {
+    /// The tags of its clips, each one once, [`TAG_NEVER`] left out.
+    pub fn tags(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for tag in self.clips.iter().flat_map(|clip| &clip.tags) {
+            if tag.name != TAG_NEVER && !out.contains(&tag.name.as_str()) {
+                out.push(&tag.name);
+            }
+        }
+        out
+    }
+}
+
 /// An event at a time of the clip.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -225,6 +318,8 @@ pub enum NodeKind {
     Inertialization(InertializationDef),
     /// Inside a state: the pose of a node of the main graph.
     SavedPose(SavedPoseDef),
+    /// Looks in a motion set for the pose that best goes on.
+    MotionMatching(MotionMatchingDef),
     TwoBoneIk(TwoBoneIkDef),
     LookAt(LookAtDef),
     FootIk(FootIkDef),
@@ -507,6 +602,9 @@ pub struct FootIkDef {
     pub weight_by: String,
     /// Collision layers of the ground (bits); `None` = all.
     pub ground_layers: Option<u32>,
+    /// A foot that stands still in the clips stays where it is in the world, until the pose is
+    /// farther than this (metres). 0: it slides with the pose.
+    pub hold: f32,
 }
 
 impl Default for FootIkDef {
@@ -526,7 +624,45 @@ impl Default for FootIkDef {
             weight: 1.0,
             weight_by: String::new(),
             ground_layers: None,
+            hold: 0.15,
         }
+    }
+}
+
+/// Plays recorded movement: several times a second it goes to the pose of the set that best
+/// continues what the character does towards where it wants to go.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MotionMatchingDef {
+    /// Name of a [`MotionSetDef`].
+    pub set: String,
+    /// Seconds between a search and the next. A sudden change of what is wanted does not wait.
+    pub every: f32,
+    /// Seconds to absorb a jump to another pose.
+    pub blend: f32,
+    /// How much closer another pose must be to leave the one that plays, 0 to 1.
+    pub keep: f32,
+    /// How much slower or faster the clips can go to follow the speed of the character, when
+    /// they do not move it themselves: 0.15 is from 85% to 115%.
+    pub stretch: f32,
+    /// Which parts of the set can be used, from the parameters.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<TagRule>,
+}
+
+/// While the parameter is on only the parts with the tag are used; while it is off, only
+/// those without it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TagRule {
+    pub tag: String,
+    /// A `Bool`, or a `Float` that is on when it is not 0.
+    pub param: String,
+}
+
+impl Default for MotionMatchingDef {
+    fn default() -> Self {
+        Self { set: String::new(), every: 0.1, blend: 0.2, keep: 0.2, stretch: 0.15, rules: Vec::new() }
     }
 }
 
@@ -545,6 +681,7 @@ impl NodeKind {
             Self::Additive(_) => "Additive",
             Self::Inertialization(_) => "Inertialization",
             Self::SavedPose(_) => "Saved Pose",
+            Self::MotionMatching(_) => "Motion Matching",
             Self::TwoBoneIk(_) => "Two Bone IK",
             Self::LookAt(_) => "Look At",
             Self::FootIk(_) => "Feet on the Ground",
@@ -559,7 +696,7 @@ impl NodeKind {
             | Self::TwoBoneIk(TwoBoneIkDef { pose, .. })
             | Self::LookAt(LookAtDef { pose, .. })
             | Self::FootIk(FootIkDef { pose, .. }) => vec![("pose", pose)],
-            Self::RestPose | Self::Play(_) | Self::StateMachine(_) | Self::SavedPose(_) => Vec::new(),
+            Self::RestPose | Self::Play(_) | Self::StateMachine(_) | Self::SavedPose(_) | Self::MotionMatching(_) => Vec::new(),
         }
     }
 
@@ -624,6 +761,7 @@ impl NodeKind {
                 out
             }
             Self::StateMachine(machine) => machine.params_mut(),
+            Self::MotionMatching(matching) => matching.rules.iter_mut().map(|rule| &mut rule.param).collect(),
             Self::RestPose | Self::Inertialization(_) | Self::SavedPose(_) => Vec::new(),
         }
     }
@@ -957,6 +1095,22 @@ impl AnimGraphDef {
     /// Runs `f` on the name of every clip the graph plays, wherever it is.
     pub fn for_each_clip(&mut self, mut f: impl FnMut(&mut String)) {
         self.graph.walk_mut(&mut |graph| graph.nodes.iter_mut().flat_map(|n| n.node.clips_mut()).for_each(&mut f));
+        self.motion_sets.iter_mut().flat_map(|set| &mut set.clips).for_each(|clip| f(&mut clip.clip));
+    }
+
+    pub fn motion_set(&self, name: &str) -> Option<&MotionSetDef> {
+        self.motion_sets.iter().find(|set| set.name == name)
+    }
+
+    /// Runs `f` on the name of every motion set that a node searches.
+    pub fn for_each_motion_set(&mut self, mut f: impl FnMut(&mut String)) {
+        self.graph.walk_mut(&mut |graph| {
+            for node in &mut graph.nodes {
+                if let NodeKind::MotionMatching(matching) = &mut node.node {
+                    f(&mut matching.set);
+                }
+            }
+        });
     }
 
     /// Some clip has this curve.
@@ -995,6 +1149,7 @@ impl AnimGraphDef {
         let mut check = Check { def: self, errors: Vec::new() };
         check.parameters();
         check.clips();
+        check.motion_sets();
         check.graph(&self.graph, &mut Vec::new(), false);
         check.errors
     }
@@ -1048,6 +1203,44 @@ impl Check<'_> {
                 if curve.keys.iter().any(|(t, v)| !t.is_finite() || !v.is_finite()) || curve.keys.windows(2).any(|k| k[1].0 <= k[0].0) {
                     self.error(format!("curve \"{}\" of clip \"{name}\": the keys must be in order of time", curve.name));
                 }
+            }
+        }
+    }
+
+    fn motion_sets(&mut self) {
+        let mut names = BTreeSet::new();
+        for set in &self.def.motion_sets {
+            let at = format!("motion set \"{}\"", set.name);
+            if set.name.is_empty() {
+                self.error("a motion set has no name");
+            } else if !names.insert(set.name.as_str()) {
+                self.error(format!("{at} is defined twice"));
+            }
+            for clip in &set.clips {
+                if self.def.clip(&clip.clip).is_none() {
+                    self.error(format!("{at} uses the unknown clip \"{}\"", clip.clip));
+                }
+                let backwards = |from: f32, to: f32| !from.is_finite() || !to.is_finite() || from < 0.0 || (to != 0.0 && to <= from);
+                if backwards(clip.from, clip.to) {
+                    self.error(format!("{at}: \"{}\" goes from {} to {}", clip.clip, clip.from, clip.to));
+                }
+                for tag in &clip.tags {
+                    if tag.name.is_empty() || backwards(tag.from, tag.to) {
+                        self.error(format!("{at}: the tag \"{}\" of \"{}\" goes from {} to {}", tag.name, clip.clip, tag.from, tag.to));
+                    }
+                }
+            }
+            if set.ahead.is_empty() || set.ahead.len() > 8 || set.ahead.iter().any(|t| !t.is_finite() || *t <= 0.0) {
+                self.error(format!("{at}: `ahead` needs from 1 to 8 moments, in seconds"));
+            }
+            if set.weights.all().iter().any(|w| !w.is_finite() || *w < 0.0) {
+                self.error(format!("{at}: a weight is less than 0"));
+            }
+            if set.tags().len() > MAX_TAGS {
+                self.error(format!("{at} has more than {MAX_TAGS} tags"));
+            }
+            if !matches!(set.feet.len(), 0 | 2) {
+                self.error(format!("{at}: the feet are two"));
             }
         }
     }
@@ -1163,6 +1356,29 @@ impl Check<'_> {
                     self.error(format!("{at}: a saved pose is for the graph of a state, here connect \"{}\"", saved.node));
                 } else if self.def.graph.node(&saved.node).is_none() {
                     self.error(format!("{at}: the main graph has no node \"{}\"", saved.node));
+                }
+            }
+            NodeKind::MotionMatching(matching) => {
+                if difference {
+                    self.error(format!("{at} finds a whole pose: it cannot be under an additive node"));
+                }
+                match self.def.motion_set(&matching.set) {
+                    None => self.error(format!("{at}: there is no motion set \"{}\"", matching.set)),
+                    Some(set) if set.clips.is_empty() => self.error(format!("{at}: the motion set \"{}\" has no clips", matching.set)),
+                    Some(set) => {
+                        let tags = set.tags();
+                        for rule in &matching.rules {
+                            if !tags.contains(&rule.tag.as_str()) {
+                                self.error(format!("{at}: no clip of \"{}\" has the tag \"{}\"", matching.set, rule.tag));
+                            }
+                            if !matches!(self.kind(&rule.param), Some(ParamValue::Float(_) | ParamValue::Bool(_))) {
+                                self.error(format!("{at}: \"{}\", for the tag \"{}\", is neither a Bool nor a Float parameter", rule.param, rule.tag));
+                            }
+                        }
+                    }
+                }
+                if [matching.every, matching.blend, matching.keep, matching.stretch].iter().any(|v| !v.is_finite() || *v < 0.0) {
+                    self.error(format!("{at}: a number is less than 0"));
                 }
             }
             NodeKind::TwoBoneIk(ik) => {

@@ -5,14 +5,15 @@
 use crate::clip::{ClipData, MorphLayout, RawClip, reaches};
 use crate::curves::{RootTrack, TransformFields, strip_yaw};
 use crate::graph::Program;
+use crate::matching::{NEVER, PoseSet, Recorded, Watched, global_of};
 use crate::program;
-use crate::retarget::Retargeter;
+use crate::retarget::{Humanoid, Retargeter, Role, Side, Turning};
 use crate::skeleton::Skeleton;
 use bevy::animation::AnimationClip;
 use bevy::gltf::{Gltf, GltfNode};
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
-use oxide_protocol::animation::{AnimGraphDef, ClipDef};
+use oxide_protocol::animation::{AnimGraphDef, ClipDef, NodeKind, TAG_NEVER};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -84,7 +85,7 @@ impl Sources<'_> {
 /// A definition that plays the clips of a glTF as they are: for
 /// previewing a model in the Asset Editor.
 pub fn gltf_preview_def(path: &str, gltf: &Gltf) -> AnimGraphDef {
-    use oxide_protocol::animation::{Motion, NodeKind, PoseGraph, PoseNode, StateDef, StateMachineDef};
+    use oxide_protocol::animation::{Motion, PoseGraph, PoseNode, StateDef, StateMachineDef};
     let mut names: Vec<String> = gltf.named_animations.keys().map(|k| k.to_string()).collect();
     names.sort();
     let clips: Vec<ClipDef> = names.iter().map(|n| ClipDef { name: n.clone(), source: format!("{path}#{n}"), ..Default::default() }).collect();
@@ -98,6 +99,7 @@ pub fn gltf_preview_def(path: &str, gltf: &Gltf) -> AnimGraphDef {
         root_bone,
         parameters: Vec::new(),
         clips,
+        motion_sets: Vec::new(),
         graph: PoseGraph { nodes: vec![PoseNode { name: "Clips".into(), at: None, node: NodeKind::StateMachine(machine) }], output: "Clips".into(), ..Default::default() },
     }
 }
@@ -155,7 +157,11 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
             return Err(format!("clip \"{}\" has no duration", clip.name));
         }
         let mut raw = match clip.source_parts().filter(|_| clip.retarget).and_then(|(file, _)| retargeters.get(file)) {
-            Some(Ok((source, retargeter))) => retargeter.retarget(source, &skeleton, &RawClip::from_bevy(&fields, source, asset)),
+            Some(Ok((source, retargeter))) => {
+                let searched = def.motion_sets.iter().flat_map(|set| &set.clips).any(|part| part.clip == clip.name);
+                let turning = if clip.root_motion || searched { Turning::Root { looping: clip.looping } } else { Turning::Pelvis };
+                retargeter.retarget(source, &skeleton, &RawClip::from_bevy(&fields, source, asset), turning)
+            }
             Some(Err(e)) => return Err(format!("clip \"{}\": {e}", clip.name)),
             None => RawClip::from_bevy(&fields, &skeleton, asset),
         };
@@ -181,6 +187,10 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
     let morphs = MorphLayout::of(raws.iter().map(|(raw, _, _)| raw));
     let reaches = reaches(&skeleton);
     let data: Vec<ClipData> = in_parallel(&raws, |_, (raw, _, _)| ClipData::compress(raw, &skeleton, &reaches, &morphs));
+    let (sets, watched) = motion_sets(def, &raws, &skeleton).map_err(|e| vec![e])?;
+    let standing = held_feet(def, &skeleton);
+    let moments = if standing.is_empty() { Vec::new() } else { in_parallel(&raws, |_, (raw, root, _)| standing.iter().map(|foot| stands_still(raw, root.as_ref(), &skeleton, *foot)).collect()) };
+    let found = program::Found { sets, watched, standing, moments };
     let mut animated = vec![false; skeleton.bones.len()];
     // A clip can end at the rest pose without storing it: what it animated counts too.
     for (raw, _, _) in &raws {
@@ -207,9 +217,89 @@ pub fn compile(key: &str, def: &AnimGraphDef, sources: &Sources, clips: &Assets<
             raw_bytes,
         })
         .collect();
-    let program = program::build(def, data, &skeleton, root_bone, morphs.total)?;
+    let program = program::build(def, data, found, &skeleton, root_bone, morphs.total)?;
     for bone in program.corrected() {
         animated[bone] = true;
     }
     Ok(CompiledGraph { key: key.to_owned(), def: def.clone(), program, clips: compiled, skeleton, root_bone, animated, morphs, generation })
+}
+
+/// The feet that some node of the graph holds where they stand.
+fn held_feet(def: &AnimGraphDef, skeleton: &Skeleton) -> Vec<usize> {
+    let mut out = Vec::new();
+    def.for_each_graph(|_, graph| {
+        for node in &graph.nodes {
+            if let NodeKind::FootIk(feet) = &node.node
+                && feet.hold > 0.0
+            {
+                out.extend(feet.legs.iter().filter_map(|leg| skeleton.index(&leg.foot)));
+            }
+        }
+    });
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A foot slower than this stands still, if it is as low as this over its lowest place:
+/// metres per second, metres.
+const STILL: (f32, f32) = (0.3, 0.07);
+
+/// When a foot stands still in the world of the clip, 30 times a second.
+fn stands_still(raw: &RawClip, root: Option<&RootTrack>, skeleton: &Skeleton, foot: usize) -> Box<[bool]> {
+    let at = |frame: usize| {
+        let place = global_of(skeleton, foot, &|bone| raw.local(bone, skeleton.bones[bone].rest, frame));
+        let (moved, yaw) = root.map_or((Vec3::ZERO, 0.0), |root| root.at(raw.time_of(frame)));
+        Quat::from_rotation_z(yaw) * place + moved.with_z(0.0)
+    };
+    let places: Vec<Vec3> = (0..raw.frames).map(at).collect();
+    let lowest = places.iter().map(|p| p.z).fold(f32::MAX, f32::min);
+    let step = raw.duration / (raw.frames - 1) as f32;
+    let count = (raw.duration * 30.0).ceil() as usize + 1;
+    (0..count)
+        .map(|k| {
+            let frame = (k as f32 / (count - 1) as f32 * (raw.frames - 1) as f32).round() as usize;
+            let (a, b) = (frame.saturating_sub(2), (frame + 2).min(raw.frames - 1));
+            let speed = places[a].distance(places[b]) / ((b - a).max(1) as f32 * step);
+            speed < STILL.0 && places[frame].z < lowest + STILL.1
+        })
+        .collect()
+}
+
+/// Makes the rows of the motion sets that some node searches.
+fn motion_sets(def: &AnimGraphDef, raws: &[(RawClip, Option<RootTrack>, usize)], skeleton: &Skeleton) -> Result<(Vec<Arc<PoseSet>>, Option<Watched>), String> {
+    if def.motion_sets.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let humanoid = Humanoid::detect(skeleton);
+    let still = RootTrack { fps: 1.0, translation: vec![Vec3::ZERO; 2], yaw: vec![0.0; 2] };
+    let mut watched = None;
+    let mut sets = Vec::with_capacity(def.motion_sets.len());
+    for set in &def.motion_sets {
+        let at = |e: String| format!("motion set \"{}\": {e}", set.name);
+        let bone = |name: &str, role: Option<usize>, what: &str| match name {
+            "" => role.ok_or_else(|| at(format!("{what} of the character is not known by its name: write it in `feet` and `hips`"))),
+            name => skeleton.index(name).ok_or_else(|| at(format!("bone \"{name}\" is not in the model"))),
+        };
+        let foot = |k: usize, side| bone(set.feet.get(k).map_or("", String::as_str), humanoid.limb(Role::Foot(side)), "a foot");
+        let own = Watched { feet: [foot(0, Side::Left)?, foot(1, Side::Right)?], hips: bone(&set.hips, humanoid.hips, "the hips")? };
+        // The pose that a search starts from is looked at once for all the sets.
+        if *watched.get_or_insert(own) != own {
+            return Err(at("it looks at other bones than the other sets".into()));
+        }
+        let tags = set.tags();
+        let recorded: Vec<Recorded> = set
+            .clips
+            .iter()
+            .filter_map(|part| {
+                let clip = def.clips.iter().position(|clip| clip.name == part.clip)?;
+                let (raw, root, _) = &raws[clip];
+                let bit = |name: &str| if name == TAG_NEVER { NEVER } else { tags.iter().position(|tag| *tag == name).map_or(0, |k| 1 << k) };
+                let tags = part.tags.iter().map(|tag| (tag.from, if tag.to > 0.0 { tag.to } else { f32::MAX }, bit(&tag.name))).collect();
+                Some(Recorded { clip, looping: def.clips[clip].looping, raw, root: root.as_ref().unwrap_or(&still), from: part.from, to: part.to, tags })
+            })
+            .collect();
+        sets.push(Arc::new(PoseSet::build(&set.name, skeleton, own, &recorded, &set.ahead, set.weights.all())));
+    }
+    Ok((sets, watched))
 }

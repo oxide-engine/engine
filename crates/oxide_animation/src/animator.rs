@@ -22,6 +22,7 @@ use crate::correct::Ground;
 use crate::correct::Surroundings;
 use crate::library::{AnimGraphLibrary, GraphRequests, GraphStatus};
 use crate::graph::{self, ClipCursor, FrameOutput, ParamValues, ProgramState};
+use crate::matching::Steering;
 use crate::pose::{Pose, PosePool};
 use bevy::animation::{AnimationPlayer, AnimationTargetId};
 use bevy::ecs::entity::{EntityMapper, MapEntities};
@@ -197,6 +198,11 @@ pub struct AnimatorRuntime {
     pub root_delta: (Vec3, f32),
     /// How much the clips with root motion weigh in the first layer (0–1).
     pub root_weight: f32,
+    /// How much of it comes from motion matching: those clips also turn the character.
+    root_matched: f32,
+    /// Where the preview sends the character: metres per second ahead and to the right,
+    /// degrees per second.
+    pub steer: Option<[f32; 3]>,
     /// Root motion speed in the world (m/s), after it is applied.
     pub root_velocity: Vec3,
     /// An inertial transition: the root motion of the old animation, and how it leaves.
@@ -261,6 +267,10 @@ pub struct AnimNotify {
 }
 
 const HISTORY: usize = 24;
+/// The clips of motion matching turn the character as a person does; what is left keeps it
+/// exactly where the game wants it.
+#[cfg(feature = "physics")]
+const MATCHED_TURNS: f32 = 0.8;
 
 pub(crate) fn request_graphs(
     mut requests: ResMut<GraphRequests>,
@@ -403,6 +413,17 @@ pub(crate) fn update_animators(
         }
         let dt = if animator.paused { 0.0 } else { (if runtime.real_time { dt_real } else { dt_game }) * animator.speed.max(0.0) };
         runtime.dt = dt;
+        if let Some([ahead, right, turn]) = runtime.steer {
+            let (velocity, yaw, _) = runtime.root_speed;
+            runtime.state.steering = Steering {
+                velocity: velocity.truncate(),
+                wanted_velocity: Vec2::new(ahead, right),
+                turning: yaw,
+                wanted_turn: turn.to_radians() * 0.5,
+                velocity_halflife: 0.2,
+                turn_halflife: 0.15,
+            };
+        }
         graph::update(def, &mut runtime.state, &mut runtime.values, dt, &mut runtime.output);
         // Triggers last one update: they are also turned off in the component.
         if triggered {
@@ -445,6 +466,7 @@ pub(crate) fn update_animators(
         let mut delta = Vec3::ZERO;
         let mut yaw = 0.0;
         let mut weight = 0.0;
+        let mut matched = 0.0;
         for c in runtime.output.contributions.iter().filter(|c| c.root > 0.0) {
             let clip = &compiled.clips[c.clip];
             let wants = def.clips[c.clip].root_motion || runtime.state.preview.is_some();
@@ -453,7 +475,9 @@ pub(crate) fn update_animators(
             delta += d * c.root;
             yaw += y * c.root;
             weight += c.root;
+            matched += if c.matched { c.root } else { 0.0 };
         }
+        runtime.root_matched = matched;
         let mut weight = weight.min(1.0);
         if let Some(duration) = runtime.output.root_cut {
             let (velocity, yaw, weight) = runtime.root_speed;
@@ -631,7 +655,7 @@ pub(crate) fn apply_root_motion(
             while let Some(e) = cursor {
                 if let Ok(mut input) = inputs.get_mut(e) {
                     // Mixed at the step with what the character wants by then.
-                    input.root_motion = oxide_physics::RootMotion { velocity, weight: runtime.root_weight };
+                    input.root_motion = oxide_physics::RootMotion { velocity, weight: runtime.root_weight, turns: runtime.root_matched.min(1.0) * MATCHED_TURNS };
                     runtime.root_given = Some(e);
                     if yaw != 0.0
                         && let Ok(mut t) = transforms.get_mut(e)
