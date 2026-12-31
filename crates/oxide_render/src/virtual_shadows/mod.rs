@@ -705,6 +705,8 @@ pub(crate) struct VirtualShadows {
     /// The views that see the sun: their shaders read our texture, and they ask for pages.
     /// The others (a preview of the editor, with a light of its own) keep Bevy's.
     viewers: EntityHashSet,
+    /// No other directional light has shadows.
+    alone: bool,
     /// The views of the sun that are squares of pages, not cascades.
     squares: Vec<Entity>,
     /// Bevy's own shadow texture, which our own takes the place of in the shaders, how
@@ -803,6 +805,12 @@ impl VirtualShadows {
         self.active.is_some() && self.squares.contains(&light_view)
     }
 
+    /// Whether the sun a view sees has its shadow in the pages in this frame, and no other one has
+    /// shadows: a shader of the engine can do without the code of the cascades then.
+    pub(crate) fn has_the_sun_of(&self, view: Entity) -> bool {
+        self.active.is_some() && self.alone && self.viewers.contains(&view)
+    }
+
     pub(crate) fn targets(&self) -> Option<VirtualTargets<'_>> {
         let (camera, levels) = self.active.as_ref()?;
         let buffers = self.buffers.as_ref()?;
@@ -851,6 +859,7 @@ fn prepare(
     cameras: Query<(Entity, &ExtractedView, &ViewPrepassTextures, &VirtualShadowView, Option<&ViewLightEntities>)>,
     light_views: Query<&LightEntity>,
     mut bindings: Query<(Entity, &mut ViewShadowBindings, Option<&RenderLayers>)>,
+    suns: Query<&ExtractedDirectionalLight>,
     (layers_of, shadow_views): (Query<&RenderLayers, With<ExtractedDirectionalLight>>, Query<(&ShadowView, &RootNonCameraView)>),
     (device, queue, reports): (Res<RenderDevice>, Res<RenderQueue>, Res<Reports>),
 ) {
@@ -1078,6 +1087,7 @@ fn prepare(
     queue.write_buffer(&buffers.frame, 0, bytemuck::bytes_of(&frame));
     shadows.reset = false;
 
+    shadows.alone = suns.iter().filter(|light| light.shadow_maps_enabled).count() == 1;
     let of_the_sun = layers_of.get(sun).cloned().unwrap_or_default();
     for (view, mut bindings, layers) in &mut bindings {
         if of_the_sun.intersects(layers.unwrap_or_default()) {

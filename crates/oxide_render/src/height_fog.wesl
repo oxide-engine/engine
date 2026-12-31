@@ -30,6 +30,8 @@ import bevy_pbr::render::clustered_forward as clustering;
 import bevy_pbr::render::pbr_lighting::getDistanceAttenuation;
 import bevy_render::maths::orthonormalize;
 import bevy_pbr::render::shadows::{get_cascade_index, world_to_directional_light_local, vsm_is_virtual, vsm_point_shadow};
+@if(VIRTUAL_SUN)
+import bevy_pbr::render::shadows::{vsm_ray, vsm_ray_shadow};
 import bevy_pbr::render::utils::interleaved_gradient_noise;
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 
@@ -171,7 +173,9 @@ fn henyey_greenstein(cos_theta: f32) -> f32 {
     return FRAC_1_4_PI * (1.0 - g * g) / (denom * sqrt(denom));
 }
 
-/// How much of the sun reaches the point: 1 outside the cascades.
+/// How much of the sun reaches the point: 1 outside the cascades. (When the only sun has a virtual
+/// shadow map, `VirtualShadows::has_the_sun_of`, the march asks the pages by itself, without this:
+/// inside it code that never runs costs as much as code that does.)
 fn sun_visibility(world: vec3<f32>, view_z: f32) -> f32 {
     let light = &lights.directional_lights[sun_index()];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
@@ -312,6 +316,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let total = steps + select(0u, TAIL_STEPS, has_tail);
     // The tail segments grow by the same ratio from `march_end` to `end`.
     let tail_ratio = pow(end / max(march_end, 1.0), 1.0 / f32(TAIL_STEPS));
+    @if(VIRTUAL_SUN)
+    let ray = vsm_ray(camera, direction);
     var transmittance = 1.0;
     var light = vec3(0.0);
     var t0 = 0.0;
@@ -335,7 +341,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let tau = segment.x;
         if tau > 1e-6 {
             // The segment is lit where its fog is (the middle of a level one).
-            let point = camera + direction * mix(t0, t1, segment.y);
+            let away = mix(t0, t1, segment.y);
+            let point = camera + direction * away;
             var incoming = ambient;
             // The view depth of the point: sun cascade and light cluster.
             let view_z = (view.view_from_world * vec4(point, 1.0)).z;
@@ -343,7 +350,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 incoming += local_lights(point, view_z, frag.xy, direction);
             }
             if has_sun {
-                let sun = sun_visibility(point, view_z) * exp(-sun_optical_depth(point.z, sun_direction.z)) * cloud_transmittance(point, sun_direction);
+                @if(VIRTUAL_SUN)
+                let seen = vsm_ray_shadow(ray, away);
+                @else
+                let seen = sun_visibility(point, view_z);
+                let sun = seen * exp(-sun_optical_depth(point.z, sun_direction.z)) * cloud_transmittance(point, sun_direction);
                 incoming += sun_color * phase * sun;
             }
             let absorbed = 1.0 - exp(-tau);

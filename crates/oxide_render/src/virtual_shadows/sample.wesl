@@ -503,3 +503,46 @@ fn vsm_point_shadow(world: vec3<f32>) -> f32 {
     }
     return lit;
 }
+
+/// A ray from the camera through the air, along the axes of the light: where it begins, from the
+/// anchor, and what a metre along it adds.
+struct VsmRay {
+    start: vec3<f32>,
+    metre: vec3<f32>,
+}
+
+fn vsm_ray(camera: vec3<f32>, direction: vec3<f32>) -> VsmRay {
+    let pool = vsm_pool();
+    let anchor = vec3<f32>(vec3(i32(vsm_param(pool, 9)), i32(vsm_param(pool, 10)), i32(vsm_param(pool, 11))) - VSM_ZERO);
+    // (The axes are the columns here.)
+    let axes = mat3x3(vsm_axis(pool, 0), vsm_axis(pool, 1), vsm_axis(pool, 2));
+    vsm_point_pool = pool;
+    return VsmRay((camera - anchor) * axes, direction * axes);
+}
+
+/// [`vsm_point_shadow`] `away` metres along a ray, for who asks for one point of it after the other: the
+/// height fog, tens of times for each pixel of the screen. The page of a level that holds the
+/// point is there, or the point is farther than any level reaches around the camera.
+fn vsm_ray_shadow(ray: VsmRay, away: f32) -> f32 {
+    let level = u32(clamp(ceil(log2(max(away, 1e-3) / (VSM_FIRST_TEXEL * 64.0))), 9.0, 15.0));
+    let another = level != vsm_point_level;
+    if another {
+        vsm_point_level = level;
+        vsm_point_here = vsm_level(vsm_point_pool, level);
+    }
+    let at = ray.start + ray.metre * away;
+    let texel_at = vec2<i32>(floor((at.xy + vsm_point_here.offset) / vsm_point_here.texel));
+    let page = texel_at >> vec2(7u);
+    if another || any(page != vsm_point_page) {
+        vsm_point_page = page;
+        vsm_point_at = vsm_page(vsm_point_pool, level, vsm_point_here.anchor_page + page, vsm_point_here.window).at;
+    }
+    if vsm_point_at.z < 0 {
+        return 1.0;
+    }
+    // Two texels towards the light: a point of the fog just over the ground is not under it.
+    let depth = vsm_point_here.anchor_depth + (at.z + 2.0 * vsm_point_here.texel) * vsm_point_here.depth_per_metre;
+    let stored = textureLoad(view_bindings::directional_shadow_textures, vsm_point_at.xy + (texel_at & vec2(VSM_PAGE - 1)), vsm_point_at.z, 0);
+    return f32(stored <= depth);
+}
+
