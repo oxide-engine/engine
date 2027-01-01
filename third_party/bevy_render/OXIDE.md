@@ -43,6 +43,26 @@ frame (`AFTER_SUBMIT`). Only with Vulkan; elsewhere the frame is submitted as in
 There is also no empty submission any more: the copy for screenshots and readbacks is submitted
 only when there is one to do.
 
+## A submission and a compaction take turns
+
+`src/renderer/turns.rs`. In wgpu-core 30.0.2 `Queue::submit` takes `Device::command_indices` and then
+`Queue::pending_writes`, and `Queue::compact_blas` takes them the other way round. While a level
+loads, textures are streamed from one thread and the ray tracing structures of its meshes are
+compacted in another: one lock in each, and the game stops for good (#189).
+
+- `RenderQueue` has `submit`, `present`, `on_submitted_work_done` and `compact_blas` of its own,
+  which are found before those of `wgpu::Queue` also by who has a `Res<RenderQueue>` (Solari).
+  `BufferSlice::map_async` and `RenderDevice::map_buffer` take a turn too. They are all the places
+  that take both locks: in wgpu-core `allocate_submission` has four callers, and only the
+  compaction goes the other way.
+- Submissions go together, a compaction is alone. A compaction that waits does not stop the
+  submissions that come after it: one in progress may be in a callback that wants a lock, and
+  who keeps that lock may be about to submit.
+- `RenderQueue::into_inner` and `wgpu::Queue` or `wgpu::Buffer` used directly go around it.
+
+wgpu has corrected it in [#10118](https://github.com/gfx-rs/wgpu/pull/10118): with the version of
+wgpu that has it, delete `turns.rs` and the four methods.
+
 ## Pipelines made ahead
 
 `src/render_resource/pipeline_cache.rs`, `pipeline_record.rs`, `shader_cache.rs`; what the engine
