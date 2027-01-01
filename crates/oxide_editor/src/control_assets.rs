@@ -45,7 +45,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             // It closes after replying.
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
-                cx.update(|cx| cx.quit());
+                cx.update(|cx| crate::win32::quit(cx));
             })
             .detach();
             return done(json!("quitting"));

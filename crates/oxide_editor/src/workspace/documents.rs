@@ -84,7 +84,7 @@ impl Workspace {
         super::unsaved::confirm_quit(
             move |cx| {
                 workspace.update(cx, |this, cx| this.save_now(cx));
-                cx.quit();
+                crate::win32::quit(cx);
             },
             cx,
         );

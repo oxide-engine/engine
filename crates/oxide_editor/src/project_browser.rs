@@ -60,7 +60,7 @@ pub fn open_with(error: Option<String>, cx: &mut App) {
         // Closing the browser without an open project closes the editor.
         window.on_window_should_close(cx, |_, cx| {
             if crate::workspace::Workspace::try_global(cx).is_none() {
-                cx.quit();
+                crate::win32::quit(cx);
             }
             true
         });
