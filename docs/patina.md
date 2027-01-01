@@ -512,7 +512,8 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
   - all with the fixed pre-exposure `2^-4` (R04-01).
 - **Direct light** per texel (R04-08…12):
   - Bevy's directional, point and spot lights, with Bevy's units (lux;
-    lumen → candela) and the range window;
+    lumen → candela) and the range window. The sun is the one the ground gets
+    (see below);
   - shadows traced on the global SDF, origin offset along normal and light as
     R04-12, bias of one voxel of the finest clipmap. No shadow maps
     (R04-11).
@@ -529,6 +530,29 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
     (`lighting::radiosity_updates`). A tile whose place in the atlas belonged
     to another card starts again from one update. The value is rounded at random
     to the 9 bits of rgb9e5, or so long an average would stop short of it.
+- **The sun of the cache** (`patina::atmosphere`, #180). In a view with the
+  atmosphere Bevy multiplies its direct light by the transmittance of the air
+  towards the sun and by the part of the disc above the horizon; the cache did
+  not, and the bounce was too white at noon (the clear sky lets through 0.92,
+  0.82, 0.67 of red, green, blue) and far too strong at sunset (0.43, 0.15,
+  0.02 at 5°, a tenth of the red and nothing else at half a degree). Now
+  `gather_lights` gives every directional light the same two numbers, before
+  the average of the clouds: without an atmosphere they are 1.
+  - They are computed on the CPU, with the sums, the steps and the medium of
+    Bevy's table. The table itself belongs to a view and is drawn with it, after
+    the cache was lit: it would be that of the frame before, and the limit of
+    the rays and the detection of changes need the number on the CPU.
+  - One number for the whole cache, for a point on the ground under the camera:
+    on a mountain of some thousand metres the sun is a little stronger than
+    that.
+  - Who reads `PatinaLights` gets this sun: the cache, and through it the gather,
+    the radiance cache, the reflections, the fog volume and the reflections of
+    the water; and the limit of the rays (never less than a white surface in
+    full sun), since no surface of the cache is lit by more. Who reads the
+    `DirectionalLight` or Bevy's lights does not change: the direct light, the
+    clouds and the light through the leaves apply the transmittance by
+    themselves, while the height fog, the overcast sky, the far rain and the
+    water take the sun above the air, as before.
 - **Composition** `(direct + indirect) · albedo/π + emissive`, albedo
   limited to 0.99, finite values (R04-21).
 - **Global SDF hit → surface cache.** The 16³ object grid built to
@@ -683,9 +707,12 @@ screen probes (ch. 06 §2):
   with trilinear weights and parallax correction on a sphere of 1.5 · TMin.
   If no probe has data yet, the ray goes on to the end.
 - **Reset** (R06-16): first frame, pre-exposure change, on
-  re-enabling, and at every global light change. What counts is the number
-  and color of the lights, direction of the directionals and sky, not the position of local
-  lights. The reset frame retraces up to 1024 probes.
+  re-enabling, and when the global light clearly changes
+  (`PatinaLights::same_global_light`): the number of the lights, a color or the
+  sky by 5%, the direction of a directional by a degree; not the position of
+  local lights. So a sun that crosses the sky does not restart it at every
+  frame: in between, the probes follow as their turn comes. The reset frame
+  retraces up to 1024 probes.
 - `PatinaSettings::radiance_cache` (default on), or
   `--oxide-patina-no-radiance-cache` for comparisons.
 
@@ -694,7 +721,7 @@ Verification:
   - probes on multiples of the cell, coinciding across levels;
   - clipmaps still while the camera stays in the cell;
   - the light signature changes with color, sun, sky and number of lights, not
-    with a moving local light.
+    with a moving local light, nor at every frame of a sun that crosses the sky.
 - Visualizers `radiance_cache` (probe spheres) and `radiance_cache.atlas`, on
   `patina_test`, Sponza and in the editor: probes allocated around the visible
   surfaces, about a third of the atlas used.

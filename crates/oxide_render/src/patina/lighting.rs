@@ -10,7 +10,9 @@
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Exposure;
 use bevy::camera::visibility::RenderLayers;
-use bevy::light::{DirectionalLight, GlobalAmbientLight, PointLight, SpotLight};
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::{Atmosphere, DirectionalLight, GlobalAmbientLight, PointLight, SpotLight, SunDisk};
+use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use bevy::core_pipeline::schedule::camera_driver;
 use bevy::render::diagnostic::RecordDiagnostics;
@@ -23,6 +25,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGra
 use bevy::render::{RenderApp, RenderStartup};
 use bytemuck::{Pod, Zeroable};
 
+use super::atmosphere::Air;
 use super::core::units;
 use super::sdf_gpu::SdfGpu;
 use super::settings::{Patina, PatinaSettings, PatinaQuality};
@@ -55,20 +58,19 @@ pub struct GpuLight {
 }
 
 impl PatinaLights {
-    /// Signature of the global light for the radiance cache (R06-16): number and colour
-    /// of the lights, direction of the directional ones, sky. The positions of the local
-    /// lights do not matter: a light that moves does not empty the whole cache.
-    pub fn global_key(&self, hasher: &mut impl std::hash::Hasher) {
-        use std::hash::Hash;
-        self.lights.len().hash(hasher);
-        for light in &self.lights {
-            light.color.map(f32::to_bits).hash(hasher);
-            if light.position[3] == 0.0 {
-                light.position.map(f32::to_bits).hash(hasher);
-            }
-        }
-        // Not `w`: the ray limit follows the exposure, not the light.
-        self.sky[..3].iter().for_each(|v| v.to_bits().hash(hasher));
+    /// Whether the global light is clearly the one of `before`, for the radiance cache
+    /// (R06-16): number and colour of the lights, direction of the directional ones, sky. The
+    /// positions of the local lights do not matter: a light that moves does not empty the whole
+    /// cache. Nor does a sun that crosses the sky, at every frame: its probes follow it as they
+    /// are traced again, and the cache restarts once a degree (`same_light`).
+    pub fn same_global_light(&self, before: &PatinaLights) -> bool {
+        // Not `w` of the sky: the ray limit follows the exposure, not the light.
+        self.lights.len() == before.lights.len()
+            && same_color(&self.sky, &before.sky)
+            && self.lights.iter().zip(&before.lights).all(|(a, b)| match (a.position[3], b.position[3]) {
+                (0.0, 0.0) => same_light(a, b),
+                (a_kind, b_kind) => a_kind == b_kind && same_color(&a.color, &b.color),
+            })
     }
 }
 
@@ -136,7 +138,8 @@ fn note_fresh_tiles(tiles: &[u32], place: impl Fn(u32) -> [u32; 2], owners: &mut
     }
 }
 
-/// The lights of the scene and the sky, copied into the render world.
+/// The lights of the scene and the sky, copied into the render world. The directional ones are
+/// as the ground gets them: under the clouds and, in a view with the atmosphere, through the air.
 #[derive(Resource, Default, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct PatinaLights {
@@ -196,8 +199,10 @@ fn linear(color: Color) -> Vec3 {
 fn gather_lights(
     mut out: ResMut<PatinaLights>,
     ambient: Res<GlobalAmbientLight>,
-    cameras: Query<(&Camera, Option<&Exposure>), With<Patina>>,
-    directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
+    cameras: Query<(&Camera, Option<&Exposure>, Option<&AtmosphereSettings>, &GlobalTransform), With<Patina>>,
+    planets: Query<(&Atmosphere, &GlobalTransform)>,
+    media: Option<Res<Assets<ScatteringMedium>>>,
+    directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>, Option<&SunDisk>)>,
     point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     scalability: Option<Res<crate::scalability::RenderScalability>>,
@@ -212,13 +217,28 @@ fn gather_lights(
     // The level's settings: with the level sky the clouds are those of its weather.
     let level = level.as_deref().and_then(|level| level.0.as_ref());
     let clouds = sun_cloud_factor(level, scalability.as_deref());
-    for (light, transform, visible, layers) in &directional {
+    // The cameras that draw (in the editor, the game camera with Patina is
+    // inactive while the viewport camera shows the level).
+    let active = cameras.iter().any(|(camera, ..)| camera.is_active);
+    let drawing = || cameras.iter().filter(move |(camera, ..)| camera.is_active || !active);
+    // The air between the sun and the ground, where a view has the atmosphere: there Bevy's
+    // direct light goes through it, and the cache must bounce the same sun. Of more planets
+    // the nearest, as for Bevy (`extract_atmosphere`).
+    let air = drawing().find_map(|(_, _, settings, at)| {
+        let (viewer, samples) = (at.translation(), settings?.transmittance_lut_samples);
+        let far = |planet: &GlobalTransform| planet.translation().distance(viewer);
+        let (planet, center) = planets.iter().min_by(|a, b| far(a.1).total_cmp(&far(b.1)))?;
+        let medium = media.as_ref()?.get(&planet.medium)?;
+        Some(Air::over(viewer, center.translation(), planet, medium, samples))
+    });
+    for (light, transform, visible, layers, disc) in &directional {
         if !visible.get() || outside(layers) {
             continue;
         }
         // Towards the light: opposite to the direction the light looks in.
         let to_light = -transform.forward().as_vec3();
-        let color = linear(light.color) * light.illuminance * clouds;
+        let through = air.as_ref().map_or(Vec3::ONE, |air| air.reaches_the_ground(to_light, disc.unwrap_or_default().angular_size));
+        let color = linear(light.color) * light.illuminance * clouds * through;
         lights.push(GpuLight {
             position: [to_light.x, to_light.y, to_light.z, 0.0],
             direction: [0.0; 4],
@@ -263,13 +283,8 @@ fn gather_lights(
     });
     lights.truncate(MAX_LIGHTS);
     let sky = linear(ambient.color) * ambient.brightness;
-    // The cameras that draw (in the editor, the game camera with Patina is
-    // inactive while the viewport camera shows the level).
-    let active = cameras.iter().any(|(camera, _)| camera.is_active);
-    let exposure = cameras
-        .iter()
-        .filter(|(camera, _)| camera.is_active || !active)
-        .map(|(_, e)| e.copied().unwrap_or_default().exposure())
+    let exposure = drawing()
+        .map(|(_, e, ..)| e.copied().unwrap_or_default().exposure())
         .fold(f32::MAX, f32::min);
     let sun = lights.iter().filter(|l| l.position[3] == 0.0).flat_map(|l| l.color[..3].to_vec()).fold(0.0, f32::max);
     out.lights = lights;
@@ -548,6 +563,45 @@ mod sun_cloud_tests {
         let mut world = World::new();
         IntoSystem::into_system(gather_lights).initialize(&mut world);
     }
+
+    /// The lights of a level with a sun at `degrees` over the horizon, and a camera with or
+    /// without the atmosphere.
+    fn lights_under(degrees: f32, sky: bool) -> PatinaLights {
+        let mut world = World::new();
+        world.init_resource::<PatinaLights>();
+        world.insert_resource(GlobalAmbientLight { brightness: 0.0, ..default() });
+        let mut media = Assets::<ScatteringMedium>::default();
+        let planet = Atmosphere::earth(media.add(ScatteringMedium::default()));
+        world.insert_resource(media);
+        world.spawn((GlobalTransform::from_translation(crate::axes::DOWN * planet.inner_radius), planet));
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let sun = Transform::from_rotation(crate::axes::look(-Vec3::new(cos, 0.0, sin)));
+        let light = DirectionalLight { illuminance: 100_000.0, ..default() };
+        world.spawn((light, GlobalTransform::from(sun), InheritedVisibility::VISIBLE));
+        let camera = world.spawn((Patina::default(), Camera::default(), GlobalTransform::from_xyz(300.0, 0.0, 50.0))).id();
+        if sky {
+            world.entity_mut(camera).insert(AtmosphereSettings::default());
+        }
+        world.run_system_cached(gather_lights).unwrap();
+        world.resource::<PatinaLights>().clone()
+    }
+
+    #[test]
+    fn the_sun_of_the_cache_comes_through_the_air_of_the_view() {
+        let color = |lights: &PatinaLights| Vec3::from_slice(&lights.lights[0].color[..3]);
+        // Without an atmosphere all of it, to the bit, however low.
+        for degrees in [90.0, 3.0, -20.0] {
+            assert_eq!(color(&lights_under(degrees, false)), Vec3::splat(100_000.0), "{degrees}");
+        }
+        let (noon, evening, night) = (lights_under(90.0, true), lights_under(3.0, true), lights_under(-20.0, true));
+        assert!(color(&noon).distance(Vec3::new(91_800.0, 82_000.0, 66_500.0)) < 500.0, "{}", color(&noon));
+        assert!(color(&evening).x < 35_000.0 && color(&evening).z < 1000.0, "{}", color(&evening));
+        assert_eq!(color(&night), Vec3::ZERO);
+        // The limit of the rays is that of the sun the cache has: a white surface in it fits.
+        for lights in [noon, evening, night] {
+            assert!(lights.sky[3] >= color(&lights).max_element() / std::f32::consts::PI);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -630,13 +684,6 @@ mod radiosity_tests {
 #[cfg(test)]
 mod global_key_tests {
     use super::*;
-    use std::hash::Hasher;
-
-    fn key(lights: &PatinaLights) -> u64 {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        lights.global_key(&mut hasher);
-        hasher.finish()
-    }
 
     #[test]
     fn emissive_reaches_the_cache_as_radiance() {
@@ -667,23 +714,58 @@ mod global_key_tests {
         let sun = GpuLight { position: [0.0, 1.0, 0.0, 0.0], color: [1.0; 4], ..default() };
         let lamp = GpuLight { position: [2.0, 1.0, 0.0, 1.0], color: [5.0, 4.0, 3.0, 0.0], ..default() };
         let base = PatinaLights { lights: vec![sun, lamp], sky: [0.1, 0.2, 0.3, 0.0], exposure: 1.0 };
-        let reference = key(&base);
         // A local light that moves: the cache stays.
         let mut moved = base.clone();
         moved.lights[1].position[0] = 5.0;
-        assert_eq!(key(&moved), reference);
+        assert!(moved.same_global_light(&base));
+        // And when the exposure changes, which the limit of the rays follows.
+        let mut opened = base.clone();
+        opened.sky[3] = 9.0;
+        assert!(opened.same_global_light(&base));
         // Colour, sun, sky, lights on or off: the cache restarts.
         let mut recolored = base.clone();
         recolored.lights[1].color[0] = 0.0;
-        assert_ne!(key(&recolored), reference);
+        assert!(!recolored.same_global_light(&base));
         let mut sunset = base.clone();
         sunset.lights[0].position = [0.0, 0.2, 1.0, 0.0];
-        assert_ne!(key(&sunset), reference);
+        assert!(!sunset.same_global_light(&base));
         let mut sky = base.clone();
         sky.sky[2] = 1.0;
-        assert_ne!(key(&sky), reference);
+        assert!(!sky.same_global_light(&base));
         let mut off = base.clone();
         off.lights.pop();
-        assert_ne!(key(&off), reference);
+        assert!(!off.same_global_light(&base));
+        // A lamp in the place of the sun, with its colour.
+        let mut lamps = base.clone();
+        lamps.lights[0].position[3] = 1.0;
+        assert!(!lamps.same_global_light(&base));
+    }
+
+    /// A day that goes by, a hundredth of a degree a frame, in the air of the engine's sky.
+    #[test]
+    fn a_sun_that_crosses_the_sky_does_not_restart_the_cache_at_every_frame() {
+        let (atmosphere, medium) = (Atmosphere::earth(Handle::default()), ScatteringMedium::default());
+        let air = Air::over(Vec3::ZERO, crate::axes::DOWN * atmosphere.inner_radius, &atmosphere, &medium, 40);
+        let at = |degrees: f32| {
+            let to_sun = Vec3::new(degrees.to_radians().cos(), 0.0, degrees.to_radians().sin());
+            let color = air.reaches_the_ground(to_sun, SunDisk::EARTH.angular_size) * 100_000.0;
+            let sun = GpuLight { position: to_sun.extend(0.0).to_array(), color: color.extend(0.0).to_array(), ..default() };
+            PatinaLights { lights: vec![sun], sky: [0.0; 4], exposure: 1.0 }
+        };
+        let restarts = |from: f32, to: f32| {
+            let mut before = at(from);
+            let mut times = 0;
+            for frame in 1..=((from - to) * 100.0) as u32 {
+                let now = at(from - 0.01 * frame as f32);
+                if !now.same_global_light(&before) {
+                    before = now;
+                    times += 1;
+                }
+            }
+            times
+        };
+        // High in the sky once a degree; lower, where its colour changes sooner, a few times.
+        assert!((30..=60).contains(&restarts(60.0, 10.0)), "{}", restarts(60.0, 10.0));
+        assert!((8..=40).contains(&restarts(10.0, 2.0)), "{}", restarts(10.0, 2.0));
     }
 }

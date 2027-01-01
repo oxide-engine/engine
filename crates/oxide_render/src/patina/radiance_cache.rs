@@ -426,15 +426,27 @@ impl RadianceCache {
     }
 }
 
-/// Signature of the global light: if it changes (light on, off, moved; sky), the
-/// cache restarts from zero in the same frame (§2.3.1, R06-16).
-fn lighting_key(lights: Option<&PatinaLights>, pre_exposure: f32) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    pre_exposure.to_bits().hash(&mut hasher);
-    if let Some(lights) = lights {
-        lights.global_key(&mut hasher);
+/// The global light that the caches were made for, and how many there have been.
+#[derive(Default)]
+struct LightSeen {
+    lights: PatinaLights,
+    times: u64,
+}
+
+impl LightSeen {
+    /// Signature of the global light: if it clearly changes (light on, off, moved; sky), the
+    /// cache restarts from zero in the same frame (§2.3.1, R06-16).
+    fn key(&mut self, lights: Option<&PatinaLights>, pre_exposure: f32) -> u64 {
+        if let Some(lights) = lights
+            && !lights.same_global_light(&self.lights)
+        {
+            self.lights = lights.clone();
+            self.times += 1;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (pre_exposure.to_bits(), self.times).hash(&mut hasher);
+        hasher.finish()
     }
-    hasher.finish()
 }
 
 fn prepare_radiance_cache(
@@ -445,12 +457,13 @@ fn prepare_radiance_cache(
     settings: Option<Res<PatinaSettings>>,
     hardware: Option<Res<HardwareRtStatus>>,
     active: Option<Res<ActiveVisualization>>,
+    mut light: Local<LightSeen>,
     mut views: Query<(Entity, &ExtractedView, &Patina, Option<&mut RadianceCache>)>,
 ) {
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let enabled_setting = settings.as_ref().is_none_or(|s| s.radiance_cache);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
-    let key = lighting_key(lights.as_deref(), pre_exposure);
+    let key = light.key(lights.as_deref(), pre_exposure);
     // Ray queries also need the TLAS and the pipeline: if they are missing at the
     // time of the dispatch, the variant without RT ignores the flag.
     let hardware_rt = hardware.as_ref().is_some_and(|h| h.mode(settings.as_deref(), active.and_then(|a| a.0)) == 1);
@@ -679,6 +692,26 @@ impl RadianceCachePipelines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systems_have_compatible_access() {
+        IntoSystem::into_system(prepare_radiance_cache).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn the_key_changes_with_the_light_and_with_the_exposure_of_the_cache() {
+        let mut light = LightSeen::default();
+        let day = PatinaLights { sky: [1.0, 1.0, 1.0, 0.0], ..default() };
+        let dusk = PatinaLights { sky: [0.2, 0.1, 0.1, 0.0], ..default() };
+        let first = light.key(Some(&day), 0.5);
+        assert_eq!(light.key(Some(&day), 0.5), first);
+        assert_ne!(light.key(Some(&day), 0.25), first);
+        let later = light.key(Some(&dusk), 0.5);
+        assert_ne!(later, first);
+        // The caches hold the light of the dusk now: back to the day is a change too.
+        assert_ne!(light.key(Some(&day), 0.5), first);
+        assert_ne!(light.key(Some(&day), 0.5), later);
+    }
 
     fn probe_center(origin: Vec3, level: usize, coord: Vec3) -> Vec3 {
         clipmap_corner(origin, level) + (coord + 0.5) * cell_size(level)
