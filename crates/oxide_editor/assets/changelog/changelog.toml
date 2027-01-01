@@ -11,10 +11,11 @@
 
 [[release]]
 date = "2027-01-01"
-title = "Keys and clicks where you expect them"
-summary = "Ctrl+Z right after a change in Details, drawers that close with a click in the viewport, and CUDA for Text to Animation."
+title = "A new Mannequin, and previews that flow"
+summary = "The character of the templates has a new body, the animation preview turns at the rate of your monitor, and keys and clicks go where you expect them."
 also = [
     "+ Text to Animation 0.2.0 makes the motions with CUDA on NVIDIA cards: its panel offers the libraries, once, and uses them by itself. On every other card Vulkan does the same work.",
+    "The editor is lighter when a document is in front of the level: it spent most of its time looking for what covers the viewport.",
     "edit.undo and edit.redo answer when the step is over, and say what it was: a script can undo several times in a row.",
 ]
 fixed = [
@@ -24,6 +25,17 @@ fixed = [
     "With Pick on in the UI Editor, a click chooses the widget and no longer the object of the level behind it.",
     "A tooltip no longer stays on the screen when the pointer goes into the viewport.",
 ]
+
+[[release.highlight]]
+title = "The new Mannequin"
+text = "The character of the Third Person, Co-op and Motion Matching templates, and of the engine's own actors, is now a technical mannequin with shells, dark joints and a blank face. Its skeleton is the one of before: your clips, graphs and retargets play on it as they are. Projects you already have keep the model in their Content."
+media = "mannequin.webp"
+docs = "gameplay/animation"
+
+[[release.highlight]]
+title = "A preview that follows your hand"
+text = "Turning around a character in the animation editor, or in the panel of an add-on, is as smooth as in the viewport, also while it plays and with a level open behind it."
+docs = "gameplay/animation"
 
 [[release]]
 date = "2026-12-31"

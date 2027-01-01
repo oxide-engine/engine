@@ -72,6 +72,11 @@ fn covered_rects(area: [f32; 4], covered: &dyn Fn(f32, f32) -> bool) -> Vec<[f32
     if inner[2] <= inner[0] || inner[3] <= inner[1] {
         return Vec::new();
     }
+    // All of it is behind something, as when a document is in front of the level: that is one
+    // rectangle, and looking for its gaps would take longer than drawing the window.
+    if !any_open(&inner, covered) {
+        return vec![area];
+    }
     // Horizontal bands in which the covered runs are the same.
     let mut bands: Vec<(f32, Runs)> = vec![(top, row(&inner, inner[1], covered))];
     let mut y = inner[1];
@@ -92,6 +97,13 @@ fn covered_rects(area: [f32; 4], covered: &dyn Fn(f32, f32) -> bool) -> Vec<[f32
         }
     }
     rects
+}
+
+/// Something of `area` shows, looking at every [`STEP_X`] and [`STEP_Y`].
+fn any_open(area: &[f32; 4], covered: &dyn Fn(f32, f32) -> bool) -> bool {
+    let [left, top, right, bottom] = *area;
+    let steps = |from: f32, to: f32, step: f32| (0..=((to - from) / step).ceil() as usize).map(move |index| (from + step * index as f32).min(to));
+    steps(top, bottom, STEP_Y).any(|y| steps(left, right, STEP_X).any(|x| !covered(x, y)))
 }
 
 /// Adds the bands that begin between `y0` and `y1`.
@@ -175,6 +187,26 @@ mod tests {
                 assert!((a - b).abs() <= 1., "{rects:?}");
             }
         }
+    }
+
+    /// It is asked at every draw of the window: with a document in front of the level it took
+    /// four fifths of the time of the interface.
+    #[test]
+    fn a_hidden_viewport_costs_little() {
+        let asked = std::cell::Cell::new(0);
+        let count = |covered: bool| {
+            asked.set(0);
+            let rects = covered_rects(AREA, &|_, _| {
+                asked.set(asked.get() + 1);
+                covered
+            });
+            (rects, asked.get())
+        };
+        let (rects, points) = count(true);
+        assert_eq!(rects, [AREA]);
+        assert!(points < 1500, "{points}");
+        let (rects, points) = count(false);
+        assert!(rects.is_empty() && points < 1500, "{points}");
     }
 
     #[test]
