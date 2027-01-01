@@ -31,6 +31,7 @@ use super::anim_inspector::{AnimInspectorPanel, transition_label};
 use super::animation::{ParamSliders, ParamTarget, dim, machine_view, params_view, section};
 use super::content_browser::DraggedAsset;
 use crate::i18n::{tr, trf};
+use crate::live_picture::{LivePicture, Pace};
 use crate::project::ProjectState;
 use crate::session::Session;
 use crate::toasts::Toast;
@@ -38,7 +39,7 @@ use crate::ui;
 use crate::workspace::Workspace;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton, MouseMoveEvent,
-    ObjectFit, Point, Render, RenderImage, ScrollEvent, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
+    ObjectFit, Point, Render, ScrollEvent, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
 };
 use gpui_component::dock::{BasePanel, DockArea, DockLayout, PanelEvent, panel_handle, register_panel};
 use gpui_component::Sizable as _;
@@ -61,8 +62,9 @@ pub const GRAPH_NAME: &str = "oxide.anim_graph";
 pub const CANVAS_NAME: &str = "oxide.anim_canvas";
 pub const INSPECTOR_NAME: &str = "oxide.anim_inspector";
 
-/// Frames per second asked of the game.
-const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+/// How often the game is asked what plays. The image does not wait for it (`live_picture.rs`), and
+/// all the panels of the document are drawn again for the answer.
+const FRAME_INTERVAL: Duration = Duration::from_millis(66);
 /// By how many pixels the panel must change to ask for a new image, and
 /// how often at most: while dragging an edge one is not redone every frame.
 const RESIZE_STEP: u32 = 8;
@@ -81,20 +83,16 @@ thread_local! {
     static BUILDING: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Asks the studio of the game for its image. `known` is the one the caller has.
-pub fn fetch_frame(client: &crate::brp::BrpClient, known: (String, u64)) -> anyhow::Result<(PreviewFrame, Option<Arc<RenderImage>>)> {
-    let frame: PreviewFrame = serde_json::from_value(client.call(methods::PREVIEW_FRAME, None)?)?;
-    // Only a new image is copied. If it cannot be read (the game has just resized it) the
-    // previous one stays.
-    let image = if !frame.shared.is_empty() && known != (frame.shared.clone(), frame.frame) {
-        oxide_protocol::shared_image::read(&frame.shared).ok().flatten().and_then(|shared| {
-            let pixels = image::RgbaImage::from_raw(shared.width, shared.height, shared.data)?;
-            Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
-        })
-    } else {
-        None
-    };
-    Ok((frame, image))
+/// Asks the studio of the game what it plays, and where its image is.
+pub fn fetch_frame(client: &crate::brp::BrpClient) -> anyhow::Result<PreviewFrame> {
+    Ok(serde_json::from_value(client.call(methods::PREVIEW_FRAME, None)?)?)
+}
+
+/// How the image of the preview flows, for the control API.
+pub fn preview_pace(cx: &App) -> Option<Pace> {
+    let sessions = cx.try_global::<AnimSessions>()?;
+    let (path, _) = sessions.owner.as_ref()?;
+    Some(sessions.sessions.get(path)?.read(cx).picture.pace())
 }
 
 /// Who has the studio: the path of a document, or the name that somebody else gave.
@@ -259,10 +257,7 @@ pub struct AnimSession {
     pub is_graph: bool,
     pub info: Option<GraphInfo>,
     pub frame: Option<PreviewFrame>,
-    /// Already decoded: it is replaced only when the new one is ready.
-    pub image: Option<Arc<RenderImage>>,
-    /// Replaced images, to be removed from the GPU at the next draw.
-    stale: Vec<Arc<RenderImage>>,
+    picture: LivePicture,
     pub show: PreviewShow,
     /// Where the preview sends a character with motion matching: metres per second, degrees
     /// to the right of where it looks, degrees per second.
@@ -372,8 +367,7 @@ impl AnimSession {
             is_graph,
             info: None,
             frame: None,
-            image: None,
-            stale: Vec::new(),
+            picture: LivePicture::default(),
             show: PreviewShow::default(),
             steer: [0.0; 3],
             bone: None,
@@ -656,23 +650,20 @@ impl AnimSession {
             self.frame_in_flight = true;
             self.last_frame = Some(Instant::now());
             let client = client.clone();
-            let known = self.frame.as_ref().map(|f| (f.shared.clone(), f.frame)).unwrap_or_default();
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { fetch_frame(&client, known) })
+                    .spawn(async move { fetch_frame(&client) })
                     .await;
                 this.update(cx, |this, cx| {
                     this.frame_in_flight = false;
                     match result {
-                        Ok((frame, image)) => {
+                        Ok(frame) => {
                             if !frame.open {
                                 // The game restarted or the studio was closed.
                                 cx.global_mut::<AnimSessions>().owner = None;
                             }
-                            if let Some(image) = image {
-                                this.stale.extend(this.image.replace(image));
-                            }
+                            this.picture.follow(&frame.shared);
                             this.error = frame.error.clone();
                             // Deleted, or gone with an undo: nothing would play it, and the
                             // panels would show no state of the graph that plays instead.
@@ -740,6 +731,7 @@ impl AnimSession {
     }
 
     pub fn set(&mut self, params: Value, cx: &mut Context<Self>) {
+        self.picture.touch();
         self.send(methods::PREVIEW_SET, params, cx);
     }
 
@@ -1088,17 +1080,14 @@ anim_panel!(AnimPreviewPanel, PREVIEW_NAME, "Preview");
 
 impl Render for AnimPreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let stale = self.session.update(cx, |s, cx| {
+        let image = self.session.update(cx, |s, cx| {
             s.tick(window, cx);
-            std::mem::take(&mut s.stale)
+            let plays = s.frame.as_ref().is_none_or(|frame| frame.playing);
+            s.picture.draw(plays, window, cx)
         });
-        for image in stale {
-            let _ = window.drop_image(image);
-        }
         let measured = self.session.clone();
         let session = self.session.read(cx);
         let show = session.show;
-        let image = session.image.clone();
         let frame = session.frame.clone();
         let error = session.error.clone();
         let (playing, looping, time, duration, clip) =
@@ -1155,20 +1144,20 @@ impl Render for AnimPreviewPanel {
                 }
                 let delta = event.position - start;
                 this.drag = Some(event.position);
-                this.session.update(cx, |s, cx| {
+                this.session.update(cx, |s, _| {
                     s.orbit[0] -= f32::from(delta.x) * 0.4;
                     s.orbit[1] = (s.orbit[1] + f32::from(delta.y) * 0.25).clamp(-30.0, 70.0);
-                    let orbit = s.orbit;
-                    s.set(json!({ "orbit": orbit }), cx);
+                    s.picture.turn(s.orbit);
                 });
+                cx.notify();
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let dy = f32::from(event.delta.pixel_delta(window.line_height()).y);
-                this.session.update(cx, |s, cx| {
+                this.session.update(cx, |s, _| {
                     s.orbit[2] = (s.orbit[2] * (1.0 - dy * 0.002)).clamp(0.8, 12.0);
-                    let orbit = s.orbit;
-                    s.set(json!({ "orbit": orbit }), cx);
+                    s.picture.turn(s.orbit);
                 });
+                cx.notify();
             }));
         let slider = self.timeline(duration, time, window, cx);
         let session = self.session.clone();

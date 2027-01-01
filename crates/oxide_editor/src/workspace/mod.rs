@@ -251,7 +251,7 @@ impl Workspace {
             (format!("floating-{n}"), "Oxide Editor".to_owned())
         };
         let visible = this.read(cx).revealed;
-        let options = WindowOptions {
+        let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // No Windows bar: the editor draws the header (titlebar.rs).
             titlebar: Some(TitlebarOptions {
@@ -263,6 +263,11 @@ impl Workspace {
             focus: visible,
             ..Default::default()
         };
+        // A window behind the others is drawn 30 times per second: who measures the editor from the
+        // outside cannot always bring it to the front.
+        if std::env::var_os("OXIDE_EDITOR_FULL_RATE").is_some() {
+            options.inactive_frame_interval = None;
+        }
         let mut created: Option<(Entity<DockArea>, isize)> = None;
         let handle = cx
             .open_window(options, |window, cx| {

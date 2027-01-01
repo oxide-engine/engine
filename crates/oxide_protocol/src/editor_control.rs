@@ -655,7 +655,9 @@ pub mod methods {
     /// Controls the animation editor preview: `{ "clip"?: <name,
     /// "" = whole graph>, "playing"?, "looping"?, "time"?: s, "speed"?,
     /// "params"?: { name: value }, "orbit"?: [degrees, degrees, m], "in_place"?,
-    /// "restart"? }`. Answers with the preview state (without the image).
+    /// "restart"? }`. Answers with the preview state (without the image) and, if the preview is
+    /// on the screen, with its `pace` in the last second: `images_per_second`, `age_ms` (from
+    /// when the game begins an image to when the panel has it), `worst_gap_ms`.
     pub const ANIMATION_PREVIEW: &str = "animation.preview";
     /// `{ "path": <content path> }`: opens the asset like the double click of the
     /// Content Browser (a tab of the Asset Editor; a scene in the level).

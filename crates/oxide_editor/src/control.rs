@@ -1521,6 +1521,7 @@ pub(crate) fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step
         methods::ANIMATION_PREVIEW => {
             let client = client(cx)?;
             let has_params = params.as_object().is_some_and(|o| !o.is_empty());
+            let pace = crate::panels::anim_document::preview_pace(cx);
             Ok(Step::Offload {
                 work: Box::new(move || {
                     if has_params {
@@ -1528,7 +1529,11 @@ pub(crate) fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step
                         // The game applies the command on the next frame.
                         std::thread::sleep(Duration::from_millis(80));
                     }
-                    client.call(animation::methods::PREVIEW_FRAME, None)
+                    let mut state = client.call(animation::methods::PREVIEW_FRAME, None)?;
+                    if let Some(pace) = pace {
+                        state["pace"] = json!({ "images_per_second": pace.images_per_second, "age_ms": pace.age_ms, "worst_gap_ms": pace.worst_gap_ms });
+                    }
+                    Ok(state)
                 }),
                 after: None,
             })

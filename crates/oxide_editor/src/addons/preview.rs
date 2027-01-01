@@ -7,12 +7,13 @@
 use super::Spot;
 use super::timeline::Clock;
 use crate::i18n::tr;
+use crate::live_picture::LivePicture;
 use crate::panels::anim_document::{fetch_frame, show_menu, studio_owner, take_studio, use_studio};
 use crate::project::ProjectState;
 use crate::session::Session;
 use crate::ui;
 use gpui::{
-    App, Bounds, Context, DispatchPhase, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Render, RenderImage,
+    App, Bounds, Context, DispatchPhase, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point, Render,
     ScrollEvent, SharedString, Subscription, Window, canvas, div, img, point, prelude::*, px, rgb,
 };
 use oxide_axes::glam::{Quat, Vec2, Vec3};
@@ -22,10 +23,9 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const FRAME_INTERVAL: Duration = Duration::from_millis(66);
 const RETRY: Duration = Duration::from_millis(500);
 const HOLD: Duration = Duration::from_millis(1500);
 /// The images already on their way when the time is changed show the one of before.
@@ -56,8 +56,7 @@ pub struct PreviewView {
     clock: Entity<Clock>,
     prepared: Option<Prepared>,
     frame: Option<PreviewFrame>,
-    image: Option<Arc<RenderImage>>,
-    stale: Vec<Arc<RenderImage>>,
+    picture: LivePicture,
     error: Option<String>,
     orbit: [f32; 3],
     show: PreviewShow,
@@ -86,8 +85,7 @@ impl PreviewView {
             clock,
             prepared: None,
             frame: None,
-            image: None,
-            stale: Vec::new(),
+            picture: LivePicture::default(),
             error: None,
             orbit: [30., 8., 3.4],
             show: PreviewShow::default(),
@@ -187,6 +185,7 @@ impl PreviewView {
     }
 
     fn send(&mut self, params: Value, cx: &mut Context<Self>) {
+        self.picture.touch();
         let Some(client) = Session::global(cx).read(cx).client() else { return };
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { client.call(methods::PREVIEW_SET, Some(params)) }).await;
@@ -284,13 +283,12 @@ impl PreviewView {
         if !self.in_flight && self.last_frame.is_none_or(|last| last.elapsed() >= FRAME_INTERVAL) {
             self.in_flight = true;
             self.last_frame = Some(Instant::now());
-            let known = self.frame.as_ref().map(|frame| (frame.shared.clone(), frame.frame)).unwrap_or_default();
             cx.spawn(async move |this, cx| {
-                let result = cx.background_executor().spawn(async move { fetch_frame(&client, known) }).await;
+                let result = cx.background_executor().spawn(async move { fetch_frame(&client) }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.in_flight = false;
                     match result {
-                        Ok((frame, image)) => this.received(frame, image, cx),
+                        Ok(frame) => this.received(frame, cx),
                         Err(error) => this.error = Some(format!("{error:#}")),
                     }
                     cx.notify();
@@ -301,14 +299,12 @@ impl PreviewView {
         }
     }
 
-    fn received(&mut self, frame: PreviewFrame, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+    fn received(&mut self, frame: PreviewFrame, cx: &mut Context<Self>) {
         if !frame.open {
             // The game restarted, or the studio was closed.
             take_studio(None, cx);
         }
-        if let Some(image) = image {
-            self.stale.extend(self.image.replace(image));
-        }
+        self.picture.follow(&frame.shared);
         self.error.clone_from(&frame.error);
         // While the hand moves the clock, the game is a moment behind.
         let settled = self.told.is_none_or(|(moved, since)| moved == self.clock.read(cx).moved && since.elapsed() > SETTLE);
@@ -342,7 +338,7 @@ impl PreviewView {
 
     fn lens(&self) -> Option<Lens> {
         let frame = self.frame.as_ref()?;
-        Some(Lens::new(frame.camera?, self.area.get(), frame.scale))
+        Some(Lens::new(self.picture.camera()?, self.area.get(), frame.scale))
     }
 
     fn markers(&self) -> impl Iterator<Item = OverlayMarker> {
@@ -406,8 +402,8 @@ impl PreviewView {
                 *from = event.position;
                 self.orbit[0] -= f32::from(by.x) * 0.4;
                 self.orbit[1] = (self.orbit[1] + f32::from(by.y) * 0.25).clamp(-30., 80.);
-                let orbit = self.orbit;
-                self.send(json!({ "orbit": orbit }), cx);
+                self.picture.turn(self.orbit);
+                cx.notify();
             }
             Some(Hand::Marker { moved, .. }) => {
                 *moved = true;
@@ -612,11 +608,9 @@ impl Lens {
 impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tick(window, cx);
-        for image in std::mem::take(&mut self.stale) {
-            let _ = window.drop_image(image);
-        }
         let has_clip = self.model.clip.is_some();
-        let image = self.image.clone().filter(|_| has_clip);
+        let plays = has_clip && self.clock.read(cx).playing;
+        let image = self.picture.draw(plays, window, cx).filter(|_| has_clip);
         let waiting = image.is_none();
         let message = match (&self.error, has_clip) {
             (_, false) => SharedString::from(self.model.empty.clone()),
@@ -714,8 +708,8 @@ impl Render for PreviewView {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let by = f32::from(event.delta.pixel_delta(window.line_height()).y);
                 this.orbit[2] = (this.orbit[2] * (1. - by * 0.002)).clamp(0.8, 20.);
-                let orbit = this.orbit;
-                this.send(json!({ "orbit": orbit }), cx);
+                this.picture.turn(this.orbit);
+                cx.notify();
             }));
         div().size_full().flex().flex_col().child(picture).child(bar)
     }

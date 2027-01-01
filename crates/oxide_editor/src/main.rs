@@ -72,6 +72,7 @@ mod icons;
 mod level_scripts;
 mod local_state;
 mod live_motion;
+mod live_picture;
 mod log;
 mod log_files;
 mod effect;

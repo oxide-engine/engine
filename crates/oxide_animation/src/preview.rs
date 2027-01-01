@@ -18,10 +18,11 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use bevy::window::RequestRedraw;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_axes::{UP, look_angles, look_direction};
 use oxide_protocol::animation::{PreviewCamera, PreviewShow};
-use oxide_protocol::shared_image::SharedImageWriter;
+use oxide_protocol::shared_image::{SharedHand, SharedImageWriter, Shot, now};
 use oxide_remote::{AssetPart, EditorOnly};
 use std::f32::consts::PI;
 use oxide_platform::time::{Duration, Instant};
@@ -30,8 +31,12 @@ use oxide_platform::time::{Duration, Instant};
 pub const PREVIEW_LAYER: usize = 29;
 /// Far below the scene: no shadows or light of the level.
 const STUDIO_ORIGIN: Vec3 = Vec3::new(0.0, 0.0, -5000.0);
-/// Images per second sent to the editor, at most.
-const MAX_FPS: f64 = 30.0;
+/// Images per second sent to the editor, at most: those of a fast monitor.
+const MAX_FPS: f64 = 144.0;
+/// How many images can be on their way from the GPU: one takes two or three frames.
+const READERS: usize = 4;
+/// An image that has not come after this long will not.
+const LOST: Duration = Duration::from_millis(500);
 /// After how long without requests the studio stops rendering.
 const WATCHED_FOR: Duration = Duration::from_millis(1500);
 
@@ -75,10 +80,13 @@ pub struct AnimPreview {
     pub travels: bool,
     /// What the camera looks at, on the ground.
     focus: Vec3,
-    /// Of the image that is coming, and of the one that has come.
-    asked_camera: Option<PreviewCamera>,
     pub camera_of_frame: Option<PreviewCamera>,
     shared: Option<SharedImageWriter>,
+    /// Where the editor puts the orbit while the user turns it.
+    hand: Option<SharedHand>,
+    /// The images asked of the GPU, and the one of them that the editor has.
+    asked: u64,
+    arrived: u64,
     /// To give a new name to each shared block.
     blocks: u32,
     last_readback: f64,
@@ -119,9 +127,11 @@ impl Default for AnimPreview {
             of_file: false,
             travels: false,
             focus: Vec3::ZERO,
-            asked_camera: None,
             camera_of_frame: None,
             shared: None,
+            hand: None,
+            asked: 0,
+            arrived: 0,
             blocks: 0,
             last_readback: 0.0,
             last_request: None,
@@ -131,8 +141,10 @@ impl Default for AnimPreview {
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<AnimPreview>()
-        .add_systems(Update, (frame_camera, follow_preview_settings, show_mesh, request_frames))
-        .add_observer(mark_preview_parts);
+        // An image is asked for with the camera where this frame draws it from.
+        .add_systems(Update, ((frame_camera, request_frames).chain(), follow_preview_settings, show_mesh))
+        .add_observer(mark_preview_parts)
+        .add_observer(receive_frame);
 }
 
 pub const DEFAULT_SIZE: UVec2 = UVec2::new(960, 600);
@@ -151,7 +163,10 @@ fn new_target(world: &mut World, size: UVec2) -> Handle<Image> {
     preview.blocks += 1;
     let name = format!("Local\\OxideAnimPreview-{}-{}", oxide_platform::process_id(), preview.blocks);
     match SharedImageWriter::new(&name, size.x, size.y) {
-        Ok(shared) => preview.shared = Some(shared),
+        Ok(shared) => {
+            preview.hand = SharedHand::new(shared.name()).ok();
+            preview.shared = Some(shared);
+        }
         Err(err) => error!("the preview image cannot be shared with the editor: {err}"),
     }
     preview.size = size;
@@ -169,7 +184,7 @@ pub fn resize(world: &mut World, size: UVec2) {
     }
     let image = new_target(world, size);
     if let Ok(mut camera) = world.get_entity_mut(camera) {
-        camera.remove::<Readback>().insert(RenderTarget::Image(image.into()));
+        camera.insert(RenderTarget::Image(image.into()));
     }
 }
 
@@ -246,8 +261,10 @@ pub fn open(world: &mut World, key: String, model_path: String, size: UVec2) {
             EditorOnly,
             ChildOf(root),
         ))
-        .observe(receive_frame)
         .id();
+    for _ in 0..READERS {
+        world.spawn((Name::new("Preview Reader"), PreviewReader::default(), EditorOnly, ChildOf(root)));
+    }
     let mut preview = world.resource_mut::<AnimPreview>();
     preview.open = true;
     preview.key = key;
@@ -280,6 +297,7 @@ pub fn close(world: &mut World) {
     preview.model = None;
     preview.camera = None;
     preview.shared = None;
+    preview.hand = None;
 }
 
 /// The scene nodes of the model go on the studio layer and stay
@@ -299,51 +317,74 @@ fn mark_preview_parts(
     }
 }
 
-fn receive_frame(frame: On<ReadbackComplete>, mut preview: ResMut<AnimPreview>) {
+/// Brings one image at a time from the GPU: the component that asks for it stays for a single
+/// frame, and with one entity for each image in flight every frame can ask for its own.
+#[derive(Component, Default)]
+struct PreviewReader {
+    /// Of the image on its way: its number, how it was taken and when it was asked for.
+    waiting: Option<(u64, Shot, Instant)>,
+}
+
+fn receive_frame(image: On<ReadbackComplete>, mut readers: Query<&mut PreviewReader>, mut preview: ResMut<AnimPreview>) {
+    let Ok(mut reader) = readers.get_mut(image.entity) else { return };
+    let Some((number, shot, _)) = reader.waiting.take() else { return };
     let UVec2 { x: width, y: height } = preview.size;
-    let stride = frame.data.len() / height as usize;
+    let stride = image.data.len() / height as usize;
     // The background is opaque: with alpha 0 the camera has not rendered yet (first frame
     // after opening or a resize) and the editor keeps the image it has.
-    if !preview.open || frame.data.get(3).is_none_or(|alpha| *alpha == 0) {
+    if !preview.open || number <= preview.arrived || image.data.get(3).is_none_or(|alpha| *alpha == 0) {
         return;
     }
-    let number = preview.frame + 1;
+    let frame = preview.frame + 1;
     // A read of the previous size does not fit: it is discarded.
-    let fits = frame.data.len() % height as usize == 0 && (stride == (width as usize * 4).next_multiple_of(256) || stride == width as usize * 4);
-    if fits && preview.shared.as_mut().is_some_and(|shared| shared.write(number, width, height, stride, &frame.data)) {
-        preview.frame = number;
-        preview.camera_of_frame = preview.asked_camera;
+    let fits = image.data.len() % height as usize == 0 && (stride == (width as usize * 4).next_multiple_of(256) || stride == width as usize * 4);
+    if fits && preview.shared.as_mut().is_some_and(|shared| shared.write_shot(frame, width, height, stride, &image.data, shot)) {
+        preview.frame = frame;
+        preview.arrived = number;
+        let [x, y, z, a, b, c, d, fov] = shot.camera;
+        preview.camera_of_frame = Some(PreviewCamera { position: [x, y, z], rotation: [a, b, c, d], fov });
     }
 }
 
-/// Asks the GPU for an image every so often (the component stays for a single
-/// frame) and turns the camera off if the editor is not looking.
+/// Asks the GPU for the image of this frame and turns the camera off if the editor is not
+/// looking.
 fn request_frames(
     time: Res<Time<Real>>,
     mut preview: ResMut<AnimPreview>,
-    mut cameras: Query<(&mut Camera, Has<Readback>, &Transform, &Projection), With<AnimPreviewCamera>>,
+    mut cameras: Query<(&mut Camera, &Transform, &Projection), With<AnimPreviewCamera>>,
+    mut readers: Query<(Entity, &mut PreviewReader, Has<Readback>)>,
+    mut redraw: MessageWriter<RequestRedraw>,
     mut commands: Commands,
 ) {
     let Some(entity) = preview.camera else { return };
-    let Ok((mut camera, reading, transform, projection)) = cameras.get_mut(entity) else { return };
+    let Ok((mut camera, transform, projection)) = cameras.get_mut(entity) else { return };
     let watched = preview.last_request.is_some_and(|last| last.elapsed() < WATCHED_FOR);
     if camera.is_active != watched {
         camera.is_active = watched;
     }
-    let now = time.elapsed_secs_f64();
-    if reading {
-        commands.entity(entity).remove::<Readback>();
-    } else if watched && now - preview.last_readback >= 0.9 / MAX_FPS {
-        preview.last_readback = now;
-        // This frame is drawn, and read, with the camera where it is now.
-        preview.asked_camera = match projection {
-            Projection::Perspective(lens) => {
-                Some(PreviewCamera { position: transform.translation.to_array(), rotation: transform.rotation.to_array(), fov: lens.fov })
-            }
-            _ => None,
-        };
-        commands.entity(entity).insert(Readback::texture(preview.image.clone()));
+    for (reader, _, asking) in &readers {
+        if asking {
+            commands.entity(reader).remove::<Readback>();
+        }
     }
+    if watched {
+        // The hand is in the editor: without the focus the game would go at 60.
+        redraw.write(RequestRedraw);
+    }
+    let now_in_game = time.elapsed_secs_f64();
+    if !watched || now_in_game - preview.last_readback < 0.9 / MAX_FPS {
+        return;
+    }
+    let free = readers.iter_mut().find(|(_, reader, asking)| !asking && reader.waiting.is_none_or(|(_, _, since)| since.elapsed() > LOST));
+    // All on their way: the GPU is behind, and one more would only make it later.
+    let Some((reader, mut waiting, _)) = free else { return };
+    preview.last_readback = now_in_game;
+    preview.asked += 1;
+    let fov = if let Projection::Perspective(lens) = projection { lens.fov } else { 0.0 };
+    let (place, turn) = (transform.translation, transform.rotation);
+    let shot = Shot { drawn_at: now(), camera: [place.x, place.y, place.z, turn.x, turn.y, turn.z, turn.w, fov] };
+    waiting.waiting = Some((preview.asked, shot, Instant::now()));
+    commands.entity(reader).insert(Readback::texture(preview.image.clone()));
 }
 
 /// "Show › Mesh": hides the model's meshes, not the bones.
@@ -373,6 +414,9 @@ fn frame_camera(
     models: Query<&AnimatorRuntime, With<AnimPreviewModel>>,
     places: Query<&GlobalTransform>,
 ) {
+    if let Some([yaw, pitch, distance, _]) = preview.hand.as_mut().and_then(SharedHand::take) {
+        preview.orbit = Vec3::new(yaw, pitch, distance);
+    }
     let Some(camera) = preview.camera else { return };
     if preview.travels
         && let Some(runtime) = preview.model.and_then(|model| models.get(model).ok())
@@ -426,7 +470,39 @@ fn follow_preview_settings(mut preview: ResMut<AnimPreview>, mut models: Query<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
     use oxide_axes::{LEFT, RIGHT, look_right};
+
+    #[test]
+    fn the_systems_start() {
+        let mut world = World::new();
+        IntoSystem::into_system(frame_camera).initialize(&mut world);
+        IntoSystem::into_system(request_frames).initialize(&mut world);
+        IntoSystem::into_system(follow_preview_settings).initialize(&mut world);
+        IntoSystem::into_system(show_mesh).initialize(&mut world);
+    }
+
+    /// Every frame asks for its image with a reader of its own, until all of them wait.
+    #[test]
+    fn an_image_for_every_frame() {
+        let mut world = World::new();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Messages<RequestRedraw>>();
+        let camera = world.spawn((Camera::default(), Transform::from_xyz(1.0, 2.0, 3.0), Projection::default(), AnimPreviewCamera)).id();
+        for _ in 0..READERS {
+            world.spawn(PreviewReader::default());
+        }
+        world.insert_resource(AnimPreview { open: true, camera: Some(camera), last_request: Some(Instant::now()), ..default() });
+        let mut asked = Vec::new();
+        for _ in 0..READERS + 2 {
+            world.resource_mut::<Time<Real>>().advance_by(Duration::from_millis(7));
+            world.run_system_once(request_frames).unwrap();
+            asked.push(world.query_filtered::<&PreviewReader, With<Readback>>().iter(&world).map(|reader| reader.waiting.unwrap().0).collect::<Vec<_>>());
+        }
+        assert_eq!(asked, [vec![1], vec![2], vec![3], vec![4], vec![], vec![]], "one at a time, and none when all are on their way");
+        let (_, shot, _) = world.query::<&PreviewReader>().iter(&world).find_map(|reader| reader.waiting).unwrap();
+        assert_eq!(shot.camera[..3], [1.0, 2.0, 3.0]);
+    }
 
     /// The studio opens in front of the character (+X); a positive orbit
     /// moves the camera to the right of its picture, which is the left side of
