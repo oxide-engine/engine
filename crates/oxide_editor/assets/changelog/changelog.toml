@@ -28,7 +28,7 @@ fixed = [
 
 [[release.highlight]]
 title = "The new Mannequin"
-text = "The character of the Third Person, Co-op and Motion Matching templates, and of the engine's own actors, is now a technical mannequin with shells, dark joints and a blank face. Its skeleton is the one of before: your clips, graphs and retargets play on it as they are. Projects you already have keep the model in their Content."
+text = "The character of the Third Person, Co-op and Motion Matching templates, and of the engine's actors, is now a technical mannequin with shells, dark joints and a blank face. The skeleton is the same: your clips and graphs play on it as they are. Projects you already have keep the model in their Content."
 media = "mannequin.webp"
 docs = "gameplay/animation"
 
