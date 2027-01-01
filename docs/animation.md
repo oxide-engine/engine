@@ -37,8 +37,17 @@ order requested:
 | non-`.uasset` export of another project | only the same FBX files; another engine animations are `.uasset` | no more |
 | **Quaternius, Universal Animation Library [Standard]** (itch.io, v3.0 of 2026-06-16) | humanoid mannequin (8.5 k vertices, 65 bones with names: `root`, `pelvis`, `spine_01…03`, `Head`, `clavicle_l`…) and 43 clips at 30 fps, in two versions: with root motion (`_RM`) and without | mannequin and locomotion |
 
+The Mannequin that is seen is ours since 2027-01-01 (issue 224): a technical one, with shells, dark joints and a
+face with no features. `python tools/mannequin/make.py` makes it again in about three minutes with Blender 5.1: a neutral
+body from the public domain shapes of MakeHuman is brought onto the joints of the UAL skeleton, and the shells are
+carved around it as distance fields. 74 k triangles, 38 k vertices, three materials with no textures (`M_Main`
+for the shells, `M_Joints` for the undersuit, `M_Accent`). Every shell follows one bone, only the undersuit bends. `graft.py` puts the mesh in the model that was there, so skeleton, rest pose and clips
+are the ones of UAL byte by byte, and what was made for the Mannequin of before plays on this one.
+
 Licenses:
 
+- **Mesh of the Mannequin: CC0 1.0** (`LICENSE-Mannequin.txt`), from the base mesh, the targets and the weights of
+  [MakeHuman](https://github.com/makehumancommunity/makehuman), which are CC0 since September 2020.
 - **Universal Animation Library: CC0 1.0** (public domain, `License.txt`
   in the package, copied as `LICENSE-UAL.txt` next to the model). Downloaded
   from <https://quaternius.itch.io/universal-animation-library> (package
@@ -75,8 +84,8 @@ Where they are:
 | project | content |
 |---|---|
 | `C:\OxideProjects\AnimTest` (the game depends on `C:\OxideEngine\crates\oxide_runtime`: it builds when the main checkout has the animation) | original UAL glb (`UAL1_Standard_RM.glb`, 7.6 MB, 43 clips), `UAL1_Oxide_Extra.glb` (skeleton only, our three clips), `mocap/rgbmocap_car_exit.glb` (286 KB), `mannequin.oxanim` |
-| `games/gameplay_demo` | `characters/mannequin/Mannequin.glb` (2.3 MB): mannequin with idle, walk, jog, sprint, jump, hit, death and `Wave` (`ual_clips.py subset`) |
-| `templates/third_person` | `characters/mannequin/Mannequin.glb` (2.3 MB, the same as `games/gameplay_demo`): the player and the strolling Mannequin, with `mannequin.oxanim` at full size |
+| `games/gameplay_demo` | `characters/mannequin/Mannequin.glb` (5.1 MB): mannequin with idle, walk, jog, sprint, jump, hit, death and `Wave` (`ual_clips.py subset`) |
+| `templates/third_person` | `characters/mannequin/Mannequin.glb` (5.1 MB, the same as `games/gameplay_demo`): the player and the strolling Mannequin, with `mannequin.oxanim` at full size |
 
 Step timings (contact of the toe with the ground, computed from the glb):
 walk 0.033 and 0.70 s out of 1.333; jog 0.1 and 0.533 out of 0.933; sprint 0.1
@@ -385,13 +394,17 @@ Constants and types in `oxide_protocol::animation`.
 | `oxide.animation.preview.frame` | — | where to read the latest image, time and duration, state |
 | `oxide.animation.preview.close` | — | |
 
-**Preview.** The studio sits below the level (y = −5000), on render layer 29,
+**Preview.** The studio sits 5 km below the level, on render layer 29,
 which only its camera sees: model, floor, a directional light and a point
 light. The camera renders to an image (`RenderTarget::Image`) as big as the
-panel in physical pixels, the GPU readback brings it to the CPU (at most 30
-times per second) and passes it to the editor in shared memory, without
-compression (`oxide_protocol::shared_image`). If the editor stops asking for
-it, the camera turns off. The game draws the bones with gizmos
+panel in physical pixels, and the GPU readback brings every frame of the game to the CPU
+(up to 144 per second, several on their way at once) and to the editor in shared memory, without
+compression (`oxide_protocol::shared_image`), together with the camera that took it. The panel
+looks for a new one at every frame of its window (`live_picture.rs` in the editor), with no request
+to the game. The orbit goes the other way through the same memory (`SharedHand`) and the game
+reads it at its next frame: a request for each move of the mouse would be late, and two of
+them could arrive in the wrong order. BRP says what plays, 15 times per second; when nobody asks any more,
+the camera turns off. `animation.preview` answers with the `pace` of the images on the screen. The game draws the bones with gizmos
 (`bone_view.rs`), so they are in the same frame as the mesh. The studio is
 `EditorOnly` and the model parts are `AssetPart`: no Outliner, no saved
 scenes. It animates with real time: it also works with the simulation

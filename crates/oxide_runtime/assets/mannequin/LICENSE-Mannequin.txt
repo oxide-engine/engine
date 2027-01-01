@@ -1,0 +1,8 @@
+The mesh of the Mannequin: made by OxideEngine with tools/mannequin, from the body of
+MakeHuman (base mesh, targets and weights, released under CC0 1.0 by the MakeHuman team).
+
+Its skeleton and its animations: Universal Animation Library by Quaternius, CC0 1.0
+(LICENSE-UAL.txt).
+
+License: CC0 1.0 Universal (CC0 1.0), Public Domain Dedication
+https://creativecommons.org/publicdomain/zero/1.0/

@@ -114,7 +114,7 @@ Add after the project's own. A project makes a variant of one to change it every
 | Trigger Volume | a box `Sensor`, for the scripts of the game |
 | Lamp | a post with a `SpotLight` |
 
-The Mannequin (Quaternius, Universal Animation Library, CC0) is in the executable, as the import writes it:
+The Mannequin (`tools/mannequin`, with the skeleton and the animations of Quaternius, all CC0) is in the executable, as the import writes it:
 `crates/oxide_import/tests/mannequin.rs` checks it against the model of the Third Person template and writes it again
 with `OXIDE_BLESS=1`.
 

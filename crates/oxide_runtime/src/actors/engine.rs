@@ -1,7 +1,8 @@
 //! The actors that come with the engine: declared in code like those of a game, they are in
 //! every project, ready to place, and a project makes its own variants of them.
 //!
-//! The Mannequin (Quaternius, Universal Animation Library, CC0) is in the executable, so the
+//! The Mannequin (`tools/mannequin`, with the skeleton and the clips of Quaternius' Universal
+//! Animation Library, all CC0) is in the executable, so the
 //! characters need nothing from the Content.
 
 use super::{ActorAppExt, ActorInfo};

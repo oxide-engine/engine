@@ -11,4 +11,4 @@ start_level = "levels/main.scn.ron"
 # The Mannequin is the one of the Third Person template.
 [[shares]]
 template = "third_person"
-paths = ["Content/characters/mannequin/Mannequin.glb", "Content/characters/mannequin/LICENSE-UAL.txt"]
+paths = ["Content/characters/mannequin/Mannequin.glb", "Content/characters/mannequin/LICENSE-UAL.txt", "Content/characters/mannequin/LICENSE-Mannequin.txt"]

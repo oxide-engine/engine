@@ -19,7 +19,7 @@ with a camera that orbits it, in a small showcase of what the engine does.
 What is in the level ([`Content/levels/main.scn.ron`](Content/levels/main.scn.ron)):
 
 - **Player**: an Actor ([`Content/characters/player.oxactor`](Content/characters/player.oxactor), double-click to open
-  it): the Mannequin (Quaternius' Universal Animation Library, CC0)
+  it): the Mannequin (ours, with the animations of Quaternius' Universal Animation Library; both CC0)
   with a `ThirdPersonController`; the **Camera** has a `Cameraman`: a spring
   arm that never goes through walls, a view from above like a strategy game
   and point and click, with smooth transitions between them (Tab switches;
