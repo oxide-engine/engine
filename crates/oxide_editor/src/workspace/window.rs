@@ -46,6 +46,8 @@ pub struct EditorWindow {
     /// into view the last time (`None` = the scene).
     document_scroll: gpui::ScrollHandle,
     document_shown: std::cell::Cell<Option<Option<DocumentId>>>,
+    /// Has the keyboard when no panel has it, while the window shows the level (see `level_focus`).
+    focus: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -66,6 +68,14 @@ impl EditorWindow {
             }),
         ];
         subscriptions.push(cx.observe(&crate::asset_picker::AssetPicker::global(cx), |_, _, cx| cx.notify()));
+        // What had the keyboard is gone, like a field closed with Enter: its panel takes it back. If
+        // the panel is gone too, the level: with no focus at all a shortcut would reach nobody.
+        subscriptions.push(cx.on_focus_lost(window, move |_, window, cx| {
+            let panel = window.focus_lost_restore_target(cx).or_else(|| Workspace::global(cx).read(cx).level_focus.get(&window_id).cloned());
+            if let Some(panel) = panel {
+                window.focus(&panel, cx);
+            }
+        }));
         if main {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
             // The viewport's commands are drawn in this window's bar.
@@ -102,6 +112,8 @@ impl EditorWindow {
                 }
             }));
         }
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         window.on_window_should_close(cx, move |window, cx| {
             let workspace = Workspace::global(cx);
             if main {
@@ -122,6 +134,7 @@ impl EditorWindow {
             fullscreen: false,
             document_scroll: gpui::ScrollHandle::new(),
             document_shown: std::cell::Cell::new(None),
+            focus,
             _subscriptions: subscriptions,
         }
     }
@@ -748,6 +761,7 @@ impl Render for EditorWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_id = window.window_handle().window_id();
         self.fullscreen = window.is_fullscreen();
+        super::pointer::watch_leaving(window, cx);
         // The preferences font size scales all the text.
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         let workspace = Workspace::global(cx);
@@ -755,6 +769,17 @@ impl Render for EditorWindow {
         // The bar of Play shows while the level (not an asset document) is in front.
         let level_front = self.main && workspace.read(cx).active_document().is_none() && crate::project::ProjectState::global(cx).read(cx).current.is_some();
         let play_bar = level_front.then(|| crate::panels::viewport::play_toolbar(cx));
+
+        // A document has an Undo of its own: there the level does not answer the keys.
+        let (shows_level, just_shown) = workspace.update(cx, |this, _| {
+            let document = if self.main { this.active_document() } else { this.entry(window_id).and_then(|entry| entry.document) };
+            let before = if document.is_none() { this.level_focus.insert(window_id, self.focus.clone()) } else { this.level_focus.remove(&window_id) };
+            (document.is_none(), before.is_none())
+        });
+        // Back from a document, whose focus is gone with it.
+        if shows_level && just_shown {
+            window.focus(&self.focus, cx);
+        }
 
         // Capture-phase listeners: they see the mouse release before
         // GPUI ends the drag.
@@ -784,6 +809,8 @@ impl Render for EditorWindow {
             .bg(rgb(0x121212))
             .text_color(rgb(ui::TEXT))
             .key_context("OxideEditor")
+            // Not on the window itself, where every press on a bar or a menu would take the focus from the panel.
+            .when(shows_level, |this| this.child(div().track_focus(&self.focus).absolute().size_0()))
             .on_drag_move::<DragPanel>({
                 let workspace = workspace.clone();
                 move |event, _, cx| workspace.update(cx, |this, cx| this.on_tab_drag_move(window_id, event, cx))

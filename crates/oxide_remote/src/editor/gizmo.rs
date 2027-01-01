@@ -553,7 +553,7 @@ pub fn draw(
     mut halo: Gizmos<GizmoHalo>,
     mut fill: Gizmos<GizmoFill>,
 ) {
-    if state.viewing_game() || state.brush.is_active() || !state.show.gizmos {
+    if state.viewing_game() || state.click_is_taken() || !state.show.gizmos {
         return;
     }
     let target = state.gizmo_target.filter(|target| targets.get(*target).is_ok());
@@ -704,7 +704,7 @@ pub fn interact(
 ) {
     // A stand-in the gizmo was put on, when it is still there.
     let target = state.gizmo_target.filter(|target| transforms.get(*target).is_ok());
-    if state.viewing_game() || state.brush.is_active() || !state.show.gizmos || state.primary().is_some_and(|entity| state.looks_through(entity)) {
+    if state.viewing_game() || state.click_is_taken() || !state.show.gizmos || state.primary().is_some_and(|entity| state.looks_through(entity)) {
         drag.active = None;
         drag.hovered = None;
         return;

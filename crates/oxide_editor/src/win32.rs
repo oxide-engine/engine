@@ -432,7 +432,7 @@ pub mod eyedropper {
 }
 
 /// The left or the right mouse button is pressed now.
-fn any_button_down() -> bool {
+pub fn any_button_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_RBUTTON;
     // SAFETY: no preconditions.
     left_button_down() || unsafe { GetAsyncKeyState(i32::from(VK_RBUTTON.0)) as u16 & 0x8000 != 0 }

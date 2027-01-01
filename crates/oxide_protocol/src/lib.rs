@@ -309,8 +309,9 @@ pub struct EditorPoll {
     /// drag: the editor records each list as one undo step.
     #[serde(default)]
     pub duplicated: Vec<Vec<u64>>,
-    /// A mouse button went down in the viewport since the last poll: what
-    /// the editor is typing in keeps its value, as after a click outside it.
+    /// A mouse button went down in the viewport since the last poll, also during Play:
+    /// for what is open in the editor (a menu, a drawer, a field being typed in) it is a
+    /// click outside.
     #[serde(default)]
     pub viewport_pressed: bool,
     /// A right click since the last poll: the editor opens the menu of what is there.

@@ -1226,6 +1226,10 @@ impl FieldHost for AnimInspectorPanel {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn apply_field(&mut self, target: &Change, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
         if live {
             let target = target.clone();

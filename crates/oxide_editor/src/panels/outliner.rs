@@ -988,7 +988,8 @@ impl OutlinerPanel {
                 |drag: &OutlinerDrag, _, _, cx| cx.new(|_| DragPreview(drag.label.clone())),
             )
             .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2f5f3f)))
-            .on_drop(cx.listener(move |this, drag: &OutlinerDrag, _, cx| {
+            .on_drop(cx.listener(move |this, drag: &OutlinerDrag, window, cx| {
+                window.focus(&this.focus, cx);
                 drop_on(this, drag, folder.clone(), Some(id), cx);
             }))
             .children(reveal.filter(|reveal| !is_folder && reveal.entity == id).map(|reveal| ui::flash("outliner-flash", reveal.serial)))
@@ -1164,7 +1165,10 @@ impl Render for OutlinerPanel {
                                 .inset_0()
                                 .on_click(cx.listener(|this, _, _, cx| this.select_folder(None, cx)))
                                 .drag_over::<OutlinerDrag>(|style, _, _, _| style.bg(rgb(0x2a3a2e)))
-                                .on_drop(cx.listener(|this, drag: &OutlinerDrag, _, cx| drop_on(this, drag, None, None, cx))),
+                                .on_drop(cx.listener(|this, drag: &OutlinerDrag, window, cx| {
+                                    window.focus(&this.focus, cx);
+                                    drop_on(this, drag, None, None, cx);
+                                })),
                         )
                         .child(list)
                         .on_mouse_down(

@@ -30,6 +30,9 @@ pub trait FieldHost: Sized + 'static {
 
     fn fields(&mut self) -> &mut Fields<Self::Target>;
 
+    /// The focus of the panel: a number that is dragged gives it the keyboard, and with it Ctrl+Z.
+    fn panel_focus(&self, cx: &gpui::App) -> gpui::FocusHandle;
+
     /// Applies an edit. `live` during a drag.
     fn apply_field(&mut self, target: &Self::Target, edit: FieldEdit, live: bool, window: &mut Window, cx: &mut Context<Self>);
 
@@ -155,6 +158,10 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
         if kept.is_none_or(|kept| kept != (commit_key.clone(), text.clone())) {
             commit(this, &commit_key, text, window, cx);
         }
+        // The value is given: the keys are of the panel again.
+        if matches!(event, InputEvent::PressEnter { .. }) {
+            window.focus(&this.panel_focus(cx), cx);
+        }
     });
     host.fields().inputs.insert(key.to_owned(), (input.clone(), subscription));
     input
@@ -232,7 +239,7 @@ fn edit_key<H: FieldHost>(host: &mut H, key: &str, edit: number_box::EditKey, wi
                 input.update(cx, |input, cx| input.set_value(text, window, cx));
             }
             host.fields().editing = None;
-            window.blur(cx);
+            window.focus(&host.panel_focus(cx), cx);
             cx.notify();
         }
         EditKey::Next | EditKey::Previous => {
@@ -251,7 +258,7 @@ fn edit_key<H: FieldHost>(host: &mut H, key: &str, edit: number_box::EditKey, wi
                     open_editing(host, &next, window, cx);
                     host.fields().committed = committed;
                 }
-                None => window.blur(cx),
+                None => window.focus(&host.panel_focus(cx), cx),
             }
         }
         EditKey::Step(direction) => {
@@ -383,8 +390,9 @@ pub fn number_field<H: FieldHost>(
         active: scrubbing.is_some(),
     };
     let (host_entity, press_key) = (cx.entity().downgrade(), key.to_owned());
-    number_box::number_box(SharedString::from(format!("matfield|{key}")), look, move |event, width, _, cx| {
+    number_box::number_box(SharedString::from(format!("matfield|{key}")), look, move |event, width, window, cx| {
         let _ = host_entity.update(cx, |this, cx| {
+            window.focus(&this.panel_focus(cx), cx);
             let Some(binding) = this.fields().bindings.get(&press_key) else { return };
             let options = binding.options;
             let start = binding.value;

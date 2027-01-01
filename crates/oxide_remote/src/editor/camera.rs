@@ -548,7 +548,7 @@ pub fn navigate(
     if buttons.just_pressed(MouseButton::Left) && drag.gesture.is_none() {
         // A handle of the gizmo is the gizmo's, also with Alt (it duplicates);
         // so is a component handle or a radius under the cursor.
-        navigation.left_is_camera = gizmo.hovered().is_none() && !handles.busy() && !radius.is_busy() && !state.brush.is_active();
+        navigation.left_is_camera = gizmo.hovered().is_none() && !handles.busy() && !radius.is_busy() && !state.click_is_taken();
         if navigation.left_is_camera && !alt {
             drag.press = pointer.map(|at| Press { at, combine: Combine::from_keys(ctrl_down(keys, in_front), shift_down(keys, in_front)), moved: 0.0 });
         }
@@ -608,7 +608,7 @@ pub fn navigate(
                 buttons.release(gesture.button());
                 release_stale_keys(keys);
             }
-            navigation.context = right_click(drag.right.take()).filter(|_| gesture == Gesture::Fly && !state.brush.is_active());
+            navigation.context = right_click(drag.right.take()).filter(|_| gesture == Gesture::Fly && !state.click_is_taken());
             if gesture == Gesture::Slide || gesture == Gesture::Orbit {
                 navigation.left_is_camera = false;
             }

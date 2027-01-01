@@ -32,6 +32,30 @@ pub(crate) type After = Box<dyn FnOnce(&Value, &mut App) + Send>;
 /// The last part of [`Step::Finish`], on the UI thread.
 pub(crate) type Finish = Box<dyn FnOnce(Value, &mut App) -> Result<Value> + Send>;
 
+/// `edit.undo` and `edit.redo`: the answer comes when the step is over, so that it tells how the
+/// history is now and another step can follow at once.
+fn history_step(undo: bool, cx: &mut App) -> Step {
+    let session = Session::global(cx);
+    let step = session.update(cx, |session, cx| session.step_history(undo, cx));
+    let label = step.as_ref().map(|(label, _)| label.clone());
+    Step::Finish {
+        work: Box::new(move || {
+            if let Some((label, outcome)) = step {
+                match outcome.recv_timeout(Duration::from_secs(30)) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => bail!("{label}: {error}"),
+                    Err(_) => bail!("{label}: the game did not answer"),
+                }
+            }
+            Ok(Value::Null)
+        }),
+        finish: Box::new(move |_, cx| {
+            let history = &session.read(cx).undo;
+            Ok(json!({ "done": label, "can_undo": history.can_undo(), "can_redo": history.can_redo() }))
+        }),
+    }
+}
+
 pub(crate) enum Step {
     Done(Value),
     Offload {
@@ -614,14 +638,8 @@ pub(crate) fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step
             })
         }
 
-        methods::UNDO => {
-            session.update(cx, |session, cx| session.undo(cx));
-            done(json!({ "can_undo": session.read(cx).undo.can_undo() }))
-        }
-        methods::REDO => {
-            session.update(cx, |session, cx| session.redo(cx));
-            done(json!({ "can_redo": session.read(cx).undo.can_redo() }))
-        }
+        methods::UNDO => Ok(history_step(true, cx)),
+        methods::REDO => Ok(history_step(false, cx)),
         methods::SIMULATION => {
             let paused = params.get("paused").and_then(Value::as_bool).context("missing paused")?;
             session.update(cx, |session, cx| session.set_paused(paused, cx));

@@ -423,6 +423,10 @@ impl FieldHost for InstanceEditor {
         &mut self.fields
     }
 
+    fn panel_focus(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone().unwrap_or_else(|| cx.focus_handle())
+    }
+
     fn begin_scrub(&mut self, _: &Target, _: &mut Context<Self>) {
         self.checkpoint();
     }

@@ -326,6 +326,10 @@ impl FieldHost for CurveEditor {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn begin_scrub(&mut self, _: &Field, cx: &mut Context<Self>) {
         self.scrub_open = true;
         cx.emit(CurveEvent::Begin);

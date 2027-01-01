@@ -112,7 +112,10 @@ pub mod methods {
     /// field takes the value it has in the component's default.
     pub const RESET_FIELD: &str = "entity.reset_field";
 
+    /// Undoes the last edit of the level. The answer comes when it is over: `{ "done": what it
+    /// was | null when there is nothing, "can_undo", "can_redo" }`.
     pub const UNDO: &str = "edit.undo";
+    /// The same, ahead.
     pub const REDO: &str = "edit.redo";
     /// `{ "paused": bool }`.
     pub const SIMULATION: &str = "sim.set_paused";
