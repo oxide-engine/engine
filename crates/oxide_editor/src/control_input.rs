@@ -143,6 +143,7 @@ pub fn mouse(params: &Value, cx: &mut App) -> Result<Step> {
         }
         let scale = window.scale_factor();
         let position: Point<Pixels> = point(px((x - border.0) / scale), px((y - border.1) / scale));
+        crate::workspace::pointer::told(position);
         let event = match what {
             "down" => PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: clicks, first_mouse: false }),
             "up" => PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }),

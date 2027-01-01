@@ -180,7 +180,7 @@ fn main() {
             }
             (None, Some(_)) => {
                 if open_workspace(cx).is_none() {
-                    cx.quit();
+                    crate::win32::quit(cx);
                     return;
                 }
             }

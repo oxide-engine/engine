@@ -131,7 +131,7 @@ pub fn click_to_select(
     mut commands: Commands,
 ) {
     let Some(click) = navigation.click.take() else { return };
-    if state.viewing_game() || state.brush.is_active() || drag.is_active() {
+    if state.viewing_game() || state.click_is_taken() || drag.is_active() {
         return;
     }
     let (cursor, combine) = (click.at, click.combine);
@@ -211,7 +211,7 @@ pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
         let handles = world.resource::<super::handles::RadiusHandles>();
         let pressed = [MouseButton::Left, MouseButton::Right, MouseButton::Middle].into_iter().any(|button| input.buttons.pressed(button));
         !state.viewing_game()
-            && !state.brush.is_active()
+            && !state.click_is_taken()
             && state.show.outline
             && state.show.selection.hover
             && !state.show.game_view

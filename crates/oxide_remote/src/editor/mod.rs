@@ -116,7 +116,7 @@ pub struct EditorState {
     /// Copies made by dragging the gizmo with Alt, one list of roots per
     /// drag, that the editor has not read yet.
     pub pending_duplicates: Vec<Vec<u64>>,
-    /// A mouse button went down in the viewport since the editor last asked.
+    /// A mouse button of the user went down in the viewport since the editor last asked.
     pub viewport_pressed: bool,
     /// A right click on an entity that the editor has not read yet.
     pub context_click: Option<oxide_protocol::ContextClick>,
@@ -141,6 +141,9 @@ pub struct EditorState {
     pub show: ShowFlags,
     /// While a brush uses the left button the gizmo and the selection by click stay silent.
     pub brush: brush::BrushInUse,
+    /// The *Pick* of the UI Editor is on: a click chooses a widget of the interface in
+    /// front, and nothing of the level behind it. The interface says so.
+    pub picks_widgets: bool,
     /// Brush strokes on the terrain that the editor has not read yet.
     pub terrain_edits: Vec<oxide_protocol::terrain::TerrainEdit>,
     /// Shortcuts pressed in the viewport that the editor has not read yet.
@@ -167,6 +170,12 @@ impl EditorState {
     /// In Play, but keyboard and mouse do not go to the game.
     pub fn input_is_for_editor(&self) -> bool {
         self.playing && (self.ejected || self.mouse_released)
+    }
+
+    /// A click in the viewport is for a brush or for the widgets: the gizmo, the handles
+    /// and the selection leave it alone.
+    pub fn click_is_taken(&self) -> bool {
+        self.brush.is_active() || self.picks_widgets
     }
 
     pub fn primary(&self) -> Option<Entity> {
@@ -245,9 +254,10 @@ impl Plugin for EditorToolsPlugin {
     }
 }
 
-/// A press in the viewport is a click outside whatever the editor is typing in.
+/// A press in the viewport is a click outside whatever is open in the editor, also while the
+/// game plays: the editor does not see it, because this window takes it.
 fn note_viewport_press(input: Res<EditorInput>, mut state: ResMut<EditorState>) {
-    if !state.viewing_game() && [MouseButton::Left, MouseButton::Right, MouseButton::Middle].into_iter().any(|button| input.buttons.just_pressed(button)) {
+    if [MouseButton::Left, MouseButton::Right, MouseButton::Middle].into_iter().any(|button| input.buttons.just_pressed(button)) {
         state.viewport_pressed = true;
     }
 }
@@ -524,6 +534,40 @@ mod tests {
         };
         let whole = Some(vec![entity.to_bits()]);
         assert_eq!([said(None), said(Some(0)), said(Some(1))], [whole.clone(), whole, None]);
+    }
+
+    #[test]
+    fn a_press_is_told_to_the_editor_also_while_the_game_plays() {
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        world.init_resource::<EditorInput>();
+        world.run_system_cached(note_viewport_press).unwrap();
+        assert!(!world.resource::<EditorState>().viewport_pressed);
+        world.resource_mut::<EditorInput>().buttons.press(MouseButton::Left);
+        for playing in [false, true] {
+            let mut state = world.resource_mut::<EditorState>();
+            (state.playing, state.viewport_pressed) = (playing, false);
+            world.run_system_cached(note_viewport_press).unwrap();
+            assert!(world.resource::<EditorState>().viewport_pressed, "playing: {playing}");
+        }
+    }
+
+    #[test]
+    fn a_click_for_the_widgets_does_not_select_what_is_behind() {
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        world.init_resource::<GizmoDrag>();
+        world.init_resource::<icons::IconHits>();
+        world.init_resource::<SurfaceRaycasts>();
+        world.init_resource::<Navigation>();
+        let chosen = world.spawn_empty().id();
+        world.resource_mut::<EditorState>().select(vec![chosen]);
+        world.resource_mut::<EditorState>().picks_widgets = true;
+        world.resource_mut::<Navigation>().click = Some(camera::Click { at: Vec2::ONE, combine: Combine::Replace });
+        world.run_system_cached(picking::click_to_select).unwrap();
+        world.flush();
+        assert!(world.resource::<Navigation>().click.is_none(), "the click is over");
+        assert_eq!(world.resource::<EditorState>().primary(), Some(chosen));
     }
 
     #[test]

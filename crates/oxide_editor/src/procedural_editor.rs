@@ -1210,6 +1210,10 @@ impl FieldHost for ProceduralPanel {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn apply_field(&mut self, target: &Change, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
         let target = target.clone();
         self.change(live, cx, move |graph| target(graph, &edit));

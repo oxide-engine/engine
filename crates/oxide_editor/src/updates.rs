@@ -479,7 +479,7 @@ fn close_editor(before: impl FnOnce(&mut App) -> Result<()> + 'static, cx: &mut 
             if let Some(workspace) = Workspace::try_global(cx) {
                 workspace.update(cx, |workspace, cx| workspace.save_now(cx));
             }
-            cx.quit();
+            crate::win32::quit(cx);
         },
         cx,
     );

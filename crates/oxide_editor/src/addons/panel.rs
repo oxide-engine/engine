@@ -1010,6 +1010,10 @@ impl FieldHost for AddonPanel {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn apply_field(&mut self, id: &String, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
         let view = super::global(cx).read(cx).view(&self.spot);
         let was = match view.as_ref().and_then(|view| view.find(id)) {

@@ -10,6 +10,22 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2027-01-01"
+title = "Keys and clicks where you expect them"
+summary = "Ctrl+Z right after a change in Details, drawers that close with a click in the viewport, and CUDA for Text to Animation."
+also = [
+    "+ Text to Animation 0.2.0 makes the motions with CUDA on NVIDIA cards: its panel offers the libraries, once, and uses them by itself. On every other card Vulkan does the same work.",
+    "edit.undo and edit.redo answer when the step is over, and say what it was: a script can undo several times in a row.",
+]
+fixed = [
+    "Ctrl+Z works right after a number is dragged or typed, in Details and in the other panels with numbers, and after an object is moved in the Outliner.",
+    "The shortcuts of the editor answer also when no panel has the keyboard, as after a click in the viewport.",
+    "A click in the viewport closes the Output Log drawer, the Notifications and the open menus, also during Play.",
+    "With Pick on in the UI Editor, a click chooses the widget and no longer the object of the level behind it.",
+    "A tooltip no longer stays on the screen when the pointer goes into the viewport.",
+]
+
+[[release]]
 date = "2026-12-31"
 title = "Characters that find their own steps"
 summary = "Motion matching, an animation graph to draw and watch while it plays, and add-ons, the first of which makes animations from words."

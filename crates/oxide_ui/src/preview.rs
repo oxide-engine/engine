@@ -213,6 +213,7 @@ fn update_highlight(
     mut preview: ResMut<UiPreviewState>,
     widgets: Query<(&UiWidget, &UiGlobalTransform, &ComputedNode)>,
     mut nodes: Query<&mut Node>,
+    mut editor: Option<ResMut<oxide_remote::editor::EditorState>>,
     mut commands: Commands,
 ) {
     let root = preview.root;
@@ -261,6 +262,12 @@ fn update_highlight(
         (None, None) => {}
     }
     let want_blocker = root.is_some() && preview.select_mode;
+    // The veil stops the clicks of the interface; those that choose objects of the level do not go through it.
+    if let Some(editor) = &mut editor
+        && editor.picks_widgets != want_blocker
+    {
+        editor.picks_widgets = want_blocker;
+    }
     match (want_blocker, preview.blocker) {
         (true, None) => {
             let entity = commands

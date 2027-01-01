@@ -111,6 +111,26 @@ pub fn client_rect(window: isize) -> Option<(i32, i32, i32, i32)> {
     Some((x, y, rect.right - rect.left, rect.bottom - rect.top))
 }
 
+/// Closes the editor: the loop of the messages ends, and then what waits for it
+/// (`App::on_app_quit`).
+///
+/// Not `App::quit`: it ends with `PostQuitMessage`, which comes only when no other message waits,
+/// and the work of GPUI is made of messages. While there is always more of it the editor would
+/// stay open. This one takes its turn with the others.
+pub fn quit(cx: &mut gpui::App) {
+    if !post_quit() {
+        cx.quit();
+    }
+}
+
+fn post_quit() -> bool {
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+    // SAFETY: a message with no pointers, to this very thread, which is the one of the interface.
+    unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_QUIT, WPARAM(0), LPARAM(0)).is_ok() }
+}
+
 /// The left mouse button is pressed now (even outside our windows).
 pub fn left_button_down() -> bool {
     // SAFETY: no preconditions.
@@ -432,7 +452,7 @@ pub mod eyedropper {
 }
 
 /// The left or the right mouse button is pressed now.
-fn any_button_down() -> bool {
+pub fn any_button_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_RBUTTON;
     // SAFETY: no preconditions.
     left_button_down() || unsafe { GetAsyncKeyState(i32::from(VK_RBUTTON.0)) as u16 & 0x8000 != 0 }
@@ -573,4 +593,32 @@ fn process_path(pid: u32) -> Option<String> {
         found
     };
     found.ok().map(|()| String::from_utf16_lossy(&buffer[..length as usize]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, PostQuitMessage, PostThreadMessageW, WM_APP};
+
+    /// A loop of messages whose work always leaves another message, as that of GPUI when it has
+    /// more to do than fits in its turn: after how many it ends, out of 1000.
+    fn messages_before_the_end() -> Option<usize> {
+        let mut message = MSG::default();
+        // SAFETY: messages of the thread of this test, which has no windows; there is always one.
+        (0..1000).find(|_| unsafe {
+            let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
+            !GetMessageW(&mut message, None, 0, 0).as_bool()
+        })
+    }
+
+    #[test]
+    fn closing_does_not_wait_for_an_editor_with_nothing_to_do() {
+        // SAFETY: it only says to this thread that it has to end.
+        unsafe { PostQuitMessage(0) };
+        assert_eq!(messages_before_the_end(), None, "what `App::quit` does waits for ever: if not, it is enough");
+        assert!(post_quit());
+        assert!(messages_before_the_end().is_some());
+    }
 }

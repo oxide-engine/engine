@@ -1065,6 +1065,10 @@ impl FieldHost for LandscapePanel {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
         match (target.clone(), edit) {
             (Target::Brush(set), FieldEdit::Number(value)) => self.change_tool(self.active, |brush| set(brush, value as f32), cx),

@@ -461,6 +461,10 @@ impl FieldHost for VertexPaintPanel {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, _: bool, _: &mut Window, cx: &mut Context<Self>) {
         let Target::Brush(set) = *target;
         if let FieldEdit::Number(value) = edit {

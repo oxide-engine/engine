@@ -208,6 +208,10 @@ impl FieldHost for OutputsPanel {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
         match (target.clone(), edit) {
             (Target::Path { output, path, integer }, FieldEdit::Number(value)) => {

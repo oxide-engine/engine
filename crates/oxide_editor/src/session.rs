@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
 pub mod folders;
@@ -1078,11 +1078,11 @@ impl Session {
         }
         let keystrokes = poll.keystrokes.clone();
         self.run_viewport_keystrokes(keystrokes, poll.playing && !poll.ejected, cx);
-        // A click in the viewport is a click outside the field being typed in: it keeps its value.
         if poll.viewport_pressed {
             cx.defer(|cx| {
-                if let Some(window) = cx.active_window() {
-                    window.update(cx, |_, window, cx| window.blur(cx)).ok();
+                let windows: Vec<_> = crate::workspace::Workspace::global(cx).read(cx).windows().iter().map(|entry| entry.handle).collect();
+                for window in windows {
+                    window.update(cx, |_, window, cx| crate::workspace::pointer::pressed_outside(window, cx)).ok();
                 }
             });
         }
@@ -2493,7 +2493,7 @@ impl Session {
             let Some(command) = crate::actions::for_viewport_keystroke(&text, playing, cx) else { continue };
             cx.defer(move |cx| {
                 if let Some(window) = cx.active_window() {
-                    window.update(cx, |_, window, cx| window.blur(cx)).ok();
+                    window.update(cx, |_, window, cx| crate::workspace::pointer::let_go(window, cx)).ok();
                 }
                 crate::actions::run(command.id, cx);
             });
@@ -2602,18 +2602,24 @@ impl Session {
     // ---- Annulla / ripeti ---------------------------------------------------
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if let Some(command) = self.undo.begin_undo() {
-            self.run_history(command, true, cx);
-        }
+        self.step_history(true, cx);
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
-        if let Some(command) = self.undo.begin_redo() {
-            self.run_history(command, false, cx);
-        }
+        self.step_history(false, cx);
     }
 
-    fn run_history(&mut self, command: Command, undo: bool, cx: &mut Context<Self>) {
+    /// One step back in the history, or ahead. What it undoes or does again, and where it says
+    /// that it is over, or why it failed; `None` when there is nothing, or another step is going on.
+    pub fn step_history(&mut self, undo: bool, cx: &mut Context<Self>) -> Option<(String, Receiver<Result<(), String>>)> {
+        let command = if undo { self.undo.begin_undo() } else { self.undo.begin_redo() }?;
+        let label = command.label();
+        let (told, outcome) = mpsc::sync_channel(1);
+        self.run_history(command, undo, told, cx);
+        Some((label, outcome))
+    }
+
+    fn run_history(&mut self, command: Command, undo: bool, told: SyncSender<Result<(), String>>, cx: &mut Context<Self>) {
         let label = command.label();
         let message = if undo {
             trf("Undo: {label}", &[("label", &label)])
@@ -2623,6 +2629,7 @@ impl Session {
         self.log.editor(Level::Info, message);
         let Some(client) = self.client.clone() else {
             self.undo.abort(command, undo);
+            let _ = told.send(Err("the game is not running".into()));
             return;
         };
         let generation = self.generation;
@@ -2641,6 +2648,7 @@ impl Session {
                     return;
                 }
                 let (command, remap, outcome) = result;
+                let _ = told.send(outcome.as_ref().map(|_| ()).map_err(|error| format!("{error:#}")));
                 match outcome {
                     Ok(()) => {
                         if let Some(folders) = command.empty_folders(undo) {

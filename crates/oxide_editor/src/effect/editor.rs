@@ -1127,6 +1127,10 @@ impl FieldHost for EffectEditor {
         &mut self.fields
     }
 
+    fn panel_focus(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     fn begin_scrub(&mut self, _: &Target, _: &mut Context<Self>) {
         self.doc.checkpoint();
     }

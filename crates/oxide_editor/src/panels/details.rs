@@ -376,12 +376,20 @@ impl DetailsPanel {
         });
         let commit_key = key.to_owned();
         let subscription = cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
+            // What was written before is over: the same text, after an Undo, is a change again.
+            if matches!(event, InputEvent::Focus) {
+                this.committed.take_if(|(key, _)| *key == commit_key);
+            }
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit(&commit_key, window, cx);
                 // Once the text edit is over the field becomes draggable again.
                 if this.editing.as_deref() == Some(commit_key.as_str()) {
                     this.editing = None;
                     cx.notify();
+                }
+                // The value is given: the keys are of the panel again, Ctrl+Z among them.
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    window.focus(&this.focus, cx);
                 }
             }
         });
@@ -458,7 +466,7 @@ impl DetailsPanel {
                     input.update(cx, |input, cx| input.set_value(text, window, cx));
                 }
                 self.editing = None;
-                window.blur(cx);
+                window.focus(&self.focus, cx);
                 cx.notify();
             }
             EditKey::Next | EditKey::Previous => {
@@ -476,7 +484,7 @@ impl DetailsPanel {
                         self.open_editing(&next, window, cx);
                         self.committed = committed;
                     }
-                    None => window.blur(cx),
+                    None => window.focus(&self.focus, cx),
                 }
             }
             EditKey::Step(direction) => {
@@ -537,8 +545,10 @@ impl DetailsPanel {
             active: scrubbing.is_some(),
         };
         let (panel, press_key) = (cx.entity().downgrade(), key.clone());
-        number_box::number_box(SharedString::from(format!("scrub|{key}")), look, move |event, width, _, cx| {
+        number_box::number_box(SharedString::from(format!("scrub|{key}")), look, move |event, width, window, cx| {
             let _ = panel.update(cx, |this, cx| {
+                // The press does not reach the panel, which would take the keyboard: Ctrl+Z after the drag is its own.
+                window.focus(&this.focus, cx);
                 let Some(binding) = this.bindings.get(&press_key).cloned() else { return };
                 let start = number_box::parse(&binding.text).unwrap_or(0.);
                 let (min, max) = limits(&binding.slot);

@@ -21,6 +21,7 @@ pub mod drawer;
 mod layout;
 mod overlays;
 mod palette;
+pub mod pointer;
 mod tabs;
 pub mod titlebar;
 pub mod unsaved;
@@ -92,6 +93,8 @@ pub struct Workspace {
     hover: Option<Hover>,
     /// The viewport drawn in every window (see `overlays.rs`).
     viewports: HashMap<WindowId, gpui::Hitbox>,
+    /// Where the keyboard is, in a window that shows the level, when no panel has it.
+    level_focus: HashMap<WindowId, gpui::FocusHandle>,
     last_saved: Option<String>,
     /// False while the startup splash is open: the windows are created
     /// hidden and all appear together with [`Workspace::reveal`].
@@ -140,6 +143,7 @@ impl Workspace {
                 drag: None,
                 hover: None,
                 viewports: HashMap::new(),
+                level_focus: HashMap::new(),
                 last_saved: None,
                 revealed: visible,
                 documents: Vec::new(),
