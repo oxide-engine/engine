@@ -905,9 +905,20 @@ What exists (`reflections.wesl`, in the gather system):
   frame, is closer than 10 cm (under the bulge of a sphere the depth buffer
   shows the sphere itself) or is not on the ray (the edge of an object in
   front). So what is on screen reflects with its real shape and material: the
-  chrome sphere next to a mirror floor reflects as chrome, not as the coarse,
-  black shape of its distance field (metals have no diffuse albedo in the
-  cache).
+  chrome sphere next to a mirror floor reflects as chrome, not as the coarse
+  shape of its distance field, which has only the light of the cache.
+- **Metals in the cache** (#190, step 1). The cache keeps diffuse light alone,
+  and a metal has none: where a ray hit one it found black, and mirror spheres
+  next to each other reflected one another as black shapes. The capture now
+  gives a metal the albedo it would have if it were fully rough
+  (`cached_albedo` in `card_capture.wesl`): its colour times 4/3 (1 − ln 2) =
+  0.409, what the GGX lobe of roughness 1 sends back on average over the
+  hemisphere (one bounce, so rather less than more). Everything that is not
+  metal is as before. The albedo of the atlas is the only one a hit has, so
+  this covers every ray (mesh and global distance fields, hardware, the
+  radiosity of the cache itself) and everything that is in the scene through a
+  stand-in (terrain, foliage, Facet fallback meshes), and the water. It is a
+  colour, not a picture: mirrors inside mirrors are step 2.
 - **The sky**: a ray that nothing stops brings back the environment map along
   its direction (`sky_light`), read as wide as the roughness of the surface
   makes its reflection; what the rays hit has the light of the sky from the

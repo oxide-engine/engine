@@ -409,4 +409,66 @@ mod tests {
         assert!(seen(None) && seen(Some(camera)));
         assert!(!seen(Some(capture)));
     }
+
+    const CAPTURE: &str = include_str!("shaders/card_capture.wesl");
+
+    /// `ROUGH_METAL` of the shader.
+    fn rough_metal() -> f32 {
+        let value = CAPTURE.split_once("const ROUGH_METAL: f32 = ").unwrap().1;
+        value.split_once(';').unwrap().0.parse().unwrap()
+    }
+
+    /// `cached_albedo` of the shader, for one channel.
+    fn cached_albedo(base_color: f32, metallic: f32) -> f32 {
+        assert!(CAPTURE.contains("return base_color * (1.0 - metallic) + base_color * (metallic * ROUGH_METAL);"));
+        base_color * (1.0 - metallic) + base_color * (metallic * rough_metal())
+    }
+
+    #[test]
+    fn the_capture_is_a_shader() {
+        wgsl_parse::parse_str(CAPTURE).unwrap_or_else(|error| panic!("{error}"));
+        // It imports nothing: naga reads it as it is.
+        let module = naga::front::wgsl::parse_str(CAPTURE).unwrap_or_else(|error| panic!("{}", error.emit_to_string(CAPTURE)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+    }
+
+    /// The GGX lobe of roughness 1, added up over the directions of the light and of the view.
+    #[test]
+    fn a_rough_metal_sends_back_what_its_lobe_says() {
+        const STEPS: usize = 64;
+        let middle = |i: usize| (i as f64 + 0.5) / STEPS as f64;
+        let alpha2 = 1.0f64;
+        let (mut sum, mut weights) = (0.0, 0.0);
+        for (i, j, k) in (0..STEPS).flat_map(|i| (0..STEPS).flat_map(move |j| (0..STEPS).map(move |k| (i, j, k)))) {
+            let (n_dot_v, n_dot_l, phi) = (middle(i), middle(j), middle(k) * std::f64::consts::TAU);
+            let (sin_v, sin_l) = ((1.0 - n_dot_v * n_dot_v).sqrt(), (1.0 - n_dot_l * n_dot_l).sqrt());
+            let half = bevy::math::DVec3::new(sin_v + sin_l * phi.cos(), sin_l * phi.sin(), n_dot_v + n_dot_l).normalize();
+            let d = half.z * half.z * (alpha2 - 1.0) + 1.0;
+            let distribution = alpha2 / (std::f64::consts::PI * d * d);
+            let smith = |a: f64, b: f64| a * (b * b * (1.0 - alpha2) + alpha2).sqrt();
+            let visibility = 0.5 / (smith(n_dot_l, n_dot_v) + smith(n_dot_v, n_dot_l));
+            sum += distribution * visibility * n_dot_l * std::f64::consts::TAU * n_dot_v;
+            weights += n_dot_v;
+        }
+        let average = sum / weights;
+        assert!((average - f64::from(rough_metal())).abs() < 1e-3, "{average}");
+        assert!((4.0 / 3.0 * (1.0 - std::f32::consts::LN_2) - rough_metal()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_metal_has_a_colour_in_the_cache_and_the_rest_keeps_its_own() {
+        // Gold, as `card_capture.wesl` reads it from the G-buffer.
+        let gold = [1.0, 0.77, 0.34].map(|base| cached_albedo(base, 1.0));
+        assert!(gold.iter().all(|albedo| *albedo > 0.1), "{gold:?}");
+        assert!(gold[0] > gold[1] && gold[1] > gold[2], "{gold:?}");
+        for base in (0..=255).map(|base| (base as f32 / 255.0).powf(2.2)) {
+            // What is no metal is as before, to the bit.
+            assert_eq!(cached_albedo(base, 0.0).to_bits(), (base * (1.0 - 0.0)).to_bits());
+            // Metal only takes away: nothing sends back more than a nonmetal of its colour.
+            for metallic in (1..=255).map(|metallic| metallic as f32 / 255.0) {
+                assert!(cached_albedo(base, metallic) <= base);
+            }
+            assert!(cached_albedo(base, 1.0) < 0.5);
+        }
+    }
 }
