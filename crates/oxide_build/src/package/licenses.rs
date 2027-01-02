@@ -5,7 +5,8 @@
 //! Windows target (build and dev dependencies and proc-macros do not
 //! end up in the executable), collects the SPDX expression of each crate and the
 //! license files the crate publishes (`LICENSE*`, `COPYING*`, `NOTICE*`…),
-//! and writes a single `THIRD_PARTY_LICENSES.txt` with the deduplicated texts.
+//! and writes a single `THIRD_PARTY_LICENSES.txt` with the deduplicated texts. Of the crates of
+//! the engine it takes the `NOTICE*` files: what they adapt from code of others.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -127,6 +128,7 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
         let label = format!("{} {}", pkg.name, pkg.version);
         if pkg.source.is_none() {
             engine.push(format!("{label} ({})", pkg.license.as_deref().unwrap_or("license not stated")));
+            add_texts(&mut texts, &label, license_files(pkg).into_iter().filter(|file| is_notice(file)));
             continue;
         }
         report.crates += 1;
@@ -148,12 +150,7 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
         if files.is_empty() {
             report.without_text.push(label.clone());
         }
-        for file in files {
-            let Ok(text) = std::fs::read_to_string(&file) else { continue };
-            let text = text.replace("\r\n", "\n").trim().to_owned();
-            let name = file.file_name().unwrap().to_string_lossy().into_owned();
-            texts.entry(text).or_insert_with(|| (name, Vec::new())).1.push(label.clone());
-        }
+        add_texts(&mut texts, &label, files);
     }
     report.by_license = by_license.iter().map(|(k, v)| (k.clone(), v.len())).collect();
 
@@ -192,6 +189,20 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
         let _ = writeln!(out, "\n{rule}\n{file} — used by: {}\n{rule}\n\n{text}\n", users.join(", "));
     }
     Ok((out, report))
+}
+
+/// Adds the texts that the crate `label` publishes.
+fn add_texts(texts: &mut BTreeMap<String, (String, Vec<String>)>, label: &str, files: impl IntoIterator<Item = PathBuf>) {
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let text = text.replace("\r\n", "\n").trim().to_owned();
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        texts.entry(text).or_insert_with(|| (name, Vec::new())).1.push(label.to_owned());
+    }
+}
+
+fn is_notice(file: &Path) -> bool {
+    file.file_name().is_some_and(|name| name.to_string_lossy().to_ascii_uppercase().starts_with("NOTICE"))
 }
 
 /// The license files of a crate: `license-file` from the manifest plus those with
@@ -268,5 +279,18 @@ mod tests {
         assert_eq!(report.without_text, ["lib 1.0.0"]);
         assert!(text.contains("engine 1.0.0 (MIT)"));
         assert!(!text.contains("syn"));
+    }
+
+    /// Code of others inside a crate of the engine: its notice goes with the game.
+    #[test]
+    fn the_notices_of_the_engine_are_there() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../oxide_render/Cargo.toml");
+        let engine = Package { manifest_path: manifest, ..pkg("engine", "lib", None) };
+        let node = Node { id: "game".into(), deps: vec![dep("engine", None)] };
+        let meta = Metadata { packages: vec![pkg("game", "bin", None), engine], resolve: Resolve { nodes: vec![node] } };
+        let (text, report) = render(&meta, "game", "Game").unwrap();
+        assert_eq!(report.crates, 0);
+        assert!(text.contains("NOTICE.md — used by: engine 1.0.0"));
+        assert!(text.contains("Permission is hereby granted"));
     }
 }

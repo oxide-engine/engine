@@ -3,6 +3,7 @@
 
 pub mod atlas;
 pub mod bvh;
+pub mod capsules;
 pub mod cards;
 pub mod chunks;
 pub mod made;

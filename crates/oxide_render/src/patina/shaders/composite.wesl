@@ -13,7 +13,7 @@ import bevy_render::view::View;
 
 struct CompositeParams {
     // x: 1 = split screen (left half without Patina); y: 1 = the view has the short-range
-    // occlusion; z: 1 = the gather has lit this view.
+    // occlusion; z: 1 = the gather has lit this view; w: 1 = it has the shadow of the characters.
     flags: vec4<u32>,
     // x: pre-exposure of the cache; y: maximum roughness with traced
     // reflections; z: intensity of the view's environment map (0: none);
@@ -45,6 +45,9 @@ struct CompositeParams {
 // The light the surface gets, for the decals Bevy draws on it (`ViewSurfaceLight` in our copy
 // of `bevy_pbr`): the irradiance over pi without pre-exposure, and the distance of the surface.
 @group(0) @binding(12) var surface_light: texture_storage_2d<rgba16float, write>;
+// The shadow of the characters (`body_shadows.wesl`): how much of the light from all around gets
+// past the bodies near each pixel, which are not in the scene of the gather.
+@group(0) @binding(13) var body_shadows: texture_2d<f32>;
 
 // A direction as Bevy reads its environment map (rotation, then the axes of its
 // cubemaps: see `axes.rs`).
@@ -208,8 +211,15 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     // screen say it, the darker of the two: on what the surface scatters, less on a bright
     // one (the bounces between its own sides fill a crease in), and on what a rough surface
     // mirrors. Not on a traced reflection, whose rays already stop at what is in the way.
-    var open_diffuse = vec3(occlusion);
-    var open_specular = specular_visible(occlusion, roughness, n_dot_v);
+    //
+    // The shadow of the characters comes on top of that of the material, and not of that of the
+    // screen: where a foot stands both have found the same contact.
+    var past_bodies = 1.0;
+    if params.flags.w == 1u {
+        past_bodies = textureLoad(body_shadows, pixel, 0).r;
+    }
+    var open_diffuse = occlusion * ssao_multibounce(past_bodies, base);
+    var open_specular = specular_visible(occlusion * past_bodies, roughness, n_dot_v);
     if params.flags.y == 1u {
         let open = short_range_open(pixel, p, n, size);
         open_diffuse = min(open_diffuse, ssao_multibounce(open, base));

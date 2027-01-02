@@ -226,12 +226,12 @@ menu from that list.
 - `games/sponza` (project `C:\OxideProjects\Sponza`): Patina is on the camera;
   `--no-patina` removes it.
 - `games/patina_test` (project `C:\OxideProjects\PatinaTest`): Cornell box,
-  corridor, emissive panel and 9 Megascans copied from `A:\FabLibraryCache`
+  corridor, emissive panel and 9 scanned assets that are not in the repository
   (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
   loop; `--camera x,y,z,tx,ty,tz` chooses the framing.
 - The Showcase template (`oxide new --template showcase`): `levels/patina.scn.ron`
   is the same Cornell box, corridor, emissive panel, glossy floor and chrome
-  sphere as `patina_test`, without the Megascans (their licence keeps them out
+  sphere as `patina_test`, without the scanned assets (their licence keeps them out
   of the repository), plus coloured cubes around the emissive panel. It is the
   scene to show and to keep working as Patina changes; `patina_test` stays the
   bench.
@@ -340,7 +340,7 @@ Differences from the specification (to review when needed):
   traces. The coarse mips for streaming will come with Facet.
 - **Sign** from the normal of the closest triangle (pseudo-normal on
   edges/vertices), not from counting rays on back faces. Open meshes
-  and vegetation have noisy signs: it shows on the Megascans plants.
+  and vegetation have noisy signs: it shows on scanned plants.
 - **Bake at first use** while a game is developed, **with the package** for who plays it
   (`core::made`, `oxide_import::fields`): the archive has one file (`oxide/patina.oxfields`: a table
   and then the fields and the cards, read one by one) with those of the models with virtual
@@ -1042,7 +1042,7 @@ Differences from the specification:
 - no hit lighting (R08-13).
 
 Separate problems, not Patina's:
-- In the Megascans the import does not produce the `_H` (height) textures that the glTF
+- In the scanned assets the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
 
 ## The light of the sky
@@ -1094,6 +1094,25 @@ The final gather has a probe every 16 pixels and distance fields with voxels of 
 Why not Bevy's SSAO for this: its radius is in metres, one for the whole view, so near the camera it repeats what the gather has and far away it sees nothing; its bias on open surfaces would dim all of Patina's light; and it costs more (measured below). A camera without Patina still gets it.
 
 A game without rendering settings (no Sky, no `RenderSettings`) adds the component to its camera by itself. Limits: no temporal filter of its own (with TAA or TSR the pattern changes at every frame and they average it; without, the 4×4 average is all there is), no bent normal (the irradiance and the specular occlusion use the scalar), nothing on forward and translucent materials.
+
+## Characters
+
+Patina's scene is made of meshes that keep the shape they were modelled with. A mesh with a skin does not: until 2 January 2027 it entered the distance fields, the cards and the ray tracing copies in its pose at rest, arms wide, and where its node was, not where its joints had taken it. The rays that left its real surface could start inside that shape, and its light and its shade were those of something else in another place. A character in the shade looked glued on.
+
+- **A mesh with a skin is not in the scene** (`KeepsItsShape` in `scene.rs`, for the list of the instances, the bakes and the ray tracing copies). If the skin is added or taken off later, the scene follows. So a character throws no colour on what is around it, and a traced reflection shows it only where it is on the screen. One with morph targets and no skin stays: it is where its node says, and its shape at rest is close to what is seen of it.
+- **Its shadow comes from capsules on its bones** (`body_shadows.rs`, `core/capsules.rs`, `body_shadows.wesl`). Each joint has the capsule that fits the surface it moves, clothes included; then the neighbours that lose the least shape become one until there are 15 at most, so the fingers end up in a hand. It is done once per model, on a thread of its own, from the vertices, their weights and the matrices of the skin at rest. All the meshes with a skin on the same joints (body, head, clothes) are one body.
+- **At every frame** the capsules follow the `GlobalTransform` of their joints, for the 64 characters nearest to the cameras within 40 m. Those at the edge have less of their shadow, so none appears all at once; the log says it once when there are more than 64. A view draws only those whose shadow can be in its picture and that are on its render layers.
+- **How much light a capsule hides** has a closed form: no rays, no history, no noise when a leg moves. It is the share of the hemisphere of the surface, weighted by the cosine, within a hundredth of an integral ray by ray (test). The shadow falls away from where the light mostly comes from: the screen probes of the gather know it (their SH), averaged over some frames, and the share is scaled by the light that comes from the side of the capsule. At Low quality there are no screen probes and the light counts as even.
+- **The composite** multiplies what a surface scatters, and what a rough one mirrors, by what gets past the bodies, with the multi-bounce fit of the other occlusions. It is on top of the occlusion of the material. With the short-range occlusion the darker of the two counts: where a foot stands both have found the same contact. Not on traced reflections, and never on the direct light.
+- **On itself a body keeps half of its shadow**: a capsule around loose clothes reaches past the limb, and in full an arm would leave a black stain on its own coat.
+- **From afar one capsule stands for all of them**, with the radius that hides as much. The shadow ends at four times the radius of the body, about four metres for a person, where a hundredth of the light is hidden.
+- **Cost**: nothing without characters near the camera. With them, a tile of 8×8 pixels reads its depths and looks at the bodies once; only the pixels that a shadow can reach work out the capsules. Not measured yet.
+
+`r.patina.character_shadows` is the strength (1, 0 off; off at `sg.gi` Low). A mesh with `NotShadowCaster` has no shadow here either (the arms of a first-person view, a ghost), nor has one with a translucent material.
+
+Limits: a mesh whose vertices are only on the GPU cannot be fitted; a big hollow thing with a skin (a house with skinned doors) is filled by its capsules; fingers and swords leave no outline; the light of lamps without shadow maps is not touched; the fog and the translucent materials do not see these shadows.
+
+The fit and the closed form are adapted from code under the MIT license: see `crates/oxide_render/NOTICE.md`, which `oxide-package` puts among the licenses of a game.
 
 ## Facet models and foliage (issue #25)
 
