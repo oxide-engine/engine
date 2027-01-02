@@ -8,9 +8,18 @@
 //! - `sg.overall` sets all the groups, always with the "scalability" source: a
 //!   group set by hand (user file, command line, session) stays.
 //! - An `r.*` set by hand wins over the group by the priority of the sources.
+//!
+//! A project can say its own values, and a level never makes what it chose worse:
+//!
+//! - what it says for a level ([`ProjectLevels`], `[scalability.ultra]`) is what that level
+//!   gives, whatever the table says. It goes for any variable: those of the table follow
+//!   their group, the others `sg.overall`;
+//! - what it says for all of them (`[cvars]`) holds from High up. Below High the level can
+//!   only make it lighter: the lighter of the two holds ([`gives`]).
 
 use bevy::prelude::*;
-use oxide_cvar::{CvarAppExt, CvarHelp, CvarRegistry, CvarSource, reset_cvar, set_cvar};
+use bevy::platform::collections::HashSet;
+use oxide_cvar::{CvarAppExt, CvarHelp, CvarKind, CvarRegistry, CvarSource, CvarValue, reset_cvar, set_cvar};
 
 /// The level of a group. High is the engine defaults ([`ScalabilityLevel::START`]).
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -155,6 +164,77 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Water, "r.water.wakes", ["0", "1", "1", "1"]),
 ];
 
+/// The variables of [`TABLE`] for which 0 is not the least but no limit at all.
+const ZERO_IS_NO_LIMIT: &[&str] = &["r.clouds.max_distance"];
+
+/// What the project says of the variables at each level (`[scalability.low]` to
+/// `[scalability.ultra]` of the project file), names and values. Given before the first frame.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct ProjectLevels(pub [Vec<(String, String)>; 4]);
+
+impl ProjectLevels {
+    fn is_empty(&self) -> bool {
+        self.0.iter().all(Vec::is_empty)
+    }
+
+    fn at(&self, level: ScalabilityLevel, name: &str) -> Option<&str> {
+        self.0[level as usize].iter().find(|(known, _)| known == name).map(|(_, value)| value.as_str())
+    }
+
+    /// Those that no group has: they follow `sg.overall`.
+    fn without_a_group(&self) -> HashSet<String> {
+        let of_a_group = |name: &str| TABLE.iter().any(|(_, known, _)| *known == name) || name.starts_with("sg.");
+        self.0.iter().flatten().map(|(name, _)| name.clone()).filter(|name| !of_a_group(name)).collect()
+    }
+
+    /// Takes away, and says, what no level can give.
+    fn check(&mut self, registry: &CvarRegistry) {
+        for (level, values) in ScalabilityLevel::ALL.iter().zip(&mut self.0) {
+            values.retain(|(name, _)| {
+                let known = registry.contains(name) && name != "sg.overall";
+                if !known {
+                    warn!("the project gives a value to {name} at the level {}: there is no such console variable", level.name());
+                }
+                known
+            });
+        }
+    }
+}
+
+/// How fine a value of a variable is: the larger the finer. None for a text.
+fn fineness(name: &str, kind: &CvarKind, value: &CvarValue) -> Option<f64> {
+    let rank = |value: &CvarValue| match value {
+        CvarValue::Bool(on) => Some(f64::from(u8::from(*on))),
+        CvarValue::Int(0) | CvarValue::Float(0.0) if ZERO_IS_NO_LIMIT.contains(&name) => Some(f64::INFINITY),
+        CvarValue::Int(value) => Some(*value as f64),
+        CvarValue::Float(value) => Some(*value),
+        CvarValue::Enum(variant) => match kind {
+            CvarKind::Enum { variants } => variants.iter().position(|known| known == variant).map(|index| index as f64),
+            _ => None,
+        },
+        CvarValue::String(_) => None,
+    };
+    // Of some less is finer: an error, the size of a texel.
+    let falls = TABLE.iter().find(|(_, known, _)| *known == name).is_some_and(|(.., values)| {
+        let of = |level: ScalabilityLevel| kind.parse(values[level as usize]).ok().and_then(|value| rank(&value));
+        of(ScalabilityLevel::Low) > of(ScalabilityLevel::Ultra)
+    });
+    rank(value).map(|rank| if falls { -rank } else { rank })
+}
+
+/// What a level gives to a variable. None: nothing, and what the project says for every level
+/// holds, or the default. `engine` is the value of the table, if there is one.
+fn gives(registry: &CvarRegistry, levels: &ProjectLevels, name: &str, level: ScalabilityLevel, engine: Option<&str>) -> Option<String> {
+    if let Some(value) = levels.at(level, name) {
+        return Some(value.to_owned());
+    }
+    let engine = engine.filter(|_| level != ScalabilityLevel::START)?;
+    let Some(chosen) = registry.value_from(name, CvarSource::Project) else { return Some(engine.to_owned()) };
+    let kind = registry.kind(name)?;
+    let lighter = fineness(name, kind, &kind.parse(engine).ok()?) < fineness(name, kind, chosen);
+    (level < ScalabilityLevel::START && lighter).then(|| engine.to_owned())
+}
+
 pub(crate) fn build(app: &mut App) {
     app.register_type::<ScalabilityGroups>()
         .register_type::<ScalabilityLevel>()
@@ -162,51 +242,63 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(PreUpdate, apply_groups);
 }
 
+/// What [`apply_groups`] did last.
+#[derive(Default)]
+pub struct Applied {
+    groups: ScalabilityGroups,
+    /// `None` before the first time.
+    levels: Option<ProjectLevels>,
+}
+
 /// Brings the changed levels into the variables. It starts from High: at start nothing
-/// is written until a group goes up or down.
-pub fn apply_groups(world: &mut World, mut applied: Local<ScalabilityGroups>) {
+/// is written until a group goes up or down, but for what the project says of High.
+pub fn apply_groups(world: &mut World, mut applied: Local<Applied>) {
     let Some(groups) = world.get_resource::<ScalabilityGroups>().cloned() else {
         return;
     };
-    if groups == *applied {
+    let mut all = false;
+    if applied.levels.is_none() {
+        let mut levels = world.get_resource::<ProjectLevels>().cloned().unwrap_or_default();
+        levels.check(world.resource::<CvarRegistry>());
+        all = !levels.is_empty();
+        applied.levels = Some(levels);
+    }
+    if groups == applied.groups && !all {
         return;
     }
-    if groups.overall != applied.overall {
+    let Applied { groups: before, levels: Some(levels) } = &*applied else { return };
+    if all || groups.overall != before.overall {
         for group in Group::ALL {
-            let result = match groups.overall {
-                ScalabilityLevel::START => reset_cvar(world, group.cvar(), CvarSource::Scalability).map(|_| ()),
-                level => set_cvar(world, group.cvar(), level.name(), CvarSource::Scalability).map(|_| ()),
-            };
-            if let Err(err) = result {
-                warn!("sg.overall: {err}");
-            }
+            write(world, levels, group.cvar(), groups.overall, Some(groups.overall.name()), "sg.overall");
+        }
+        for name in levels.without_a_group() {
+            write(world, levels, &name, groups.overall, None, "sg.overall");
         }
     }
     // The groups after `sg.overall`, which may have just changed them.
     let groups = world.resource::<ScalabilityGroups>().clone();
     for group in Group::ALL {
         let level = group.level(&groups);
-        if level != group.level(&applied) {
-            apply_group(world, group, level);
+        if all || level != group.level(before) {
+            for (_, name, values) in TABLE.iter().filter(|(owner, ..)| *owner == group) {
+                // Patina's variables exist only with its plugin.
+                if world.resource::<CvarRegistry>().contains(name) {
+                    write(world, levels, name, level, Some(values[level as usize]), group.cvar());
+                }
+            }
         }
     }
-    *applied = groups;
+    applied.groups = groups;
 }
 
-/// Writes (or at High removes) the variables of a group.
-fn apply_group(world: &mut World, group: Group, level: ScalabilityLevel) {
-    for (_, name, values) in TABLE.iter().filter(|(owner, ..)| *owner == group) {
-        // Patina's variables exist only with its plugin.
-        if !world.resource::<CvarRegistry>().contains(name) {
-            continue;
-        }
-        let result = match level {
-            ScalabilityLevel::START => reset_cvar(world, name, CvarSource::Scalability).map(|_| ()),
-            level => set_cvar(world, name, values[level as usize], CvarSource::Scalability).map(|_| ()),
-        };
-        if let Err(err) = result {
-            warn!("{}: {err}", group.cvar());
-        }
+/// Writes (or takes away) what a level gives to a variable.
+fn write(world: &mut World, levels: &ProjectLevels, name: &str, level: ScalabilityLevel, engine: Option<&str>, who: &str) {
+    let result = match gives(world.resource::<CvarRegistry>(), levels, name, level, engine) {
+        Some(value) => set_cvar(world, name, &value, CvarSource::Scalability).map(|_| ()),
+        None => reset_cvar(world, name, CvarSource::Scalability).map(|_| ()),
+    };
+    if let Err(err) = result {
+        warn!("{who}: {err}");
     }
 }
 
@@ -282,13 +374,80 @@ mod tests {
         }
     }
 
-    /// Above the defaults too, and over the project's values, as below them.
+    /// Every variable goes one way from Low to Ultra, and the other way for none: what is
+    /// lighter than what a project chose is told from that.
+    #[test]
+    fn a_level_is_never_coarser_than_the_one_below() {
+        let app = app();
+        let registry = app.world().resource::<CvarRegistry>();
+        for (_, name, values) in TABLE {
+            let kind = registry.kind(name).unwrap();
+            let fine: Vec<f64> = values.iter().map(|value| fineness(name, kind, &kind.parse(value).unwrap()).unwrap()).collect();
+            assert!(fine.is_sorted() && fine[0] < fine[3], "{name}: {fine:?}");
+        }
+    }
+
+    /// What the project chose for every level is not made worse, nor better behind its back; a
+    /// player who picks less gets less.
+    #[test]
+    fn a_level_makes_what_the_project_chose_lighter_and_never_worse() {
+        // Finer than the engine at every level; lighter than it at most; off.
+        let project = [("r.shadows.virtual_moving_error", "1"), ("r.clouds.max_steps", "40"), ("r.clouds.max_distance", "20000"), ("r.water.wakes", "0"), ("sg.gi", "Medium")];
+        for (level, expected) in [
+            ("Low", ["4", "24", "15000", "0", "Low"]),
+            ("Medium", ["4", "40", "20000", "0", "Medium"]),
+            ("High", ["1", "40", "20000", "0", "Medium"]),
+            ("Ultra", ["1", "40", "20000", "0", "Medium"]),
+        ] {
+            let mut app = app();
+            for (name, value) in project {
+                set_cvar(app.world_mut(), name, value, CvarSource::Project).unwrap();
+            }
+            set_cvar(app.world_mut(), "sg.overall", level, CvarSource::Runtime).unwrap();
+            app.update();
+            for ((name, _), expected) in project.iter().zip(expected) {
+                assert_eq!(info(&app, name).value.as_deref(), Some(expected), "{name} at {level}");
+            }
+            // What it does not name is the engine's.
+            let pool = ["1024", "1536", "2048", "4096"][ScalabilityLevel::ALL.iter().position(|known| known.name() == level).unwrap()];
+            assert_eq!(info(&app, "r.shadows.virtual_pool_pages").value.as_deref(), Some(pool), "{level}");
+        }
+    }
+
+    #[test]
+    fn a_project_says_what_each_level_gives() {
+        let mut app = app();
+        let say = |values: &[(&str, &str)]| values.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect::<Vec<_>>();
+        app.insert_resource(ProjectLevels([
+            say(&[("r.shadows.virtual_moving_error", "3"), ("r.screen_percentage", "50")]),
+            vec![],
+            say(&[("r.clouds.max_steps", "90"), ("r.nothing", "1")]),
+            say(&[("r.shadows.virtual_moving_error", "1.5"), ("sg.water", "High")]),
+        ]));
+        set_cvar(app.world_mut(), "r.shadows.virtual_moving_error", "1", CvarSource::Project).unwrap();
+        let mut at = |level: &str| {
+            set_cvar(app.world_mut(), "sg.overall", level, CvarSource::Runtime).unwrap();
+            app.update();
+            ["r.shadows.virtual_moving_error", "r.clouds.max_steps", "r.screen_percentage", "sg.water"].map(|name| info(&app, name).value.unwrap())
+        };
+        // At High from the first frame, though no group has changed.
+        assert_eq!(at("High"), ["1", "90", "0", "High"]);
+        assert_eq!(at("Low"), ["3", "24", "50", "Low"]);
+        assert_eq!(at("Medium"), ["4", "48", "0", "Medium"]);
+        assert_eq!(at("Ultra"), ["1.5", "256", "0", "High"]);
+        assert_eq!(at("High"), ["1", "90", "0", "High"]);
+        // Those of a group follow it, and the player has the last word.
+        set_cvar(app.world_mut(), "sg.shadows", "Ultra", CvarSource::Runtime).unwrap();
+        app.update();
+        assert_eq!(info(&app, "r.shadows.virtual_moving_error").value.as_deref(), Some("1.5"));
+        set_cvar(app.world_mut(), "r.shadows.virtual_moving_error", "2", CvarSource::User).unwrap();
+        assert_eq!(info(&app, "r.shadows.virtual_moving_error").value.as_deref(), Some("2"));
+    }
+
+    /// Above the defaults too, where the project says nothing.
     #[test]
     fn ultra_goes_above_the_defaults() {
         let mut app = app();
-        set_cvar(app.world_mut(), "r.clouds.max_steps", "100", CvarSource::Project).unwrap();
-        app.update();
-        assert_eq!(app.world().resource::<RenderScalability>().clouds.max_steps, 100, "the project's value at the start");
         set_cvar(app.world_mut(), "sg.overall", "Ultra", CvarSource::Runtime).unwrap();
         app.update();
         let scalability = app.world().resource::<RenderScalability>();
@@ -340,7 +499,7 @@ mod tests {
         assert!(!scalability.clouds.shadows);
         assert_eq!(scalability.shadows.directional_map_size, 2048);
         assert_eq!(info(&app, "sg.shadows").value.as_deref(), Some("Ultra"));
-        // The project's value applies again at High.
+        // The project's value applies again at High: at Low the level is lighter.
         set_cvar(app.world_mut(), "r.height_fog.max_steps", "100", CvarSource::Project).unwrap();
         assert_eq!(app.world().resource::<RenderScalability>().height_fog.max_steps, 12);
         set_cvar(app.world_mut(), "sg.overall", "High", CvarSource::Runtime).unwrap();

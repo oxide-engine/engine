@@ -193,6 +193,7 @@ The components are `Reflect`: they show up in the inspector and are saved in sce
 | `Sensor` | Trigger: does not block. Events arrive as `TriggerEntered { sensor, other }` and `TriggerExited` messages. |
 | `CollisionLayers` | 32-bit `memberships` and `filters`. Two colliders touch if each belongs to a layer that the other filters in. Characters follow it too. |
 | `Velocity` | `linear`, `angular`. Reports the velocity after every step; when the game writes it, it takes effect from the next step. |
+| `Forces` | Forces and impulses of the game, for one step: `add_force_at(force, point)`, `add_impulse`, `add_torque`… After every step it reports the mass, the centre of mass and the velocity of any point of the body (`velocity_at`). |
 | `NoCollision` | The model of this entity brings no collision of its own (see below). |
 
 The physics step is the `PhysicsSystems` set in `FixedUpdate`. Fixed-step
@@ -340,6 +341,28 @@ character moves and turns with it before its own step. Kinematic floors are held
 controller, which would otherwise add their speed a second time. The velocity in `CharacterState` is the character's own,
 without the floor's. A `Sensor` notices characters and other kinematic bodies too, so a walking character sets
 off a volume.
+
+### Moving a body
+
+A `Transform` written by the game moves the body there, and the body keeps the speed it had. `Forces` knows from the next
+step on: the centre of mass goes along with the body, and so does a `Velocity` the game wrote.
+
+To put a body back (a new game, a respawn, a car on its wheels again) there is `place_body`, which takes a place of the
+world whatever the body hangs from:
+
+```rust
+commands.entity(car).place_body(start.translation, start.rotation);
+```
+
+The body is there as if it had always been: at rest, without the forces added in this step, and not drawn on its way from
+where it was. It goes for every kind of `RigidBody` and for characters, and the scale stays as it is. With the `World` at
+hand it is `physics::place_body(world, car, position, rotation)`. In Tarsia:
+
+```
+Physics.place(car, position, rotation)   // the rotation can be left out: it stays as it is
+```
+
+A script asks for it: the body is there from the next step.
 
 ### Fixed step and interpolation
 

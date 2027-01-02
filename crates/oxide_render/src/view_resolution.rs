@@ -11,9 +11,10 @@ use bevy::anti_alias::taa::{TemporalAntiAliasHistoryTextures, TemporalAntiAliasP
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::{CompositingSpace, NormalizedRenderTarget};
 use bevy::core_pipeline::FullscreenShader;
-use bevy::core_pipeline::schedule::Core3d;
+use bevy::core_pipeline::schedule::{Core2d, Core3d};
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::diagnostic::FrameCount;
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::camera::{ExtractedCamera, MipBias, TemporalJitter};
@@ -27,11 +28,11 @@ use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSyst
 use crate::patina::surface_cache::PatinaInternal;
 use crate::scalability::RenderScalability;
 use crate::settings::RenderInternal;
-use crate::temporal_upscale::{OutputTarget, TemporalUpscale, jitter};
+use crate::temporal_upscale::{DrawsOnTop, OutputTarget, TemporalUpscale, UpscaleReady, jitter};
 
 /// How much of the window resolution is really drawn, per side:
 /// 0.5 means a quarter of the pixels. It applies to all cameras that draw
-/// on the same target.
+/// on the same target, but for the 2D ones over a picture that is upscaled over time.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq, ExtractComponent)]
 #[reflect(Component, Clone, PartialEq)]
 #[extract_app(RenderApp)]
@@ -145,22 +146,58 @@ type Shrunk = (
     Option<&'static mut MipBias>,
     Option<&'static TemporalAntiAliasing>,
     Option<&'static TemporalUpscale>,
+    Has<DrawsOnTop>,
 );
 
-fn shrink(mut commands: Commands, mut cameras: Query<Shrunk>, scales: Res<TargetScales>, frame: Res<FrameCount>) {
-    let mut on_target: HashMap<NormalizedRenderTarget, u32> = HashMap::default();
-    for target in cameras.iter().filter_map(|camera| camera.1.target.clone()) {
-        *on_target.entry(target).or_default() += 1;
+/// The cameras that are upscaled over time, by their target: one with what was drawn before
+/// to use, as large as the target, and the only one that draws the world there. The 2D ones
+/// that come after it draw over the picture when it is large already.
+fn upscaled_over_time(cameras: &Query<Shrunk>, shrinks: &TargetScales, mut ready: UpscaleReady) -> HashMap<NormalizedRenderTarget, Entity> {
+    let mut found = HashMap::default();
+    for (entity, camera, view, _, _, taa, ..) in cameras {
+        let Some(target) = camera.target.as_ref().filter(|_| taa.is_some() && camera.viewport.is_none() && camera.physical_target_size.is_some()) else {
+            continue;
+        };
+        let (mut alone, mut covered) = (true, false);
+        for (_, other, ..) in cameras.iter().filter(|other| other.0 != entity && other.1.target.as_ref() == Some(target)) {
+            if other.schedule == Core2d.intern() && other.order > camera.order {
+                covered = true;
+            } else {
+                alone = false;
+            }
+        }
+        if !alone && shrinks.0.contains_key(target) {
+            info_once!("temporal upscaling: two cameras draw the world in the same window, and their picture is enlarged at the end instead");
+        }
+        if alone && (!covered || ready.ready(view.target_format)) {
+            found.insert(target.clone(), entity);
+        }
     }
-    for (entity, mut camera, mut view, sampled, textures, taa, upscaled) in &mut cameras {
+    found
+}
+
+fn shrink(mut commands: Commands, mut cameras: Query<Shrunk>, scales: Res<TargetScales>, frame: Res<FrameCount>, ready: UpscaleReady) {
+    let over_time_on = upscaled_over_time(&cameras, &scales, ready);
+    for (entity, mut camera, mut view, sampled, textures, taa, upscaled, was_on_top) in &mut cameras {
         let scale = camera.target.as_ref().and_then(|target| scales.0.get(target)).copied();
-        // Alone on its target and as large as it, with what was drawn before to use.
-        let alone = camera.viewport.is_none() && camera.target.as_ref().is_some_and(|target| on_target.get(target) == Some(&1));
-        let over_time = taa.zip(camera.physical_target_size).filter(|_| alone);
+        let upscaled_there = camera.target.as_ref().and_then(|target| over_time_on.get(target)).copied();
+        let over_time = taa.zip(camera.physical_target_size).filter(|_| upscaled_there == Some(entity));
+        let on_top = camera.physical_target_size.filter(|_| scale.is_some() && upscaled_there.is_some_and(|under| under != entity));
         // The picture of the window must be let go before the window changes size.
         let mut commands = commands.entity(entity);
         if upscaled.is_some() {
             commands.remove::<OutputTarget>();
+        }
+        match on_top {
+            // In all the pixels of the window.
+            Some(size) => {
+                commands.insert(DrawsOnTop::new(size));
+                continue;
+            }
+            None if was_on_top => {
+                commands.remove::<DrawsOnTop>();
+            }
+            None => {}
         }
         match over_time {
             Some((taa, output)) => {
@@ -232,7 +269,7 @@ fn init_layout(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Re
 /// Bevy upscales the image in blocks: here it is passed again with a bicubic
 /// filter, which keeps the edges sharp.
 fn enlarge(
-    view: ViewQuery<(&ViewTarget, &ExtractedCamera, &ViewResolution, Option<&ResolvedCompositingSpace>)>,
+    view: ViewQuery<(&ViewTarget, &ExtractedCamera, &ViewResolution, Option<&ResolvedCompositingSpace>), Without<DrawsOnTop>>,
     layout: Option<Res<EnlargeLayout>>,
     mut pipelines: ResMut<EnlargePipelines>,
     cache: Res<PipelineCache>,
@@ -286,7 +323,6 @@ fn enlarge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::schedule::ScheduleLabel;
     use bevy::render::view::RetainedViewEntity;
 
     #[test]
@@ -333,20 +369,20 @@ mod tests {
     }
 
     #[test]
-    fn the_frames_before_are_used_only_with_temporal_antialiasing_and_one_camera() {
+    fn the_frames_before_are_used_only_with_temporal_antialiasing_and_one_camera_of_the_world() {
         let window = NormalizedRenderTarget::None { width: 1500, height: 900 };
         let mut app = App::new();
         app.insert_resource(FrameCount(7)).add_systems(Update, shrink);
         app.insert_resource(TargetScales([(window.clone(), 0.5)].into_iter().collect()));
-        let camera = |app: &mut App| {
+        let camera_of = |app: &mut App, order, schedule| {
             let size = Some(UVec2::new(1500, 900));
             let camera = ExtractedCamera {
                 target: Some(window.clone()),
                 physical_viewport_size: size,
                 physical_target_size: size,
                 viewport: None,
-                schedule: Core3d.intern(),
-                order: 0,
+                schedule,
+                order,
                 output_mode: default(),
                 msaa_writeback: default(),
                 clear_color: default(),
@@ -366,6 +402,7 @@ mod tests {
             };
             app.world_mut().spawn((camera, view, TemporalJitter::default(), MipBias(-1.0))).id()
         };
+        let camera = |app: &mut App| camera_of(app, 0, Core3d.intern());
         let first = camera(&mut app);
         app.update();
         let size = |app: &App| app.world().get::<ExtractedCamera>(first).unwrap().physical_target_size;
@@ -394,8 +431,23 @@ mod tests {
         assert_eq!(size(&app), Some(output));
         assert_eq!(app.world().get::<MipBias>(first).unwrap().0, -1.0);
         assert!(app.world().get::<TemporalAntiAliasing>(first).is_none(), "ours at every resolution");
+
+        // An interface over it does not count, and keeps every pixel of the window.
+        app.insert_resource(TargetScales([(window.clone(), 0.5)].into_iter().collect()));
+        let interface = camera_of(&mut app, 1, Core2d.intern());
+        assert_eq!(frame(&mut app, 22), Some(TemporalUpscale { output, frame: 22, reset: false }));
+        let of_the_interface = |app: &App| app.world().get::<ExtractedCamera>(interface).unwrap().physical_target_size;
+        assert_eq!((size(&app), of_the_interface(&app)), (Some(UVec2::new(750, 450)), Some(output)));
+        assert!(app.world().get::<DrawsOnTop>(interface).is_some() && app.world().get::<DrawsOnTop>(first).is_none());
+        // Under it, it would be drawn in the small picture.
+        app.world_mut().get_mut::<ExtractedCamera>(interface).unwrap().order = -1;
+        assert_eq!(frame(&mut app, 23), None);
+        assert_eq!(of_the_interface(&app), Some(UVec2::new(750, 450)));
+        assert!(app.world().get::<DrawsOnTop>(interface).is_none());
+        app.world_mut().despawn(interface);
+        assert!(frame(&mut app, 24).is_some());
         camera(&mut app);
-        assert_eq!(frame(&mut app, 22), None, "two cameras on the window");
+        assert_eq!(frame(&mut app, 25), None, "two cameras draw the world on the window");
     }
 
     #[test]

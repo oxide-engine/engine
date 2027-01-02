@@ -161,8 +161,9 @@ How they combine:
 
 - at High a group does not write its values but removes them: the
   default or the project's value applies again;
-- at the other levels the group wins over the project's `[cvars]`, but an `r.*` set
-  in `Saved/cvars.toml`, with `--set` or in the session wins over the group;
+- at the other levels the group writes them, but for what the project chose
+  ([below](#the-values-of-a-project)); an `r.*` set in `Saved/cvars.toml`, with
+  `--set` or in the session wins over the group;
 - `sg.overall` sets the groups with the same source: a group set by
   hand (for example `sg.shadows High` while `sg.overall` is `Low`) stays;
 - a player who picks Ultra in the settings of the game (`GameSettings`) also sets
@@ -170,6 +171,49 @@ How they combine:
 
 For example, in the project: `"sg.overall" = "Medium"` in `[cvars]`; for a
 player: `--set sg.volumetrics=Low`.
+
+### The values of a project
+
+A project says in its file the values it wants, for every level and for each:
+
+```toml
+[cvars]
+"r.shadows.virtual_moving_error" = 1
+
+[scalability.low]
+"r.shadows.virtual_moving_error" = 3
+"r.screen_percentage" = 50
+
+[scalability.ultra]
+"r.patina.distance_field_mib" = 192
+```
+
+For each variable the first of these that has a value decides:
+
+1. the player: the session, `--set`, `Saved/cvars.toml`;
+2. `[scalability.<level>]` of the project, at that level;
+3. below High, the lighter of `[cvars]` of the project and the engine's table;
+4. from High up, `[cvars]` of the project;
+5. the engine's table, and the default.
+
+So a level never makes worse what a project chose, and who picks Low still gets something
+lighter. Nor does Ultra make finer what the project named: a game that turns something off in
+`[cvars]` has it off at Ultra too. What Ultra is to add goes in `[scalability.ultra]`.
+
+"Lighter" is towards the value of Low in the table, whichever way that is: 4 is lighter than 1
+for an error, 24 than 128 for the steps. The levels `sg.*` themselves go by the same rule
+(`"sg.gi" = "Medium"` in `[cvars]` keeps global illumination from going beyond Medium).
+
+The variables of the table follow their own group, `sg.shadows` say; any other variable can
+be in a level too, and follows `sg.overall`. A name that does not exist ends up in the log.
+
+They are edited in the file, in **Edit › Project Settings… › Quality**, or from outside:
+
+```powershell
+oxide editor project.set key=scalability.ultra value="r.patina.distance_field_mib = 192"
+```
+
+and hold from the next start of the game. The packaged game has them in its archive.
 
 The other Patina variables are not quality levels and stay out of the
 groups: `r.patina.radiance_cache` (turning it off costs more),
@@ -259,8 +303,9 @@ In the project, the `.oxideprj` file:
 radiance_cache = true
 ```
 
-Packaging writes them in the archive of the game, so a shipped game starts with the same
-values; `--set` still wins over them.
+Packaging writes them in the archive of the game, with those of each quality level
+([above](#the-values-of-a-project)), so a shipped game starts with the same values; `--set`
+still wins over them.
 
 `Saved/cvars.toml` has the same format without the `[cvars]` section; the
 `.gitignore` of new projects excludes it. A broken file, an unknown name
@@ -336,7 +381,7 @@ that has one applies.
 |---|---|
 | `Default` | the resource's value at registration |
 | `Project` | `[cvars]` section of the project file |
-| `Scalability` | `sg.*` quality groups |
+| `Scalability` | the quality levels: `[scalability.*]` of the project, or the `sg.*` groups where `[cvars]` lets them ([which](#the-values-of-a-project)) |
 | `User` | `Saved/cvars.toml` (local, excluded from git) |
 | `CommandLine` | `--set name=value` |
 | `Runtime` | console, control API, BRP |

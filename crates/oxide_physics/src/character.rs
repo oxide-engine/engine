@@ -229,6 +229,13 @@ pub(crate) struct CharacterSync {
     pub(crate) astray: Vec3,
 }
 
+impl CharacterSync {
+    /// The game put it here, at rest: nothing of before is drawn or taken for a teleport.
+    pub(crate) fn placed(&mut self, at: &Transform) {
+        *self = Self { written: Some(at.translation), turned: Some(at.rotation), ..default() };
+    }
+}
+
 /// The picture is drawn more often than the fixed step runs, so a character
 /// drawn where the last step left it moves in jumps. Between two steps it is
 /// shown part of the way from the step before to the last one.

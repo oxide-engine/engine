@@ -1,6 +1,6 @@
 # Virtual shadow maps for the sun
 
-Design and state of the work for [issue #195](https://gitlab.altercode.dev/altercode/oxideengine/-/issues/195).
+Design and state of the work for issue #195.
 Related: #184 (the shadows of the sun over distance), #66 (a lighting pass of our own), #173.
 
 Status: **on by default** (`r.shadows.virtual`), but at the Low level of the shadows, where the cascades cost no more and
@@ -166,9 +166,12 @@ like the finest ones, and is not drawn. Not at Ultra.
 cascades. A page is kept while the camera goes, so here its level says it: a plant is in the levels that are read from
 nearer than its reach (`vsm_plant_texel` in `cull.wesl`), and its shadow ends where one of them does.
 
-**An object that has moved once is told apart for good** (`ExtractedInstance::moved`, found
-by itself): it is written at every frame and drawn into the pages of what moves, at rest too. Putting it back into the
-pages that stand still when it rests would mean drawing them again.
+**An object that has moved is told apart until it has rested** (`ExtractedInstance::moved`, found by itself): it is
+written at every frame and drawn into the pages of what moves. Putting it back into the pages that stand still means
+drawing them again, and once more when it goes, so it waits (`Rest`): two seconds at 60 frames per second, and twice as
+long each time it moves again soon after. What starts and stops every second stays among what moves. At most 64 a frame go
+back, drawn over what the pages hold in the same frame as anything that appears. A place written again with another last
+digit is the same place (`same_place`).
 
 ### Bevy's meshes that move
 
@@ -176,8 +179,12 @@ A page drawn once keeps what Bevy drew into its square then: a character would l
 Bevy's meshes are told apart as Facet's instances are (`virtual_shadows/movers.rs`, in the main world):
 
 - A mesh **moves** when it has a skin, morph targets or a graph material that changes its outline by itself, or has
-  moved since it was first seen. It is told apart for good, with a mark of the engine's own that no level is saved with
-  (`Moves`). A game may put `MovesShadow` on a mesh whose vertices move in a shader of its own.
+  moved and not rested since. It is told apart with a mark of the engine's own that no level is saved with (`Moves`). A
+  game may put `MovesShadow` on a mesh whose vertices move in a shader of its own.
+- A mesh that has **rested**, as long as Facet's instances have to, goes back among those that stand still. Bevy draws
+  those pages in their turn and not at once, so meanwhile the mesh is in both kinds of squares, and its shadow is never
+  missing nor darker. They go back in lots: what is near together is one box, a lot is 64 boxes at most, and the next
+  waits until every page of the one before is drawn (`Settling`). A heap of a thousand crates is a few boxes.
 - A mesh **stands still** otherwise, and the place it was seen in is kept on it (`StandsAt`). When it appears, is
   hidden, goes away, changes, stops casting, or moves for the first time, the pages under its box are drawn again.
 - `ShadowStandsStill` is for a mesh whose entity moves while what it draws does not: the patches of the terrain,

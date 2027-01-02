@@ -28,6 +28,7 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems, RootNonCameraView};
 use bevy::ecs::entity::EntityHashSet;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::light::SimulationLightSystems;
+use bevy::math::{Affine3A, Vec3A};
 use bevy::pbr::{ExtractedDirectionalLight, ExtractedPointLight, LightEntity, ShadowView, ViewLightEntities, ViewShadowBindings, prepare_lights};
 use bevy::prelude::*;
 use bevy::shader::Source;
@@ -251,6 +252,50 @@ impl ShadowChanges {
 
 /// The words of a bit for each page of each level.
 const MASK_WORDS: usize = LEVELS * 512;
+
+/// Whether two places are the same one. What is written in the coordinates of a parent and back
+/// comes out with another last digit, and that is no movement. (Compared with where a thing was
+/// when it was last seen to go, and not with the frame before: slowly it goes all the same.)
+pub(crate) fn same_place(a: &Affine3A, b: &Affine3A) -> bool {
+    let near = |a: Vec3A, b: Vec3A, least: f32, share: f32| (a - b).abs().max_element() <= least + share * a.abs().max_element();
+    let (m, n) = (&a.matrix3, &b.matrix3);
+    near(a.translation, b.translation, 2e-5, 5e-7)
+        && near(m.x_axis, n.x_axis, 0.0, 1e-6)
+        && near(m.y_axis, n.y_axis, 0.0, 1e-6)
+        && near(m.z_axis, n.z_axis, 0.0, 1e-6)
+}
+
+/// For how long something that moved has to stand still before it is drawn into the pages of
+/// what stands still: that means drawing them again, and once more when it goes. So what starts
+/// and stops again and again waits longer each time, and is left among what moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rest(u32);
+
+impl Default for Rest {
+    fn default() -> Self {
+        Self(Self::LEAST)
+    }
+}
+
+impl Rest {
+    /// Frames: two seconds of a game that runs at 60.
+    const LEAST: u32 = 120;
+    const MOST: u32 = 64 * Self::LEAST;
+
+    pub(crate) fn frames(self) -> u32 {
+        self.0
+    }
+
+    /// It moved again, after it stood still for so many frames.
+    pub(crate) fn broken(self, stood: u32) -> Self {
+        if self.forgotten(stood) { Self::default() } else { Self((self.0 * 2).min(Self::MOST)) }
+    }
+
+    /// It stood for so long that what it did before says nothing any more.
+    pub(crate) fn forgotten(self, stood: u32) -> bool {
+        stood > 8 * self.0
+    }
+}
 
 /// Where something that stands still went away or appeared in the last frames: a bit for each
 /// page. A page that is on screen then waits for its turn to be drawn again; if it leaves the

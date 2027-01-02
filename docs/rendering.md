@@ -231,8 +231,22 @@ works on a picture as large as the window:
   fewer frames still: over a wood, at speed, the near leaves pass in front of the far ones, and left a trail;
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
-- the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of
-  antialiasing, a picture drawn in fewer pixels stays small to the end and is enlarged with a bicubic filter.
+- the effects that follow and read the depth pixel by pixel (depth of field, motion blur) get it in the size of the picture
+  too, from a small pass that runs only for them: for each pixel the depth of the sample nearest to it. With Bokeh so does
+  the second picture the depth of field draws in. The effects are those of Bevy, unchanged, and the circle of confusion is
+  measured in pixels of the picture that is blurred. A pass of yours after the upscaling finds in `ViewDepthStencilTexture`
+  a depth as large as what was drawn, or as the picture with one of those effects: read it by UV;
+- the camera must fill the window and be the only one that draws the world in it. The 2D cameras of a higher order (an
+  interface, a menu with a camera of its own) do not count: they draw over the picture when it is large already, in all the
+  pixels of the window. With another 3D camera, or a viewport, Bevy's `taa` does its work (the log says so once); then, and
+  with the other kinds of antialiasing, a picture drawn in fewer pixels stays small to the end and is enlarged with a
+  bicubic filter, whatever draws in the window with it.
+
+The viewport of the editor takes the same path, while one edits and in Play: one camera draws in it at a time. In Play those
+are the cameras of the game that the game itself keeps on: one it has turned off (`Camera::is_active`) stays off.
+While simulating, or detached from the game, it is the camera of the editor that draws: it has the `RenderSettings` of the
+level, and nothing of what the code of the game puts on its own camera (an effect, another antialiasing). Possess the player
+to see those.
 
 `settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them: with the
 resolution on Automatic (0) the view is drawn as the game is.

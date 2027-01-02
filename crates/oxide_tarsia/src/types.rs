@@ -307,30 +307,47 @@ impl WorldSchema {
 
         s.namespaces.insert(
             "Physics".into(),
-            vec![FnSchema {
-                name: "raycast_any".into(),
-                params: vec![
-                    FnParamSchema {
-                        name: "from".into(),
-                        ty: Type::Vec3,
-                    },
-                    FnParamSchema {
-                        name: "to".into(),
-                        ty: Type::Vec3,
-                    },
-                    FnParamSchema {
-                        name: "ignore".into(),
-                        ty: optional(Type::List(Box::new(Type::Entity(vec![])))),
-                    },
-                ],
-                ret: Type::Bool,
-                is_task: false,
-                doc: Some(
-                    "`true` if something solid stands between `from` and `to`: bodies, imported models, terrain. Sensors and the entities in `ignore` are left out."
-                        .into(),
-                ),
-                rust_source: None,
-            }],
+            vec![
+                FnSchema {
+                    name: "place".into(),
+                    params: vec![
+                        FnParamSchema { name: "body".into(), ty: Type::Entity(vec![]) },
+                        FnParamSchema { name: "position".into(), ty: Type::Vec3 },
+                        FnParamSchema { name: "rotation".into(), ty: optional(Type::Quat) },
+                    ],
+                    ret: Type::Void,
+                    is_task: false,
+                    doc: Some(
+                        "Puts a body or a character somewhere else in the world, at rest: it loses its speed and is not drawn on its way there. Without a rotation it stays turned as it is."
+                            .into(),
+                    ),
+                    rust_source: None,
+                },
+                FnSchema {
+                    name: "raycast_any".into(),
+                    params: vec![
+                        FnParamSchema {
+                            name: "from".into(),
+                            ty: Type::Vec3,
+                        },
+                        FnParamSchema {
+                            name: "to".into(),
+                            ty: Type::Vec3,
+                        },
+                        FnParamSchema {
+                            name: "ignore".into(),
+                            ty: optional(Type::List(Box::new(Type::Entity(vec![])))),
+                        },
+                    ],
+                    ret: Type::Bool,
+                    is_task: false,
+                    doc: Some(
+                        "`true` if something solid stands between `from` and `to`: bodies, imported models, terrain. Sensors and the entities in `ignore` are left out."
+                            .into(),
+                    ),
+                    rust_source: None,
+                },
+            ],
         );
 
         for f in [

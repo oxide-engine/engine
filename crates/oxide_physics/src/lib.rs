@@ -7,6 +7,7 @@
 //! - components: [`RigidBody`], [`Collider`], [`PhysicsMaterial`], [`Mass`],
 //!   [`Damping`], [`Sensor`], [`CollisionLayers`], [`Velocity`];
 //! - forces and impulses: [`Forces`];
+//! - a body put somewhere else, at rest: [`PlaceBody`];
 //! - sensor messages: [`TriggerEntered`], [`TriggerExited`];
 //! - the collision of imported models: [`ModelCollider`], [`NoCollision`];
 //! - queries: the `SystemParam` [`PhysicsQuery`];
@@ -24,6 +25,7 @@ pub mod components;
 pub mod forces;
 pub mod heightfield;
 pub mod model;
+pub mod place;
 pub mod query;
 pub mod replay;
 pub mod still;
@@ -54,6 +56,7 @@ pub use components::{
 pub use forces::Forces;
 pub use heightfield::{ColliderOf, Heightfield, HeightfieldCollider};
 pub use model::{ModelCollider, ModelCollision, ModelShape, NoCollision};
+pub use place::{PlaceBody, place_body};
 pub use query::{PhysicsQuery, QueryFilter, RayHit, ShapeHit};
 pub use replay::{CharacterHistory, CharacterNow};
 pub use still::{StillBodies, StillChanged};

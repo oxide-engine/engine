@@ -43,6 +43,7 @@ Paths of links and images are relative to the project, as on GitHub: an asset op
 |---|---|
 | Game | Icon, name, version, publisher, description, copyright: what a player sees in Explorer, on the taskbar and in the properties of the `.exe` |
 | Project | Start level, README on open, build configuration |
+| Quality | The console variables of the project, at every quality level and at each ([console-variables.md](console-variables.md#the-values-of-a-project)) |
 | Packaging | Output folder, name of the `.exe` |
 | Import | Texture quality, max texture size, point light budget |
 
