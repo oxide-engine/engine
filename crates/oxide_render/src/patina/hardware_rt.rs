@@ -13,6 +13,8 @@
 //!   single neutral material: the light of the hits comes from the surface cache, so
 //!   Solari needs neither the textures nor the emissive meshes as lights (with the 10k
 //!   candles of Sponza the frame froze).
+//! - A mesh with a skin has no copy, which would be in its pose at rest: see
+//!   [`super::scene::KeepsItsShape`].
 //! - Solari does not look at visibility: the child has the `RaytracingMesh3d` only
 //!   while the entity is visible, as for the distance fields.
 //! - `rt_compare` traces the left half with the distance fields and the right with
@@ -21,6 +23,7 @@
 //!   (off by default in the specification) is not there.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::platform::collections::HashMap;
 use bevy::ecs::schedule::ScheduleConfigs;
@@ -36,6 +39,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::facet_fallback::FacetFallbackMeshes;
+use super::scene::KeepsItsShape;
 use super::settings::PatinaSettings;
 use super::surface_cache::{PatinaCardProxy, PatinaInternal};
 use crate::facet::FacetMesh3d;
@@ -257,12 +261,13 @@ fn sync_raytracing_meshes(
         (Entity, super::sdf::MeshOf, Option<&FacetMesh3d>, &InheritedVisibility, &GlobalTransform, Option<&HasRtProxy>),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+            KeepsItsShape,
             Without<PatinaRtProxy>,
             Without<PatinaCardProxy>,
             Without<crate::settings::RenderInternal>,
         ),
     >,
-    stale_holders: Query<(Entity, &HasRtProxy), (Without<Mesh3d>, Without<FacetMesh3d>)>,
+    stale_holders: Query<(Entity, &HasRtProxy), Or<(With<SkinnedMesh>, (Without<Mesh3d>, Without<FacetMesh3d>))>>,
     proxies: Query<(Entity, Has<RaytracingMesh3d>), With<PatinaRtProxy>>,
     cameras: Query<&super::settings::Patina>,
     scene_materials: super::sdf::SceneMaterials,

@@ -84,6 +84,7 @@ Patina GI (`PatinaSettings`): `r.patina.cached_lighting_pre_exposure_ev`,
 `r.patina.hardware_ray_tracing`, `r.patina.lighting_data_format`,
 `r.patina.radiance_cache`, `r.patina.trace_distance_scale`, `r.patina.crown_openness`
 (how much of the light of the sky gets through the crown of a tree, 0 = the crowns are solid),
+`r.patina.character_shadows` (1: strength of the [soft shadow of characters](patina.md#characters) in the indirect light, 0 turns it off),
 `r.patina.saved_fields_mib` (2048: disk space of the distance fields kept between runs, 0 keeps nothing).
 
 Tarsia: `tarsia.instruction_budget`, `tarsia.time_travel`,
@@ -105,7 +106,7 @@ A game starts at **High**.
 | `sg.shadows` | `r.shadows.*`, `r.facet.shadow_error`, `r.contact_shadows.enabled` |
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality`, `r.terrain.*` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
-| `sg.gi` | `r.patina.max_quality`, `r.patina.distance_field_mib`, `r.patina.trace_distance_scale` |
+| `sg.gi` | `r.patina.max_quality`, `r.patina.distance_field_mib`, `r.patina.trace_distance_scale`, `r.patina.character_shadows` |
 | `sg.textures` | `r.streaming.pool_mib`, `r.vt.pool_mib`, `r.terrain.virtual_texture_mib` |
 | `sg.water` | `r.water.*` |
 
@@ -148,6 +149,7 @@ changes (a test checks it, variable by variable).
 | `r.patina.max_quality` | Low | Medium | High | Ultra |
 | `r.patina.distance_field_mib` | 32 | 64 | 64 | 128 |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
+| `r.patina.character_shadows` | 0 | 1 | 1 | 1 |
 | `r.streaming.pool_mib` | 512 | 1024 | 2048 | 3072 |
 | `r.vt.pool_mib` | 96 | 160 | 256 | 512 |
 | `r.water.max_cascades` | 3 | 4 | 4 | 4 |

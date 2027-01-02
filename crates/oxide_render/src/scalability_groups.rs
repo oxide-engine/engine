@@ -154,6 +154,7 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Gi, "r.patina.max_quality", ["Low", "Medium", "High", "Ultra"]),
     (Group::Gi, "r.patina.distance_field_mib", ["32", "64", "64", "128"]),
     (Group::Gi, "r.patina.trace_distance_scale", ["0.5", "0.75", "1", "1"]),
+    (Group::Gi, "r.patina.character_shadows", ["0", "1", "1", "1"]),
     (Group::Textures, "r.streaming.pool_mib", ["512", "1024", "2048", "3072"]),
     (Group::Textures, "r.vt.pool_mib", ["96", "160", "256", "512"]),
     (Group::Water, "r.water.max_cascades", ["3", "4", "4", "4"]),
