@@ -231,6 +231,11 @@ works on a picture as large as the window:
   fewer frames still: over a wood, at speed, the near leaves pass in front of the far ones, and left a trail;
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
+- the effects that follow and read the depth pixel by pixel (depth of field, motion blur) get it in the size of the picture
+  too, from a small pass that runs only for them: for each pixel the depth of the sample nearest to it. With Bokeh so does
+  the second picture the depth of field draws in. The effects are those of Bevy, unchanged, and the circle of confusion is
+  measured in pixels of the picture that is blurred. A pass of yours after the upscaling finds in `ViewDepthStencilTexture`
+  a depth as large as what was drawn, or as the picture with one of those effects: read it by UV;
 - the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of
   antialiasing, a picture drawn in fewer pixels stays small to the end and is enlarged with a bicubic filter.
 

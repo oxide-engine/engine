@@ -9,6 +9,11 @@
 //! camera: [`prepare_output`] has it prepare a second one, of the size of the window, and
 //! [`temporal_upscale`] puts it in the place of the first halfway through the frame.
 //!
+//! An effect that comes after and reads the depth pixel by pixel would look in the wrong place,
+//! and one that draws in a texture of its own next to the picture would have it too small:
+//! with the picture, both are replaced too ([`OutputReads`]). So the effects of Bevy stay as
+//! they are, and measure in pixels of the picture they work on.
+//!
 //! It needs the camera to be alone on its target and to fill it. Otherwise Bevy's `taa`
 //! stays, and the picture is drawn in few pixels up to its end and enlarged
 //! (`view_resolution`).
@@ -16,10 +21,13 @@
 use bevy::anti_alias::taa::temporal_anti_alias;
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
+use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::diagnostic::FrameCount;
 use bevy::platform::collections::HashMap;
+use bevy::post_process::dof::{AuxiliaryDepthOfFieldTexture, DepthOfField, DepthOfFieldMode};
+use bevy::post_process::motion_blur::MotionBlurUniform;
 use bevy::prelude::*;
 use bevy::render::camera::{ExtractedCamera, TemporalJitter};
 use bevy::render::diagnostic::RecordDiagnostics;
@@ -28,7 +36,7 @@ use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::{CachedTexture, GpuImage, TextureCache};
-use bevy::render::view::{ExtractedView, ViewTarget, prepare_view_attachments, prepare_view_targets};
+use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget, prepare_view_attachments, prepare_view_targets};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 
@@ -37,6 +45,7 @@ pub struct TemporalUpscalePlugin;
 impl Plugin for TemporalUpscalePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "temporal_upscale.wesl");
+        embedded_asset!(app, "temporal_upscale_depth.wesl");
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
             .init_resource::<UpscalePipelines>()
@@ -50,7 +59,7 @@ impl Plugin for TemporalUpscalePlugin {
                         .after(prepare_view_attachments)
                         .after(prepare_assets::<GpuImage>)
                         .before(prepare_view_targets),
-                    prepare_history.in_set(RenderSystems::PrepareResources),
+                    (prepare_history, prepare_reads).in_set(RenderSystems::PrepareResources),
                 ),
             )
             .add_systems(Core3d, temporal_upscale.after(temporal_anti_alias).in_set(Core3dSystems::EarlyPostProcess));
@@ -71,6 +80,15 @@ pub(crate) struct TemporalUpscale {
 /// The picture as large as the window.
 #[derive(Component)]
 pub(crate) struct OutputTarget(ViewTarget);
+
+/// What the effects after the upscaling use next to the picture, in the size of the picture.
+#[derive(Component)]
+struct OutputReads {
+    /// Read pixel by pixel by the depth of field and by the motion blur.
+    depth: CachedTexture,
+    /// The second picture the depth of field draws in with Bokeh, together with the first.
+    blurred: Option<CachedTexture>,
+}
 
 #[derive(Component)]
 struct UpscaleHistory {
@@ -163,10 +181,48 @@ fn prepare_history(
     }
 }
 
+type Reading<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Option<&'static OutputTarget>, Option<&'static DepthOfField>, Has<MotionBlurUniform>, Has<OutputReads>),
+    Or<(With<TemporalUpscale>, With<OutputReads>)>,
+>;
+
+fn prepare_reads(mut commands: Commands, mut cache: ResMut<TextureCache>, device: Res<RenderDevice>, cameras: Reading) {
+    for (entity, output, depth_of_field, motion_blur, had) in &cameras {
+        // A picture that keeps its size keeps all the rest too.
+        let Some(output) = output.filter(|_| depth_of_field.is_some() || motion_blur) else {
+            if had {
+                commands.entity(entity).remove::<OutputReads>();
+            }
+            continue;
+        };
+        let mut texture = |label, format| {
+            cache.get(
+                &device,
+                TextureDescriptor {
+                    label: Some(label),
+                    size: output.0.main_texture().size(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                },
+            )
+        };
+        let depth = texture("temporal_upscale_depth", CORE_3D_DEPTH_FORMAT);
+        let bokeh = depth_of_field.is_some_and(|effect| effect.mode == DepthOfFieldMode::Bokeh);
+        let blurred = bokeh.then(|| texture("temporal_upscale_depth_of_field", output.0.main_texture_format()));
+        commands.entity(entity).insert(OutputReads { depth, blurred });
+    }
+}
+
 const HISTORY_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const HELD_FORMAT: TextureFormat = TextureFormat::R8Unorm;
 
-/// `Params` in `temporal_upscale.wesl`.
+/// `Params` in `temporal_upscale.wesl` and in `temporal_upscale_depth.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuParams {
@@ -198,11 +254,16 @@ struct UpscaleShader {
     layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
     shader: Handle<Shader>,
+    depth_layout: BindGroupLayoutDescriptor,
+    depth_shader: Handle<Shader>,
     fullscreen: FullscreenShader,
 }
 
 #[derive(Resource, Default)]
-struct UpscalePipelines(HashMap<TextureFormat, CachedRenderPipelineId>);
+struct UpscalePipelines {
+    picture: HashMap<TextureFormat, CachedRenderPipelineId>,
+    depth: Option<CachedRenderPipelineId>,
+}
 
 fn init_shader(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Res<FullscreenShader>, asset_server: Res<AssetServer>) {
     commands.insert_resource(UpscaleShader {
@@ -228,10 +289,34 @@ fn init_shader(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Re
             ..default()
         }),
         shader: load_embedded_asset!(asset_server.as_ref(), "temporal_upscale.wesl"),
+        depth_layout: BindGroupLayoutDescriptor::new(
+            "temporal_upscale_depth",
+            &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (texture_depth_2d(), uniform_buffer_sized(false, None))),
+        ),
+        depth_shader: load_embedded_asset!(asset_server.as_ref(), "temporal_upscale_depth.wesl"),
         fullscreen: fullscreen.clone(),
     });
 }
 
+/// The depth of what was drawn, as large as the picture.
+fn depth_pipeline(shader: &UpscaleShader) -> RenderPipelineDescriptor {
+    RenderPipelineDescriptor {
+        label: Some("temporal_upscale_depth".into()),
+        layout: vec![shader.depth_layout.clone()],
+        vertex: shader.fullscreen.to_vertex_state(),
+        fragment: Some(FragmentState { shader: shader.depth_shader.clone(), ..default() }),
+        depth_stencil: Some(DepthStencilState {
+            format: CORE_3D_DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::Always),
+            stencil: default(),
+            bias: default(),
+        }),
+        ..default()
+    }
+}
+
+#[allow(clippy::type_complexity)]
 fn temporal_upscale(
     view: ViewQuery<(
         &mut ViewTarget,
@@ -242,6 +327,9 @@ fn temporal_upscale(
         &ExtractedCamera,
         &ViewPrepassTextures,
         Option<&TemporalJitter>,
+        Option<&OutputReads>,
+        Option<&mut ViewDepthStencilTexture>,
+        Option<&mut AuxiliaryDepthOfFieldTexture>,
     )>,
     shader: Option<Res<UpscaleShader>>,
     falloff: Option<Res<Falloff>>,
@@ -249,10 +337,13 @@ fn temporal_upscale(
     cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
-    let (mut target, mut extracted, output, history, upscale, camera, prepass, jitter) = view.into_inner();
+    let (mut target, mut extracted, output, history, upscale, camera, prepass, jitter, reads, drawn_depth, second_picture) =
+        view.into_inner();
     let (Some(shader), Some(motion), Some(depth)) = (shader, &prepass.motion_vectors, &prepass.depth) else { return };
     let format = target.main_texture_format();
-    let id = *pipelines.0.entry(format).or_insert_with(|| {
+    // Asked for with the other, so that an effect turned on later does not wait for it.
+    let depth_id = *pipelines.depth.get_or_insert_with(|| cache.queue_render_pipeline(depth_pipeline(&shader)));
+    let id = *pipelines.picture.entry(format).or_insert_with(|| {
         let target = |format| Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL });
         cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("temporal_upscale".into()),
@@ -268,6 +359,13 @@ fn temporal_upscale(
     });
     // Until the shader is ready the picture stays small, and is enlarged at the end.
     let Some(pipeline) = cache.get_render_pipeline(id) else { return };
+    let reads = match reads.filter(|_| output.is_some()) {
+        Some(reads) => {
+            let (Some(pipeline), Some(drawn_depth)) = (cache.get_render_pipeline(depth_id), drawn_depth) else { return };
+            Some((reads, pipeline, drawn_depth))
+        }
+        None => None,
+    };
 
     let small = output.map(|output| {
         let drawn = target.main_texture_view().clone();
@@ -321,6 +419,42 @@ fn temporal_upscale(
     pass.set_bind_group(0, &bind_group, &[]);
     pass.draw(0..3, 0..1);
     span.end(&mut pass);
+    drop(pass);
+
+    let Some((reads, pipeline, mut drawn_depth)) = reads else { return };
+    let of_the_view = drawn_depth.attachment.depth_stencil_views().depth_only_view();
+    let source = match of_the_view {
+        Some(view) if drawn_depth.texture().usage().contains(TextureUsages::TEXTURE_BINDING) => view,
+        _ => &depth.texture.default_view,
+    };
+    let bind_group = device.create_bind_group(
+        "temporal_upscale_depth",
+        &cache.get_bind_group_layout(&shader.depth_layout),
+        &BindGroupEntries::sequential((source, params.as_entire_binding())),
+    );
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("temporal_upscale_depth"),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+            view: &reads.depth.default_view,
+            depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Store }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    let span = diagnostics.pass_span(&mut pass, "temporal_upscale_depth");
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, &bind_group, &[]);
+    pass.draw(0..3, 0..1);
+    span.end(&mut pass);
+    drop(pass);
+    // Bevy makes them again in every frame, in the size of the camera.
+    *drawn_depth = ViewDepthStencilTexture::new(reads.depth.clone(), None, None);
+    if let (Some(mut second), Some(blurred)) = (second_picture, &reads.blurred) {
+        **second = blurred.clone();
+    }
 }
 
 #[cfg(test)]
@@ -333,6 +467,7 @@ mod tests {
         let mut world = World::new();
         IntoSystem::into_system(prepare_output).initialize(&mut world);
         IntoSystem::into_system(prepare_history).initialize(&mut world);
+        IntoSystem::into_system(prepare_reads).initialize(&mut world);
         IntoSystem::into_system(temporal_upscale).initialize(&mut world);
     }
 
@@ -353,9 +488,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shader_is_valid_wesl_without_imports() {
-        let source = include_str!("temporal_upscale.wesl");
-        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+    fn the_shaders_are_valid_wesl_without_imports() {
+        for source in [include_str!("temporal_upscale.wesl"), include_str!("temporal_upscale_depth.wesl")] {
+            let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+        }
     }
 }

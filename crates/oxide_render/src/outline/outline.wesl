@@ -56,7 +56,8 @@ fn coverage(distance: f32, width: f32) -> f32 {
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<i32>(textureDimensions(mask));
     let pixel = vec2<i32>(in.position.xy * outline.mask_scale);
-    if textureLoad(scene_depth, pixel, 0) > GIZMO_DEPTH {
+    // The depth is as large as what was drawn, or as the picture when an effect wanted it so.
+    if textureLoad(scene_depth, vec2<i32>(in.uv * vec2<f32>(textureDimensions(scene_depth))), 0) > GIZMO_DEPTH {
         discard;
     }
     let own = textureLoad(mask, pixel, 0).r;
