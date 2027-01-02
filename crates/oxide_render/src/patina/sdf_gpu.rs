@@ -804,6 +804,7 @@ impl SdfGpu {
         self.late = late;
         (self.scene_revision, self.surface_revision) = (snapshot.revision, surface_revision);
         self.write_places(snapshot, surface, &places);
+        self.lists.pack_cards();
         let mut changes = self.lists.take_changes();
         if self.lists.is_wasteful() {
             // The global field learns here also of those that wait.
@@ -819,9 +820,15 @@ impl SdfGpu {
         changes
     }
 
-    /// The 8×8 tiles of the captured cards: 24 bits of card index, 4+4 of tile.
+    /// The 8×8 tiles of the captured cards, those of the coarse ones at the end: 22 bits of card
+    /// index, 4+4 of tile, and one that says if the card is coarse.
     pub fn tiles(&self) -> &[u32] {
         &self.tiles.list
+    }
+
+    /// How many of [`Self::tiles`] are not of coarse cards.
+    pub fn near_tiles(&self) -> usize {
+        self.tiles.near
     }
 
     /// Changes when [`Self::tiles`] does.
@@ -949,7 +956,7 @@ fn prepare_sdf_scene(
     let places: Vec<(Vec3, f32)> = gpu.clipmaps.iter().map(|clipmap| (clipmap.center, clipmap.half_extent)).collect();
     let grids_changed = {
         let _span = info_span!("patina_object_grids").entered();
-        update_grids(&mut gpu.grids, gpu.lists.objects_seen(), &places, &changes.objects)
+        update_grids(&mut gpu.grids, gpu.lists.objects_seen(), &places, &changes.moved)
     };
     if grids_changed {
         let mut all_ranges = Vec::with_capacity(GRID_BYTES as usize / 4 * GLOBAL_CLIPMAPS);

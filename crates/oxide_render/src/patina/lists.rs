@@ -170,6 +170,9 @@ pub(super) struct Changes {
     /// cards, or some that are no more, also where nothing else changed.
     pub again: bool,
     pub objects: Vec<Range<u32>>,
+    /// Of those, the ones that came, went, moved or have another shape: who has only other cards
+    /// is in the same cells of the grids, in the same group.
+    pub moved: Vec<Range<u32>>,
     pub cards: Vec<Range<u32>>,
     /// The boxes that something left or entered.
     pub boxes: Vec<(Vec3, Vec3)>,
@@ -195,6 +198,14 @@ impl Default for SceneLists {
     }
 }
 
+/// Of the tiles of a coarse card. The last bit is free, for who lights them.
+pub(super) const COARSE_TILE: u32 = 1 << 30;
+
+/// The card of a tile.
+fn card_of(tile: u32) -> usize {
+    (tile >> 8 & 0x3F_FFFF) as usize
+}
+
 /// For the objects without coarse cards.
 const NO_GROUP: u32 = u32::MAX;
 
@@ -215,8 +226,35 @@ impl SceneLists {
         self.places.iter().enumerate().filter(move |(_, listed)| has(listed)).map(|(place, _)| place)
     }
 
+    /// Whether the lists are worth making again. Of the cards alone see [`Self::pack_cards`].
     pub fn is_wasteful(&self) -> bool {
-        self.object_room.is_wasteful() || self.card_room.is_wasteful()
+        self.object_room.is_wasteful()
+    }
+
+    /// Puts the cards one after the other when most of their list is empty. Every mesh has as many
+    /// as it has, so in a walk through a town those that go seldom leave the room that those that
+    /// come want. The objects stay where they are, and with them the grids of the global field.
+    pub fn pack_cards(&mut self) {
+        if !self.card_room.is_wasteful() {
+            return;
+        }
+        let (cards, owners) = (std::mem::take(&mut self.cards), std::mem::take(&mut self.owners));
+        self.card_room = Room::default();
+        for listed in self.places.iter_mut().flatten() {
+            let before = listed.cards.start as usize..listed.cards.end as usize;
+            let first = self.card_room.take(listed.cards.len() as u32);
+            self.cards.extend_from_slice(&cards[before.clone()]);
+            self.owners.extend_from_slice(&owners[before]);
+            // The coarse cards of an object are so many before its own: they follow.
+            let by = first.wrapping_sub(listed.cards.start);
+            for object in listed.objects.clone() {
+                let own_first = &mut self.objects[object as usize].info[1];
+                *own_first = own_first.wrapping_add(by);
+            }
+            listed.cards = first..first + listed.cards.len() as u32;
+        }
+        self.changes.objects = vec![0..self.objects.len() as u32];
+        self.changes.cards = vec![0..self.cards.len() as u32];
     }
 
     pub fn take_changes(&mut self) -> Changes {
@@ -366,6 +404,7 @@ impl SceneLists {
                 entity_max = entity_max.max(world_max);
             }
             self.changes.objects.push(objects.clone());
+            self.changes.moved.push(objects.clone());
             self.changes.boxes.extend(before.map(|(min, max, _)| (min, max)));
             self.changes.boxes.push((entity_min, entity_max));
         }
@@ -417,20 +456,27 @@ impl SceneLists {
         }
         self.leave_cards(listed.cards);
         self.object_room.leave(listed.objects.start, listed.objects.len() as u32);
-        self.changes.objects.push(listed.objects);
+        self.changes.objects.push(listed.objects.clone());
+        self.changes.moved.push(listed.objects);
         self.changes.boxes.push((listed.min, listed.max));
     }
 
-    /// The 8×8 tiles of the captured cards: 24 bits of card index, 4+4 of tile.
-    fn tiles(&self, out: &mut Vec<u32>) {
+    /// The 8×8 tiles of the captured cards: 22 bits of card index, 4+4 of tile, and
+    /// [`COARSE_TILE`]. Those of the coarse cards are the last: how many the others are.
+    fn tiles(&self, out: &mut Vec<u32>) -> usize {
         out.clear();
-        for (index, card) in self.cards.iter().enumerate() {
-            for ty in 0..card.atlas[3] / 8 {
-                for tx in 0..card.atlas[2] / 8 {
-                    out.push(((index as u32) << 8) | (ty << 4) | tx);
-                }
+        let mut add = |cards: Range<u32>, kind: u32| {
+            for index in cards {
+                let [.., w, h] = self.cards[index as usize].atlas;
+                let of_row = |ty: u32| (0..w / 8).map(move |tx| kind | (index << 8) | (ty << 4) | tx);
+                out.extend((0..h / 8).flat_map(of_row));
             }
-        }
+            out.len()
+        };
+        let listed = || self.places.iter().flatten().map(|listed| (listed, listed.cards.end.min(listed.cards.start + listed.data.coarse.len() as u32)));
+        let near = listed().map(|(listed, own)| add(own..listed.cards.end, 0)).last().unwrap_or(0);
+        listed().for_each(|(listed, own)| _ = add(listed.cards.start..own, COARSE_TILE));
+        near
     }
 
     /// The cards of an object as the shaders find them: its own, and the coarse ones.
@@ -443,13 +489,13 @@ impl SceneLists {
 
     /// Where a tile of [`Self::tiles`] is in the atlas, in tiles from its corner.
     pub fn atlas_tile(&self, tile: u32) -> [u32; 2] {
-        let [x, y, ..] = self.cards[(tile >> 8) as usize].atlas;
+        let [x, y, ..] = self.cards[card_of(tile)].atlas;
         [x / 8 + (tile & 15), y / 8 + ((tile >> 4) & 15)]
     }
 
     /// Whose card a tile of [`Self::tiles`] is of ([`card_owner`]).
     pub fn tile_owner(&self, tile: u32) -> u32 {
-        self.owners[(tile >> 8) as usize]
+        self.owners[card_of(tile)]
     }
 
     /// The objects as the grids of the global field see them.
@@ -479,6 +525,8 @@ pub(super) struct Seen<'a> {
 #[derive(Default)]
 pub(super) struct CardTiles {
     pub list: Vec<u32>,
+    /// How many are not of coarse cards: they are the first.
+    pub near: usize,
     /// Changes when the list is made.
     pub revision: u64,
 }
@@ -487,7 +535,7 @@ impl CardTiles {
     /// To call with all that changes in `lists`, before anybody looks at a tile.
     pub fn follow(&mut self, lists: &SceneLists, changes: &Changes) {
         if changes.again || !changes.cards.is_empty() {
-            lists.tiles(&mut self.list);
+            self.near = lists.tiles(&mut self.list);
             self.revision += 1;
         }
     }
@@ -528,6 +576,8 @@ pub(super) struct ObjectGrid {
     starts: Vec<u32>,
     /// Those of the objects that changed since, and what they were when they were looked for.
     since: HashMap<u32, (Option<Looked>, Vec<u16>)>,
+    /// The group of each object when `flat` was made.
+    groups: Vec<u32>,
     /// (start, count) per cell, and the indices one after the other. After those of a cell
     /// come the number of the groups they are of, and an object of each: the shaders look
     /// only at the first objects of a crowded cell, and there all of them find their coarse
@@ -705,7 +755,8 @@ impl ObjectGrid {
             // Both are in order.
             let before = self.since.get(&index).map_or_else(|| self.cells_at_first(index), |(_, cells)| cells).to_vec();
             // The same cells can be of an object of another group now.
-            different |= before != now || seen.groups.get(index as usize).is_some_and(|group| *group != NO_GROUP);
+            let group = |groups: &[u32]| groups.get(index as usize).copied().unwrap_or(NO_GROUP);
+            different |= before != now || group(&self.groups) != group(seen.groups);
             for cell in before.iter().filter(|cell| now.binary_search(cell).is_err()) {
                 let list = &mut self.cells[*cell as usize];
                 if let Ok(at) = list.binary_search(&index) {
@@ -753,6 +804,8 @@ impl ObjectGrid {
             }
             self.flat[count] = (self.flat.len() - count - 1) as u32;
         }
+        self.groups.clear();
+        self.groups.extend_from_slice(groups);
     }
 }
 
@@ -888,7 +941,8 @@ pub(super) mod tests {
         // It moves: its objects, not its cards.
         scene.put(&mut lists, 1, 2, 2, Vec3::X * 10.0, true);
         let changes = lists.take_changes();
-        assert_eq!((changes.objects, changes.cards.len(), changes.boxes.len()), (vec![2..5], 0, 2));
+        assert!(changes.objects == [2..5] && changes.moved == changes.objects);
+        assert_eq!((changes.cards.len(), changes.boxes.len()), (0, 2));
         // A capture: its cards, not its objects.
         scene.put(&mut lists, 0, 1, 1, Vec3::ZERO, true);
         let changes = lists.take_changes();
@@ -914,7 +968,7 @@ pub(super) mod tests {
     /// Every tile names a card that is there, and that was captured.
     fn can_be_lit(tiles: &CardTiles, lists: &SceneLists) -> bool {
         tiles.list.iter().all(|tile| {
-            let card = &lists.cards[(tile >> 8) as usize];
+            let card = &lists.cards[card_of(*tile)];
             card.atlas[3] > 0 && lists.tile_owner(*tile) != 0 && lists.atlas_tile(*tile)[0] >= card.atlas[0] / 8
         })
     }
@@ -1027,11 +1081,11 @@ pub(super) mod tests {
                 _ => {}
             }
             let changes = lists.take_changes();
-            assert!(update_grids(&mut grids, lists.objects_seen(), &places, &changes.objects));
+            assert!(update_grids(&mut grids, lists.objects_seen(), &places, &changes.moved));
             // One more, a few centimetres: nobody looks for its cells.
             scene.put(&mut lists, 39, 40, 0, at(39, step) + Vec3::X * 0.05, true);
             let changes = lists.take_changes();
-            assert!(!update_grids(&mut grids, lists.objects_seen(), &places, &changes.objects));
+            assert!(!update_grids(&mut grids, lists.objects_seen(), &places, &changes.moved));
             scene.put(&mut lists, 39, 40, 0, at(39, step), true);
             lists.take_changes();
             let mut again = vec![ObjectGrid::default(); 2];
@@ -1096,7 +1150,7 @@ pub(super) mod tests {
         // coarse light is still that of the same cards.
         put_groups(&mut lists, &data, Vec3::ZERO, &[0, 2, 5], true);
         let changes = lists.take_changes();
-        assert!(changes.objects.len() == 1 && changes.boxes.is_empty());
+        assert!(changes.objects.len() == 1 && changes.moved.is_empty() && changes.boxes.is_empty());
         for object in 0..4 {
             let [own, coarse] = lists.cards_of(object);
             assert_eq!((own.len(), coarse.len()), (1, 2));
@@ -1106,6 +1160,11 @@ pub(super) mod tests {
         }
         let first = lists.cards.iter().position(|card| card.atlas == lit).unwrap() as u32;
         assert_eq!(lists.tile_owner(first << 8), owner);
+        // To be lit, the card of the chunk comes before the two coarse ones.
+        let mut tiles = CardTiles::default();
+        tiles.follow(&lists, &changes);
+        assert_eq!((tiles.near, tiles.list.iter().map(|tile| tile & COARSE_TILE != 0).collect::<Vec<_>>()), (1, vec![false, true, true]));
+        assert!(can_be_lit(&tiles, &lists));
         // Nothing new: nothing to send.
         put_groups(&mut lists, &data, Vec3::ZERO, &[0, 2, 5], true);
         let changes = lists.take_changes();
@@ -1116,6 +1175,89 @@ pub(super) mod tests {
         assert!(lists.take_changes().boxes.is_empty() && lists.cards_of(1)[0].is_empty());
         lists.set(3, None, &[]);
         assert!(lists.groups.iter().all(|group| *group == NO_GROUP) && lists.owners.iter().all(|owner| *owner == 0));
+    }
+
+    /// What a walk through a town does: the cards of the chunks come and go, and nobody is in
+    /// other cells of the grids.
+    #[test]
+    fn cards_that_come_and_go_leave_the_grids_alone() {
+        ComputeTaskPool::get_or_init(Default::default);
+        let (data, mut lists, mut grids) = (with_groups(), SceneLists::default(), vec![ObjectGrid::default()]);
+        let place = [(Vec3::ZERO, 25.0)];
+        let mut follow = |lists: &mut SceneLists| {
+            let changes = lists.take_changes();
+            (changes.objects.len(), update_grids(&mut grids, lists.objects_seen(), &place, &changes.moved))
+        };
+        put_groups(&mut lists, &data, Vec3::ZERO, &[0], false);
+        assert_eq!(follow(&mut lists), (1, true));
+        for with_own in [true, false, true] {
+            put_groups(&mut lists, &data, Vec3::ZERO, &[0], with_own);
+            assert_eq!(follow(&mut lists), (1, false));
+        }
+        // It moves within its cells: in the same group, so for the grids nothing is different.
+        put_groups(&mut lists, &data, Vec3::X * 0.01, &[0], true);
+        assert_eq!(follow(&mut lists), (1, false));
+        put_groups(&mut lists, &data, Vec3::X * 9.0, &[0], true);
+        assert_eq!(follow(&mut lists), (1, true));
+    }
+
+    /// Houses that have each another number of cards, a few of them near at a time.
+    #[test]
+    fn a_walk_past_many_meshes_does_not_make_the_lists_again() {
+        ComputeTaskPool::get_or_init(Default::default);
+        const HOUSES: usize = 400;
+        let card = |half: f32| Card { center: [0.0; 3], extent: [half, half, 1.0], direction: 5 };
+        let sdf = tetrahedron(4.0);
+        let assets = [asset(&sdf), asset(&sdf)];
+        let houses: Vec<Arc<MeshData>> = (0..HOUSES)
+            .map(|house| {
+                let chunk = |cards: usize| ChunkData { sdf: sdf.clone(), cards: vec![card(2.0); cards], coarse: 0..2 };
+                Arc::new(MeshData { chunks: vec![chunk(150 + house), chunk(7)], coarse: vec![card(8.0); 2], level: 0, foliage: false })
+            })
+            .collect();
+        let (mut lists, mut tiles, mut grids) = (SceneLists::default(), CardTiles::default(), vec![ObjectGrid::default()]);
+        let put = |lists: &mut SceneLists, house: usize, near: bool| {
+            let data = &houses[house];
+            let at = Mat4::from_translation(Vec3::X * (house as f32 * 0.1 - 20.0));
+            let instance = SdfInstance { entity: Entity::from_raw_u32(house as u32 + 1).unwrap(), mesh: AssetId::default(), world_from_local: at };
+            let count = if near { data.cards().count() } else { 2 };
+            let rect = |index: usize| AtlasRect { x: 8 * (index as u32 % 256), y: 8 * (house as u32 % 256), w: 8, h: 8 };
+            let states: Vec<(Card, CardState)> =
+                data.cards().take(count).enumerate().map(|(index, card)| (*card, CardState { rect: Some(rect(index)), pending: None, captured: true, captured_at: 1 })).collect();
+            lists.set(house, Some((&instance, ListedMesh { data, assets: &[0, 1] }, Some(&states))), &assets);
+        };
+        for house in 0..HOUSES {
+            put(&mut lists, house, false);
+        }
+        let changes = lists.take_changes();
+        update_grids(&mut grids, lists.objects_seen(), &[(Vec3::ZERO, 25.0)], &changes.moved);
+        tiles.follow(&lists, &changes);
+        let coarse_owners = |tiles: &CardTiles, lists: &SceneLists| tiles.list[tiles.near..].iter().map(|tile| lists.tile_owner(*tile)).collect::<Vec<_>>();
+        let (objects, owners) = (lists.objects.len(), coarse_owners(&tiles, &lists));
+        let mut packed = 0;
+        for house in 0..HOUSES + 8 {
+            if house >= 8 {
+                put(&mut lists, house - 8, false);
+            }
+            if house < HOUSES {
+                put(&mut lists, house, true);
+            }
+            let before = lists.cards.len();
+            lists.pack_cards();
+            packed += usize::from(lists.cards.len() < before);
+            let changes = lists.take_changes();
+            assert!(!lists.is_wasteful() && !changes.again && changes.moved.is_empty() && changes.boxes.is_empty(), "{house}");
+            assert!(!update_grids(&mut grids, lists.objects_seen(), &[(Vec3::ZERO, 25.0)], &changes.moved));
+            // Every object finds the cards it had, and every tile a card.
+            for near in house.saturating_sub(7)..=house.min(HOUSES - 1) {
+                let [[a, coarse], [b, _]] = [0, 1].map(|chunk| lists.cards_of(near * 2 + chunk));
+                assert_eq!((a.len(), b.len(), coarse.len()), (150 + near, 7, 2));
+                assert!([(a, 0), (b, 1), (coarse, 0)].iter().all(|(cards, chunk)| cards.iter().all(|card| card.extent[3].to_bits() == near as u32 * 2 + chunk)));
+            }
+            tiles.follow(&lists, &changes);
+            assert!(can_be_lit(&tiles, &lists) && coarse_owners(&tiles, &lists) == owners);
+        }
+        assert!(packed > 3 && lists.cards.len() < 16_000 && lists.objects.len() == objects, "{packed} {}", lists.cards.len());
     }
 
     /// In the farthest clipmap a cell sees more pieces of the ground than a ray looks at. All

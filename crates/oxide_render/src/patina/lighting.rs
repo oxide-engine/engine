@@ -2,7 +2,8 @@
 //! SDF, radiosity with 4×4 probes and 16 rays, composition into the final light.
 //!
 //! The work is amortized: every frame a batch of 8×8 tiles of the captured
-//! cards is updated, in rotation (R01-16 with a single budget; the specification uses a
+//! cards is updated, in rotation (R01-16 with a single budget, of which the coarse cards have a
+//! small part; the specification uses a
 //! priority histogram and separate budgets for direct and radiosity, see
 //! `docs/patina.md`). Multiple bounces arise on their own: the radiosity reads the
 //! final light of the previous frame (R04-23).
@@ -46,6 +47,9 @@ const RADIOSITY_WINDOW: u32 = 128;
 const RADIOSITY_MOST_UPDATES: u32 = 64;
 /// In the list of tiles of a frame: the tile holds the light of another card, to forget.
 const FRESH_TILE: u32 = 1 << 31;
+/// Of the tiles that are lit in turn, one in this many is of a coarse card, when they do not all
+/// fit in a frame: near the camera a lamp that moves is seen to be late, 200 m away it is not.
+const COARSE_TURN: usize = 8;
 /// Maximum lights in the cache (the specification: 8 per tile, chosen by contribution).
 const MAX_LIGHTS: usize = 32;
 
@@ -171,25 +175,38 @@ fn note_fresh_tiles(tiles: &[u32], place: impl Fn(u32) -> [u32; 2], owner: impl 
     }
 }
 
+/// How many of `most` tiles go to the near cards and how many to the coarse ones, when there are
+/// `tiles` of each.
+fn turns(tiles: [usize; 2], most: usize) -> [usize; 2] {
+    let [near, coarse] = tiles;
+    let of_coarse = (most / COARSE_TURN).max(most.saturating_sub(near)).min(coarse);
+    [near.min(most - of_coarse), of_coarse]
+}
+
 /// The tiles to light in this frame, `most` at most, each once: first those of `waiting`, whose
-/// place still has the light of another card or none at all, and then those after `cursor` in
-/// turn. The turn of a new card would come up to 32 frames late, and until then rays found it
-/// black. One tile in four is for the turn whatever waits, so that the rest of the level
-/// goes on.
-fn tiles_of_the_frame(tiles: &[u32], most: usize, cursor: &mut usize, waiting: &mut Vec<u32>, mut is_fresh: impl FnMut(u32) -> bool) -> Vec<u32> {
-    let count = most.min(tiles.len());
-    let first = waiting.len().min(if count == tiles.len() { count } else { count - count / 4 });
+/// place still has the light of another card or none at all, and then those of the near cards and
+/// of the coarse ones (`tiles`), each after its cursor in turn ([`turns`]). The turn of a new card
+/// would come up to 32 frames late, and until then rays found it black. One tile in four is for
+/// the turn whatever waits, so that the rest of the level goes on.
+fn tiles_of_the_frame(tiles: [&[u32]; 2], most: usize, cursors: &mut [usize; 2], waiting: &mut Vec<u32>, mut is_fresh: impl FnMut(u32) -> bool) -> Vec<u32> {
+    let all = tiles[0].len() + tiles[1].len();
+    let count = most.min(all);
+    let first = waiting.len().min(if count == all { count } else { count - count / 4 });
     let mut batch: Vec<u32> = waiting.drain(..first).collect();
     let taken: HashSet<u32> = batch.iter().copied().collect();
-    // Each tile once: two updates of the same texels would race.
-    for _ in 0..tiles.len() {
-        if batch.len() == count {
-            break;
-        }
-        let tile = tiles[*cursor % tiles.len()];
-        *cursor = (*cursor + 1) % tiles.len();
-        if !taken.contains(&tile) {
-            batch.push(tile);
+    let [near, _] = turns(tiles.map(<[u32]>::len), count - first);
+    // Each tile once: two updates of the same texels would race. What one kind leaves is for the
+    // other.
+    let mut looked = [0; 2];
+    for (kind, until) in [(0, first + near), (1, count), (0, count)] {
+        let (tiles, cursor) = (tiles[kind], &mut cursors[kind]);
+        while batch.len() < until && looked[kind] < tiles.len() {
+            let tile = tiles[*cursor % tiles.len()];
+            *cursor = (*cursor + 1) % tiles.len();
+            looked[kind] += 1;
+            if !taken.contains(&tile) {
+                batch.push(tile);
+            }
         }
     }
     for tile in &mut batch {
@@ -352,7 +369,8 @@ fn gather_lights(
 struct LightingGpu {
     layouts: [BindGroupLayoutDescriptor; 3],
     pipelines: [CachedComputePipelineId; 3],
-    cursor: usize,
+    /// Whose turn it is, of the near cards and of the coarse ones.
+    cursors: [usize; 2],
     frame: u32,
     tiles_revision: u64,
     steady: SteadyLights,
@@ -447,7 +465,7 @@ fn init_lighting(
     commands.insert_resource(LightingGpu {
         layouts: [direct, radiosity, combine],
         pipelines,
-        cursor: 0,
+        cursors: [0; 2],
         frame: 0,
         tiles_revision: 0,
         steady: SteadyLights::default(),
@@ -502,6 +520,7 @@ fn light_surface_cache(
     if tiles.is_empty() {
         return;
     }
+    let (near, coarse) = tiles.split_at(sdf.near_tiles());
     let lighting = &mut *lighting;
     let still = lighting.steady.follow(&lights);
     let place = |tile: u32| {
@@ -510,7 +529,6 @@ fn light_surface_cache(
     };
     if lighting.tiles_revision != sdf.tiles_revision() {
         lighting.tiles_revision = sdf.tiles_revision();
-        lighting.cursor %= tiles.len();
         note_fresh_tiles(tiles, |tile| sdf.atlas_tile(tile), |tile| sdf.tile_owner(tile), &mut lighting.owners, &mut lighting.fresh);
         // (Made again and not added to: the cards may have other numbers.)
         let fresh = &lighting.fresh;
@@ -518,16 +536,18 @@ fn light_surface_cache(
         lighting.waiting.extend(tiles.iter().copied().filter(|&tile| fresh[place(tile)]));
     }
     let fresh = &mut lighting.fresh;
-    let batch = tiles_of_the_frame(tiles, tiles_per_frame, &mut lighting.cursor, &mut lighting.waiting, |tile| std::mem::take(&mut fresh[place(tile)]));
+    let batch = tiles_of_the_frame([near, coarse], tiles_per_frame, &mut lighting.cursors, &mut lighting.waiting, |tile| std::mem::take(&mut fresh[place(tile)]));
     let count = batch.len();
     lighting.frame = lighting.frame.wrapping_add(1);
 
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
+    let turns = turns([near.len(), coarse.len()], tiles_per_frame);
     let params = GpuLightingParams {
-        counts: [lights.lights.len() as u32, count as u32, lighting.frame, radiosity_updates(tiles.len(), tiles_per_frame, still)],
-        // Shadow bias: one voxel of the finest clipmap of the global SDF.
-        values: [pre_exposure, 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0, 50.0 * trace_scale, 0.0],
+        counts: [lights.lights.len() as u32, count as u32, lighting.frame, radiosity_updates(near.len(), turns[0], still)],
+        // Shadow bias: one voxel of the finest clipmap of the global SDF. The shader takes a larger
+        // one where the voxels are larger.
+        values: [pre_exposure, 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0, 50.0 * trace_scale, radiosity_updates(coarse.len(), turns[1], still) as f32],
         sky: lights.sky,
     };
     let [params_buffer, lights_buffer, tiles_buffer] = &mut lighting.buffers;
@@ -749,11 +769,11 @@ mod radiosity_tests {
         for &tile in &waiting {
             fresh[(tile >> 8) as usize] = true;
         }
-        let mut cursor = 0;
-        let mut frame = |waiting: &mut Vec<u32>, cursor: &mut usize, most: usize| tiles_of_the_frame(&tiles, most, cursor, waiting, |tile| std::mem::take(&mut fresh[(tile >> 8) as usize]));
+        let mut cursor = [0; 2];
+        let mut frame = |waiting: &mut Vec<u32>, cursor: &mut [usize; 2], most: usize| tiles_of_the_frame([&tiles, &[]], most, cursor, waiting, |tile| std::mem::take(&mut fresh[(tile >> 8) as usize]));
         // 64 a frame: 48 of those that wait, 16 in turn.
         let batch = frame(&mut waiting, &mut cursor, 64);
-        assert_eq!((batch.len(), waiting.len(), cursor), (64, 52, 16));
+        assert_eq!((batch.len(), waiting.len(), cursor), (64, 52, [16, 0]));
         assert!(batch[..48].iter().enumerate().all(|(at, tile)| *tile == ((500 + at as u32) << 8) | FRESH_TILE));
         assert!(batch[48..].iter().all(|tile| tile & FRESH_TILE == 0));
         frame(&mut waiting, &mut cursor, 64);
@@ -761,14 +781,47 @@ mod radiosity_tests {
         assert!(waiting.is_empty());
         // The turn meets a tile lit first in the same frame: once all the same.
         let mut waiting = vec![10 << 8, 11 << 8];
-        let mut cursor = 9;
+        let mut cursor = [9, 0];
         let batch = frame(&mut waiting, &mut cursor, 8);
         let once: HashSet<u32> = batch.iter().map(|tile| tile & !FRESH_TILE).collect();
-        assert_eq!((batch.len(), once.len(), cursor), (8, 8, 17));
+        assert_eq!((batch.len(), once.len(), cursor), (8, 8, [17, 0]));
         // A small level: everything at every frame, in whatever order.
         let mut waiting: Vec<u32> = tiles.clone();
         assert_eq!(frame(&mut waiting, &mut cursor, 2048).len(), 1000);
         assert!(waiting.is_empty());
+    }
+
+    /// The ground of a kilometre has thousands of coarse tiles: what is near is lit as often as
+    /// without them, or almost.
+    #[test]
+    fn coarse_cards_have_a_small_part_of_the_turn() {
+        use crate::patina::lists::COARSE_TILE;
+        let near: Vec<u32> = (0..2000).map(|card| card << 8).collect();
+        let coarse: Vec<u32> = (2000..6352).map(|card| card << 8 | COARSE_TILE).collect();
+        let mut cursors = [0; 2];
+        let mut frame = |near: &[u32], coarse: &[u32], waiting: &mut Vec<u32>| {
+            let batch = tiles_of_the_frame([near, coarse], TILES_PER_FRAME, &mut cursors, waiting, |_| false);
+            let once: HashSet<u32> = batch.iter().copied().collect();
+            assert_eq!(once.len(), batch.len(), "each once");
+            let of_coarse = batch.iter().filter(|tile| **tile & COARSE_TILE != 0).count();
+            [batch.len() - of_coarse, of_coarse]
+        };
+        let none = &mut Vec::new();
+        assert_eq!(frame(&near, &coarse, none), [1792, 256]);
+        assert_eq!(turns([2000, 4352], TILES_PER_FRAME), [1792, 256]);
+        // Few near ones: all of them, and the rest is for the others.
+        assert_eq!(frame(&near[..500], &coarse, none), [500, 1548]);
+        // All fit, whatever waits: all of them, each once.
+        assert_eq!(frame(&near[..500], &coarse[..700], none), [500, 700]);
+        assert_eq!(frame(&near[..500], &coarse[..700], &mut near[..400].to_vec()), [500, 700]);
+        assert_eq!(frame(&near[..500], &coarse[..700], &mut coarse[..650].to_vec()), [500, 700]);
+        assert_eq!(frame(&[], &coarse, none), [0, TILES_PER_FRAME]);
+        assert_eq!(frame(&near, &[], none), [2000, 0]);
+        // What waits comes first, of either kind, and leaves a quarter for the turn.
+        assert_eq!(frame(&near, &coarse, &mut coarse.clone()), [448, 1600]);
+        // The average of each goes with how often it is lit: near the lights it is as quick as ever.
+        assert_eq!(radiosity_updates(2000, 1792, 10_000), RADIOSITY_MOST_UPDATES);
+        assert_eq!(radiosity_updates(4352, 256, 10_000), RADIOSITY_WINDOW / 17);
     }
 }
 

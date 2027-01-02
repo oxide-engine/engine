@@ -4,14 +4,16 @@
 
 import package::patina::shaders::sdf_scene::{
     cards, card_axes, sdf_objects, cache_depth, cache_normal, cache_albedo, cache_emissive,
-    cache_final, trace_global_sdf, sample_global_hit, global_voxel_size, sky_light, light_of_hit,
+    cache_final, trace_global_sdf, sample_global_hit, global_info, global_uvw, global_voxel_size, sky_light, light_of_hit,
     rgb9e5_to_vec3, vec3_to_rgb9e5, storable,
 };
 
 struct LightingParams {
     // x: lights; y: tiles in this batch; z: frame; w: updates that the radiosity averages over.
+    // The coarse cards have their own number, in `values.w`.
     counts: vec4<u32>,
-    // x: pre-exposure of the cache; y: shadow bias (m); z: maximum ray distance.
+    // x: pre-exposure of the cache; y: shadow bias (m); z: maximum ray distance; w: updates that
+    // the radiosity of a coarse card averages over.
     values: vec4<f32>,
     // Sky radiance (linear, not pre-exposed).
     // w: maximum radiance of a ray (not pre-exposed).
@@ -50,10 +52,42 @@ struct Light {
 
 const PI: f32 = 3.14159265;
 
-// A tile of the batch: 4+4 bits of tile in the card, the index of the card, and in the
-// last bit whether the place holds the light of another card, to forget.
+// A tile of the batch: 4+4 bits of tile in the card, the index of the card, whether it is a
+// coarse one, and in the last bit whether the place holds the light of another card, to forget.
 fn tile_card(packed: u32) -> u32 {
-    return (packed >> 8u) & 0x7FFFFFu;
+    return (packed >> 8u) & 0x3FFFFFu;
+}
+
+fn tile_updates(packed: u32) -> u32 {
+    return select(params.counts.w, u32(params.values.w), ((packed >> 30u) & 1u) == 1u);
+}
+
+// Whether the rays of the global field that start from `p` start in this clipmap, if they do not
+// in a finer one (the margin of `trace_global_sdf`).
+fn starts_in(clipmap: u32, p: vec3<f32>) -> bool {
+    let margin = global_voxel_size(clipmap) / (2.0 * global_info.clipmaps[clipmap].w);
+    let uvw = global_uvw(clipmap, p);
+    return all(uvw >= vec3(margin)) && all(uvw <= vec3(1.0 - margin));
+}
+
+// In voxels, how far from its surface a ray starts where the voxels are wider than the bias. A ray
+// stops within half a voxel of a surface, and an object can say to be up to seven of its own
+// voxels nearer than it is (`object_distance`): with one voxel it could stop where it starts.
+const LIFT: f32 = 1.25;
+
+// How far along its normal the rays of a texel start: one voxel of the finest clipmap, and in
+// the others as much as their own voxels ask for. With the same bias everywhere the ground
+// beyond 50 m stopped most of the rays that left it: no sun, no sky. What is closer than half
+// a voxel to the surface is not seen from there: the field does not tell them apart.
+fn lift_of(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    var lift = params.values.y;
+    for (var clipmap = 1u; clipmap < u32(global_info.params.y); clipmap++) {
+        if starts_in(clipmap - 1u, p + n * lift) {
+            break;
+        }
+        lift = LIFT * global_voxel_size(clipmap);
+    }
+    return lift;
 }
 
 struct Texel {
@@ -157,6 +191,7 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
     var irradiance = vec3(0.0);
     if t.valid {
         let bias = params.values.y;
+        let lift = lift_of(t.p, t.n);
         for (var i = 0u; i < params.counts.x; i++) {
             let light = lights[i];
             var l: vec3<f32>;
@@ -184,10 +219,11 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
             if n_dot_l <= 0.0 || attenuation <= 0.0 {
                 continue;
             }
-            // Origin shifted along the normal and the light (R04-12).
+            // Origin shifted along the normal and the light (R04-12). The ray ends as much before a
+            // lamp as it starts after the surface: the lamp has a shape too.
             let offset = bias + 2.0 * bias * (1.0 - saturate(n_dot_l));
-            let origin = t.p + t.n * bias + l * offset;
-            let hit = trace_global_sdf(origin, l, 0.0, max(distance - offset - bias, 0.0));
+            let origin = t.p + t.n * lift + l * offset;
+            let hit = trace_global_sdf(origin, l, 0.0, max(distance - offset - (2.0 * lift - bias), 0.0));
             if hit.hit {
                 continue;
             }
@@ -212,14 +248,14 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     var sample = vec4(0.0);
     if t.valid {
         let dir = cosine_direction(t.n, block_sample(vec2<u32>(t.atlas), params.counts.z));
-        let bias = params.values.y;
-        let hit = trace_global_sdf(t.p + t.n * bias, dir, 0.0, params.values.z);
+        let origin = t.p + t.n * lift_of(t.p, t.n);
+        let hit = trace_global_sdf(origin, dir, 0.0, params.values.z);
         // The sky lights the surfaces of the cache too, where nothing is in the way: what
         // they send on is the light of a room with a window, and of the shade outdoors.
         // One ray per texel, so each reads a wide part of the sky (see `sky_light`).
         var radiance = sky_light(dir, 0.7);
         if hit.hit {
-            radiance = light_of_hit(sample_global_hit(hit.clipmap, t.p + t.n * bias + dir * hit.t, hit.normal), dir, 0.7);
+            radiance = light_of_hit(sample_global_hit(hit.clipmap, origin + dir * hit.t, hit.normal), dir, 0.7);
         }
         radiance = storable(vec4(radiance, 0.0)).rgb;
         // Limit on the ray intensity (R04-17), relative to the pre-exposure.
@@ -232,14 +268,16 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     // The atlas tile and its accumulated frames: the same for the whole group.
     var tile_index = 0u;
     var forget = false;
+    var updates = params.counts.w;
     if group.x < params.counts.y {
         let packed = tiles[group.x];
         forget = (packed >> 31u) == 1u;
+        updates = tile_updates(packed);
         let card = cards[tile_card(packed)];
         let atlas_tile = card.atlas.xy / 8u + vec2(packed & 15u, (packed >> 4u) & 15u);
         tile_index = atlas_tile.y * 256u + atlas_tile.x;
     }
-    let frames = select(min(radiosity_frames[tile_index], params.counts.w), 0u, forget);
+    let frames = select(min(radiosity_frames[tile_index], updates), 0u, forget);
     if t.valid {
         // Average of the probe of my 4×4 block: irradiance = π · average of the
         // radiance (cosine sampling).
@@ -251,7 +289,7 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
             }
         }
         let irradiance = PI * sum.rgb / max(sum.w, 1.0);
-        // Temporal accumulation per tile: alpha = 1/(1 + n), n at most `counts.w` (R04-20).
+        // Temporal accumulation per tile: alpha = 1/(1 + n), n at most `updates` (R04-20).
         // The first update takes the place of what was there.
         let previous = rgb9e5_to_vec3(textureLoad(indirect_rw, t.atlas).r);
         let alpha = 1.0 / (1.0 + f32(frames));
@@ -260,7 +298,7 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     }
     workgroupBarrier();
     if index == 0u && group.x < params.counts.y {
-        radiosity_frames[tile_index] = min(frames + 1u, params.counts.w);
+        radiosity_frames[tile_index] = min(frames + 1u, updates);
     }
 }
 
