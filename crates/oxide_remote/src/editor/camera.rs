@@ -246,19 +246,57 @@ pub struct StandbyCamera;
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct PartOfWindow;
 
+/// A camera of the game while the editor draws in its place.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct HeldCamera {
+    /// It draws when the game does. The game can have cameras that it keeps off.
+    draws: bool,
+}
+
 /// In the editor the scene is seen from the editor camera: the game's cameras
 /// stay in the world (and in saved scenes) but do not draw. During
-/// Play-In-Editor it is the opposite.
+/// Play-In-Editor it is the opposite, and the game gets them back as it left them: with one
+/// more on the same window the picture would not be made the way the game makes it on its own.
 pub fn choose_active_camera(
     state: Res<super::EditorState>,
     // The `EditorOnly` cameras that are not the editor camera (for example the
     // renderer's capture cameras) manage their own activity.
-    mut game: Query<(&mut Camera, Has<StandbyCamera>), (Without<EditorCamera>, Without<EditorOnly>)>,
+    mut game: Query<(Entity, &mut Camera, Has<StandbyCamera>, Option<&mut HeldCamera>), (Without<EditorCamera>, Without<EditorOnly>)>,
     mut editor: Query<&mut Camera, With<EditorCamera>>,
+    mut at_play: Local<Option<EntityHashMap<bool>>>,
+    mut commands: Commands,
 ) {
     let game_view = state.viewing_game();
-    for (mut camera, standby) in &mut game {
-        let draws = game_view && !standby;
+    let stopped = if state.playing {
+        at_play.get_or_insert_with(|| game.iter().map(|(entity, camera, _, held)| (entity, held.map_or(camera.is_active, |held| held.draws))).collect());
+        None
+    } else {
+        at_play.take()
+    };
+    for (entity, mut camera, standby, held) in &mut game {
+        let wanted = match (&stopped, &held) {
+            // As it was at Play. One that the game destroyed is another one now.
+            (Some(before), _) => before.get(&entity).copied().unwrap_or(true),
+            // Turned on while it was held.
+            (None, Some(held)) => held.draws || camera.is_active,
+            (None, None) => camera.is_active,
+        };
+        let draws = if game_view {
+            if held.is_some() {
+                commands.entity(entity).remove::<HeldCamera>();
+            }
+            wanted && !standby
+        } else {
+            match held {
+                Some(mut held) => {
+                    held.set_if_neq(HeldCamera { draws: wanted });
+                }
+                None => {
+                    commands.entity(entity).insert(HeldCamera { draws: wanted });
+                }
+            }
+            false
+        };
         if camera.is_active != draws {
             camera.is_active = draws;
         }
@@ -972,6 +1010,34 @@ mod tests {
         app.world_mut().spawn((Camera::default(), GlobalTransform::from_xyz(5.0, 5.0, 5.0)));
         app.update();
         assert!(view(&mut app).translation.abs_diff_eq(level_camera.translation, 0.01));
+    }
+
+    #[test]
+    fn in_play_the_cameras_draw_that_the_game_lets_draw() {
+        let mut app = App::new();
+        app.init_resource::<super::super::EditorState>().add_systems(Update, choose_active_camera);
+        let editor = app.world_mut().spawn((Camera::default(), EditorCamera::default())).id();
+        let player = app.world_mut().spawn(Camera::default()).id();
+        let replay = app.world_mut().spawn(Camera { is_active: false, ..default() }).id();
+        let step = |app: &mut App, playing, ejected| {
+            let mut state = app.world_mut().resource_mut::<super::super::EditorState>();
+            (state.playing, state.ejected) = (playing, ejected);
+            app.update();
+            app.update();
+            [editor, player, replay].map(|camera| app.world().get::<Camera>(camera).unwrap().is_active)
+        };
+        let turn = |app: &mut App, camera, on| app.world_mut().get_mut::<Camera>(camera).unwrap().is_active = on;
+        assert_eq!(step(&mut app, false, false), [true, false, false]);
+        assert_eq!(step(&mut app, true, false), [false, true, false], "one camera draws, as in the game on its own");
+        // The game goes to the other one, and is left and taken again meanwhile.
+        turn(&mut app, player, false);
+        turn(&mut app, replay, true);
+        assert_eq!(step(&mut app, true, false), [false, false, true]);
+        assert_eq!(step(&mut app, true, true), [true, false, false]);
+        assert_eq!(step(&mut app, true, false), [false, false, true]);
+        // After Stop the next Play begins as the first did.
+        assert_eq!(step(&mut app, false, false), [true, false, false]);
+        assert_eq!(step(&mut app, true, false), [false, true, false]);
     }
 
     #[test]

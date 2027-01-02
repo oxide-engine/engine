@@ -68,6 +68,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var hidden = array<f32, 4>(FAR, FAR, FAR, FAR);
     let reach = outline.reach;
     let disc = f32(reach * reach) + 0.5;
+    // Where in the mask this pixel is: in a picture made larger, between its pixels, or the
+    // line would have steps as large as the pixels drawn.
+    let here = in.position.xy * outline.mask_scale;
     for (var y = -reach; y <= reach; y++) {
         for (var x = -reach; x <= reach; x++) {
             let squared = f32(x * x + y * y);
@@ -84,7 +87,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             if tier == 0u || tier == own_class || (own_class != 0u && own_class < tier) {
                 continue;
             }
-            let distance = sqrt(squared);
+            let distance = length(vec2<f32>(at) + 0.5 - here);
             if (other & HIDDEN) == 0u {
                 visible[tier] = min(visible[tier], distance);
             } else {

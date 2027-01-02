@@ -14,9 +14,10 @@
 //! with the picture, both are replaced too ([`OutputReads`]). So the effects of Bevy stay as
 //! they are, and measure in pixels of the picture they work on.
 //!
-//! It needs the camera to be alone on its target and to fill it. Otherwise Bevy's `taa`
-//! stays, and the picture is drawn in few pixels up to its end and enlarged
-//! (`view_resolution`).
+//! It needs the camera to fill its target and to be the only one that draws the world there.
+//! The 2D cameras over it (an interface, a menu) do not count: they draw in all the pixels of
+//! the window ([`DrawsOnTop`]). Otherwise Bevy's `taa` stays, and the picture is drawn in few
+//! pixels up to its end and enlarged (`view_resolution`).
 
 use bevy::anti_alias::taa::temporal_anti_alias;
 use bevy::asset::{embedded_asset, load_embedded_asset};
@@ -25,6 +26,7 @@ use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::diagnostic::FrameCount;
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::post_process::dof::{AuxiliaryDepthOfFieldTexture, DepthOfField, DepthOfFieldMode};
 use bevy::post_process::motion_blur::MotionBlurUniform;
@@ -59,6 +61,7 @@ impl Plugin for TemporalUpscalePlugin {
                         .after(prepare_view_attachments)
                         .after(prepare_assets::<GpuImage>)
                         .before(prepare_view_targets),
+                    put_on_top.in_set(RenderSystems::PrepareViews).after(prepare_view_targets),
                     (prepare_history, prepare_reads).in_set(RenderSystems::PrepareResources),
                 ),
             )
@@ -80,6 +83,23 @@ pub(crate) struct TemporalUpscale {
 /// The picture as large as the window.
 #[derive(Component)]
 pub(crate) struct OutputTarget(ViewTarget);
+
+/// On the renderer's copy of a 2D camera over one that is upscaled. By the time it draws the
+/// picture under it is as large as the window, and Bevy has them share the same one: so it
+/// gets the large one from the start, and is never shrunk.
+#[derive(Component)]
+pub(crate) struct DrawsOnTop {
+    /// The size of the window.
+    size: UVec2,
+    /// From [`prepare_output`] to [`put_on_top`].
+    target: Option<ViewTarget>,
+}
+
+impl DrawsOnTop {
+    pub fn new(size: UVec2) -> Self {
+        Self { size, target: None }
+    }
+}
 
 /// What the effects after the upscaling use next to the picture, in the size of the picture.
 #[derive(Component)]
@@ -116,35 +136,72 @@ pub(crate) fn jitter(frame: u32, scale: f32) -> Vec2 {
     Vec2::new(halton(2), halton(3))
 }
 
+type Sized = (Entity, &'static mut ExtractedCamera, Option<&'static TemporalUpscale>, Option<&'static DrawsOnTop>);
+
+/// What a camera is for [`prepare_output`].
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Upscaled,
+    OnTop,
+    Other,
+}
+
 /// Has Bevy make the pictures of the upscaled cameras in the size of the window, before it
-/// makes those they are drawn in.
-fn prepare_output(world: &mut World, mut cameras: Local<Option<QueryState<(Entity, &'static mut ExtractedCamera, Option<&'static TemporalUpscale>)>>>) {
+/// makes those they are drawn in. Those who draw on top share them, as Bevy does between
+/// cameras of one window.
+fn prepare_output(world: &mut World, mut cameras: Local<Option<QueryState<Sized>>>) {
     let cameras = cameras.get_or_insert_with(|| world.query());
     // Drawn as large as the window, one picture is enough.
     let enlarged = |camera: &ExtractedCamera, upscale: Option<&TemporalUpscale>| {
         upscale.map(|upscale| upscale.output).filter(|output| camera.physical_target_size != Some(*output))
     };
-    if !cameras.iter(world).any(|(_, camera, upscale)| enlarged(camera, upscale).is_some()) {
+    if !cameras.iter(world).any(|(_, camera, upscale, _)| enlarged(camera, upscale).is_some()) {
         return;
     }
     // Without a size a camera is skipped.
-    let sizes: Vec<(Entity, Option<UVec2>, bool)> = cameras
+    let sizes: Vec<(Entity, Option<UVec2>, Kind)> = cameras
         .iter_mut(world)
-        .map(|(entity, mut camera, upscale)| {
+        .map(|(entity, mut camera, upscale, on_top)| {
             let output = enlarged(&camera, upscale);
-            (entity, std::mem::replace(&mut camera.physical_target_size, output), output.is_some())
+            let (wanted, kind) = match (output, on_top) {
+                (Some(output), _) => (Some(output), Kind::Upscaled),
+                (None, Some(on_top)) => (Some(on_top.size), Kind::OnTop),
+                (None, None) => (None, Kind::Other),
+            };
+            (entity, std::mem::replace(&mut camera.physical_target_size, wanted), kind)
         })
         .collect();
     if let Err(error) = world.run_system_cached(prepare_view_targets) {
         error_once!("temporal upscaling: {error}");
     }
-    for (entity, size, upscaled) in sizes {
+    for (entity, size, kind) in sizes {
         let mut entity = world.entity_mut(entity);
-        if upscaled && let Some(target) = entity.take::<ViewTarget>() {
-            entity.insert(OutputTarget(target));
+        let made = (kind != Kind::Other).then(|| entity.take::<ViewTarget>()).flatten();
+        let mut size = size;
+        match (kind, made) {
+            (Kind::Upscaled, Some(target)) => {
+                entity.insert(OutputTarget(target));
+            }
+            (Kind::OnTop, Some(target)) => {
+                if let Some(mut on_top) = entity.get_mut::<DrawsOnTop>() {
+                    on_top.target = Some(target);
+                    // Bevy is not to make it another, until [`put_on_top`].
+                    size = None;
+                }
+            }
+            _ => {}
         }
         if let Some(mut camera) = entity.get_mut::<ExtractedCamera>() {
             camera.physical_target_size = size;
+        }
+    }
+}
+
+fn put_on_top(mut commands: Commands, mut cameras: Query<(Entity, &mut ExtractedCamera, &mut DrawsOnTop)>) {
+    for (entity, mut camera, mut on_top) in &mut cameras {
+        if let Some(target) = on_top.target.take() {
+            camera.physical_target_size = Some(on_top.size);
+            commands.entity(entity).insert(target);
         }
     }
 }
@@ -265,6 +322,34 @@ struct UpscalePipelines {
     depth: Option<CachedRenderPipelineId>,
 }
 
+impl UpscalePipelines {
+    /// The one of the picture, in this format, and the one of the depth. They are asked for
+    /// together, so that an effect turned on later does not wait for the second.
+    fn of(&mut self, shader: &UpscaleShader, cache: &PipelineCache, format: TextureFormat) -> [CachedRenderPipelineId; 2] {
+        let picture = *self.picture.entry(format).or_insert_with(|| cache.queue_render_pipeline(picture_pipeline(shader, format)));
+        let depth = *self.depth.get_or_insert_with(|| cache.queue_render_pipeline(depth_pipeline(shader)));
+        [picture, depth]
+    }
+}
+
+/// Whether the picture of a camera can be upscaled in this frame. Who draws on top of it
+/// draws in the large picture: it must be there.
+#[derive(SystemParam)]
+pub(crate) struct UpscaleReady<'w> {
+    shader: Option<Res<'w, UpscaleShader>>,
+    pipelines: Option<ResMut<'w, UpscalePipelines>>,
+    cache: Option<Res<'w, PipelineCache>>,
+}
+
+impl UpscaleReady<'_> {
+    pub fn ready(&mut self, format: TextureFormat) -> bool {
+        // Nothing to wait for where nothing is drawn.
+        let Some(cache) = &self.cache else { return true };
+        let (Some(shader), Some(pipelines)) = (&self.shader, &mut self.pipelines) else { return false };
+        pipelines.of(shader, cache, format).into_iter().all(|pipeline| cache.get_render_pipeline(pipeline).is_some())
+    }
+}
+
 fn init_shader(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Res<FullscreenShader>, asset_server: Res<AssetServer>) {
     commands.insert_resource(UpscaleShader {
         layout: BindGroupLayoutDescriptor::new(
@@ -296,6 +381,21 @@ fn init_shader(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Re
         depth_shader: load_embedded_asset!(asset_server.as_ref(), "temporal_upscale_depth.wesl"),
         fullscreen: fullscreen.clone(),
     });
+}
+
+fn picture_pipeline(shader: &UpscaleShader, format: TextureFormat) -> RenderPipelineDescriptor {
+    let target = |format| Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL });
+    RenderPipelineDescriptor {
+        label: Some("temporal_upscale".into()),
+        layout: vec![shader.layout.clone()],
+        vertex: shader.fullscreen.to_vertex_state(),
+        fragment: Some(FragmentState {
+            shader: shader.shader.clone(),
+            targets: vec![target(format), target(HISTORY_FORMAT), target(HELD_FORMAT)],
+            ..default()
+        }),
+        ..default()
+    }
 }
 
 /// The depth of what was drawn, as large as the picture.
@@ -340,23 +440,7 @@ fn temporal_upscale(
     let (mut target, mut extracted, output, history, upscale, camera, prepass, jitter, reads, drawn_depth, second_picture) =
         view.into_inner();
     let (Some(shader), Some(motion), Some(depth)) = (shader, &prepass.motion_vectors, &prepass.depth) else { return };
-    let format = target.main_texture_format();
-    // Asked for with the other, so that an effect turned on later does not wait for it.
-    let depth_id = *pipelines.depth.get_or_insert_with(|| cache.queue_render_pipeline(depth_pipeline(&shader)));
-    let id = *pipelines.picture.entry(format).or_insert_with(|| {
-        let target = |format| Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL });
-        cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("temporal_upscale".into()),
-            layout: vec![shader.layout.clone()],
-            vertex: shader.fullscreen.to_vertex_state(),
-            fragment: Some(FragmentState {
-                shader: shader.shader.clone(),
-                targets: vec![target(format), target(HISTORY_FORMAT), target(HELD_FORMAT)],
-                ..default()
-            }),
-            ..default()
-        })
-    });
+    let [id, depth_id] = pipelines.of(&shader, &cache, target.main_texture_format());
     // Until the shader is ready the picture stays small, and is enlarged at the end.
     let Some(pipeline) = cache.get_render_pipeline(id) else { return };
     let reads = match reads.filter(|_| output.is_some()) {
@@ -468,6 +552,7 @@ mod tests {
         IntoSystem::into_system(prepare_output).initialize(&mut world);
         IntoSystem::into_system(prepare_history).initialize(&mut world);
         IntoSystem::into_system(prepare_reads).initialize(&mut world);
+        IntoSystem::into_system(put_on_top).initialize(&mut world);
         IntoSystem::into_system(temporal_upscale).initialize(&mut world);
     }
 
