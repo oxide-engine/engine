@@ -4,7 +4,7 @@
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, trace_global_sdf, MeshSdfHit, cull_slice, cull_cell, cull_info, cull_objects,
-    sample_surface_cache, shade_mesh_hit, sdf_objects, cards, card_axes, cache_albedo, cache_depth,
+    sample_surface_cache, sample_own_cards, coarse_cards, shade_mesh_hit, shade_global_hit, sdf_objects, cards, card_axes, cache_albedo, cache_depth,
 };
 import package::patina::shaders::radiance_cache_lookup::{
     rc_params, rc_records, rc_atlas, radiance_cache_level, radiance_cache_probe, radiance_cache_probe_radiance,
@@ -434,6 +434,20 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     let dir = camera_ray(pixel);
     let hit = trace_view_mesh_sdf(pixel, origin, dir);
     if !hit.hit {
+        // Beyond the cull grid the rays have only the global field.
+        if mode == MODE_SCENE || mode == MODE_CACHE_FINAL || mode == MODE_CACHE_COVERAGE {
+            let far = trace_global_sdf(origin, dir, 0.0, 400.0);
+            if far.hit {
+                let light = shade_global_hit(far.clipmap, origin + dir * far.t, far.normal);
+                if light.w <= 0.0 {
+                    return vec3(1.0, 0.0, 1.0) * 0.5;
+                }
+                if mode == MODE_CACHE_COVERAGE {
+                    return vec3(shade(far.normal) * 0.4 + 0.1);
+                }
+                return show_lighting(light.rgb);
+            }
+        }
         return sky_pattern(pixel);
     }
     let object = sdf_objects[hit.object];
@@ -441,8 +455,12 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     let s = sample_surface_cache(hit.object, p, hit.normal, 0.2);
     if mode == MODE_CACHE_COVERAGE {
         // Yellow: object without cards; pink: cards present but no valid sample.
-        if object.info.z == 0u {
+        if object.info.z == 0u && coarse_cards(hit.object).y == 0u {
             return vec3(1.0, 1.0, 0.0);
+        }
+        // Green: only the coarse cards of its group see it.
+        if s.weight > 0.0 && sample_own_cards(hit.object, p, hit.normal, 0.2).weight <= 0.0 {
+            return vec3(0.15, 0.8, 0.3) * (shade(hit.normal) * 0.6 + 0.2);
         }
         // Like the GI rays: if the object has no sample, the neighbours.
         if s.weight <= 0.0 && shade_mesh_hit(hit.object, p, hit.normal).w > 0.0 {

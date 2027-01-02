@@ -17,9 +17,11 @@ struct SdfObject {
     volume_to_world: mat4x4<f32>,
     // xyz: centre of the sphere that contains the volume (world); w: radius.
     sphere: vec4<f32>,
-    // x: index of the asset; w: 1 for the crown of a tree (see `sky_through`).
+    // x: index of the asset; y: first card; z: cards; w: 1 for the crown of a tree (see
+    // `object_open`), and the coarse cards (see `coarse_cards`).
     info: vec4<u32>,
-    // x: minimum world/volume scale (converts the distances); y: maximum.
+    // x: minimum world/volume scale (converts the distances); y: maximum; z: how far from
+    // the centre of the sphere its coarse cards go.
     scale: vec4<f32>,
 };
 
@@ -239,10 +241,52 @@ struct CacheSample {
     best_card: u32,
 };
 
+// The coarse cards of an object: the first and how many. They are those of the whole group of
+// chunks it is of, at a metre or so a texel, and they are there as far as the global field
+// goes: a chunk loses its own at 50 m. None for an object in one piece.
+fn coarse_cards(object_index: u32) -> vec2<u32> {
+    let info = sdf_objects[object_index].info;
+    return vec2(info.y - (info.w >> 7u), (info.w >> 1u) & 63u);
+}
+
+// From the hit to the surface at the centre of a texel `offset` away, along the normal of a
+// coarse card: what the slope of the hit says. Never more than a texel is wide, that is a
+// slope of 45 degrees: steeper ones have another card that looks at them.
+fn coarse_rise(normal: vec3<f32>, offset: vec2<f32>, texel: f32) -> f32 {
+    return clamp(-dot(normal.xy, offset) / max(normal.z, 0.1), -texel, texel);
+}
+
+// How much a texel of a coarse card is of the surface that was hit, when its depth is `behind`
+// that of the hit: all of it from level with the hit to the slope, with `tolerance` on both
+// sides. Level ground has no more than the tolerance, so what is under a floor stays there.
+fn coarse_visibility(behind: f32, rise: f32, tolerance: f32) -> f32 {
+    let out = max(min(rise, 0.0) - behind, behind - max(rise, 0.0));
+    return 1.0 - saturate((out - tolerance) / (0.25 * tolerance));
+}
+
+// The surface cache at a hit on an object: its own cards, or the coarse ones where none of
+// its own is captured or sees the point. `min_bias` in metres.
+fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    let own = sample_own_cards(object_index, p_world, n_world, min_bias);
+    if own.weight > 0.0 {
+        return own;
+    }
+    return sample_coarse_cards(object_index, p_world, n_world, min_bias);
+}
+
+fn sample_own_cards(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    let info = sdf_objects[object_index].info;
+    return sample_cards(object_index, info.yz, false, p_world, n_world, min_bias);
+}
+
+fn sample_coarse_cards(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    return sample_cards(object_index, coarse_cards(object_index), true, p_world, n_world, min_bias);
+}
+
 // Surface cache sampling at a hit (ch. 03 §8, R03-21/22): cards
 // chosen by the normal, bilinear weights for depth coherence.
-// `bias` in metres.
-fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+// `range`: the first card and how many.
+fn sample_cards(object_index: u32, range: vec2<u32>, coarse: bool, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
     var result = CacheSample(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0xFFFFFFFFu);
     let object = sdf_objects[object_index];
     // SDF mesh hits are within about one voxel of the surface: the bias
@@ -250,8 +294,8 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
     // mesh space, like the cards.
     let voxel = sdf_assets[object.info.x].volume_min_voxel.w;
     let bias = max(min_bias / max(object.scale.x, 1e-6), voxel);
-    let first = object.info.y;
-    let count = object.info.z;
+    let first = range.x;
+    let count = range.y;
     let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
     // Normals go into mesh space with the transpose of volume_to_world.
     let n = normalize((transpose(object.volume_to_world) * vec4(n_world, 0.0)).xyz);
@@ -282,6 +326,9 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         let hit_depth = 0.5 - 0.5 * local.z / extent.z;
         let threshold = bias / (2.0 * extent.z);
         let falloff = 0.25 * threshold;
+        let texel_size = 2.0 * extent.xy / size;
+        let widest = max(texel_size.x, texel_size.y);
+        let n_hit = vec3(dot(n, axes[0]), dot(n, axes[1]), facing);
         var albedo = vec3(0.0);
         var emissive = vec3(0.0);
         var lighting = vec3(0.0);
@@ -296,7 +343,12 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
             let bilinear = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
             let d = textureLoad(cache_depth, t, 0).r;
             var visibility = 0.0;
-            if d < 1.0 {
+            if d < 1.0 && coarse {
+                let at = clamp(vec2<f32>(base + o), vec2(0.0), size - 1.0) + 0.5;
+                let offset = vec2(at.x * texel_size.x - extent.x, extent.y - at.y * texel_size.y) - local.xy;
+                let behind = extent.z * (1.0 - 2.0 * d) - local.z;
+                visibility = coarse_visibility(behind, coarse_rise(n_hit, offset, widest), max(bias, 0.25 * widest));
+            } else if d < 1.0 {
                 visibility = 1.0 - saturate((abs(hit_depth - d) - threshold) / max(falloff, 1e-5));
             }
             let w = bilinear * visibility;
@@ -364,8 +416,12 @@ struct GlobalSdfInfo {
 
 const GLOBAL_GRID_CELLS: u32 = 16u;
 // Objects looked at per cell: with meshes split into chunks the Sponza cells
-// have well over 24, and half of the hits came back black.
+// have well over 24, and half of the hits came back black. A cell of the farthest clipmap
+// can see 250 pieces of the ground.
 const GLOBAL_GRID_OBJECTS: u32 = 128u;
+// Groups of chunks looked at per cell, for their coarse cards. They come after all the
+// objects of the cell: how many, and an object of each.
+const GLOBAL_GRID_GROUPS: u32 = 64u;
 
 // ---- What is averaged over the frames ----------------------------------------
 
@@ -441,7 +497,8 @@ fn object_open(object: u32) -> f32 {
 
 // Surface cache radiance at a global SDF hit (ch. 05 §5.5): the
 // objects of the clipmap cell close to the point (within two voxels) are
-// sampled and averaged by weight. `w` = total weight (0 = no sample).
+// sampled and averaged by weight. Where none of them has a card of its own for the point, the
+// coarse cards of the groups of the cell are. `w` = total weight (0 = no sample).
 fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let s = sample_global_hit(clipmap, p, n);
     return vec4(s.lighting, s.weight);
@@ -457,7 +514,8 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     let index = clipmap * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS
         + (cell.z * GLOBAL_GRID_CELLS + cell.y) * GLOBAL_GRID_CELLS + cell.x;
     let first = global_grid_cells[index * 2u];
-    let count = min(global_grid_cells[index * 2u + 1u], GLOBAL_GRID_OBJECTS);
+    let objects = global_grid_cells[index * 2u + 1u];
+    let count = min(objects, GLOBAL_GRID_OBJECTS);
     let voxel = global_voxel_size(clipmap);
     for (var i = 0u; i < count; i++) {
         let object = global_grid_objects[first + i];
@@ -469,7 +527,7 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
             continue;
         }
         result.open = max(result.open, object_open(object));
-        let s = sample_surface_cache(object, p, n, voxel);
+        let s = sample_own_cards(object, p, n, voxel);
         if s.weight > 0.0 {
             result.lighting += s.lighting * s.weight;
             result.albedo += s.albedo * s.weight;
@@ -477,6 +535,26 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
             // One full sample is enough: the other objects are the same surface.
             if result.weight > 0.75 {
                 break;
+            }
+        }
+    }
+    if result.weight <= 0.0 {
+        let groups = min(global_grid_objects[first + objects], GLOBAL_GRID_GROUPS);
+        for (var i = 0u; i < groups; i++) {
+            let object = global_grid_objects[first + objects + 1u + i];
+            let offset = p - sdf_objects[object].sphere.xyz;
+            let reach = sdf_objects[object].scale.z + voxel;
+            if dot(offset, offset) > reach * reach {
+                continue;
+            }
+            let s = sample_coarse_cards(object, p, n, voxel);
+            if s.weight > 0.0 {
+                result.lighting += s.lighting * s.weight;
+                result.albedo += s.albedo * s.weight;
+                result.weight += s.weight;
+                if result.weight > 0.75 {
+                    break;
+                }
             }
         }
     }
@@ -489,7 +567,8 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
 
 // Surface cache radiance at an SDF mesh hit; `w` = weight (0 = nothing).
 // If the hit object has no valid sample the neighbours are searched: two sheets
-// closer than a voxel (the double walls of Sponza) cover each other.
+// closer than a voxel (the double walls of Sponza) cover each other. The coarse cards, its
+// own among them, come after the neighbours.
 fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let s = sample_mesh_hit(object, p, n);
     return vec4(s.lighting, s.weight);
@@ -497,7 +576,7 @@ fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
 
 fn sample_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     let open = object_open(object);
-    let s = sample_surface_cache(object, p, n, 0.2);
+    let s = sample_own_cards(object, p, n, 0.2);
     if s.weight > 0.0 {
         return HitSample(s.lighting, s.albedo, s.weight, open);
     }

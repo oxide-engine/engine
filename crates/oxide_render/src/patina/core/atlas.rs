@@ -15,6 +15,11 @@ pub const PAGE_SIZE: u32 = 128;
 pub const MIN_CARD_SIZE: u32 = 8;
 /// Minimum resolution for a card to be kept in the cache.
 pub const MIN_VISIBLE_RESOLUTION: u32 = 4;
+/// The widest texel of a coarse card, in metres, as long as it has fewer than
+/// [`COARSE_MAX_SIZE`] of them.
+pub const COARSE_TEXEL: f32 = 1.5;
+/// The most texels a side of a coarse card: four of the largest share a page.
+pub const COARSE_MAX_SIZE: u32 = 64;
 
 /// A rectangle of the atlas, in texels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -119,15 +124,27 @@ pub fn desired_resolution(extent: [f32; 2], distance: f32, max_resolution: u32) 
     let snapped = (size as u32).min(max_resolution);
     // Below this threshold the card does not enter the cache (R03-08). The
     // specification gives no default value; 4 texels keeps small objects up to
-    // about 15 times their size in distance.
+    // about 15 times their size in distance. It is a rule for an object: a chunk of a
+    // large mesh has the coarse cards of its group from there on.
     if snapped < MIN_VISIBLE_RESOLUTION {
         return None;
     }
-    let snapped = snapped.max(MIN_CARD_SIZE).next_power_of_two().min(max_resolution.next_power_of_two());
-    // The shorter axis in proportion, with a minimum of 8 texels.
+    Some(in_proportion(extent, snapped.max(MIN_CARD_SIZE).next_power_of_two().min(max_resolution.next_power_of_two())))
+}
+
+/// The size of a card that has `long` texels on its longer side: the shorter one in
+/// proportion, with a minimum of 8.
+fn in_proportion(extent: [f32; 2], long: u32) -> (u32, u32) {
     let ratio = extent[0].min(extent[1]) / extent[0].max(extent[1]).max(1e-6);
-    let short = ((snapped as f32 * ratio) as u32).max(MIN_CARD_SIZE).next_power_of_two().min(snapped);
-    Some(if extent[0] >= extent[1] { (snapped, short) } else { (short, snapped) })
+    let short = ((long as f32 * ratio) as u32).max(MIN_CARD_SIZE).next_power_of_two().min(long);
+    if extent[0] >= extent[1] { (long, short) } else { (short, long) }
+}
+
+/// The resolution of a coarse card, whatever its distance: it is captured once, and light
+/// from far away does not need more. `extent` as for [`desired_resolution`].
+pub fn coarse_resolution(extent: [f32; 2]) -> (u32, u32) {
+    let texels = (2.0 * extent[0].max(extent[1]) / COARSE_TEXEL).ceil() as u32;
+    in_proportion(extent, texels.clamp(MIN_CARD_SIZE, COARSE_MAX_SIZE).next_power_of_two())
 }
 
 #[cfg(test)]
@@ -182,5 +199,20 @@ mod tests {
         assert!(desired_resolution([1.0, 0.5], 400.0, 128).is_none());
         let huge = desired_resolution([10.0, 10.0], 2.0, 128).unwrap();
         assert_eq!(huge, (128, 128));
+        // A chunk of a large mesh loses its own cards at 50 m.
+        assert!(desired_resolution([2.0; 2], 49.0, 128).is_some() && desired_resolution([2.0; 2], 51.0, 128).is_none());
+    }
+
+    #[test]
+    fn coarse_cards_have_a_texel_every_metre_or_so() {
+        assert_eq!(coarse_resolution([16.0, 16.0]), (32, 32));
+        assert_eq!(coarse_resolution([16.0, 1.5]), (32, 8));
+        assert_eq!(coarse_resolution([4.0, 6.0]), (8, 8));
+        assert_eq!(coarse_resolution([128.0, 128.0]), (64, 64));
+        for side in 1..=90 {
+            let extent = side as f32 * 0.5;
+            let (w, _) = coarse_resolution([extent; 2]);
+            assert!(2.0 * extent / w as f32 <= COARSE_TEXEL, "{extent}");
+        }
     }
 }

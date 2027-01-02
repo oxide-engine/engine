@@ -1,5 +1,6 @@
 //! What Patina makes of a mesh, as files: for each of its pieces the distance field and the
-//! cards, named after the triangles they were made from.
+//! cards, and for each group of pieces its coarse cards, named after the triangles they were
+//! made from.
 //!
 //! The game keeps them in a folder of the user's ([`Folder`]), and the second time it reads
 //! them. The package of a game brings along those of its models in one file ([`Book`]), so
@@ -7,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -21,6 +23,8 @@ use super::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
 pub struct ChunkData {
     pub sdf: MeshSdf,
     pub cards: Vec<Card>,
+    /// The cards of its group in [`Made::coarse`].
+    pub coarse: Range<usize>,
 }
 
 impl ChunkData {
@@ -28,11 +32,17 @@ impl ChunkData {
     pub(crate) fn rescale(&mut self, factor: f32) {
         self.sdf.volume_min = self.sdf.volume_min.map(|x| x * factor);
         self.sdf.voxel_size *= factor;
-        for card in &mut self.cards {
-            card.center = card.center.map(|x| x * factor);
-            card.extent = card.extent.map(|x| x * factor);
-        }
+        self.cards.iter_mut().for_each(|card| card.rescale(factor));
     }
+}
+
+/// All that is made of a mesh.
+pub struct Made {
+    /// Those of a group one after the other.
+    pub chunks: Vec<ChunkData>,
+    /// The cards of the groups of chunks, in mesh space too. None for a mesh in one piece:
+    /// its own are as large as it is.
+    pub coarse: Vec<Card>,
 }
 
 /// What is made of a mesh.
@@ -63,7 +73,7 @@ pub(crate) fn coarser(settings: MeshSdfSettings, level: u8) -> MeshSdfSettings {
 }
 
 /// How big a mesh unit is in the scene, when it is much less than a metre: `scale` is the
-/// largest the mesh is seen with. Megascans models are in centimetres, with scale 0.01:
+/// largest the mesh is seen with. Many scanned models are in centimetres, with scale 0.01:
 /// taken as metres, an aloe became a 100 m building and alone filled the atlases.
 ///
 /// Rounded, because the same scale comes from the file of the model and, multiplied by what
@@ -101,38 +111,111 @@ const QUICK_BRICKS: usize = 64;
 /// A mesh of more pieces than these has each worked out on one thread.
 const PIECES_WITH_PARALLEL_BRICKS: usize = 4;
 
-/// Distance field and cards of every piece of a mesh, in the units of the mesh. `None` if the
-/// mesh has no surface.
-pub fn make(mut positions: Vec<[f32; 3]>, indices: &[u32], want: Want, keep: &dyn Keep) -> Option<Vec<ChunkData>> {
+/// Distance field and cards of every piece of a mesh, and the coarse cards of its groups, in
+/// the units of the mesh. `None` if the mesh has no surface.
+pub fn make(mut positions: Vec<[f32; 3]>, indices: &[u32], want: Want, keep: &dyn Keep) -> Option<Made> {
     // Chunks, voxels and cards are decided in metres, then go back to the mesh units.
     let settings = coarser(if want.foliage { FOLIAGE } else { MeshSdfSettings::default() }, want.level);
     if want.unit != 1.0 {
         positions.iter_mut().flatten().for_each(|x| *x *= want.unit);
     }
     // A tree is one piece: see `FOLIAGE`.
-    let pieces = if want.foliage { vec![Chunk { positions, indices: indices.to_vec() }] } else { chunks::split(&positions, indices) };
+    let pieces = if want.foliage { vec![Chunk { positions, indices: indices.to_vec(), group: 0 }] } else { chunks::split(&positions, indices) };
     let split = pieces.len() > 1;
     // Many pieces keep the threads busy by themselves: a thread that waits for the bricks of
     // one would begin another in the meantime, and another inside that one.
     let parallel = pieces.len() <= PIECES_WITH_PARALLEL_BRICKS;
     let names: Vec<[Name; 2]> = pieces.par_iter().map(|piece| names_of(piece, want.two_sided, split, &settings)).collect();
     let mesh = number_of(&names);
-    let there = keep.get(mesh, names.as_flattened());
+    let groups = if split { groups_of(&pieces, &names, want.two_sided) } else { Vec::new() };
+    let wanted: Vec<Name> = names.as_flattened().iter().copied().chain(groups.iter().map(|group| group.name)).collect();
+    let there = keep.get(mesh, &wanted);
     let made: Option<Vec<(ChunkData, Things)>> = pieces
         .par_iter()
         .zip(&names)
         .map(|(piece, names)| make_piece(piece, *names, want.two_sided, split, parallel, &settings, &there))
         .collect();
-    let (mut made, new): (Vec<ChunkData>, Vec<Things>) = made.filter(|made| !made.is_empty())?.into_iter().unzip();
-    let new: Things = new.into_iter().flatten().collect();
+    let (chunks, new): (Vec<ChunkData>, Vec<Things>) = made.filter(|made| !made.is_empty())?.into_iter().unzip();
+    let mut new: Things = new.into_iter().flatten().collect();
+    let mut made = Made { chunks, coarse: Vec::new() };
+    let coarse: Vec<(Vec<Card>, Things)> = groups
+        .par_iter()
+        .map(|group| {
+            cards_of(group.name, &there, || {
+                let (positions, indices) = chunks::together(group.pieces.iter().map(|&piece| &pieces[piece]));
+                cards::generate(&positions, &indices, &CardSettings { two_sided: want.two_sided, max_cards: cards::DEFAULT_MAX_CARDS, facing: cards::COARSE_NORMAL_THRESHOLD })
+            })
+        })
+        .collect();
+    for (group, (cards, things)) in groups.iter().zip(coarse) {
+        let range = made.coarse.len()..made.coarse.len() + cards.len();
+        group.pieces.iter().for_each(|&piece| made.chunks[piece].coarse = range.clone());
+        made.coarse.extend(cards);
+        new.extend(things);
+    }
+    // The shaders meet the objects in this order, and a group is to be met once.
+    let mut order: Vec<(u32, ChunkData)> = pieces.iter().map(|piece| piece.group).zip(std::mem::take(&mut made.chunks)).collect();
+    order.sort_by_key(|(group, _)| *group);
+    made.chunks.extend(order.into_iter().map(|(_, chunk)| chunk));
     if !new.is_empty() {
-        let bricks: usize = made.iter().map(|piece| piece.sdf.brick_count()).sum();
+        let bricks: usize = made.chunks.iter().map(|piece| piece.sdf.brick_count()).sum();
         keep.put(mesh, new, indices.len() / 3 < QUICK_TRIANGLES && bricks < QUICK_BRICKS);
     }
     if want.unit != 1.0 {
-        made.iter_mut().for_each(|piece| piece.rescale(1.0 / want.unit));
+        made.chunks.iter_mut().for_each(|piece| piece.rescale(1.0 / want.unit));
+        made.coarse.iter_mut().for_each(|card| card.rescale(1.0 / want.unit));
     }
     Some(made)
+}
+
+/// A group of pieces ([`Chunk::group`]), and the name of its cards.
+struct Group {
+    pieces: Vec<usize>,
+    name: Name,
+}
+
+/// In the numbers of the coarse cards, to tell them from the others. To change with how the
+/// pieces are put in groups.
+const COARSE: u64 = 0x6f43_7273_6543_0001;
+
+fn groups_of(pieces: &[Chunk], names: &[[Name; 2]], two_sided: bool) -> Vec<Group> {
+    let mut groups: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        groups.entry(piece.group).or_default().push(index);
+    }
+    let named = |pieces: Vec<usize>| {
+        let fields: Vec<[Name; 2]> = pieces.iter().map(|&piece| names[piece]).collect();
+        let name = (cards_number(number_of(&fields) ^ COARSE, cards::DEFAULT_MAX_CARDS, two_sided), true);
+        Group { pieces, name }
+    };
+    groups.into_values().map(named).collect()
+}
+
+/// The number of some cards, from that of the surface they are of.
+fn cards_number(surface: u64, max_cards: usize, two_sided: bool) -> u64 {
+    surface ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((max_cards as u64) << 40) ^ ((two_sided as u64) << 63)
+}
+
+/// The cards with this name, those that are `there` or made now, and what is new.
+fn cards_of(name: Name, there: &Things, make: impl FnOnce() -> Option<Vec<Card>>) -> (Vec<Card>, Things) {
+    if let Some(cards) = there.get(&name).and_then(|bytes| cards::from_bytes(bytes)) {
+        return (cards, Things::new());
+    }
+    let cards = make().unwrap_or_default();
+    let new = Things::from([(name, cards::to_bytes(&cards))]);
+    (cards, new)
+}
+
+/// Keeps nothing, for the tests.
+#[cfg(test)]
+pub(crate) struct Nowhere;
+
+#[cfg(test)]
+impl Keep for Nowhere {
+    fn get(&self, _: u64, _: &[Name]) -> Things {
+        Things::new()
+    }
+    fn put(&self, _: u64, _: Things, _: bool) {}
 }
 
 fn max_cards(split: bool) -> usize {
@@ -140,10 +223,9 @@ fn max_cards(split: bool) -> usize {
 }
 
 /// The names of the field of a piece and of its cards.
-fn names_of(Chunk { positions, indices }: &Chunk, two_sided: bool, split: bool, settings: &MeshSdfSettings) -> [Name; 2] {
+fn names_of(Chunk { positions, indices, .. }: &Chunk, two_sided: bool, split: bool, settings: &MeshSdfSettings) -> [Name; 2] {
     let field = mesh_sdf::content_key(positions, indices, settings);
-    let cards = field ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((max_cards(split) as u64) << 40) ^ ((two_sided as u64) << 63);
-    [(field, false), (cards, true)]
+    [(field, false), (cards_number(field, max_cards(split), two_sided), true)]
 }
 
 /// The number of a mesh: that of the fields of its pieces, one after the other. The cards do
@@ -159,7 +241,7 @@ fn number_of(names: &[[Name; 2]]) -> u64 {
 /// stay outside the card boxes, so they take up to 32.
 /// `parallel`: its bricks too are divided among the threads.
 fn make_piece(
-    Chunk { positions, indices }: &Chunk,
+    Chunk { positions, indices, .. }: &Chunk,
     [field, card]: [Name; 2],
     two_sided: bool,
     split: bool,
@@ -176,15 +258,9 @@ fn make_piece(
             sdf
         }
     };
-    let cards = match there.get(&card).and_then(|bytes| cards::from_bytes(bytes)) {
-        Some(cards) => cards,
-        None => {
-            let cards = cards::generate(positions, indices, &CardSettings { two_sided, max_cards: max_cards(split) }).unwrap_or_default();
-            new.insert(card, cards::to_bytes(&cards));
-            cards
-        }
-    };
-    Some((ChunkData { sdf, cards }, new))
+    let (cards, new_cards) = cards_of(card, there, || cards::generate(positions, indices, &CardSettings { two_sided, max_cards: max_cards(split), ..Default::default() }));
+    new.extend(new_cards);
+    Some((ChunkData { sdf, cards, coarse: 0..0 }, new))
 }
 
 /// A folder with a [`Book`] for each mesh. It is shared by all the games of a user, and more
@@ -447,9 +523,11 @@ mod tests {
         let meshes = [a_box([1.0, 2.0, 0.5]), a_box([9.0, 3.0, 3.0])];
         let first = Shelf::default();
         let made: Vec<_> = meshes.iter().map(|(positions, indices)| make(positions.clone(), indices, want, &first).unwrap()).collect();
-        assert!(made[0].len() == 1 && made[1].len() > 1, "a large mesh is in pieces");
+        assert!(made[0].chunks.len() == 1 && made[1].chunks.len() > 1, "a large mesh is in pieces");
+        assert!(made[0].coarse.is_empty() && made[1].coarse.len() == 6, "{:?}", made[1].coarse);
+        assert!(made[1].chunks.iter().all(|chunk| chunk.coarse == (0..6)), "one group");
         let things = first.made.into_inner().unwrap();
-        assert_eq!(things.len(), 2 * (made[0].len() + made[1].len()));
+        assert_eq!(things.len(), 2 * (made[0].chunks.len() + made[1].chunks.len()) + 1);
 
         let bytes = Book::write(&things).unwrap();
         assert!(bytes.len() < things.values().map(Vec::len).sum::<usize>() / 3, "compressed");
@@ -461,12 +539,49 @@ mod tests {
         let second = Shelf { book: Some(book), ..Default::default() };
         for ((positions, indices), made) in meshes.iter().zip(&made) {
             let again = make(positions.clone(), indices, want, &second).unwrap();
-            assert!(again.iter().zip(made).all(|(a, b)| a.sdf.to_bytes() == b.sdf.to_bytes() && a.cards.len() == b.cards.len()));
+            assert!(again.chunks.iter().zip(&made.chunks).all(|(a, b)| a.sdf.to_bytes() == b.sdf.to_bytes() && a.cards == b.cards));
+            assert_eq!(again.coarse, made.coarse);
         }
         assert!(second.made.lock().unwrap().is_empty());
         // Another detail is another field.
         make(meshes[0].0.clone(), &meshes[0].1, Want { level: 1, ..want }, &second).unwrap();
         assert!(!second.made.lock().unwrap().is_empty());
+    }
+
+    /// A file of before the coarse cards: what is there serves, and only they are made.
+    #[test]
+    fn a_book_without_coarse_cards_gets_them() {
+        let want = Want { unit: 1.0, two_sided: false, foliage: false, level: 0 };
+        let (positions, indices) = a_box([9.0, 3.0, 3.0]);
+        let first = Shelf::default();
+        let made = make(positions.clone(), &indices, want, &first).unwrap();
+        let mut things = first.made.into_inner().unwrap();
+        let pieces = chunks::split(&positions, &indices);
+        let names: Vec<_> = pieces.iter().map(|piece| names_of(piece, false, true, &MeshSdfSettings::default())).collect();
+        things.retain(|name, _| names.as_flattened().contains(name));
+        assert_eq!(things.len(), 2 * pieces.len());
+        let second = Shelf { book: Book::of(Book::write(&things).unwrap()), ..Default::default() };
+        assert_eq!(make(positions, &indices, want, &second).unwrap().coarse, made.coarse);
+        assert_eq!(second.made.into_inner().unwrap().len(), 1);
+        assert_eq!(second.meshes.into_inner().unwrap()[0].0, number_of(&names), "in the same file");
+    }
+
+    /// A plane in units of a centimetre: chunks and groups are those of its metres, and the
+    /// chunks of a group are one after the other.
+    #[test]
+    fn groups_are_decided_in_metres_and_stay_together() {
+        let want = Want { unit: 0.01, two_sided: false, foliage: false, level: 3 };
+        let positions = vec![[0.0; 3], [4000.0, 0.0, 0.0], [4000.0, 1000.0, 0.0], [0.0, 1000.0, 0.0]];
+        let made = make(positions, &[0, 1, 2, 0, 2, 3], want, &Shelf::default()).unwrap();
+        assert!(made.chunks.len() >= 20, "{}", made.chunks.len());
+        assert!(made.chunks.is_sorted_by_key(|chunk| chunk.coarse.start));
+        let up: Vec<&Card> = made.coarse.iter().filter(|card| card.direction == 5).collect();
+        assert_eq!(up.len(), 2);
+        for chunk in &made.chunks {
+            let card = made.coarse[chunk.coarse.clone()].iter().find(|card| card.direction == 5).unwrap();
+            let own = chunk.cards.iter().find(|card| card.direction == 5).unwrap();
+            assert!((0..2).all(|k| (own.center[k] - card.center[k]).abs() < card.extent[k]), "{own:?} {card:?}");
+        }
     }
 
     #[test]

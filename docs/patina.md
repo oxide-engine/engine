@@ -102,9 +102,9 @@ while the cards are being captured, the frame stays longer.
 **In a wood the captures never ended.** While the player walks, trees come and go around
 the camera and every one of them asks for its cards, so four capture cameras drew in every
 frame: 5 views and 95–99 command buffers, of which some 56 for the captures. How many run
-is now `capture_budget`: 16 while the level opens (few cards captured and the camera still:
-in a flight over a far wood few are captured too), then never more than one new view in a
-frame: 3 at work for an object that has no light yet, 1 to sharpen the others when the
+is now `capture_budget`: 16 while the level opens (few cards captured, or objects without any
+coarse light, and the camera still: in a flight over a far wood few are captured too), then
+never more than one new view in a frame: 3 at work for an object that has no light yet, 1 to sharpen the others when the
 camera stands still, 1 every 8 frames while it moves. A card keeps its size until the wanted one is four times smaller (`settled_size`), or walking
 back and forth asked for the same picture again and again.
 
@@ -126,6 +126,52 @@ that asked, of the same object and in the same direction, as long as its 128 × 
 each one the texels it wants (16 cards of 32, 256 of 8) and none of them is hidden by another
 (a floor under a ceiling is taken on its own). `card_capture.wesl` cuts the picture into the
 cards and gives each its own depth.
+
+**Light beyond 50 m (#244).** A card smaller than 4 texels is not kept, and for a chunk of 4 m
+that is at 50 m from the camera: farther than that the floors, the roads and the walls in chunks
+had no light in the cache, and every ray that landed there was black, in the reflections and in
+the indirect light of all that is far. Now the chunks side by side are a group (`Chunk::group`,
+at most 8 × 8 × 8 chunks: 32 m), and a group has a few **coarse cards** for all of it.
+
+- *Made* (`core/made.rs`): the generator of any other mesh, at most 12 cards, on the triangles of
+  the group. Not on the whole mesh: a road that winds fills so little of its box that it would get
+  no card, and two storeys of a large building would be in the same voxel. A side of a hill that
+  is seen well from above does not ask for cards from the sides (`COARSE_NORMAL_THRESHOLD`). They
+  are saved with the cards of the chunks; a file from before keeps what it has and gets them
+  added. A mesh in one piece has none: its own cards are as large as it is, and it keeps the rule
+  of the 4 texels.
+- *Size* (`atlas::coarse_resolution`): a texel every 1.5 m at most, up to 64 a side, whatever the
+  distance. Of a giant mesh, that is one group, the texels are wider.
+- *When*: they are wanted as far as the largest clipmap goes (225 m along each axis), which is
+  where the hits are looked up, and leave 20% farther. They are captured first, in turn with the
+  near cards that have no light either, and before those that only want to be sharper
+  (`Queue::next_of`): all those of a floor fit in one picture. While more than 8 objects wait for
+  them and the camera stands still, all the cameras are at work. Those of objects that look small
+  from the camera (an object of their size would have no card) are the last, and never have more
+  than a quarter of the atlas: a town has thousands.
+- *Read* (`sdf_scene.wesl`): each chunk object knows its own cards and those of its group, all in
+  mesh space. A hit looks at the cards of the chunks around it, and where none of them is captured
+  or sees the point at the coarse ones. A cell of the farthest clipmap sees some 230 chunks of a
+  floor and a ray looks at 128, so the groups of a cell are written after its objects, all of them.
+- *Depth test*: the surface at the centre of a texel can be anywhere from level with the hit to
+  where the slope of the hit says, at most one texel up or down, plus the tolerance of the other
+  cards. On level ground that is the same tolerance as before, so the storey below, the other side
+  of a slab and the room behind a wall keep their light to themselves.
+- *Cost*: the cards of the chunks are not even listed for an object too far to want any, and
+  when they come or go the global field is not composed again.
+
+| With the camera in the middle | Coarse cards | Pages, of 256 | Pictures to light it, near cards in turn |
+|---|---|---|---|
+| Floor of 92 m, 529 chunks | 9 | 1 | 1 |
+| Floor of 100 m (a giant: 64 chunks) | 1 | 1 | 1 |
+| Terrain of 1 km, pieces of 64 m with chunks of 4 m | 768 | 17 | 147 |
+| Terrain of 1 km, stand-ins of `oxide_terrain` | 192 | 4 | 63 |
+
+These are counted by `large_grounds_take_few_cards_and_pages` on the processor. The time it takes
+and the picture were not measured on a graphics card yet.
+
+The stand-ins of a terrain (`oxide_terrain/src/gi.rs`) did not have the defect: their chunks are
+128 m wide, and their cards are kept for more than a kilometre. Now they have light sooner.
 
 **Dark at opening.** Indirect light is missing until the cards are captured,
 and on Sponza it took 22–28 s. Now there are 16 capture cameras instead of 4
@@ -196,9 +242,9 @@ screenshots.
 | `patina.sdf_cull_grid` | F1 | Objects per cull grid froxel at the visible depth (heatmap 0–32) |
 | `patina.card_placement` | F2 | The cards that contain the visible point, color per direction, edges in white |
 | `patina.surface_cache.albedo` / `.normal` / `.emissive` / `.depth` | F2 | The proxy scene (rays against the SDF meshes) shaded by one surface cache channel |
-| `patina.surface_cache.coverage` | F2 | Yellow: object without a card; pink: cards present but no valid sample (R09-33) |
+| `patina.surface_cache.coverage` | F2 | Grey: a card of the object sees the point; green: only the coarse ones of its group do; yellow: object without a card; pink: cards present but no valid sample (R09-33). Beyond the cull grid (40 m) grey and pink say what the rays of the global field find |
 | `patina.surface_cache.resolution` | F2 | Texels of the dominant card, from 8 (blue) to 128 (red) |
-| `patina.surface_cache.direct` / `.indirect` / `.final` | F3 | Direct light, radiosity and final light of the cache on the proxy scene |
+| `patina.surface_cache.direct` / `.indirect` / `.final` | F3 | Direct light, radiosity and final light of the cache on the proxy scene; `.final` also beyond 40 m, at the hits of the global field |
 | `patina.indirect_diffuse` | F4 | Indirect irradiance of the final gather, before the albedo |
 | `patina.screen_probes` | F4 | Probe positions: green the valid ones, red the invalid |
 | `patina.screen_probe_radiance` | F4 | The traced 8×8 radiance of each probe, as an atlas |
@@ -209,7 +255,7 @@ screenshots.
 | `patina.reflections` | F6 | Traced reflections, before the specular BRDF |
 | `patina.reflection_rays` | F6 | Green: pixels with reflection rays; blue: rough specular from the gather |
 | `patina.compare` | F4 | Split screen: left without Patina's indirect light, right with it |
-| `patina.scene` | F3 | The scene as the GI rays see it: final light of the cache on the SDF meshes |
+| `patina.scene` | F3 | The scene as the GI rays see it: final light of the cache on the SDF meshes, and beyond 40 m on the global field |
 | `patina.surface_cache.atlas` | F2 | The physical atlas: albedo on the left, saved depth on the right, page grid |
 
 The G-buffer modes work on every deferred camera; the others only on
@@ -299,8 +345,8 @@ What exists:
 - **`patina::saved`**, the fields kept from one run to the next, in
   `%LOCALAPPDATA%\OxideEngine\patina-cache` (`OXIDE_CACHE_DIR` says another folder instead of
   `OxideEngine`), shared by all the games of the user:
-  - one compressed file for each mesh, with the fields and the cards of all its pieces, named after their
-    content. The same mesh with another material adds its cards to it;
+  - one compressed file for each mesh, with the fields and the cards of all its pieces and the coarse cards of
+    its groups, named after their content. The same mesh with another material adds its cards to it;
   - a field is saved when its mesh has been in the world for 10 seconds, so that one that a script or a brush makes
     again and again leaves nothing. One that is made in a few milliseconds (fewer than 1000 triangles and 64 bricks)
     is never saved: opening a file that was not read for a while takes longer;
@@ -425,7 +471,8 @@ What exists:
   - surfels with 32 rays per column that cross all intersections, and
     hemispheric test of the interior surfels;
   - greedy exterior and interior clusters;
-  - at most 12 cards;
+  - at most 12 cards, 32 for a chunk of a large mesh; its group has coarse ones too ("Light
+    beyond 50 m" above);
   - only exterior cards for double-sided materials.
   - Test: a closed box gives the 6 exterior cards, a room also the interior ones.
 - **`patina::core::atlas`**: allocator with 128 pages and sub-allocation by
@@ -436,7 +483,7 @@ What exists:
 - **`patina::surface_cache_gpu`**: 2048² atlas (albedo RGBA8, normal RGBA8,
   emissive RGBA16F, depth R32F) and copy of the capture camera's G-buffer
   into the card's rectangle.
-- **Sampling** `sample_surface_cache` (R03-21): cards chosen by the normal,
+- **Sampling** `sample_cards` (R03-21): cards chosen by the normal,
   four bilinear texels weighted by depth coherence.
 - SDF and card bake on a **thread pool of its own** (half of the cores), small
   meshes first. Disk cache also for the cards (`.pcard`).
@@ -499,14 +546,12 @@ Differences and limits (to review):
 - **Cards of at most 128 texels** (one page), without levels beyond, virtual
   page table or high-resolution pages from feedback (R03-05/06, R03-12…14). Large
   meshes have little detail in the cache.
-- **Merged meshes** (Sponza: columns and walls in a few meshes): 12 cards per mesh
-  do not see the interior surfaces.
-  For us Facet will solve it, with separate instances, or an
-  import step that splits large meshes.
 - **No resample** of the lighting between resolutions (R03-18/19). A card
   keeps its old rectangle until the new one is captured, then the new one is
   among the first to be lit again.
 - **Card visibility threshold at 4 texels**: the specification gives no default.
+  Beyond it a small object has no light in the cache (a box of 4 m at 50 m, one
+  of 2 m at 25); a large mesh has its coarse cards.
 - Card bake time: from seconds to minutes for meshes of 100,000+ triangles
   at first start; then from the cache.
 

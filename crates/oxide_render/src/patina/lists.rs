@@ -26,9 +26,18 @@ pub(super) struct GpuObject {
     world_to_volume: [f32; 16],
     volume_to_world: [f32; 16],
     sphere: [f32; 4],
-    /// x: asset; y: first card; z: cards; w: 1 for the crown of a tree (`MeshData::foliage`).
+    /// x: asset; y: first card; z: cards; w: 1 for the crown of a tree (`MeshData::foliage`),
+    /// and the coarse cards ([`coarse_cards`]).
     info: [u32; 4],
+    /// x: smallest; y: largest; z: how far from the centre of the sphere its coarse cards go.
     scale: [f32; 4],
+}
+
+/// Names the coarse cards of an object in `GpuObject::info`, next to the bit of the crowns:
+/// how many they are (6 bits), and how far before its own the first of them is (25 bits).
+fn coarse_cards(own_first: u32, coarse: Range<u32>) -> u32 {
+    debug_assert!(coarse.len() < 64 && own_first - coarse.start < 1 << 25);
+    (own_first - coarse.start) << 7 | (coarse.len() as u32) << 1
 }
 
 /// A card of the surface cache, per instance (mesh space).
@@ -40,7 +49,7 @@ pub(super) struct GpuCard {
     /// w: index of the object (bits of a u32).
     extent: [f32; 4],
     /// Atlas rectangle: x, y, w, h; h = 0 if the card is not captured.
-    atlas: [u32; 4],
+    pub atlas: [u32; 4],
 }
 
 /// Object on the CPU side, for the composition of the global field.
@@ -142,6 +151,9 @@ pub(super) struct SceneLists {
     /// Centre and radius of each object; radius 0 where there is none.
     pub spheres: Vec<Vec4>,
     cpu: Vec<Option<CpuObject>>,
+    /// The first object of the group of each ([`Chunk::group`](super::core::chunks::Chunk)), or
+    /// [`NO_GROUP`] where there are no coarse cards.
+    groups: Vec<u32>,
     pub cards: Vec<GpuCard>,
     /// Whose each card is, whatever its number ([`card_owner`]); 0 where there is none.
     owners: Vec<u32>,
@@ -173,6 +185,7 @@ impl Default for SceneLists {
             objects: Vec::new(),
             spheres: Vec::new(),
             cpu: Vec::new(),
+            groups: Vec::new(),
             cards: Vec::new(),
             owners: Vec::new(),
             object_room: Room::default(),
@@ -181,6 +194,9 @@ impl Default for SceneLists {
         }
     }
 }
+
+/// For the objects without coarse cards.
+const NO_GROUP: u32 = u32::MAX;
 
 /// Names a card of an entity for as long as the entity is there: its number is another one when
 /// the lists are made again, and goes to somebody else when the entity leaves. Never zero.
@@ -214,74 +230,98 @@ impl SceneLists {
         }
         let Some((instance, mesh, states)) = now else { return self.clear(place) };
         let object_count = mesh.assets.len() as u32;
-        // The cards of the entity are those of the chunks in a row.
+        // The cards of the entity are the coarse ones, then those of the chunks in a row, which
+        // are there only near the camera.
         let card_count: u32 = states.map_or(0, |states| states.len() as u32);
-        let same = self.places[place].as_ref().is_some_and(|listed| {
-            listed.entity == instance.entity && listed.objects.len() as u32 == object_count && listed.cards.len() as u32 == card_count
-        });
+        let same = self.places[place].as_ref().is_some_and(|listed| listed.entity == instance.entity && listed.objects.len() as u32 == object_count);
         if !same {
             self.clear(place);
         }
-        let (objects, cards, before) = match self.places[place].take() {
+        let (objects, listed_cards, before) = match self.places[place].take() {
             Some(listed) => {
                 // A mesh that left the atlas and is back has other assets there.
                 let same_assets = listed.objects.clone().zip(mesh.assets).all(|(object, asset)| self.objects[object as usize].info[0] == *asset);
                 let still = listed.world_from_local == instance.world_from_local && Arc::ptr_eq(&listed.data, mesh.data) && same_assets;
-                (listed.objects, listed.cards, Some((listed.min, listed.max, still)))
+                (listed.objects, Some(listed.cards), Some((listed.min, listed.max, still)))
             }
             None => {
                 let first = self.object_room.take(object_count);
-                let first_card = self.card_room.take(card_count);
                 self.objects.resize(self.object_room.length as usize, GpuObject::zeroed());
                 self.spheres.resize(self.object_room.length as usize, Vec4::ZERO);
                 self.cpu.resize(self.object_room.length as usize, None);
-                self.cards.resize(self.card_room.length as usize, GpuCard::zeroed());
-                self.owners.resize(self.card_room.length as usize, 0);
-                for card in 0..card_count {
-                    self.owners[(first_card + card) as usize] = card_owner(instance.entity, card);
-                }
-                (first..first + object_count, first_card..first_card + card_count, None)
+                self.groups.resize(self.object_room.length as usize, NO_GROUP);
+                (first..first + object_count, None, None)
+            }
+        };
+        let cards = match listed_cards {
+            Some(cards) if cards.len() as u32 == card_count => cards,
+            // Cards come and go, and the objects stay: the global field does not change.
+            listed => {
+                listed.into_iter().for_each(|cards| self.leave_cards(cards));
+                self.take_cards(instance.entity, card_count)
             }
         };
         self.place_of.insert(instance.entity, place as u32);
 
-        let mut card = cards.start;
+        let coarse = cards.start..cards.end.min(cards.start + mesh.data.coarse.len() as u32);
+        let mut card = coarse.end;
         let mut chunk_cards = Vec::with_capacity(mesh.assets.len());
         let mut cards_changed = false;
-        for (chunk, object) in mesh.data.chunks.iter().zip(objects.clone()) {
+        for chunk in &mesh.data.chunks {
             let count = (chunk.cards.len() as u32).min(cards.end - card);
             chunk_cards.push((card, count));
-            for index in card..card + count {
-                let (shape, state) = &states.expect("they were counted")[(index - cards.start) as usize];
-                let atlas = match (state.rect, state.captured) {
-                    (Some(r), true) => [r.x, r.y, r.w, r.h],
-                    _ => [0, 0, 0, 0],
-                };
-                let now = GpuCard {
-                    center_direction: [shape.center[0], shape.center[1], shape.center[2], shape.direction as f32],
-                    extent: [shape.extent[0], shape.extent[1], shape.extent[2], f32::from_bits(object)],
-                    atlas,
-                };
-                // As bits: the index of an object is no number.
-                if bytemuck::bytes_of(&self.cards[index as usize]) != bytemuck::bytes_of(&now) {
-                    self.cards[index as usize] = now;
-                    cards_changed = true;
-                }
-            }
             card += count;
+        }
+        // A card names its object, to know where it is: a coarse one the first, that is where the
+        // others are.
+        let of_groups = coarse.clone().map(|index| (index, objects.start));
+        let of_chunks = chunk_cards.iter().zip(objects.clone()).flat_map(|(&(first, count), object)| (first..first + count).map(move |index| (index, object)));
+        for (index, object) in of_groups.chain(of_chunks) {
+            let (shape, state) = &states.expect("they were counted")[(index - cards.start) as usize];
+            let atlas = match (state.rect, state.captured) {
+                (Some(r), true) => [r.x, r.y, r.w, r.h],
+                _ => [0, 0, 0, 0],
+            };
+            let now = GpuCard {
+                center_direction: [shape.center[0], shape.center[1], shape.center[2], shape.direction as f32],
+                extent: [shape.extent[0], shape.extent[1], shape.extent[2], f32::from_bits(object)],
+                atlas,
+            };
+            // As bits: the index of an object is no number.
+            if bytemuck::bytes_of(&self.cards[index as usize]) != bytemuck::bytes_of(&now) {
+                self.cards[index as usize] = now;
+                cards_changed = true;
+            }
         }
         if cards_changed {
             self.changes.cards.push(cards.clone());
         }
 
+        // Which cards an object has: its own, and those of its group.
+        let info = |index: usize| {
+            let (first_card, card_count) = chunk_cards[index];
+            let of_group = &mesh.data.chunks[index].coarse;
+            let end = |at: usize| coarse.end.min(coarse.start + at as u32);
+            let coarse = coarse_cards(first_card, end(of_group.start)..end(of_group.end));
+            [mesh.assets[index], first_card, card_count, mesh.data.foliage as u32 | coarse]
+        };
         let (mut entity_min, mut entity_max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         if let Some((min, max, true)) = before {
             (entity_min, entity_max) = (min, max);
+            let mut other_cards = false;
+            for (index, object) in objects.clone().enumerate() {
+                let now = info(index);
+                other_cards |= std::mem::replace(&mut self.objects[object as usize].info, now) != now;
+            }
+            if other_cards {
+                self.changes.objects.push(objects.clone());
+            }
         } else {
             let m = instance.world_from_local;
             let inverse = m.inverse();
             let scale = m.to_scale_rotation_translation().0.abs();
             // One object per chunk: same transform, distance field and cards of the chunk.
+            let mut group = (0..0, NO_GROUP);
             for (index, ((chunk, &asset_index), object)) in mesh.data.chunks.iter().zip(mesh.assets).zip(objects.clone()).enumerate() {
                 let asset = &assets[asset_index as usize];
                 let min = Vec3::from_slice(&asset.volume_min_voxel[..3]);
@@ -299,14 +339,18 @@ impl SceneLists {
                     world_max = world_max.max(w);
                 }
                 let sphere = m.transform_point3((min + max) * 0.5).extend(((max - min) * 0.5 * scale).length());
-                let (first_card, card_count) = chunk_cards.get(index).copied().unwrap_or_default();
-                debug_assert!(chunk.cards.len() as u32 == card_count || states.is_none_or(|states| states.len() < mesh.data.cards().count()));
+                debug_assert!(chunk.cards.len() as u32 == chunk_cards[index].1 || states.is_none_or(|states| states.len() < mesh.data.cards().count()));
+                if chunk.coarse != group.0 {
+                    group = (chunk.coarse.clone(), object);
+                }
+                self.groups[object as usize] = if chunk.coarse.is_empty() { NO_GROUP } else { group.1 };
+                let coarse_reach = mesh.data.coarse[chunk.coarse.clone()].iter().map(|card| reach_from(sphere.truncate(), card, &m)).fold(0.0, f32::max);
                 self.objects[object as usize] = GpuObject {
                     world_to_volume: inverse.to_cols_array(),
                     volume_to_world: m.to_cols_array(),
                     sphere: sphere.to_array(),
-                    info: [asset_index, first_card, card_count, mesh.data.foliage as u32],
-                    scale: [scale.min_element(), scale.max_element(), 0.0, 0.0],
+                    info: info(index),
+                    scale: [scale.min_element(), scale.max_element(), coarse_reach, 0.0],
                 };
                 self.spheres[object as usize] = sphere;
                 self.cpu[object as usize] = Some(CpuObject {
@@ -337,6 +381,28 @@ impl SceneLists {
         });
     }
 
+    /// Places in a row for the cards of an entity.
+    fn take_cards(&mut self, entity: Entity, count: u32) -> Range<u32> {
+        let first = self.card_room.take(count);
+        self.cards.resize(self.card_room.length as usize, GpuCard::zeroed());
+        self.owners.resize(self.card_room.length as usize, 0);
+        for card in 0..count {
+            self.owners[(first + card) as usize] = card_owner(entity, card);
+        }
+        first..first + count
+    }
+
+    fn leave_cards(&mut self, cards: Range<u32>) {
+        for card in cards.clone() {
+            self.cards[card as usize] = GpuCard::zeroed();
+            self.owners[card as usize] = 0;
+        }
+        self.card_room.leave(cards.start, cards.len() as u32);
+        if !cards.is_empty() {
+            self.changes.cards.push(cards);
+        }
+    }
+
     fn clear(&mut self, place: usize) {
         let Some(listed) = self.places[place].take() else { return };
         // It may already have another place.
@@ -347,15 +413,11 @@ impl SceneLists {
             self.objects[object as usize] = GpuObject::zeroed();
             self.spheres[object as usize] = Vec4::ZERO;
             self.cpu[object as usize] = None;
+            self.groups[object as usize] = NO_GROUP;
         }
-        for card in listed.cards.clone() {
-            self.cards[card as usize] = GpuCard::zeroed();
-            self.owners[card as usize] = 0;
-        }
+        self.leave_cards(listed.cards);
         self.object_room.leave(listed.objects.start, listed.objects.len() as u32);
-        self.card_room.leave(listed.cards.start, listed.cards.len() as u32);
         self.changes.objects.push(listed.objects);
-        self.changes.cards.push(listed.cards);
         self.changes.boxes.push((listed.min, listed.max));
     }
 
@@ -371,6 +433,14 @@ impl SceneLists {
         }
     }
 
+    /// The cards of an object as the shaders find them: its own, and the coarse ones.
+    #[cfg(test)]
+    pub fn cards_of(&self, object: usize) -> [&[GpuCard]; 2] {
+        let [_, first, count, more] = self.objects[object].info;
+        let (coarse, coarse_count) = (first - (more >> 7), more >> 1 & 63);
+        [(first, count), (coarse, coarse_count)].map(|(first, count)| &self.cards[first as usize..(first + count) as usize])
+    }
+
     /// Where a tile of [`Self::tiles`] is in the atlas, in tiles from its corner.
     pub fn atlas_tile(&self, tile: u32) -> [u32; 2] {
         let [x, y, ..] = self.cards[(tile >> 8) as usize].atlas;
@@ -383,9 +453,25 @@ impl SceneLists {
     }
 
     /// The objects as the grids of the global field see them.
-    pub fn objects_seen(&self) -> &[Option<CpuObject>] {
-        &self.cpu
+    pub fn objects_seen(&self) -> Seen<'_> {
+        Seen { objects: &self.cpu, groups: &self.groups }
     }
+}
+
+/// How far from `from` a card goes, in the world.
+fn reach_from(from: Vec3, card: &Card, world_from_local: &Mat4) -> f32 {
+    let [x, y, z] = card.axes().map(Vec3::from_array);
+    let half = [x * card.extent[0], y * card.extent[1], z * card.extent[2]].map(|half| world_from_local.transform_vector3(half).length());
+    let center = world_from_local.transform_point3(Vec3::from_array(card.center));
+    // With the sum of the halves it is right for a sheared object too.
+    from.distance(center) + half.iter().sum::<f32>()
+}
+
+/// The objects as the grids see them: what they are, and the group of each.
+#[derive(Clone, Copy)]
+pub(super) struct Seen<'a> {
+    objects: &'a [Option<CpuObject>],
+    groups: &'a [u32],
 }
 
 /// The tiles to light: they name cards by number, and so are only good for the lists they were
@@ -442,7 +528,10 @@ pub(super) struct ObjectGrid {
     starts: Vec<u32>,
     /// Those of the objects that changed since, and what they were when they were looked for.
     since: HashMap<u32, (Option<Looked>, Vec<u16>)>,
-    /// (start, count) per cell, and the indices one after the other.
+    /// (start, count) per cell, and the indices one after the other. After those of a cell
+    /// come the number of the groups they are of, and an object of each: the shaders look
+    /// only at the first objects of a crowded cell, and there all of them find their coarse
+    /// cards.
     pub ranges: Vec<u32>,
     pub flat: Vec<u32>,
 }
@@ -453,7 +542,8 @@ pub(super) struct ObjectGrid {
 /// A grid that moves goes by whole cells, and those that it still covers are what they were: the
 /// others are filled by all the threads. In a city of fourteen thousand objects a grid made anew
 /// took a hundred milliseconds, at every few steps.
-pub(super) fn update_grids(grids: &mut [ObjectGrid], objects: &[Option<CpuObject>], places: &[(Vec3, f32)], changed: &[Range<u32>]) -> bool {
+pub(super) fn update_grids(grids: &mut [ObjectGrid], seen: Seen, places: &[(Vec3, f32)], changed: &[Range<u32>]) -> bool {
+    let objects = seen.objects;
     let mut work: Vec<Work> = grids.iter().zip(places).map(|(grid, place)| grid.work(*place, objects, changed)).collect();
     let cells_at = |object: u32, place: (Vec3, f32)| {
         let mut cells: Vec<u16> = Vec::new();
@@ -467,7 +557,7 @@ pub(super) fn update_grids(grids: &mut [ObjectGrid], objects: &[Option<CpuObject
         let mut different = false;
         for ((grid, mut work), place) in grids.iter_mut().zip(work).zip(places) {
             work.cells = work.follow.iter().map(|object| cells_at(*object, *place)).collect();
-            different |= grid.update(objects, *place, work);
+            different |= grid.update(seen, *place, work);
         }
         return different;
     }
@@ -504,7 +594,7 @@ pub(super) fn update_grids(grids: &mut [ObjectGrid], objects: &[Option<CpuObject
     }
     let different = pool.scope(|scope| {
         for ((grid, work), place) in grids.iter_mut().zip(work).zip(places) {
-            scope.spawn(async move { grid.update(objects, *place, work) });
+            scope.spawn(async move { grid.update(seen, *place, work) });
         }
     });
     different.contains(&true)
@@ -608,12 +698,14 @@ impl ObjectGrid {
     }
 
     /// Whether something is different in it.
-    fn update(&mut self, objects: &[Option<CpuObject>], place: (Vec3, f32), work: Work) -> bool {
+    fn update(&mut self, seen: Seen, place: (Vec3, f32), work: Work) -> bool {
+        let objects = seen.objects;
         let mut different = work.moves.is_some();
         for (index, now) in work.follow.into_iter().zip(work.cells) {
             // Both are in order.
             let before = self.since.get(&index).map_or_else(|| self.cells_at_first(index), |(_, cells)| cells).to_vec();
-            different |= before != now;
+            // The same cells can be of an object of another group now.
+            different |= before != now || seen.groups.get(index as usize).is_some_and(|group| *group != NO_GROUP);
             for cell in before.iter().filter(|cell| now.binary_search(cell).is_err()) {
                 let list = &mut self.cells[*cell as usize];
                 if let Ok(at) = list.binary_search(&index) {
@@ -637,20 +729,30 @@ impl ObjectGrid {
             self.remember(objects.len());
         }
         if different {
-            self.flatten();
+            self.flatten(seen.groups);
         }
         different
     }
 
-    fn flatten(&mut self) {
+    fn flatten(&mut self, groups: &[u32]) {
         self.ranges.clear();
         self.ranges.reserve(CELLS * 2);
         self.flat.clear();
         for list in &self.cells {
             self.ranges.extend([self.flat.len() as u32, list.len() as u32]);
             self.flat.extend_from_slice(list);
+            let count = self.flat.len();
+            self.flat.push(0);
+            let mut last = NO_GROUP;
+            for object in list {
+                let group = groups[*object as usize];
+                if group != last && group != NO_GROUP {
+                    self.flat.push(*object);
+                }
+                last = group;
+            }
+            self.flat[count] = (self.flat.len() - count - 1) as u32;
         }
-        self.flat.push(0);
     }
 }
 
@@ -712,10 +814,11 @@ fn cells_of(object: &CpuObject, (center, half): (Vec3, f32), shift: Option<IVec3
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::patina::core::atlas::AtlasRect;
     use crate::patina::core::mesh_sdf::{MeshSdf, MeshSdfSettings, bake};
+    use crate::patina::core::made;
     use crate::patina::sdf::ChunkData;
     use bevy::asset::AssetId;
 
@@ -724,7 +827,7 @@ mod tests {
         bake(&points, &[0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3], &MeshSdfSettings::default()).unwrap()
     }
 
-    fn asset(sdf: &MeshSdf) -> GpuAsset {
+    pub(in crate::patina) fn asset(sdf: &MeshSdf) -> GpuAsset {
         GpuAsset {
             volume_min_voxel: [sdf.volume_min[0], sdf.volume_min[1], sdf.volume_min[2], sdf.voxel_size],
             bricks_offset: [sdf.bricks[0], sdf.bricks[1], sdf.bricks[2], 0],
@@ -745,8 +848,8 @@ mod tests {
             let card = Card { center: [0.0; 3], extent: [1.0; 3], direction: 0 };
             let (mut assets, mut meshes) = (Vec::new(), Vec::new());
             for pieces in 1..4 {
-                let chunks = (0..pieces).map(|piece| ChunkData { sdf: tetrahedron(1.0 + piece as f32), cards: vec![card] }).collect();
-                let data = Arc::new(MeshData { chunks, level: 0, foliage: false });
+                let chunks = (0..pieces).map(|piece| ChunkData { sdf: tetrahedron(1.0 + piece as f32), cards: vec![card], coarse: 0..0 }).collect();
+                let data = Arc::new(MeshData { chunks, coarse: Vec::new(), level: 0, foliage: false });
                 assets.extend(data.chunks.iter().map(|chunk| asset(&chunk.sdf)));
                 meshes.push(data);
             }
@@ -935,10 +1038,116 @@ mod tests {
             update_grids(&mut again, lists.objects_seen(), &places, &[]);
             for (grid, again) in grids.iter().zip(&again) {
                 assert!(grid.cells == again.cells && grid.ranges == again.ranges && grid.flat == again.flat, "step {step}");
-                assert_eq!(grid.flat.len() > 1, grid.at.unwrap().0.x > -100.0, "step {step}");
+                assert_eq!(grid.cells.iter().any(|cell| !cell.is_empty()), grid.at.unwrap().0.x > -100.0, "step {step}");
             }
         }
         assert!(!update_grids(&mut grids, lists.objects_seen(), &places, &[]), "nothing moved");
+    }
+
+    /// A mesh of two groups of chunks, four chunks with a card each, and two coarse cards a group.
+    fn with_groups() -> Arc<MeshData> {
+        let card = |x: f32, half: f32| Card { center: [x, 0.0, 0.0], extent: [half, half, 1.0], direction: 5 };
+        let chunks = (0..4).map(|chunk| {
+            let group = chunk / 2 * 2;
+            ChunkData { sdf: tetrahedron(4.0), cards: vec![card(chunk as f32 * 4.0, 2.0)], coarse: group..group + 2 }
+        });
+        let coarse = (0..4).map(|index| card((index / 2) as f32 * 8.0 + 2.0, 4.0)).collect();
+        Arc::new(MeshData { chunks: chunks.collect(), coarse, level: 0, foliage: true })
+    }
+
+    fn put_groups(lists: &mut SceneLists, data: &Arc<MeshData>, at: Vec3, captured: &[usize], with_own: bool) {
+        let assets: Vec<GpuAsset> = data.chunks.iter().map(|chunk| asset(&chunk.sdf)).collect();
+        let instance = SdfInstance { entity: Entity::from_raw_u32(5).unwrap(), mesh: AssetId::default(), world_from_local: Mat4::from_translation(at) };
+        let count = if with_own { data.cards().count() } else { data.coarse.len() };
+        let states: Vec<(Card, CardState)> = data
+            .cards()
+            .take(count)
+            .enumerate()
+            .map(|(index, card)| (*card, CardState { rect: Some(AtlasRect { x: 8 * index as u32, y: 0, w: 8, h: 8 }), pending: None, captured: captured.contains(&index), captured_at: 1 }))
+            .collect();
+        lists.set(3, Some((&instance, ListedMesh { data, assets: &[0, 1, 2, 3] }, Some(&states))), &assets);
+    }
+
+    #[test]
+    fn a_chunk_has_its_own_cards_and_those_of_its_group() {
+        let (data, mut lists) = (with_groups(), SceneLists::default());
+        put_groups(&mut lists, &data, Vec3::ZERO, &[0], false);
+        let atlas = |cards: &[GpuCard]| cards.iter().map(|card| card.atlas).collect::<Vec<_>>();
+        let (lit, nothing) = ([0, 0, 8, 8], [0; 4]);
+        for object in 0..4 {
+            let [own, coarse] = lists.cards_of(object);
+            assert!(own.is_empty() && coarse.len() == 2, "{object}");
+            assert_eq!(atlas(coarse), [if object < 2 { lit } else { nothing }, nothing]);
+            assert!(coarse.iter().all(|card| card.extent[3].to_bits() == 0), "the first object says where they are");
+            assert_eq!(lists.objects[object].info[3] & 1, 1, "still the crown of a tree");
+        }
+        // The farthest corner of the cards of the group, from the middle of the chunk.
+        assert!(lists.objects[0].scale[2] > 6.0 && lists.objects[0].scale[2] < 14.0, "{}", lists.objects[0].scale[2]);
+        let owner = lists.tile_owner(0);
+        lists.take_changes();
+
+        // A capture changes the cards, and no object.
+        put_groups(&mut lists, &data, Vec3::ZERO, &[0, 2], false);
+        let changes = lists.take_changes();
+        assert!(changes.objects.is_empty() && changes.boxes.is_empty() && changes.cards.len() == 1);
+        assert_eq!(lists.cards_of(3)[1][0].atlas, [16, 0, 8, 8]);
+
+        // The camera comes near: the chunks have their own, the field stays as it is, and the
+        // coarse light is still that of the same cards.
+        put_groups(&mut lists, &data, Vec3::ZERO, &[0, 2, 5], true);
+        let changes = lists.take_changes();
+        assert!(changes.objects.len() == 1 && changes.boxes.is_empty());
+        for object in 0..4 {
+            let [own, coarse] = lists.cards_of(object);
+            assert_eq!((own.len(), coarse.len()), (1, 2));
+            assert_eq!(own[0].extent[3].to_bits(), object as u32);
+            assert_eq!(own[0].atlas[3] > 0, object == 1);
+            assert_eq!(coarse[0].atlas, [if object < 2 { 0 } else { 16 }, 0, 8, 8]);
+        }
+        let first = lists.cards.iter().position(|card| card.atlas == lit).unwrap() as u32;
+        assert_eq!(lists.tile_owner(first << 8), owner);
+        // Nothing new: nothing to send.
+        put_groups(&mut lists, &data, Vec3::ZERO, &[0, 2, 5], true);
+        let changes = lists.take_changes();
+        assert!(changes.objects.is_empty() && changes.cards.is_empty());
+
+        // And goes away again.
+        put_groups(&mut lists, &data, Vec3::ZERO, &[0, 2], false);
+        assert!(lists.take_changes().boxes.is_empty() && lists.cards_of(1)[0].is_empty());
+        lists.set(3, None, &[]);
+        assert!(lists.groups.iter().all(|group| *group == NO_GROUP) && lists.owners.iter().all(|owner| *owner == 0));
+    }
+
+    /// In the farthest clipmap a cell sees more pieces of the ground than a ray looks at. All
+    /// their groups are named after them.
+    #[test]
+    fn a_crowded_cell_names_every_group() {
+        ComputeTaskPool::get_or_init(Default::default);
+        let want = made::Want { unit: 1.0, two_sided: false, foliage: false, level: 3 };
+        let corners = vec![[0.0; 3], [64.0, 0.0, 0.0], [64.0, 64.0, 0.0], [0.0, 64.0, 0.0]];
+        let made::Made { chunks, coarse } = made::make(corners, &[0, 1, 2, 0, 2, 3], want, &made::Nowhere).unwrap();
+        let data = Arc::new(MeshData { chunks, coarse, level: 0, foliage: false });
+        let gpu: Vec<GpuAsset> = data.chunks.iter().map(|chunk| asset(&chunk.sdf)).collect();
+        let assets: Vec<u32> = (0..gpu.len() as u32).collect();
+        let mut lists = SceneLists::default();
+        for place in 0..9 {
+            let at = Vec3::new((place % 3) as f32, (place / 3) as f32, 0.0) * 64.0;
+            let instance = SdfInstance { entity: Entity::from_raw_u32(place as u32 + 1).unwrap(), mesh: AssetId::default(), world_from_local: Mat4::from_translation(at) };
+            lists.set(place, Some((&instance, ListedMesh { data: &data, assets: &assets }, None)), &gpu);
+        }
+        let groups: HashSet<u32> = lists.groups.iter().copied().collect();
+        assert_eq!(groups.len(), 9 * 4);
+        let mut grids = vec![ObjectGrid::default()];
+        update_grids(&mut grids, lists.objects_seen(), &[(Vec3::new(96.0, 96.0, 0.0), 200.0)], &[]);
+        let mut crowded = 0;
+        for cell in grids[0].ranges.chunks_exact(2).map(|range| [range[0] as usize, range[1] as usize]) {
+            let (objects, rest) = grids[0].flat[cell[0]..].split_at(cell[1]);
+            let named = &rest[1..1 + rest[0] as usize];
+            let of = |objects: &[u32]| objects.iter().map(|object| lists.groups[*object as usize]).collect::<HashSet<u32>>();
+            assert!(of(named) == of(objects) && named.len() == of(named).len());
+            crowded += usize::from(objects.len() > 128);
+        }
+        assert!(crowded > 0, "nothing to look at");
     }
 
     #[test]
