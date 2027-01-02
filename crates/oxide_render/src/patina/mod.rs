@@ -1,7 +1,7 @@
 //! Patina: dynamic global illumination and reflections.
 //!
-//! The plan is in `docs/patina-plan.md`, the specification in
-//! `C:\Users\you\realtime-gi-spec`. The requirements quoted as `Rnn-mm` are
+//! The plan is in `docs/patina-plan.md`, the specification is a
+//! document of its own, which is not in the repository. The requirements quoted as `Rnn-mm` are
 //! those of chapter 10 of the specification.
 //!
 //! Patina is turned on per camera with the [`Patina`] component. Cameras without

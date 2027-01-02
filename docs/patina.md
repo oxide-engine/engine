@@ -1,7 +1,7 @@
 # Patina
 
 Patina is Oxide's dynamic global illumination. The plan is in
-[patina-plan.md](patina-plan.md), the specification in `C:\Users\you\realtime-gi-spec`.
+[patina-plan.md](patina-plan.md), the specification is a document of its own, which is not in the repository.
 This note records the status of each phase: what exists, how it was verified,
 the choices made and the differences from the specification.
 
@@ -1155,7 +1155,7 @@ the sun, as a multiple of the reference, 31 December 2026):
 
 The shade is still too blue (blue over red 1.2 where the reference has 0.7). It costs nothing on the GPU: in the Landscape 6.5 and 7.4 ms a frame in two places, against 6.2 and 7.5.
 
-Still to do: translucent materials that do not lie on a surface are lit by Bevy with the whole environment map, as before (limit 3 of [renderer-strategy.md](renderer-strategy.md)). At Low quality a probe of the irradiance field on the other side of a thin vault lights a patch of it. The water's traced reflections have their own shader (`water_reflections.wesl`) that added the environment's irradiance to what its rays hit; `patina_gather` gives that term an intensity of zero now that the cache has the sky, and the term itself can go. The fog volume (`translucency_volume.wesl`) still reads only the ambient light on a miss. The foliage subsurface pass adds the sky through a leaf from the environment map without occlusion. The sun in the cache has no atmospheric tint yet.
+Still to do: translucent materials that do not lie on a surface are lit by Bevy with the whole environment map, as before (limit 3 of [renderer-strategy.md](renderer-strategy.md)). At Low quality a probe of the irradiance field on the other side of a thin vault lights a patch of it. The water's traced reflections have their own shader (`water_reflections.wesl`) that added the environment's irradiance to what its rays hit; `patina_gather` gives that term an intensity of zero now that the cache has the sky, and the term itself can go. The fog volume (`translucency_volume.wesl`) still reads only the ambient light on a miss. The foliage subsurface pass adds the sky through a leaf from the environment map without occlusion.
 
 ## Short-range occlusion
 
