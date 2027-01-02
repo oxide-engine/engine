@@ -41,9 +41,16 @@ pub struct PackIndex {
     /// The console variables of the project (`[cvars]`), names and values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cvars: Vec<(String, String)>,
+    /// The same at each quality level (`[scalability.*]`).
+    #[serde(default, skip_serializing_if = "no_levels")]
+    pub scalability: crate::cvars::LevelValues,
     /// `[game] compile_shaders_first`.
     #[serde(default)]
     pub compile_shaders_first: bool,
+}
+
+fn no_levels(levels: &crate::cvars::LevelValues) -> bool {
+    levels.iter().all(Vec::is_empty)
 }
 
 impl PackIndex {
@@ -53,6 +60,7 @@ impl PackIndex {
             entries: BTreeMap::new(),
             start_level: config.game.start_level.clone(),
             cvars: crate::cvars::flatten(&config.cvars),
+            scalability: config.scalability.flatten(),
             compile_shaders_first: config.game.compile_shaders_first == Some(true),
         }
     }
@@ -224,6 +232,7 @@ mod tests {
             PackIndex {
                 start_level: Some("x/a.gltf".to_owned()),
                 cvars: vec![("r.screen_percentage".to_owned(), "67".to_owned())],
+                scalability: [vec![], vec![], vec![], vec![("r.screen_percentage".to_owned(), "100".to_owned())]],
                 compile_shaders_first: true,
                 ..Default::default()
             },
@@ -236,6 +245,7 @@ mod tests {
         let pack = PackReader::open(&out).unwrap();
         assert_eq!(pack.index().start_level.as_deref(), Some("x/a.gltf"));
         assert_eq!(pack.index().cvars, [("r.screen_percentage".to_owned(), "67".to_owned())]);
+        assert_eq!(pack.index().scalability[3], [("r.screen_percentage".to_owned(), "100".to_owned())]);
         assert!(pack.index().compile_shaders_first);
         let ea = pack.get("x/a.gltf").unwrap();
         let eb = pack.get("x/b.ktx2").unwrap();

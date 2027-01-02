@@ -61,6 +61,9 @@ pub struct TemplateInfo {
     /// The console variables the project starts with (`[cvars]` of the project).
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub cvars: toml::Table,
+    /// The same at each quality level (`[scalability.*]` of the project).
+    #[serde(default, skip_serializing_if = "oxide_project::cvars::LevelTables::is_empty")]
+    pub scalability: oxide_project::cvars::LevelTables,
     /// Files of other templates that are part of this one too: what two templates have in
     /// common is on disk once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -384,8 +387,9 @@ pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
     }
     project.config.game.compile_shaders_first = Some(true);
     project.save()?;
-    if !template.cvars.is_empty() {
+    if !template.cvars.is_empty() || !template.scalability.is_empty() {
         project.config.cvars = template.cvars;
+        project.config.scalability = template.scalability;
         project.save()?;
     }
     // The first thing the editor shows is what the template is about.
@@ -575,7 +579,7 @@ mod tests {
         let runtime = dir.join("Engine/crates/oxide_runtime");
         std::fs::create_dir_all(&runtime).unwrap();
         std::fs::write(runtime.join("Cargo.toml"), "").unwrap();
-        let info = "id = \"slow\"\nname = \"Slow\"\ndescription = \"\"\nstart_level = \"levels/main.scn.ron\"\n[cvars]\n\"r.screen_percentage\" = 67\n";
+        let info = "id = \"slow\"\nname = \"Slow\"\ndescription = \"\"\nstart_level = \"levels/main.scn.ron\"\n[cvars]\n\"r.screen_percentage\" = 67\n[scalability.low]\n\"r.screen_percentage\" = 50\n";
         std::fs::write(template.join(TEMPLATE_FILE), info).unwrap();
         let project = create_project(&NewGame {
             dir: dir.join("Valley"),
@@ -587,6 +591,7 @@ mod tests {
         .unwrap();
         let saved = oxide_project::Project::open(&project.root).unwrap();
         assert_eq!(oxide_project::cvars::flatten(&saved.config.cvars), [("r.screen_percentage".to_owned(), "67".to_owned())]);
+        assert_eq!(saved.config.scalability.flatten()[0], [("r.screen_percentage".to_owned(), "50".to_owned())]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -272,8 +272,10 @@ impl ProjectSettingsView {
                 input
             }
         };
-        input.update(cx, |input, cx| input.set_placeholder(default, window, cx));
-        div().w(px(300.)).child(Input::new(&input).small().bg(rgb(ui::INPUT_BG)).border_color(rgb(0x4a4a4a))).into_any_element()
+        let variables = setting.kind == Kind::Variables;
+        let placeholder = if variables { tr("name = value, name = value") } else { default.into() };
+        input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        div().w(px(if variables { 400. } else { 300. })).child(Input::new(&input).small().bg(rgb(ui::INPUT_BG)).border_color(rgb(0x4a4a4a))).into_any_element()
     }
 
     fn control(&mut self, setting: &'static Setting, project: &Project, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -288,7 +290,7 @@ impl ProjectSettingsView {
             row.into_any_element()
         };
         match setting.kind {
-            Kind::Text => self.text_control(setting, project, window, cx),
+            Kind::Text | Kind::Variables => self.text_control(setting, project, window, cx),
             Kind::Toggle => segmented(vec![(json!(true), tr("On")), (json!(false), tr("Off"))]),
             Kind::Choice => segmented(catalog::choices(key).into_iter().map(|(value, label)| (value, tr(label))).collect()),
             Kind::Icon => self.icon_control(cx),

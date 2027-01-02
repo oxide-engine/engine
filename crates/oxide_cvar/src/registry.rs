@@ -21,7 +21,8 @@ pub enum CvarSource {
     Default,
     /// `[cvars]` section of the project file (`.oxideprj`).
     Project,
-    /// Quality group presets.
+    /// The quality level: of the project (`[scalability.*]`), or of the engine where the
+    /// project lets it (`scalability_groups` of the renderer decides which).
     Scalability,
     /// `Saved/cvars.toml`, local to the machine.
     User,
@@ -267,6 +268,16 @@ impl CvarRegistry {
         let mut names: Vec<&str> = self.entries.iter().map(|entry| entry.desc.name.as_str()).collect();
         names.sort_unstable();
         names
+    }
+
+    /// The value a source has for a variable, whoever decides in the end.
+    pub fn value_from(&self, name: &str, source: CvarSource) -> Option<&CvarValue> {
+        self.entries[*self.index.get(&normalize(name))?].layers[source as usize].as_ref()
+    }
+
+    /// The type of a variable.
+    pub fn kind(&self, name: &str) -> Option<&CvarKind> {
+        Some(&self.entries[*self.index.get(&normalize(name))?].desc.kind)
     }
 
     pub fn is_started(&self) -> bool {

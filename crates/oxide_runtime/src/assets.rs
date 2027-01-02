@@ -389,12 +389,12 @@ impl ProjectAssets {
         self.shaders.as_deref()
     }
 
-    /// The project's console variables, if the assets come from an archive: a shipped game
-    /// has no project file.
-    pub(crate) fn packed_cvars(&self) -> Vec<(String, String)> {
+    /// The project's console variables, for every quality level and for each, if the assets
+    /// come from an archive: a shipped game has no project file.
+    pub(crate) fn packed_cvars(&self) -> (Vec<(String, String)>, oxide_project::cvars::LevelValues) {
         match &self.backend {
-            Backend::Loose { .. } => Vec::new(),
-            Backend::Pack(pack) => pack.index().cvars.clone(),
+            Backend::Loose { .. } => default(),
+            Backend::Pack(pack) => (pack.index().cvars.clone(), pack.index().scalability.clone()),
         }
     }
 
