@@ -113,7 +113,7 @@ returns an error that lists the allowed values.
 ## What gets migrated
 
 - `PatinaSettings` and `PatinaQuality` → `r.patina.*` (the comments already cite the
-  matching another engine names, `gi.TraceDistanceScale` etc.: they stay in the
+  matching names, `gi.TraceDistanceScale` etc.: they stay in the
   description).
 - Facet budgets and streaming → `r.facet.*`.
 - `PATINA_MESHES` → `r.patina.debug_meshes` (`DEV` flag).
@@ -152,7 +152,7 @@ Each phase ends with a green build and tests; new Bevy systems have their
 
 ## Names
 
-prefixes, all lowercase with dots and fields in snake_case:
+Prefixes, all lowercase with dots and fields in snake_case:
 `r.` rendering, `p.` physics, `a.` audio, `ui.` interface, `tarsia.`
 language, `sg.` quality groups.
 

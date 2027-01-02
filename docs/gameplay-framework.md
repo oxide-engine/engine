@@ -326,7 +326,7 @@ oxide editor game.brp '{"method": "oxide.ai.inspect", "params": {"entity": 42949
 
 ## Player controllers
 
-`oxide_gameplay::character` (in the prelude) has the controllers of another engine's
+`oxide_gameplay::character` (in the prelude) has the controllers of the
 First Person and Third Person templates, as components set up in the level:
 
 | Component | On | What it does |

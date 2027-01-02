@@ -18,9 +18,9 @@ Today the weather is an enum of five presets that drives two numbers: cloud cove
 extra fog. This document turns it into a system: rain, snow, storms, dust, wind, wet and
 snowy surfaces, sounds, and weather that changes by itself with the seasons.
 
-The feature checklist is Ultra Dynamic Sky for another engine. Only the checklist:
+The feature checklist is Ultra Dynamic Sky. Only the checklist:
 
-> **Clean room.** Ultra Dynamic Sky is a paid product under the Fab licence, which
+> **Clean room.** Ultra Dynamic Sky is a paid product under a licence that
 > forbids distributing its content and deriving data from its files, and this repository
 > is public. Nothing from it enters the repository or a template: no texture, sound,
 > mesh, icon, curve, default value or transcribed graph. We work from its public

@@ -22,7 +22,7 @@
 //! - **Ground shadows**: every frame a 512² shadow map around the camera
 //!   (20 km per side), seen from the sun, with the same density; after the
 //!   deferred light `cloud_shadows.wesl` removes from the pixels the part of the sun that the
-//!   clouds stop (an another engine "light function"). Deferred cameras only.
+//!   clouds stop. Deferred cameras only.
 //!
 //! The settings are resolved per camera in the extraction, like the height
 //! fog.

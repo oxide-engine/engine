@@ -176,8 +176,8 @@ pub mod methods {
     /// `{ "player"?: n }`: the match as the game of a player sees it (1, the default, is the
     /// viewport): who plays, delay, traffic, level, how many objects are shared.
     pub const NET_STATUS: &str = "net.status";
-    /// No parameters: runs the level without a player, seen from the editor's camera, as
-    /// the usual Simulate. `play.possess` brings the player in, `play.stop` ends it.
+    /// No parameters: runs the level without a player, seen from the editor's camera.
+    /// `play.possess` brings the player in, `play.stop` ends it.
     pub const PLAY_SIMULATE: &str = "play.simulate";
     /// No parameters: stops Play and puts the scene back as it was.
     pub const PLAY_STOP: &str = "play.stop";
@@ -1333,8 +1333,8 @@ pub mod methods {
     ///   "facet_fallback_triangles"?: triangles | null }`:
     /// import settings of the asset (in the asset registry, `Content/.oxassets`),
     /// then reimport. The pivot settings move the origin of a model;
-    /// `virtual_geometry` draws it with Facet, the next two are for foliage
-    /// from Fab, `facet_tessellation` subdivides its clusters until no edge
+    /// `virtual_geometry` draws it with Facet, the next two are for bought
+    /// foliage, `facet_tessellation` subdivides its clusters until no edge
     /// is longer than that for the Displacement of graph materials, and
     /// `facet_fallback_triangles` sets the triangle budget of the fallback mesh
     /// used by ray tracing, distance fields and GI cards (null = automatic 1/16).

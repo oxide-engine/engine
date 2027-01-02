@@ -1,6 +1,6 @@
 //! Console Variables: all the console variables of the game in a table
 //! (name, editable value, where the value comes from), grouped by
-//! prefix, like the Console Variables window of another engine. A value
+//! prefix. A value
 //! changed here holds for the editor session; "Save" keeps it on this
 //! machine (`Saved/cvars.toml`), "Reset" removes it.
 

@@ -1,7 +1,7 @@
 //! The Editor Preferences window (Edit › Editor Preferences…).
 //!
-//! It is not part of the dock or of the saved layout: it is a window of its own, like
-//! another engine's, and if it is already open it is brought to the front. The sections are
+//! It is not part of the dock or of the saved layout: it is a window of its own,
+//! and if it is already open it is brought to the front. The sections are
 //! listed on the left (with a search over every setting), the settings of the chosen
 //! section on the right, each with its title and description. What the window shows
 //! comes from [`catalog`], which the control API reads and writes too
@@ -629,7 +629,7 @@ fn build_note(cx: &App) -> Option<String> {
     }
 }
 
-/// The colours offered for the selection outline (sRGB): the usual orange first.
+/// The colours offered for the selection outline (sRGB): orange first.
 pub const SELECTION_COLORS: [(&str, [f32; 3]); 6] = [
     ("Orange", [1.0, 0.56, 0.12]),
     ("Yellow", [1.0, 0.86, 0.1]),

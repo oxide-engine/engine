@@ -1,5 +1,5 @@
 //! Particles: the particle effects of the scene and the editor of the chosen
-//! effect, live (like the panel of a a particle editor emitter in another engine).
+//! effect, live.
 //!
 //! - At the top the list of effects (name, `.oxfx` file or "inline", whether
 //!   it emits); clicking picks one, which also becomes the selection.

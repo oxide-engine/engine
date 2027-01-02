@@ -240,8 +240,8 @@ pub const MAX_DIRECTIONAL_LIGHTS: usize = 10;
     feature = "webgpu"
 ))]
 // Oxide: four cascades over the three kilometres of a landscape are each five to eight times
-// coarser than the one before, and where one ends the shadows turn into blots. Ten, as
-// the usual `r.Shadow.CSM.MaxCascades`.
+// coarser than the one before, and where one ends the shadows turn into blots. Ten
+// leave room for the largest levels.
 pub const MAX_CASCADES_PER_LIGHT: usize = 10;
 #[cfg(all(feature = "webgl", target_arch = "wasm32", not(feature = "webgpu")))]
 pub const MAX_CASCADES_PER_LIGHT: usize = 1;

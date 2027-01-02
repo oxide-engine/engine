@@ -27,7 +27,6 @@ pub enum UiFont {
     /// The brand font: softer, semibold headings.
     #[default]
     Lato,
-    /// the usual one.
     Roboto,
 }
 
@@ -49,7 +48,7 @@ pub fn ui_font(cx: &App) -> &'static str {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum TextAntialiasing {
-    /// Grayscale: soft edges, the look closest to another engine's.
+    /// Grayscale: soft edges.
     #[default]
     Grayscale,
     /// ClearType: sharper on LCD monitors.

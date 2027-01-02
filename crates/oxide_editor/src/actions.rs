@@ -302,7 +302,6 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.frame", "Frame Selected", "Viewport", Some("f"), FrameSelected),
     // The scene as the game shows it, without actor icons and grid.
     command!("viewport.game_view", "Game View", "Viewport", Some("g"), ToggleGameView),
-    // The shortcut of the usual Pilot Actor.
     command!("viewport.look_through", "Look Through Camera", "Viewport", Some("ctrl-shift-p"), ToggleLookThrough),
     command!("viewport.preview_weather_off", "Preview Weather: Back to the Level's Weather", "Viewport", Some("alt-shift-w"), PreviewWeatherOff),
     // F1, F2, F3 in the viewport (F2 elsewhere renames).
@@ -599,7 +598,7 @@ pub fn init(cx: &mut App) {
             crate::toasts::Toast::info(tr("The selection uses no asset of the project")).show(cx);
         }
     });
-    // Like the usual Edit Asset: the editor of the first asset the selection uses.
+    // The editor of the first asset the selection uses.
     cx.on_action(|_: &EditAsset, cx| {
         // An instance is edited in its actor, not in the first thing it is made of.
         if let Some((_, actor)) = crate::actors::selected_instances(cx).last() {

@@ -1,8 +1,8 @@
 //! Who gets the keyboard: the game or the editor.
 //!
 //! The game window is a child of a window of another process, and
-//! Windows never gives it the focus by itself. At Play the keyboard belongs to the game,
-//!, and stays there until one clicks elsewhere in the editor, detaches
+//! Windows never gives it the focus by itself. At Play the keyboard belongs to the game
+//! and stays there until one clicks elsewhere in the editor, detaches
 //! from the game camera (Eject) or frees the mouse.
 
 use crate::editor::EditorState;

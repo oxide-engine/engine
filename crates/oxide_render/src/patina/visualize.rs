@@ -189,7 +189,7 @@ pub(super) fn build(app: &mut App) {
         Visualization::PatinaOverview,
         GROUP_PATINA,
         "Overview",
-        "Grid of the main Patina buffers, like the usual Lumen Overview",
+        "Grid of the main Patina buffers",
     );
     for (mode, label, description) in [
         (Visualization::GBufferBaseColor, "Base Color", "Material base color from the deferred G-buffer"),

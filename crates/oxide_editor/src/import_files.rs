@@ -10,8 +10,7 @@
 //! - An `.fbx` becomes a `.glb` with the same name: the game reads glTF only.
 //! - A picture that is not a PNG or a JPEG (WebP, BMP, GIF, TIFF, TGA) becomes a `.png`.
 //! - Files the engine does not use (`.txt`, licences…) are left out.
-//! - On request a model becomes one model per object ([`split_model`]), as
-//!   the usual import with Combine Meshes off.
+//! - On request a model becomes one model per object ([`split_model`]).
 //! - Each file can bring its import settings ([`ItemSettings`]): the Import
 //!   dialog (`crate::import_dialog`) chooses them before the copy.
 

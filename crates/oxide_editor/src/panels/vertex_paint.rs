@@ -1,5 +1,5 @@
 //! Vertex Paint (`docs/vertex-paint.md`): the brush that colours the vertices of the
-//! objects of the level, like the vertex paint of the usual Mesh Paint mode. The brush
+//! objects of the level. The brush
 //! chosen here is used with the mouse in the viewport; the game paints
 //! (`oxide_runtime::vertex_paint`) and sends back every stroke for the undo.
 

@@ -1,5 +1,5 @@
-//! The Shader Complexity view (`optimization.shader_complexity`)
-//! Optimization Viewmodes: every pixel coloured by the estimated cost of the
+//! The Shader Complexity view (`optimization.shader_complexity`):
+//! every pixel coloured by the estimated cost of the
 //! shaders that draw it, green (cheap) to red to white (very expensive), with
 //! the costs of translucent layers added up, so overdraw shows.
 //!

@@ -34,7 +34,7 @@ RTX Mega Geometry (cluster acceleration structures) to do it?
 - **Partitioned TLAS (PTLAS)**: the TLAS is split into partitions and only the partitions whose instances changed are
   rebuilt.
 - Every operation is **GPU-driven**: one multi-indirect command reads its arguments from GPU memory. This is what lets
-  a virtual geometry-style LOD cut, computed on the GPU, become ray-tracing geometry without a CPU round trip.
+  a cluster LOD cut, computed on the GPU, become ray-tracing geometry without a CPU round trip.
 - **Cluster LOD and streaming** (RTXMG "Cluster LOD" path, the "Mega Geometry 2.0" of the press): pre-baked clusters
   are picked each frame from a continuous LOD hierarchy and streamed on demand into fixed pools (default 2 GB of
   geometry and 2 GB of CLAS); a smaller budget lowers detail instead of failing. NVIDIA's Zorah scene, 1.6 billion
@@ -86,8 +86,6 @@ No cross-vendor `EXT`/`KHR` Vulkan extension for clusters or partitioned TLAS ha
 - **RTXMG** (github.com/NVIDIA-RTX/RTXMG, C++, DX12 and Vulkan, HLSL): the reference SDK. Its license is the
   proprietary "NVIDIA RTX SDKs LICENSE": read it to learn, **never copy its code into this repository** (public
   mirror, MIT OR Apache-2.0).
-- **another engine**: UE 5.9 `r.RayTracing.virtual geometry.Mode=2` builds CLAS straight from virtual geometry clusters as they stream in (DX12,
-  supported NVIDIA GPUs; otherwise the fallback mesh). NVIDIA's NvRTX branch carries more, marked experimental.
 
 ## Where we are
 
@@ -140,7 +138,7 @@ No cross-vendor `EXT`/`KHR` Vulkan extension for clusters or partitioned TLAS ha
 
 ### Phase 0: Facet's fallback mesh in Patina (no new API)
 
-What another engine does by default for virtual geometry. Closes the gap above on every GPU.
+Closes the gap above on every GPU.
 
 - For every `FacetMesh3d`, give Patina a `RaytracingMesh3d` (and an SDF entry and cards) from
   `FacetAsset::fallback_mesh`, shared by all instances of the same mesh.
@@ -153,7 +151,7 @@ What another engine does by default for virtual geometry. Closes the gap above o
 
 ### Phase 1: Facet clusters in ordinary BLAS (wgpu only)
 
-the usual `virtual geometry.Mode=1`: the clusters of a coarser LOD cut, decoded from Facet pages into ordinary BLAS, rebuilt when
+The clusters of a coarser LOD cut, decoded from Facet pages into ordinary BLAS, rebuilt when
 the cut changes.
 
 - Works with today's wgpu, any vendor.
@@ -221,6 +219,5 @@ None of these need the extensions, and they help the raster today:
 - nvpro-samples, partitioned TLAS: https://github.com/nvpro-samples/vk_partitioned_tlas
 - NVIDIA blog, Vulkan samples: https://developer.nvidia.com/blog/nvidia-rtx-mega-geometry-now-available-with-new-vulkan-samples
 - wgpu ray tracing: https://wgpu.rs/doc/wgpu/documentation/extensions/ray_tracing/index.html and https://github.com/gfx-rs/wgpu/issues/6762
-- another engine hardware ray tracing (virtual geometry modes): (link removed)
 - AMD Dense Geometry Format: https://gpuopen.com/learn/amd-dgf-an-open-geometry-compression-standard/
 - Paper: https://dl.acm.org/doi/10.1145/3820021

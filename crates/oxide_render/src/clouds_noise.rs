@@ -6,7 +6,7 @@
 //!   octaves above), to erode the shape and for the details.
 //!
 //! The Worley is inverted (1 at the centre of the cells), as in the clouds of
-//! Horizon Zero Dawn and of another engine.
+//! Horizon Zero Dawn.
 
 /// Side of the texture in texels.
 pub const SIZE: usize = 128;

@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn relative_changes_well() {
+    fn relative_changes() {
         assert_eq!(eval("+=0.5"), Some(10.5));
         assert_eq!(eval("-= 2"), Some(8.));
         assert_eq!(eval("*=1.5"), Some(15.));

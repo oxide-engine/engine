@@ -1,5 +1,5 @@
-//! Animation panel: the animation of the entity selected in the game, live
-//!: `.oxanim` graph, current state of
+//! Animation panel: the animation of the entity selected in the game, live:
+//! `.oxanim` graph, current state of
 //! each state machine with the weight and the states fading out, contributing clips
 //! (weight and time), editable parameters, latest events (notify), root
 //! motion speed. With no animated selection it lists the animated entities.

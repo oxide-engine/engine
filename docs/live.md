@@ -341,7 +341,7 @@ live in `TarsiaRuntime`, a single resource of the game, even though
 [tarsia.md](tarsia.md) describes them as "of the level". It must be decided now,
 before patches run. Proposal:
 
-- **Two scopes**, like level and game in another engine:
+- **Two scopes**, level and game:
   - **level** (default): the patch is saved in the level, starts when
     the level loads and stops when it unloads;
   - **game**: the patch belongs to the project (declared with an attribute, for
@@ -1198,7 +1198,7 @@ the format and of the editor are in `docs/vfx.md`.
 
 ### A stack of modules, a shader per stack
 
-- **Four stages**, as in a particle editor: Emitter (CPU: spawn rate, bursts),
+- **Four stages**: Emitter (CPU: spawn rate, bursts),
   Particle Spawn (GPU, at birth), Particle Update (GPU, every frame),
   Render. The order of a module counts inside its stage: two forces add up
   in their order, colour and size are evaluated before the renderers.

@@ -1,7 +1,7 @@
 """Clip extra e glb ridotti per il manichino della Universal Animation Library.
 
 Sorgente: Quaternius, "Universal Animation Library [Standard]" (CC0), file
-`another engine-Godot/UAL1_Standard_RM.glb` (root motion sull'osso `root`).
+`UAL1_Standard_RM.glb` (root motion sull'osso `root`).
 
 Comandi (Python 3, solo libreria standard; i file scaricati non si toccano):
 

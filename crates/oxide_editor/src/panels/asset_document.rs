@@ -1,4 +1,4 @@
-//! The panels of the asset documents, like the asset editors of another engine.
+//! The panels of the asset documents.
 //!
 //! A double click in the Content Browser opens a document (a top-level
 //! tab next to the scene, see `workspace::documents`) with a
@@ -281,8 +281,8 @@ pub fn remember_layout(area: &Entity<DockArea>, kind: AssetKind, cx: &mut App) {
     }
 }
 
-/// Opens a scene of the Content in the level, like the double click on a map
-/// in another engine. With unsaved changes it first asks whether to save them.
+/// Opens a scene of the Content in the level, with a double
+/// click. With unsaved changes it first asks whether to save them.
 pub fn open_scene_in_level(path: &str, cx: &mut App) {
     let path = path.to_owned();
     let open = move |cx: &mut App| load_scene_in_level(&path, cx);

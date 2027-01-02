@@ -130,8 +130,8 @@ folders by GUID, ~42 GB.
 
 ## Visualizers (mandatory, one or more per phase)
 
-They are editor view modes that show the intermediate buffers, modeled on Lumen's visualizations in
-the usual viewport. They can be chosen:
+They are editor view modes that show the intermediate buffers.
+They can be chosen:
 - from the viewport's view menu, in the "Patina" section;
 - from the control API, with `viewport.view_mode` `{ "mode": "patina.<name>" }`;
 - from the game, with the BRP method `oxide.view.set_mode`.
@@ -150,7 +150,7 @@ from the control API. They are not left for the end.
   and a legend (name, scale, units).
 - There are also:
   - **Patina Overview**: 3×2 grid with proxy scene, coverage, direct light, indirect light, gather
-    and reflections, like the "Lumen Overview";
+    and reflections;
   - **split screen** for A/B comparisons: with/without Patina, SDF/hardware RT.
 - UI texts in English go through the editor's i18n.
 
@@ -167,7 +167,7 @@ from the control API. They are not left for the end.
 | F2 | `surface_cache.atlas` | The 2D physical atlas as an overlay, selectable per channel |
 | F3 | `surface_cache.direct` / `.indirect` / `.final` | Direct light, radiosity and final light of the cache on the proxy scene |
 | F3 | `surface_cache.updates` | Heatmap of the pages updated this frame, direct and indirect (budget) |
-| F3 | `scene` | The "Lumen Scene": final light of the cache, that is what the rays see |
+| F3 | `scene` | Final light of the cache, that is what the rays see |
 | F4 | `screen_probes` | Positions of the uniform and adaptive probes, colored by type and validity |
 | F4 | `screen_probe_radiance` | Octahedral radiance of the grid probes (atlas) |
 | F4 | `trace_stage` | Which tracer resolved the ray: screen, mesh SDF, global SDF, cache, sky |

@@ -1,5 +1,5 @@
-//! The attenuation of the sound emitters in the editor viewport
-//! shows it: two spheres around each spatial emitter, the inner radius
+//! The attenuation of the sound emitters in the editor viewport:
+//! two spheres around each spatial emitter, the inner radius
 //! (full volume, `min_distance`) and the outer one (silence, `max_distance`).
 //!
 //! - Each sphere is drawn by its outline as the camera sees it, plus its

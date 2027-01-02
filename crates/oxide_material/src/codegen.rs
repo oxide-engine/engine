@@ -1495,7 +1495,7 @@ fn displacement_values(ctx: &mut NodeCtx<'_, '_, '_, '_>, settings: &MaterialSet
 /// The fragment side of Displacement. `oxmat_height` is the Displacement pin
 /// evaluated per pixel; `oxmat_displaced` gives the surface the normal of the
 /// displaced mesh: the height is read at the pixel and one pixel to the right
-/// and below (the 3 taps of the usual high-quality bump, so no 2×2 blocks), and
+/// and below (3 taps, so no 2×2 blocks), and
 /// Mikkelsen's surface gradient tilts the mesh normal by its slope. The
 /// position the fragment receives is already displaced: a height that depends
 /// on the position is read where the vertex read it, back along the normal.

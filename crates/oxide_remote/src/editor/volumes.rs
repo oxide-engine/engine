@@ -1,5 +1,5 @@
 //! The outlines of the volumes: what has a place and a size but nothing to see
-//! (a trigger, a fog volume, a reflection probe), as the usual wire boxes (#121).
+//! (a trigger, a fog volume, a reflection probe) (#121).
 //! Faint for all of them (Show › Volumes), bright for the selected ones, and
 //! fainter still where something is in front.
 //!

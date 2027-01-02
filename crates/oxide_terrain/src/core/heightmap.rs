@@ -11,7 +11,7 @@ pub struct Heightmap {
 
 impl Heightmap {
     /// Reads a file by its name: `.png`, `.r16` or `.raw` (square R16,
-    /// little-endian, as World Machine, Gaea and another engine export it).
+    /// little-endian, as World Machine and Gaea export it).
     pub fn read(name: &str, bytes: &[u8]) -> Result<Self, String> {
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".png") {

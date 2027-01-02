@@ -1,5 +1,4 @@
-//! Lens flare and sun glare (`RenderSettings::lens_flare`), like the Lens
-//! Flares of another engine.
+//! Lens flare and sun glare (`RenderSettings::lens_flare`).
 //!
 //! - **Ghosts and halo** come from the picture itself: whatever is brighter
 //!   than `threshold` (a lamp, an emissive panel, the sun, a glint) is kept,

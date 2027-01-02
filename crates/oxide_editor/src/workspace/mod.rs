@@ -1,4 +1,4 @@
-//! The editor windows and the docking between windows, another engine style.
+//! The editor windows and the docking between windows.
 //!
 //! Inside a window the docking is that of `gpui-component` (`DockArea`):
 //! resizable splits, tab groups, reordering and drop on the edges with its
@@ -430,7 +430,7 @@ impl Workspace {
     }
 
     /// Puts the panel back in the main window, in a new group below
-    /// the viewport (where another engine keeps the Output Log); without a viewport, in the first
+    /// the viewport; without a viewport, in the first
     /// group.
     /// A layout saved before the Content Browser and Import
     /// Settings existed receives them once; then, if the user closes them, they stay closed.

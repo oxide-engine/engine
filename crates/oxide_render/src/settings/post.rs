@@ -358,8 +358,8 @@ mod tests {
     }
 }
 
-/// Lens flare and sun glare (pass of Oxide, `lens_flare.rs`), as the Lens
-/// Flares of another engine: every part of the picture brighter than `threshold` (a
+/// Lens flare and sun glare (pass of Oxide, `lens_flare.rs`):
+/// every part of the picture brighter than `threshold` (a
 /// lamp, an emissive panel, the sun, a glint) casts ghosts along the line
 /// through the screen centre and a halo; the sun also gets a starburst glare,
 /// as strong as the scene is bright where the sun is, so a sun hidden by a

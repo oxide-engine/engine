@@ -4,7 +4,7 @@
 
 | Mode | Like | The player |
 |---|---|---|
-| **Third Person** | the usual Spring Arm on a character | WASD moves the character relative to the camera; the mouse orbits, the wheel zooms |
+| **Third Person** | a camera on an arm behind a character | WASD moves the character relative to the camera; the mouse orbits, the wheel zooms |
 | **Top Down** | the camera of a strategy game (RTS, city builder, tactics) | WASD, the arrows and the edges of the screen pan; Q/E or the middle mouse rotate; the wheel zooms |
 | **Point and Click** | Top Down, plus clicks on the ground | a click on the ground walks the character there |
 
@@ -31,7 +31,7 @@ The camera hangs at the end of an arm that starts at the **pivot**: the target's
 
 - **Orbit**: `yaw_degrees` (0 looks along +X, positive turns right), `pitch_degrees` (negative looks down) within `min_pitch_degrees`…`max_pitch_degrees`, `sensitivity` in radians per pixel. The mouse is captured, as before.
 - **Zoom**: `arm_length` within `min_arm_length`…`max_arm_length`, `zoom_step` (fraction per wheel step).
-- **Collision**: with `collide` on, a sphere of `probe_radius` is swept from the pivot to the camera against the physics world (`PhysicsQuery::shape_cast`, the target and sensors excluded). The camera stops where the sphere touches, so it never goes through walls. Like the usual arm it comes in at once and goes back out smoothly (`collision_recovery_speed`).
+- **Collision**: with `collide` on, a sphere of `probe_radius` is swept from the pivot to the camera against the physics world (`PhysicsQuery::shape_cast`, the target and sensors excluded). The camera stops where the sphere touches, so it never goes through walls. It comes in at once and goes back out smoothly (`collision_recovery_speed`).
 - **Lag**: `position_lag_speed` smooths the pivot (the camera trails a running character, at most `max_lag_distance` behind); `rotation_lag_speed` smooths the arm's rotation. Both are speeds in 1/s of an exponential approach; 0 turns them off.
 - `fov_degrees`: the field of view (vertical).
 

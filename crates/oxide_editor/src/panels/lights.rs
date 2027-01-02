@@ -1,6 +1,6 @@
 //! Lights: all the lights of the scene in a list (type, intensity, color,
-//! shadows, which one is the sun of the sky)
-//! Mixer. Clicking a light selects it and its values are edited below
+//! shadows, which one is the sun of the sky).
+//! Clicking a light selects it and its values are edited below
 //! (inspector pinned to the light's components); the values are saved
 //! with the scene.
 

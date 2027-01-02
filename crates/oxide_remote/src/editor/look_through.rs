@@ -1,5 +1,5 @@
 //! Look Through: the viewport shows what a camera of the level sees, while the
-//! level is being edited (the usual Pilot, one way: the camera is not moved).
+//! level is being edited (one way: the camera is not moved).
 //!
 //! The editor camera goes where the other one is, every frame, with its field
 //! of view and its roll. Asked again it goes back where it was; moving the view

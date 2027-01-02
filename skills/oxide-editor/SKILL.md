@@ -219,7 +219,7 @@ game keeps showing the old one.
 
 ## Axes and units
 
-OxideEngine uses the usual axes everywhere a number is seen or written: **X forward, Y
+OxideEngine uses the same axes everywhere a number is seen or written: **X forward, Y
 right, Z up, in metres**. A height is `.z`; the ground is the XY plane. A rotation of a
 body turns its front, which is its local +X. Cameras and lights look along their local
 -Z with +Y on top.

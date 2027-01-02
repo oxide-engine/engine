@@ -34,7 +34,7 @@ pub mod level;
 pub mod show;
 pub use level::Code;
 
-/// The three snaps of the viewport bar, rotation and
+/// The three snaps of the viewport bar: grid, rotation and
 /// scale snaps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapKind {
@@ -46,7 +46,7 @@ pub enum SnapKind {
 impl SnapKind {
     pub const ALL: [SnapKind; 3] = [SnapKind::Translate, SnapKind::Rotate, SnapKind::Scale];
 
-    /// The steps of the menu, like the usual (metres, degrees, scale).
+    /// The steps of the menu (metres, degrees, scale).
     pub fn steps(self) -> &'static [f32] {
         match self {
             SnapKind::Translate => &[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0, 10.0],
@@ -445,8 +445,8 @@ impl ShowItem {
         }
     }
 
-    /// Kept in the editor settings across restarts
-    /// flags. Game View (G) is a moment's look at the game, so it starts off.
+    /// Kept in the editor settings across restarts.
+    /// Game View (G) is a moment's look at the game, so it starts off.
     fn remembered(self) -> bool {
         self != Self::GameView
     }

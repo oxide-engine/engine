@@ -640,7 +640,7 @@ title = "Materials with depth"
 summary = "Real relief from a texture, and a material editor that answers at once."
 also = [
     "Displacement moves the real surface; Parallax Occlusion gives the same feeling for less.",
-    "Procedural textures, Smooth Ramp, and the usual keys to place nodes.",
+    "Procedural textures, Smooth Ramp, and keys to place nodes.",
     "Changing a value no longer compiles the material again.",
     "Snap menus with your own steps, remembered between sessions.",
     "Drag the radius of a sound in the viewport.",
@@ -656,7 +656,7 @@ title = "Showcase and Cameraman"
 summary = "A template to see what the renderer does, and a camera that follows the player."
 also = [
     "Cameraman: third person with collision, top down, point and click, and smooth changes between them.",
-    "The viewport moves: Alt to orbit, middle button to pan, Alt+drag to duplicate.",
+    "New mouse moves in the viewport: Alt to orbit, middle button to pan, Alt+drag to duplicate.",
     "Lights, cameras and sounds have an icon in the viewport.",
     "Type sums in number fields; reset any value to its default.",
     "Colour picker with wheel, eyedropper and recent colours.",

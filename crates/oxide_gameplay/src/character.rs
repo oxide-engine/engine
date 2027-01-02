@@ -1,5 +1,5 @@
-//! Ready-made player controllers
-//! Person templates. They are components, so a level says who the player is
+//! Ready-made player controllers, for first person and third
+//! person games. They are components, so a level says who the player is
 //! and the game code adds nothing:
 //!
 //! - [`FirstPersonController`] on the player (a [`CharacterController`]

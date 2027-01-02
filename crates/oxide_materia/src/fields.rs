@@ -310,8 +310,8 @@ pub struct NumberOptions {
     pub step: Option<f64>,
     /// A vector that is a colour: the swatch is shown.
     pub color: bool,
-    /// The range of the bar, when it is not `min..max` (like the limits of
-    /// the usual slider: beyond it you type the number).
+    /// The range of the bar, when it is not `min..max`
+    /// (beyond it you type the number).
     pub slider: Option<(f64, f64)>,
     /// Above 1: the bar gives more room to small values.
     pub power: f64,

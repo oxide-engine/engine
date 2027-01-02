@@ -4,7 +4,7 @@
 //! In a game it is the game's time: it stops when the game pauses. Inside the
 //! editor the level is paused outside Play, and animated materials would stand
 //! still while they are being made: there the clock keeps running with the
-//! wall clock, as a realtime viewport in another engine does. It never jumps: Play only
+//! wall clock. It never jumps: Play only
 //! changes how fast it advances.
 
 use bevy::prelude::*;

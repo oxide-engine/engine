@@ -1,6 +1,6 @@
 # Vertex painting
 
-Paint colours on the vertices of the objects of a level, and let the materials read them: moss where the wall is wet, dirt at its foot, a tint that breaks a repetition. **Window › Vertex Paint** (Shift+3) opens the brush; it is the vertex paint of the usual Mesh Paint mode.
+Paint colours on the vertices of the objects of a level, and let the materials read them: moss where the wall is wet, dirt at its foot, a tint that breaks a repetition. **Window › Vertex Paint** (Shift+3) opens the brush.
 
 ## The brush
 

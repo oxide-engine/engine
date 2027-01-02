@@ -18,8 +18,8 @@ are each five to eight times as deep as the one before, with texels as many time
 the Landscape template the last one began at 380 m with texels of 3.7 m, and held no shadow of
 a tree (issue #184). With the cascades the engine gives a sun (`oxide_render/src/sun_shadows.rs`,
 `r.shadows.sun_cascades`: none more than three times as deep as the one before) the same valley
-takes six, for about 0.4 ms of GPU more a frame; a level of eight kilometres takes eight. Ten is
-the limit of the usual classic cascades (`r.Shadow.CSM.MaxCascades`).
+takes six, for about 0.4 ms of GPU more a frame; a level of eight kilometres takes eight. Ten
+leaves some room.
 
 Nothing else changes: a light with four cascades or fewer is drawn as before. The data of the
 lights is 5 kB larger.

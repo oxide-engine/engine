@@ -205,8 +205,8 @@ the same, you just hear nothing. The tests run this way.
 - Outside Play, emitters with autoplay do not start. Previews
   and explicit Plays do play.
 - Bus pausing (`pause_with_game`) applies only during Play.
-- **Attenuation in the viewport** (`crates/oxide_audio/src/radii.rs`), as in
-  another engine: a selected spatial emitter shows two spheres, the inner radius
+- **Attenuation in the viewport** (`crates/oxide_audio/src/radii.rs`):
+  a selected spatial emitter shows two spheres, the inner radius
   (`min_distance`, full volume, light violet) and the outer one
   (`max_distance`, silence, blue). Each sphere is drawn by its outline as the
   camera sees it, plus its three great circles fainter; where a line passes

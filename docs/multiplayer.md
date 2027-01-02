@@ -105,7 +105,7 @@ client predicts.
 
 ### Players
 
-Three things, as in another engine (`oxide_gameplay::player`):
+Three things (`oxide_gameplay::player`):
 
 | Piece | What it holds | Who sees it |
 |---|---|---|

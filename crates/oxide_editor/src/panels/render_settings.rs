@@ -1,6 +1,5 @@
 //! Render Settings: the rendering settings of the scene or of a camera
-//! (post-processing, exposure, sky, fog)
-//! and World Settings.
+//! (post-processing, exposure, sky, fog).
 //!
 //! - At the top you choose where: "Scene" (the "Render Settings" entity without
 //!   a camera, valid for all cameras) or a game camera (its own settings).

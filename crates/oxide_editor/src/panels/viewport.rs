@@ -250,7 +250,7 @@ impl ViewportPanel {
                     .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
                     .child(mode_button("gizmo-rotate", "rotate", "Rotate", "viewport.rotate", GizmoMode::Rotate))
                     .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale))
-                    // World or local axes, as the globe of the usual bar.
+                    // World or local axes.
                     .child({
                         let session = session.clone();
                         let text = if local { tr("Local axes: the handles follow the object. Click for the axes of the world") } else { tr("World axes. Click for the axes of the object") };
@@ -913,8 +913,8 @@ impl Render for ViewportPanel {
                                     bounds.size.width = (bounds.size.width - inset * 2.).max(px(1.));
                                     bounds.size.height = (bounds.size.height - inset * 2.).max(px(1.));
                                 }
-                                // The Output Log drawer slides over the viewport, as
-                                // in another engine: the game keeps its size and is only
+                                // The Output Log drawer slides over the viewport:
+                                // the game keeps its size and is only
                                 // clipped where the drawer is.
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
                                 viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
@@ -1098,7 +1098,7 @@ fn snap_label(kind: SnapKind) -> &'static str {
     }
 }
 
-/// A snap: the icon turns it on or off, the step next to it
+/// A snap of the bar: the icon turns it on or off, the step next to it
 /// opens the menu with every step (picking one turns the snap on).
 fn snap_control(session: gpui::Entity<Session>, kind: SnapKind, snap: Snap, steps: [f32; 3], density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
@@ -1170,8 +1170,8 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
     ui::with_tooltip("view-more-tip", button, tr("More"))
 }
 
-/// The "Stats" menu: the statistics overlay in the viewport, like
-/// the usual `stat unit`, `stat unitgraph` and `stat gpu`; the detail is in the Profiler panel.
+/// The "Stats" menu: the statistics overlay in the viewport;
+/// the detail is in the Profiler panel.
 fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
     use crate::bar_menu::BarMenu as _;

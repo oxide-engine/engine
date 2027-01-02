@@ -1,4 +1,4 @@
-//! The editor camera, moved:
+//! The editor camera and how the mouse moves it:
 //!
 //! - right button: look around; with it WASD to move, Q/E to go down and up,
 //!   the wheel to change speed, Shift to go faster;
@@ -248,7 +248,7 @@ pub struct PartOfWindow;
 
 /// In the editor the scene is seen from the editor camera: the game's cameras
 /// stay in the world (and in saved scenes) but do not draw. During
-/// Play-In-Editor it is the opposite, as when you press Play in another engine.
+/// Play-In-Editor it is the opposite.
 pub fn choose_active_camera(
     state: Res<super::EditorState>,
     // The `EditorOnly` cameras that are not the editor camera (for example the
@@ -732,7 +732,7 @@ pub fn look(place: Place, delta: Vec2) -> Place {
     }
 }
 
-/// the usual left drag: left and right turn, up and down move forward and
+/// The left drag: left and right turn, up and down move forward and
 /// back on the ground (the height stays), `per_pixel` metres per pixel.
 pub fn slide(place: Place, delta: Vec2, per_pixel: f32) -> Place {
     let yaw = place.yaw + delta.x * LOOK_SENSITIVITY;
@@ -741,7 +741,7 @@ pub fn slide(place: Place, delta: Vec2, per_pixel: f32) -> Place {
 }
 
 /// The camera moves with the mouse, in the plane of the picture: right to the
-/// right, up upwards (the usual default, not inverted).
+/// right, up upwards (not inverted).
 pub fn pan(place: Place, delta: Vec2, per_pixel: f32) -> Place {
     let rotation = place.rotation();
     let (right, top) = (look_right(rotation), rotation * Vec3::Y);

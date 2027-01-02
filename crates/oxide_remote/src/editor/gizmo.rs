@@ -1,7 +1,7 @@
 //! Translation, rotation and scale gizmo on the selected entities, with
 //! snapping, and the world grid.
 //!
-//! It looks and works: arrows with solid cones to move, rings
+//! It has arrows with solid cones to move, rings
 //! to rotate, solid cubes to scale, squares between two axes to move (or
 //! scale) along both at once, a centre handle (free move in the plane of the
 //! view, or uniform scale), the handle under the cursor in yellow. X is red,

@@ -1,8 +1,8 @@
 //! The project file (`<Name>.oxideprj`) and the standard paths of a
 //! project.
 //!
-//! The project file is TOML with its own extension
-//! project files: Windows opens it with the editor and gives it its icon.
+//! The project file is TOML with its own extension:
+//! Windows opens it with the editor and gives it its icon.
 
 use std::path::{Path, PathBuf};
 
@@ -89,7 +89,7 @@ impl GameSection {
     }
 }
 
-/// How to build the game, with the names of the usual configurations.
+/// How to build the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BuildConfiguration {

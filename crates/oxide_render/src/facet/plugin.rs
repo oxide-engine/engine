@@ -98,7 +98,7 @@ impl FacetSupport {
     }
 }
 
-/// Facet debug view ("virtual geometry Visualization" style).
+/// Facet debug view.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Resource)]
 pub enum FacetDebugView {

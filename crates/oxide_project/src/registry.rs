@@ -280,18 +280,18 @@ pub struct GltfSettings {
     pub virtual_geometry: Option<bool>,
     /// With `virtual_geometry`: primitives with `BLEND` materials enter
     /// Facet as an alpha mask at 0.5 (Facet does not draw transparency). It is
-    /// for foliage exported from Fab, which is a cutout marked `BLEND`.
+    /// for foliage bought in a store, which is a cutout marked `BLEND`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_blend_as_mask: Option<bool>,
-    /// With `virtual_geometry`: Facet ignores `COLOR_0`. It is for Fab foliage,
-    /// where the vertex colours are data for the usual shader (wind,
+    /// With `virtual_geometry`: Facet ignores `COLOR_0`. It is for bought foliage
+    /// where the vertex colours are data for a shader (wind,
     /// masks) and not a tint. It applies to the primitives drawn by Facet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_vertex_colors: Option<bool>,
     /// With `virtual_geometry`: the primitives are subdivided before they
     /// become clusters, until no edge is longer than this many metres, so that
-    /// the Displacement of a graph material has vertices to move (as virtual geometry
-    /// Tessellation does, but once, at import).
+    /// the Displacement of a graph material has vertices to move
+    /// (once, at import).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facet_tessellation: Option<f32>,
     /// With `virtual_geometry`: triangle budget of the fallback mesh built for

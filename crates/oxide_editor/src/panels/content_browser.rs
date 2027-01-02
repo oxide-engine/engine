@@ -1,4 +1,4 @@
-//! Content Browser, another engine style: the tree of the folders of `Content` on the
+//! Content Browser: the tree of the folders of `Content` on the
 //! left, the grid of the assets on the right with the thumbnails, a search
 //! (which with some text also looks into the subfolders) and the filter by type.
 //!
@@ -408,7 +408,7 @@ impl ContentBrowserPanel {
     }
 
     /// Selection by click: alone, Ctrl adds or removes, Shift takes the
-    /// range from the last plain click, as in Explorer and another engine.
+    /// range from the last plain click, as in Explorer.
     fn click_item(&mut self, item: Item, modifiers: gpui::Modifiers, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         self.tree_focused = false;
@@ -1443,7 +1443,7 @@ fn git_folder_badge(id: SharedString, change: oxide_project::git::Change, list: 
 }
 
 /// The bar that says the view is filtered ("Filtering: Audio · 3 of 154 ·
-/// Clear"), like the filter chips of another engine.
+/// Clear").
 fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoElement {
     let state = ProjectState::global(cx);
     let (kind, search, total, in_level_only, not_committed_only) = {

@@ -1,6 +1,6 @@
 //! The axes of the world: **X forward, Y right, Z up**, in metres.
 //!
-//! These are the usual axes, so the space is left-handed, while Bevy's math is
+//! The space is left-handed, while Bevy's math is
 //! right-handed. The two live together because handedness only exists when a
 //! picture is made or a file is read:
 //!

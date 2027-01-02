@@ -193,7 +193,7 @@ pub(super) struct ColorTarget {
     zone: Option<usize>,
 }
 
-/// From how many groups up a component shows them closed, like the categories of another engine.
+/// From how many groups up a component shows them closed.
 const FOLD_GROUPS_FROM: usize = 6;
 
 /// A numeric field dragged to the right or to the left: the
@@ -1185,7 +1185,7 @@ const TIES: &[&str] = &[
 ];
 
 /// Components computed by Bevy, and the numbers by which the level knows its objects: they are
-/// shown closed and read-only, like the advanced properties of another engine.
+/// shown closed and read-only.
 const DERIVED: &[&str] = &[
     "oxide_net::id::ObjectId",
     "oxide_runtime::numbers::LevelObject",
@@ -1570,8 +1570,7 @@ impl Render for DetailsPanel {
                         body = body.children(components.vertex_paint.then(|| vertex_paint_row(cx)));
                     }
                 }
-                // What the engine computes goes at the bottom, closed, like the
-                // advanced properties of another engine.
+                // What the engine computes goes at the bottom, closed.
                 let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().filter(|(name, _)| !TIES.contains(&name.as_str())).partition(|(name, _)| DERIVED.contains(&name.as_str()));
                 let mut shown = 0;
                 self.looker = values.iter().any(|(name, _)| LOOKERS.contains(&short(name)));

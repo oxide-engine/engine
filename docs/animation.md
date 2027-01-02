@@ -33,9 +33,8 @@ order requested:
 
 | source | what is there | use |
 |---|---|---|
-| The user's RGBMocap (`C:\Mocap`, projects in `C:\Mocap\projects`) | 20 FBX files of getting into and out of a pick-up (Hilux), another engine skeleton (Manny: `pelvis`, `spine_01…05`, `neck_01…02`, 88 bones), 30 fps, no mesh | one clip, converted to glTF (read-only on the source) and used with retarget as the `car_exit` action |
-| non-`.uasset` export of another project | only the same FBX files; another engine animations are `.uasset` | no more |
-| **Quaternius, Universal Animation Library [Standard]** (itch.io, v3.0 of 2026-06-16) | humanoid mannequin (8.5 k vertices, 65 bones with names: `root`, `pelvis`, `spine_01…03`, `Head`, `clavicle_l`…) and 43 clips at 30 fps, in two versions: with root motion (`_RM`) and without | mannequin and locomotion |
+| Our own motion capture | 20 FBX files of getting into and out of a pick-up, skeleton with the same names as the mannequin's (`pelvis`, `spine_01…05`, `neck_01…02`, 88 bones), 30 fps, no mesh | one clip, converted to glTF (read-only on the source) and used with retarget as the `car_exit` action |
+| **Quaternius, Universal Animation Library [Standard]** (itch.io, v3.0 of 2026-06-16) | humanoid mannequin (8.5 k vertices, 65 bones: `root`, `pelvis`, `spine_01…03`, `Head`, `clavicle_l`…) and 43 clips at 30 fps, in two versions: with root motion (`_RM`) and without | mannequin and locomotion |
 
 The Mannequin that is seen is ours since 2027-01-01 (issue 224): a technical one, with shells, dark joints and a
 face with no features. `python tools/mannequin/make.py` makes it again in about three minutes with Blender 5.1: a neutral
@@ -72,7 +71,7 @@ Conversions:
 - RGBMocap FBX → glTF with Blender 5.1 in the background
   (`import_scene.fbx` with `automatic_bone_orientation=False`, GLB export with
   sampling forced to 30 fps, skeleton only). The armature has scale 0.01
-  (another engine centimeters): the retarget works in global coordinates, so the
+  (centimetres): the retarget works in global coordinates, so the
   scale does not matter.
 - UAL: no conversion, the glb files are ready. In the source the mannequin faces
   +Z (glTF convention); the import turns it to +X, the front of every body in
@@ -311,7 +310,7 @@ runtime.curve("left_foot");                 // AnimatorRuntime: a curve of the c
   the IK is solved with the law of cosines: lengths preserved, a target out of reach is
   reached in a straight line. For the feet see below.
 - **Retarget** (`retarget: true` on the clip): bones recognized by name
-  (another engine, Mixamo, Rigify, Unity), chains of different length matched in
+  (the mannequin's names, Mixamo, Rigify, Unity), chains of different length matched in
   proportion, body axes aligned, rest directions of limbs corrected (A-pose
   versus T-pose), pelvis scaled with the heights and horizontal displacement
   passed to the root bone (root motion also for clips that do not have it), and with

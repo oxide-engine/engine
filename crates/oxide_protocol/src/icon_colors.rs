@@ -1,5 +1,5 @@
-//! The colours of the actor icons, by family
-//! classes: the same in the editor (Add menu, Outliner, Reference Viewer) and in
+//! The colours of the actor icons, by family:
+//! the same in the editor (Add menu, Outliner, Reference Viewer) and in
 //! the icons the game draws over the viewport. The icons are one-colour masks:
 //! these colours tint them, so they are light enough for the dark theme.
 

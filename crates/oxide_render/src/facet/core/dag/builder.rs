@@ -454,8 +454,8 @@ fn island_shapes(indices: &[u32], positions: &[[f32; 3]], locks: &[bool], of_tri
     all
 }
 
-/// Fewer loose pieces, enlarged so that the area they cover stays the same (what
-/// another engine calls Preserve Area): from far away a tree keeps its crown and a meadow
+/// Fewer loose pieces, enlarged so that the area they cover stays the
+/// same: from far away a tree keeps its crown and a meadow
 /// its cover, where collapsing edges would leave slivers thinner than a pixel, or
 /// nothing.
 ///

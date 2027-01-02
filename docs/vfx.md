@@ -216,7 +216,7 @@ pan with the right button (or Shift), zoom with the wheel. Restart, Pause,
 Loop, speeds from 0.1× to 2×, the floor grid, Reset View (frames the paths
 of the effect) and the number of living particles.
 
-**The stack.** Four groups, like a particle editor: *Emitter* (Max Particles and the
+**The stack.** Four groups: *Emitter* (Max Particles and the
 spawn modules, with the warning when the capacity is short), *Particle
 Spawn*, *Particle Update*, *Render*. Each group has **+ Add** with the kinds
 it can take, each with its icon and a line on what it does. A module has

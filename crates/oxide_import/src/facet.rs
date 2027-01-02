@@ -200,7 +200,7 @@ impl Accessors<'_> {
         }
         mesh.indices = kept;
         mesh.validate()?;
-        // Without normals (Fab foliage): smooth, area-weighted. Bevy would
+        // Without normals (bought foliage): smooth, area-weighted. Bevy would
         // make them flat by duplicating the vertices, but every edge would become a
         // seam and the DAG simplification would get stuck.
         if mesh.normals.is_empty() {

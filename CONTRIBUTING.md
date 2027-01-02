@@ -50,7 +50,7 @@ Build and test the crates you touched. Linking with Bevy's debug information is 
 - **No backward compatibility yet.** When a file format, the protocol or the control API changes, change it and update the files in the repository in the same commit. No migration code.
 - **Shaders are WGSL or WESL.**
 - **Every new Bevy system gets a test** that runs `IntoSystem::into_system(system).initialize(&mut World::new())`, so access conflicts show up in tests instead of when the game starts.
-- **Every editor feature is reachable from the command line**: add the method to `oxide_protocol::editor_control` together with the feature. The editor follows another engine for layout, commands and shortcuts, and each new feature gets its own icon and a tooltip with its shortcut.
+- **Every editor feature is reachable from the command line**: add the method to `oxide_protocol::editor_control` together with the feature. Layout, commands and shortcuts stay consistent across the editor, and each new feature gets its own icon and a tooltip with its shortcut.
 - **Editor text goes through the translation layer**: `i18n::tr("…")` and `i18n::trf("… {name}", &[("name", &value)])`.
 - **Assets**: add only files you made yourself or whose license allows redistribution, and say where they come from.
 

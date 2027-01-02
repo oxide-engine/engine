@@ -133,7 +133,7 @@ panic = "abort"
 debug = "line-tables-only"
 strip = "none"
 
-# Development, come la configurazione: quella che l'editor usa per
+# Development: la configurazione che l'editor usa per
 # il gioco. Ottimizzata (il gioco gira a velocità vera nel viewport) ma ancora
 # veloce da ricompilare: build incrementale, solo le tabelle delle righe come
 # informazioni di debug, niente debug-assertions. Debug resta `dev`, Release

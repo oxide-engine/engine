@@ -15,8 +15,8 @@ then nothing: #184) or too small (triangles nobody sees). More cascades help and
 slice of the world, seen or not.
 
 A virtual shadow map gives every pixel of the screen a shadow texel of about its own size, and draws only the parts of
-the shadow map that the screen looks at. another engine does this for all its lights; its source was read to understand
-the problem (nothing of it is copied here).
+the shadow map that the screen looks at. The source of another engine that does this was read to
+understand the problem (nothing of it is copied here).
 
 ## The idea in one paragraph
 
@@ -30,12 +30,12 @@ point through a **page table**; where a page is missing it uses the next wider l
 
 | | Value | Why |
 |---|---|---|
-| Page | 128 x 128 texels | As another engine. Small enough that a page is mostly needed or mostly not |
-| Level | 128 x 128 pages, 16,384 texels | As another engine |
+| Page | 128 x 128 texels | Small enough that a page is mostly needed or mostly not |
+| Level | 128 x 128 pages, 16,384 texels | A table of 16,384 pages for each level |
 | Levels | 16, numbered 0 to 15 | Texel of level `n`: `0.3125 mm x 2^n`. Level 0: 5.1 m wide. Level 15: texels of 10.2 m, 168 km wide |
 | Level of a pixel | `floor(log2(footprint / texel of level 0) + bias)`, by the distance from the camera | The footprint is the world size of a screen pixel at that distance. With bias 0 a texel is between half a pixel and one pixel |
 | `r.shadows.virtual_resolution_bias` | 0 | +1 halves the resolution (a quarter of the pages) |
-| Pool | layers of 2048 texels (256 pages each); `r.shadows.virtual_pool_pages` 2048 (128 MB) | another engine: 2048 at High, 4096 at Epic |
+| Pool | layers of 2048 texels (256 pages each); `r.shadows.virtual_pool_pages` 2048 (128 MB) | 64 kB a page |
 | Pages for what moves | at most 1024 a frame (`r.shadows.virtual_moving_pages`), in layers of their own after the pool: 64 MB | 470 in use on the ground of the Landscape at 1286 x 724 |
 | Pages drawn in a frame | at most 512 (`r.shadows.virtual_pages_per_frame`), and as many as the culling has room for | See [Too much at once](#too-much-at-once) |
 | Depth | 32-bit float, 1 towards the sun; each level 524,288 of its texels deep each way around the camera | Fixed while the camera stays within half of it, so that kept pages stay comparable |
@@ -75,8 +75,8 @@ After the depth of the frame is there (prepasses and Facet), before the lighting
 4. **Resolve**: the pages drawn go from the scratch texture into the pool, and the page table into its texels.
 5. The **lighting** reads it.
 
-Everything from 1 to 5 stays on the GPU, in the frame: a page asked for is there in the same frame (another engine does the
-same). The CPU reads back counters and three bits for each page (`Report`): on screen, waiting for Bevy's meshes, old.
+Everything from 1 to 5 stays on the GPU, in the frame: a page asked for is there in the same frame.
+The CPU reads back counters and three bits for each page (`Report`): on screen, waiting for Bevy's meshes, old.
 
 ## How the lighting reads it
 
@@ -166,7 +166,7 @@ like the finest ones, and is not drawn. Not at Ultra.
 cascades. A page is kept while the camera goes, so here its level says it: a plant is in the levels that are read from
 nearer than its reach (`vsm_plant_texel` in `cull.wesl`), and its shadow ends where one of them does.
 
-**An object that has moved once is told apart for good** (`ExtractedInstance::moved`, the "movable" of another engine, found
+**An object that has moved once is told apart for good** (`ExtractedInstance::moved`, found
 by itself): it is written at every frame and drawn into the pages of what moves, at rest too. Putting it back into the
 pages that stand still when it rests would mean drawing them again.
 

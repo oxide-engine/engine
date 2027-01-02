@@ -1,4 +1,4 @@
-//! The title bar drawn by the editor, another engine style: windows
+//! The title bar drawn by the editor: windows
 //! have no Windows bar, so dragging and the
 //! minimize/maximize/close buttons are elements of ours. GPUI hands them to
 //! Windows as non-client areas (`HTCAPTION`, `HTMINBUTTON`, `HTMAXBUTTON`,

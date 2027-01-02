@@ -4,8 +4,7 @@
 //! editable from the editor (Render Settings panel, Details, control API):
 //! - on a camera it applies to that camera;
 //! - on an entity without a camera (usually called "Render Settings") it applies to
-//!   all the 3D cameras that do not have their own
-//!   post-processing volume.
+//!   all the 3D cameras that do not have their own.
 //!
 //! [`RenderSettingsPlugin`] translates it into Bevy's components (`Tonemapping`,
 //! `Exposure`/`AutoExposure`, `Bloom`, SSAO, TAA/SMAA/FXAA, `ColorGrading`,
@@ -128,8 +127,8 @@ pub enum GlobalIlluminationMode {
 pub struct GlobalIlluminationSettings {
     pub mode: GlobalIlluminationMode,
     pub quality: crate::patina::PatinaQuality,
-    /// With Patina, the share of the open sky that lights also what the sky does not reach
-    /// (the usual Skylight Leaking). 0 is the light there is: a room is as dark as its windows
+    /// With Patina, the share of the open sky that lights also what the sky does not reach.
+    /// 0 is the light there is: a room is as dark as its windows
     /// leave it. A little (0.02 to 0.1) makes the depth of an interior readable, evenly and from
     /// nowhere.
     pub sky_leaking: f32,
@@ -722,7 +721,7 @@ pub fn exposure_key(tonemapping: Tonemapping) -> f32 {
 /// at 0, 0.3 and 0.53 stops: the ground in the sun at code 119, 135 and 146 of 255 (133
 /// under the neutral curve); the shaded front of a crate at 0.036, 0.049 and 0.063 of the
 /// display's luminance (0.088); the red channel of a saturated red sphere at 255 on 0,
-/// 6.7 and 12.5 % of a close-up (8.3 % in another engine, 15.6 % in a path tracer).
+/// 6.7 and 12.5 % of a close-up (15.6 % in a path tracer).
 pub fn daylight_opening(tonemapping: Tonemapping) -> f32 {
     match tonemapping {
         Tonemapping::AcesFitted => 0.3,

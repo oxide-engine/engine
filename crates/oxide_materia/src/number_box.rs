@@ -1,4 +1,4 @@
-//! The number field of the editor, modeled on another engine's: it is
+//! The number field of the editor: it is
 //! dragged right or left (Shift fine step, Ctrl coarse), a click
 //! without dragging opens it for typing.
 //!
@@ -86,7 +86,7 @@ pub struct NumberLook {
 }
 
 /// The number to show: the decimals that are needed, at least one if it is not an integer
-///, without the "-0".
+/// ("1.0", "0.25", "-12.5"), without the "-0".
 pub fn format(value: f64, integer: bool) -> String {
     format_with(value, if integer { 0 } else { 4 })
 }

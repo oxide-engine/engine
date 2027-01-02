@@ -1,6 +1,6 @@
 # Axes of the world
 
-**X forward, Y right, Z up. Metres.** The axes of another engine (which counts in centimetres): a left-handed space. Every number a person or a script sees follows them: transforms in Details, levels, Rust and Tarsia gameplay code, the control API.
+**X forward, Y right, Z up. Metres.** A left-handed space. Every number a person or a script sees follows them: transforms in Details, levels, Rust and Tarsia gameplay code, the control API.
 
 A positive rotation around Z turns right (from X towards Y). A rotation is written as roll X, pitch Y, yaw Z and applied in that order (`EulerRot::ZYX` in glam).
 

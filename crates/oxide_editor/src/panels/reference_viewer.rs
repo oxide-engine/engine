@@ -1,5 +1,5 @@
-//! Reference Viewer: the graph of what uses an asset and what it uses, like
-//! another engine's. The chosen node sits in the centre; on the left what uses it
+//! Reference Viewer: the graph of what uses an asset and what it uses.
+//! The chosen node sits in the centre; on the left what uses it
 //! (other assets, level entities, game code, the project settings), on the
 //! right what it uses. Arrows go from the user to the used, so always
 //! to the right.

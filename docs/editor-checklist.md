@@ -70,7 +70,7 @@ Outcome: ✅ works, 🔧 was broken and is fixed, ⚠️ works with a limit, ➖
 | Failed build notification | ✅ new | game with an error, API |
 | Failed save and failed import notifications | ➖ written, fault not provoked | |
 | Details: things to edit first, computed data in "Advanced" | 🔧 | screenshot |
-| Numeric fields like another engine (`number_box.rs`), in Details, materials, effects, terrain: white bar with min and max, starting from zero if the range goes below and above; dial for angles; as wide as the number, vectors wrap if there is no room; readable names ("Overlap Proportion") | ✅ new (5 December) | screenshot and test |
+| Numeric fields (`number_box.rs`), in Details, materials, effects, terrain: white bar with min and max, starting from zero if the range goes below and above; dial for angles; as wide as the number, vectors wrap if there is no room; readable names ("Overlap Proportion") | ✅ new (5 December) | screenshot and test |
 | Numeric fields: drag along the bar (the mouse follows it), click to type | ⚠️ calculations covered by tests, not dragged by hand | test |
 | Colors: large swatch on the left, R, G, B, A channels one per row | ✅ new | screenshot |
 | Table-style properties (name column, lines between rows) in Details, materials, instances, effects, terrain, Import Settings; bold section titles | ✅ new | screenshot |

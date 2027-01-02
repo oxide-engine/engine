@@ -1,5 +1,5 @@
-//! Colors and small elements shared by the panels. The palette imitates
-//! the dark one of another engine.
+//! Colors and small elements shared by the panels. The palette is
+//! dark.
 
 use gpui::{
     App, ClickEvent, CursorStyle, DispatchPhase, Div, ElementId, FontWeight, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle,
@@ -184,8 +184,7 @@ pub const ROW_LINE: u32 = 0x1b1b1b;
 pub const SECTION_BG: u32 = 0x2d2d2d;
 
 /// The names column: the same width in every row of every property
-/// table, it widens or narrows by dragging the divider (like the
-/// splitter of the usual Details) and is remembered in the preferences.
+/// table, it widens or narrows by dragging the divider and is remembered in the preferences.
 pub const DEFAULT_LABEL_WIDTH: f32 = 144.;
 const MIN_LABEL_WIDTH: f32 = 80.;
 const MAX_LABEL_WIDTH: f32 = 420.;
@@ -258,8 +257,8 @@ fn label_splitter() -> impl IntoElement {
         )
 }
 
-/// The name cell of a property row, like the names column of
-/// another engine: the same width in all the rows (at most 60% of the row),
+/// The name cell of a property row:
+/// the same width in all the rows (at most 60% of the row),
 /// indented by `depth` levels, long text ends with "…".
 pub fn property_label(label: impl IntoElement, depth: usize) -> Div {
     div()
@@ -334,7 +333,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
         .when(checked, |this| this.child(gpui_component::Sizable::with_size(gpui_component::Icon::new(gpui_component::IconName::Check), px(12.)).text_color(rgb(0xffffff))))
 }
 
-/// The name of a field or type: `overlap_proportion`
+/// The name of a field or type as the editor writes it: `overlap_proportion`
 /// → "Overlap Proportion", `CascadeShadowConfig` → "Cascade Shadow Config".
 /// Acronyms stay whole (`FXAA`, `Ssao`), generic parameters too.
 pub fn pretty_name(name: &str) -> String {

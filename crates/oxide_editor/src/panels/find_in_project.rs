@@ -1,5 +1,5 @@
-//! Find in Project: a search over the whole project
-//! Blueprints" or an IDE's "Find in Files". It looks at asset names, folders
+//! Find in Project: a search over the whole project, like an
+//! IDE's "Find in Files". It looks at asset names, folders
 //! and the text of the engine's formats (levels, materials, scripts, UI,
 //! string tables…) through the project's search index, and shows where the
 //! words are. A click selects the asset in the Content Browser, a double

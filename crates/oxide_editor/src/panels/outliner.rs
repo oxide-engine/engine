@@ -1346,8 +1346,8 @@ fn sticky_rows(rows: Vec<StickyRow>, cx: &mut Context<OutlinerPanel>) -> AnyElem
 }
 
 /// The first row: the open level, root of the tree, bold in the colour of
-/// levels, with a button that opens its Level Settings (the World Settings of
-/// another engine). It lines up with the rows under it: fold, icon, name.
+/// levels, with a button that opens its Level Settings.
+/// It lines up with the rows under it: fold, icon, name.
 fn level_row(collapsed: bool, lines: bool, has_rows: bool, cx: &mut Context<OutlinerPanel>) -> Option<AnyElement> {
     let name = super::level_settings::level_name(cx)?;
     let color = crate::icons::SCENE_COLOR;

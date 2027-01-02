@@ -1,5 +1,5 @@
 //! Renderer visualizers: view modes that show the intermediate buffers
-//! (Patina, Facet), modelled on the viewport visualizations of another engine.
+//! (Patina, Facet).
 //!
 //! Every mode has a stable id (`patina.surface_cache.albedo`, `facet.clusters`, …),
 //! which is also its serde form. The game declares which modes it can draw with
@@ -122,7 +122,7 @@ macro_rules! visualizations {
 }
 
 visualizations! {
-    /// Grid with the main passes of Patina, like the "Lumen Overview".
+    /// Grid with the main passes of Patina.
     PatinaOverview = "patina.overview",
     /// Split screen: left half without Patina, right half with.
     PatinaCompare = "patina.compare",
@@ -215,7 +215,7 @@ visualizations! {
     /// The memory of the pages, all of them side by side.
     VirtualShadowPool = "virtual_shadow.physical_pages",
 
-    // Optimization: what the pixels cost (the usual Optimization Viewmodes).
+    // Optimization: what the pixels cost.
     /// Each pixel coloured by the estimated cost of the shaders that draw it,
     /// green to red to white; translucent layers add up.
     ShaderComplexity = "optimization.shader_complexity",

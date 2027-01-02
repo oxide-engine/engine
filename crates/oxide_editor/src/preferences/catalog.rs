@@ -96,7 +96,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "appearance.font",
         section: "appearance",
         title: "Font",
-        description: "Lato is the font of the brand, Roboto the one of another engine.",
+        description: "Lato is the font of the brand.",
         kind: Kind::Choice(FONTS),
     },
     Setting {

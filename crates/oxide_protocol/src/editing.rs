@@ -134,8 +134,8 @@ pub struct VertexPick {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayStart {
-    /// The level runs without a player: the view and the input stay the editor's, as in
-    /// the usual Simulate. Possess ([`PlayView`]) brings the player in.
+    /// The level runs without a player: the view and the input stay the editor's.
+    /// Possess ([`PlayView`]) brings the player in.
     pub simulate: bool,
     /// How many play. With more than one the game in the viewport hosts a match that only
     /// this machine can join, and the others are games of their own that the editor starts.

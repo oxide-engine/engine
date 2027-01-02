@@ -491,8 +491,8 @@ Differences and limits (to review):
   page table or high-resolution pages from feedback (R03-05/06, R03-12…14). Large
   meshes have little detail in the cache.
 - **Merged meshes** (Sponza: columns and walls in a few meshes): 12 cards per mesh
-  do not see the interior surfaces. Lumen has the same problem and solves it
-  by splitting the meshes; for us Facet will solve it, with separate instances, or an
+  do not see the interior surfaces.
+  For us Facet will solve it, with separate instances, or an
   import step that splits large meshes.
 - **No resample** of the lighting between resolutions (R03-18/19). A card
   keeps its old rectangle until the new one is captured, then the new one
@@ -1047,7 +1047,7 @@ Separate problems, not Patina's:
 
 ## The light of the sky
 
-Until 29 December 2026 the light of the sky did not come from Patina: Bevy lit every surface with the environment map of the atmosphere (diffuse and specular), the same amount in an open meadow, under a tree and in a room, and the composite took away an estimate of the hidden share, never more than 81% of it (nothing at Low quality). Measured against another engine and a path trace of the same scenes (`research_notes/Resa piatta Oxide contro another engine`): the shaded colonnade of Sponza was 6.4 times brighter than another engine's, 93% of the light in it was sky that the occlusion could not remove, and creases and contacts were up to 50% brighter than the path trace.
+Until 29 December 2026 the light of the sky did not come from Patina: Bevy lit every surface with the environment map of the atmosphere (diffuse and specular), the same amount in an open meadow, under a tree and in a room, and the composite took away an estimate of the hidden share, never more than 81% of it (nothing at Low quality). Measured against a path trace of the same scenes: 93% of the light in the shaded colonnade of Sponza was sky that the occlusion could not remove, and creases and contacts were up to 50% brighter than the path trace.
 
 Now the sky is a light of Patina's, and what is in the way hides exactly its part of it:
 
@@ -1067,14 +1067,14 @@ What hides the sky is what Patina traces: terrain, meshes and the nearest trees 
 Checked against a path trace of Sponza (Cycles, 512 samples, same sun, a physical sky; light over that of the floor in
 the sun, as a multiple of the reference, 31 December 2026):
 
-| | Before | Now | another engine |
-|---|---|---|---|
-| Niche at the end of the porch | 25 | 0.8 to 0.95 | 2.7 |
-| Vault | 31 | 0.94 | 1.4 |
-| Wall of the porch | 22 | 1.14 | 1.8 |
-| Floor in the shade | 4.0 | 1.28 | 1.1 |
-| Facade in the shade | 7.4 | 0.82 | 1.3 |
-| Upper gallery | 4.4 | 0.58 | 0.8 |
+| | Before | Now |
+|---|---|---|
+| Niche at the end of the porch | 25 | 0.8 to 0.95 |
+| Vault | 31 | 0.94 |
+| Wall of the porch | 22 | 1.14 |
+| Floor in the shade | 4.0 | 1.28 |
+| Facade in the shade | 7.4 | 0.82 |
+| Upper gallery | 4.4 | 0.58 |
 
 The shade is still too blue (blue over red 1.2 where the reference has 0.7). It costs nothing on the GPU: in the Landscape 6.5 and 7.4 ms a frame in two places, against 6.2 and 7.5.
 

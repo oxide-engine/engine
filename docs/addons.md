@@ -423,7 +423,7 @@ editor starts it again by itself, and its panels and documents come back.
 
 ## Against Text to Animation
 
-What the plugin for another engine does today, and where it finds its place here.
+What the add-on needs, and where it finds it here.
 
 | It needs | Here |
 |---|---|

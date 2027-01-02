@@ -453,7 +453,7 @@ impl EditorWindow {
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().trim_end_matches(".scn.ron").to_owned())
             .unwrap_or_else(|| tr("Untitled").to_string());
-        // The project in front of the scene, like "Project - Level" in another engine;
+        // The project in front of the scene ("Project - Level");
         // the name can also be read at the top right.
         let project = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| (open.project.name().to_owned(), open.project.root.clone()));
         let scene = match &project {

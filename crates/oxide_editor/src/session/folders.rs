@@ -58,8 +58,8 @@ impl Session {
     }
 
     /// Moves the entities into the folder (`None` = out of the folders).
-    /// Children first become roots: only roots live in folders, as in
-    /// another engine. Folders that are left empty stay.
+    /// Children first become roots: only roots live in folders.
+    /// Folders that are left empty stay.
     pub fn move_to_folder(&mut self, entities: Vec<u64>, folder: Option<String>, cx: &mut Context<Self>) {
         let folder = folder.map(|path| folders::normalize(&path)).filter(|path| !path.is_empty());
         let empty_before = self.empty_folders.clone();

@@ -273,8 +273,8 @@ fn march(frag: vec4<f32>, depth: f32) -> vec4<f32> {
     var transmittance = 1.0;
     var light = vec3(0.0);
     var weighted_distance = 0.0;
-    // In the void double steps and only the shape (the "conservative density" of
-    // the usual clouds); as soon as a cloud is entered one step back and then
+    // In the void double steps and only the shape (the "conservative density");
+    // as soon as a cloud is entered one step back and then
     // fine steps with the details.
     var t = t_start + jitter * dt;
     var empty = 0u;

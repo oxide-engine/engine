@@ -78,7 +78,7 @@ pub fn is_folder_row(id: u64) -> bool {
     id & (1 << 63) != 0
 }
 
-/// Orders names: case-insensitive, with runs of
+/// Orders names for the Outliner: case-insensitive, with runs of
 /// digits compared as numbers, so "Band 2" comes before "Band 10".
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;

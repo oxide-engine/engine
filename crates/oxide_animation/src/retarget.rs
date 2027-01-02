@@ -1,7 +1,7 @@
 //! Basic retarget between humanoid skeletons.
 //!
 //! 1. **Roles**: the bones of each skeleton are recognised by name (conventions
-//!    of another engine, Mixamo, Blender/Rigify, Unity): pelvis, spine chain,
+//!    of the mannequin, Mixamo, Blender/Rigify, Unity): pelvis, spine chain,
 //!    neck, head, clavicles, arms, legs, feet, toes. Chains
 //!    of different length (5 vertebrae against 3) are paired
 //!    proportionally.

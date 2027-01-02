@@ -1,6 +1,6 @@
 //! Placement shortcuts: hold a key and click
 //! on empty graph to place a node there (S and click: a Scalar Parameter).
-//! The keys of another engine that the graph already uses alone (C comment, F frame)
+//! The keys that the graph already uses alone (C comment, F frame)
 //! keep that use.
 
 /// The key and the node it places.
@@ -22,7 +22,6 @@ pub const KEYS: &[(char, &str)] = &[
     ('S', "scalar_parameter"),
     ('T', "texture_sample"),
     ('U', "tex_coord"),
-    // the usual Vector Parameter is a colour with alpha: ours is Color Parameter.
     ('V', "color_parameter"),
 ];
 

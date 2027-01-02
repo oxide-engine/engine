@@ -1,5 +1,5 @@
-//! The sky as an entity of the level ([`Sky`]), like the Ultra Dynamic
-//! Sky actor in another engine: time of day and weather in a single place.
+//! The sky as an entity of the level ([`Sky`]):
+//! time of day and weather in a single place.
 //!
 //! - **Sun**: the hour, the day of the year and the latitude give where the sun
 //!   is (declination and hour angle, a simple ephemeris); the sun of the scene

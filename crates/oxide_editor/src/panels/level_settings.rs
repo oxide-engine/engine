@@ -1,4 +1,4 @@
-//! Level Settings, as the World Settings of another engine: what belongs to the open
+//! Level Settings: what belongs to the open
 //! level rather than to one of its objects.
 //!
 //! - Music: the `LevelMusic` of the level's settings entity, edited as in

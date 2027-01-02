@@ -168,12 +168,11 @@ checkbox:
 - **Flow**: real fluid dynamics on the GPU. Water that runs downhill, fills, floods and
   reacts, with rivers drawn as a path, and with the controls to scale its cost.
 
-Both are finished features with a small, fixed scope. The reference for what to avoid is
-the usual Water plugin, experimental since 4.26.
+Both are finished features with a small, fixed scope.
 
-## Lessons from the usual Water
+## What to avoid
 
-| What another engine does | What goes wrong | What we do |
+| The usual way | What goes wrong | What we do |
 |---|---|---|
 | Water bodies carve the landscape | Rivers split on reload, sculpting blocked, oceans flatten the map | Water **reads** the terrain and never writes it. No carving, not even as an option |
 | One class per kind of body (ocean, lake, river, custom) | Different rules, poor transitions, no bays | One surface model; a lake or a river is an *input* of it |

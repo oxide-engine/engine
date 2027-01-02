@@ -8,8 +8,7 @@
 //!
 //! - `Sequence`: the children in order until one fails. It remembers the running
 //!   child, but the conditions (`Check`) before it are re-evaluated on every tick:
-//!   if one becomes false the sequence is interrupted (like the usual "observer
-//!   abort").
+//!   if one becomes false the sequence is interrupted.
 //! - `Selector`: the first child that does not fail. It is reactive: on every tick
 //!   it restarts from the first, and if a more important branch becomes valid the
 //!   running one is interrupted.

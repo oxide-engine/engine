@@ -286,7 +286,7 @@ impl ProjectBrowser {
     }
 
     fn open_from_disk(&mut self, cx: &mut Context<Self>) {
-        // A file pickerproject files: the project's
+        // A file picker: the project's
         // `.oxideprj` is chosen. On Windows the same dialog cannot
         // choose both files and folders (with folders it becomes a
         // folders-only picker).
@@ -390,7 +390,7 @@ impl ProjectBrowser {
         list
     }
 
-    /// The template cards, like the template grid of the usual New Project
+    /// The template cards of the New Project
     /// dialog: preview and name; the chosen one is outlined.
     fn render_templates(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut grid = div().id("template-grid").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_wrap().content_start().gap_3().p_3();

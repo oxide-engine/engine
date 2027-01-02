@@ -93,7 +93,7 @@ The complete, up-to-date list for the running game: `oxide editor cvar.list`.
 
 ## Quality levels (`sg.*`)
 
-Scalability groups as in another engine (`oxide_render::scalability_groups`).
+Scalability groups (`oxide_render::scalability_groups`).
 Each group has a level `Low`, `Medium`, `High`, `Ultra` (also `0`–`3`) and
 writes its `r.*` with the "scalability" source (in the panel: Quality).
 A game starts at **High**.

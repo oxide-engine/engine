@@ -1,5 +1,4 @@
-//! Volumetric height fog
-//! Fog on.
+//! Volumetric height fog.
 //!
 //! The density falls with height: `density * exp(-falloff * (z - base_height))`
 //! (below the base it grows, up to `max_growth` times). A fullscreen pass,

@@ -34,7 +34,7 @@
   <img src="games/live_demo/screenshot.png" alt="The OxideEngine editor playing the Live demo level: viewport, Outliner, Details and Content Browser" width="900">
 </p>
 
-OxideEngine pairs a Bevy runtime with an editor laid out: dockable panels, a level that is always there, Play-In-Editor, asset editors that open as documents. The editor and the game are separate processes, so a crash in game code never takes the editor down, and everything the editor does with the mouse can also be done from the command line.
+OxideEngine pairs a Bevy runtime with a full visual editor: dockable panels, a level that is always there, Play-In-Editor, asset editors that open as documents. The editor and the game are separate processes, so a crash in game code never takes the editor down, and everything the editor does with the mouse can also be done from the command line.
 
 > [!NOTE]
 > OxideEngine is at version 0.1.0 and changes every day. File formats, the editor protocol and the APIs change without migration paths. It runs on Windows 10 and 11 only.

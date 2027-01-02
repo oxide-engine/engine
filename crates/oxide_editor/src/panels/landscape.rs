@@ -1,5 +1,5 @@
-//! Landscape: create, shape and paint the terrain
-//! same name. The tool chosen here is used with the mouse in the
+//! Landscape: create, shape and paint the terrain.
+//! The tool chosen here is used with the mouse in the
 //! viewport; the game does the painting (`oxide_terrain::tool`) and sends back
 //! every finished stroke for undo.
 

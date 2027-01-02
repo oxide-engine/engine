@@ -37,7 +37,7 @@ output = "Build"
 start_level = "levels/main.scn.ron"   # the level the game starts with outside the editor
 ```
 
-TOML because it is Cargo's format: whoever writes gameplay in Rust already knows it. The file has the name of the project and the extension `.oxideprjproject files. With a double-click, Windows opens it in the editor (`oxide_editor.exe --project "<file>"`) and shows it with the project icon (`docs/brand/gen_project_icon.py`). The editor registers itself for the user (`HKCU\Software\Classes`) on first start, if no other editor is registered. Editor Preferences → Startup → *Project files* says which editor opens them and can take its place (`crates/oxide_editor/src/file_association.rs`). Windows 11 does not let a program make the final choice for a file type: on the first double-click on an `.oxideprj` it shows the app choice, and you just pick **OxideEngine Editor** with **Always** (the name and icon come from `HKCU\Software\Classes\Applications\oxide_editor.exe`). `oxide new` also creates the `.gitignore` for `.oxide/` and `Build/`.
+TOML because it is Cargo's format: whoever writes gameplay in Rust already knows it. The file has the name of the project and the extension `.oxideprj`. With a double-click, Windows opens it in the editor (`oxide_editor.exe --project "<file>"`) and shows it with the project icon (`docs/brand/gen_project_icon.py`). The editor registers itself for the user (`HKCU\Software\Classes`) on first start, if no other editor is registered. Editor Preferences → Startup → *Project files* says which editor opens them and can take its place (`crates/oxide_editor/src/file_association.rs`). Windows 11 does not let a program make the final choice for a file type: on the first double-click on an `.oxideprj` it shows the app choice, and you just pick **OxideEngine Editor** with **Always** (the name and icon come from `HKCU\Software\Classes\Applications\oxide_editor.exe`). `oxide new` also creates the `.gitignore` for `.oxide/` and `Build/`.
 
 ## 2. Asset identity, metadata and the index
 
@@ -189,7 +189,7 @@ In the database each record has `dependencies: [GUID]`, resolved at scan time. F
 
 ### Reference Viewer
 
-The graph is shown in the editor, like the usual Reference Viewer (`crates/oxide_editor/src/references.rs` for the index, `panels/reference_viewer.rs` for the panel):
+The graph is shown in the editor, in the Reference Viewer (`crates/oxide_editor/src/references.rs` for the index, `panels/reference_viewer.rs` for the panel):
 
 ![Reference Viewer on a material: on the left what uses it, on the right the textures it uses](asset-pipeline/reference-viewer.png)
 
@@ -277,7 +277,7 @@ The game is never the owner of the database: it only reads the manifest. The CLI
 
 **One import step per glTF**, turned on in the asset registry with `"gltf":{"virtual_geometry":true}` (Import Settings or `content.settings`). No Bevy worker is needed: the builder (`oxide_render::facet::core`) does not depend on Bevy and runs inside `oxide_import`.
 
-1. The triangle primitives are read from the glTF and its `.bin` files: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0` and indices. Without normals, smooth ones are computed. Primitives with `BLEND` materials stay normal meshes, unless `[gltf] alpha_blend_as_mask = true` (Fab foliage, cut out but marked `BLEND`): then they enter as alpha mask. `ignore_vertex_colors = true` discards `COLOR_0` (the same foliage uses it for another engine shader data).
+1. The triangle primitives are read from the glTF and its `.bin` files: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0` and indices. Without normals, smooth ones are computed. Primitives with `BLEND` materials stay normal meshes, unless `[gltf] alpha_blend_as_mask = true` (bought foliage, cut out but marked `BLEND`): then they enter as alpha mask. `ignore_vertex_colors = true` discards `COLOR_0` (the same foliage uses it for shader data).
 2. For each primitive, the cluster DAG, the hierarchy and the pages are built, on a single position grid per project (`[import] facet_position_precision`), so adjacent meshes have no cracks.
 3. Two blobs come out, addressed by (source, buffer, precision, pipeline version):
    - `<glTF>.facet`: hierarchy, tables and root pages, loaded by the `AssetServer`;
