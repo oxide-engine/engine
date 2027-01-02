@@ -24,6 +24,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::{ExtractedView, ResolvedCompositingSpace, ViewTarget};
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 
+use crate::fsr::{Fsr, WantsFsr, constants as fsr_constants};
 use crate::patina::surface_cache::PatinaInternal;
 use crate::scalability::RenderScalability;
 use crate::settings::RenderInternal;
@@ -42,7 +43,7 @@ pub struct ViewResolution(pub f32);
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct ShownInWindow;
 
-/// The antialiasing of this camera rebuilds the picture from fewer pixels (TSR).
+/// The antialiasing of this camera rebuilds the picture from fewer pixels (TSR, FSR).
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct SuperResolution;
 
@@ -98,7 +99,7 @@ type WindowCameras<'w, 's> = Query<
     (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>),
 >;
 
-/// `r.screen_percentage`, and what TSR wants without it, are for the cameras that draw in a
+/// `r.screen_percentage`, and what TSR and FSR want without it, are for the cameras that draw in a
 /// window and have no [`ViewResolution`] of their own.
 fn follow_screen_percentage(mut commands: Commands, limits: Option<Res<RenderScalability>>, cameras: WindowCameras) {
     let percentage = limits.map_or(0.0, |limits| limits.screen_percentage);
@@ -122,7 +123,7 @@ fn scaled(size: UVec2, scale: f32) -> UVec2 {
 
 /// By how much each target is shrunk in this frame.
 #[derive(Resource, Default)]
-struct TargetScales(HashMap<NormalizedRenderTarget, f32>);
+pub(crate) struct TargetScales(HashMap<NormalizedRenderTarget, f32>);
 
 fn extract_scales(
     mut scales: ResMut<TargetScales>,
@@ -137,7 +138,7 @@ fn extract_scales(
         .collect();
 }
 
-type Shrunk = (
+pub(crate) type Shrunk = (
     Entity,
     &'static mut ExtractedCamera,
     &'static mut ExtractedView,
@@ -145,14 +146,34 @@ type Shrunk = (
     Option<&'static mut MipBias>,
     Option<&'static TemporalAntiAliasing>,
     Option<&'static TemporalUpscale>,
+    Has<WantsFsr>,
 );
 
-fn shrink(mut commands: Commands, mut cameras: Query<Shrunk>, scales: Res<TargetScales>, frame: Res<FrameCount>) {
+/// Whether FSR can put together the frames of this camera: if it cannot, TSR does.
+fn fsr_works(fsr: Option<&Fsr>, view: &ExtractedView, render: UVec2, output: UVec2) -> bool {
+    if fsr_constants::device_to_view(&view.clip_from_view).is_none() {
+        info_once!("FSR 3.1 needs a camera with perspective: the others have TSR");
+        return false;
+    }
+    if !fsr_constants::can_enlarge(render, output) {
+        info_once!("a picture of {} by {} pixels is too small for FSR 3.1: it has TSR", render.x, render.y);
+        return false;
+    }
+    fsr.is_some_and(|fsr| fsr.is_ready(view.target_format))
+}
+
+pub(crate) fn shrink(
+    mut commands: Commands,
+    mut cameras: Query<Shrunk>,
+    scales: Res<TargetScales>,
+    frame: Res<FrameCount>,
+    fsr: Option<Res<Fsr>>,
+) {
     let mut on_target: HashMap<NormalizedRenderTarget, u32> = HashMap::default();
     for target in cameras.iter().filter_map(|camera| camera.1.target.clone()) {
         *on_target.entry(target).or_default() += 1;
     }
-    for (entity, mut camera, mut view, sampled, textures, taa, upscaled) in &mut cameras {
+    for (entity, mut camera, mut view, sampled, textures, taa, upscaled, wants_fsr) in &mut cameras {
         let scale = camera.target.as_ref().and_then(|target| scales.0.get(target)).copied();
         // Alone on its target and as large as it, with what was drawn before to use.
         let alone = camera.viewport.is_none() && camera.target.as_ref().is_some_and(|target| on_target.get(target) == Some(&1));
@@ -165,13 +186,17 @@ fn shrink(mut commands: Commands, mut cameras: Query<Shrunk>, scales: Res<Target
         match over_time {
             Some((taa, output)) => {
                 let scale = scale.unwrap_or(1.0);
-                let goes_on = upscaled.is_some_and(|last| last.output == output && last.frame.wrapping_add(1) == frame.0);
+                let drawn = if scale < 1.0 { scaled(output, scale) } else { output };
+                let fsr = wants_fsr && fsr_works(fsr.as_deref(), &view, drawn, output);
+                // TSR and FSR do not read each other's history.
+                let goes_on = upscaled
+                    .is_some_and(|last| last.output == output && last.fsr == fsr && last.frame.wrapping_add(1) == frame.0);
                 commands
-                    .insert(TemporalUpscale { output, frame: frame.0, reset: taa.reset || !goes_on })
+                    .insert(TemporalUpscale { output, frame: frame.0, reset: taa.reset || !goes_on, fsr })
                     // What Bevy made for it in the frames before goes too, or its pass still runs.
                     .remove::<(TemporalAntiAliasing, TemporalAntiAliasHistoryTextures, TemporalAntiAliasPipelineId)>();
                 if let Some(mut sampled) = sampled {
-                    sampled.offset = jitter(frame.0, scale);
+                    sampled.offset = if fsr { fsr_constants::jitter(frame.0, drawn.x, output.x) } else { jitter(frame.0, scale) };
                 }
                 // The textures as sharp as the window wants them.
                 if let Some(mut textures) = textures {
@@ -381,21 +406,30 @@ mod tests {
             app.world().get::<TemporalUpscale>(first).copied()
         };
         let output = UVec2::new(1500, 900);
-        assert_eq!(frame(&mut app, 8), Some(TemporalUpscale { output, frame: 8, reset: true }), "nothing before");
+        assert_eq!(frame(&mut app, 8), Some(TemporalUpscale { output, frame: 8, reset: true, fsr: false }), "nothing before");
         assert_eq!(size(&app), Some(UVec2::new(750, 450)));
         assert_eq!(app.world().get::<MipBias>(first).unwrap().0, -2.0);
         assert!(app.world().get::<TemporalAntiAliasing>(first).is_none(), "Bevy's stays out");
-        assert_eq!(frame(&mut app, 9), Some(TemporalUpscale { output, frame: 9, reset: false }));
-        assert_eq!(frame(&mut app, 20), Some(TemporalUpscale { output, frame: 20, reset: true }), "after a pause");
+        assert_eq!(frame(&mut app, 9), Some(TemporalUpscale { output, frame: 9, reset: false, fsr: false }));
+        assert_eq!(frame(&mut app, 20), Some(TemporalUpscale { output, frame: 20, reset: true, fsr: false }), "after a pause");
 
         // Drawn as large as the window, the frames before still smooth it.
         app.insert_resource(TargetScales::default());
-        assert_eq!(frame(&mut app, 21), Some(TemporalUpscale { output, frame: 21, reset: false }));
+        assert_eq!(frame(&mut app, 21), Some(TemporalUpscale { output, frame: 21, reset: false, fsr: false }));
         assert_eq!(size(&app), Some(output));
         assert_eq!(app.world().get::<MipBias>(first).unwrap().0, -1.0);
         assert!(app.world().get::<TemporalAntiAliasing>(first).is_none(), "ours at every resolution");
+
+        // Asked for and not compiled yet: nothing of the frame changes.
+        app.world_mut().entity_mut(first).insert(WantsFsr);
+        assert_eq!(frame(&mut app, 22), Some(TemporalUpscale { output, frame: 22, reset: false, fsr: false }), "TSR until FSR is ready");
+
+        // From FSR back to TSR there is no history that TSR can read.
+        app.world_mut().entity_mut(first).insert(TemporalUpscale { output, frame: 22, reset: false, fsr: true });
+        assert_eq!(frame(&mut app, 23), Some(TemporalUpscale { output, frame: 23, reset: true, fsr: false }));
+
         camera(&mut app);
-        assert_eq!(frame(&mut app, 22), None, "two cameras on the window");
+        assert_eq!(frame(&mut app, 24), None, "two cameras on the window");
     }
 
     #[test]

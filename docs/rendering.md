@@ -21,7 +21,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 | `exposure` | `mode` `Manual`/`Auto`, `ev100`, range, strength (1 = every picture equally bright, 0.5 = a wood stays darker than a meadow) and speed of the automatic one; with a Sky the automatic exposure starts from the light of the day. At full strength the average of a picture ends at `settings::exposure_key`: 0.26 in the linear values of the scene under `AcesFitted`, which that curve shows as middle grey (measured on the Landscape template at full strength: the median of four views ends at code 97 to 108 of 255); under the other curves the 1.0 of Bevy's meter, which their levels were tuned with | `Exposure`, `AutoExposure` |
 | `bloom` | `enabled`, `intensity`, `low_frequency_boost`, `threshold`, `threshold_softness`, `mode` | `Bloom` |
 | `ambient_occlusion` | `enabled` (on by default), `quality`, `radius`, `thickness` | On a camera with Patina its short-range occlusion (`patina::ShortRangeOcclusion`, see [patina.md](patina.md)); on the others `ScreenSpaceAmbientOcclusion` |
-| `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa`, `Tsr` (temporal super resolution: fewer pixels, and the frames before fill in the rest) | `Fxaa`, `Smaa`, `TemporalAntiAliasing`; `Tsr` adds `view_resolution::SuperResolution` |
+| `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa`, `Tsr` (temporal super resolution: fewer pixels, and the frames before fill in the rest), `Fsr` (the same with [AMD FSR 3.1](#fsr-31)) | `Fxaa`, `Smaa`, `TemporalAntiAliasing`; `Tsr` and `Fsr` add `view_resolution::SuperResolution` |
 | `color_grading` | exposure, temperature, tint, hue, saturation; saturation, contrast, gamma, gain and lift for shadows, midtones and highlights | `ColorGrading` |
 | `sky` | `mode` `None`/`Atmosphere`, ground color, sun disk, ambient light from the sky | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
 | `fog` | `enabled`, color, color toward the sun, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
@@ -51,7 +51,7 @@ Notes:
 - Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass), nor for a camera that draws with Patina, whoever gave it (the level or `global_illumination.mode`): what its surfaces mirror already comes from Patina, and the two would add up. Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
 - The editor view in Unlit and Wireframe turns off fogs and lens effects; with lower effects quality it reduces the steps of height fog, SSR and motion blur, and in Low it turns off SSR and contact shadows.
 - **Game scalability** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limits that apply to all cameras and never change the look chosen in the scene, only the cost ceiling. By default they remove nothing. With the editor view's limits, the lowest always applies. List and usage in [console-variables.md](console-variables.md).
-  - Resolution: `r.screen_percentage` (100 = that of the window, 0 = what the antialiasing wants: 67 with TSR), see temporal upscaling below.
+  - Resolution: `r.screen_percentage` (100 = that of the window, 0 = what the antialiasing wants: 67 with TSR and FSR), see temporal upscaling below.
   - Clouds: `r.clouds.max_steps` (steps), `r.clouds.shadows` (0 = no ground shadows, the pass does not run).
   - Height fog: `r.height_fog.max_steps`.
   - Screen-space reflections: `r.ssr.enabled`.
@@ -211,7 +211,7 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
 
 `view_resolution::ViewResolution(0.5)` draws the camera in fewer pixels and enlarges the image; picking and gizmos do not change.
 In the game `r.screen_percentage` puts it on the cameras that draw in a window (67: two thirds of the pixels per side). At 0,
-the default, the antialiasing decides: two thirds with `Tsr`, every pixel with the others.
+the default, the antialiasing decides: two thirds with `Tsr` and `Fsr`, every pixel with the others.
 
 **Temporal antialiasing and upscaling** (`temporal_upscale.rs`), what the menus call TAA and TSR. The frames that were drawn
 before smooth the edges of this one and, when the camera draws fewer pixels than the window has (`Tsr`, or `Taa` with a lower
@@ -236,6 +236,46 @@ works on a picture as large as the window:
 
 `settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them: with the
 resolution on Automatic (0) the view is drawn as the game is.
+
+### FSR 3.1
+
+`AntiAliasing::Fsr`, "FSR 3.1" in the menus (`fsr/`), is AMD's temporal upscaling as another choice beside TSR: on every graphics
+card, with compute shaders of ours and no library of AMD's. Without the generation of frames. The notice of AMD and of the port
+it comes from is in `crates/oxide_render/src/fsr/NOTICE.txt`, with what changed, and goes in the licenses file of every packaged
+game: a crate names such a file in its manifest, `[package.metadata.oxide] notices`.
+
+It stands where TSR does. The pixels drawn, the picture as large as the window, the sharper textures and the rest of the frame
+are those above; `r.screen_percentage` sets the quality mode (67 is AMD's Quality, 59 Balanced, 50 Performance, 33 Ultra
+Performance, 100 native antialiasing). The jitter is as long as AMD wants it, 8 frames times the square of the ratio.
+
+Six programs, one after the other (`fsr` in the Profiler, then `fsr_show`, which puts the picture where the frame looks for it):
+
+1. `prepare_inputs`: the motion and the depth of what is nearest around each pixel drawn, and the depth carried to where it was
+   in the frame before;
+2. `pyramids`, 3. `shading_change`: where the light changed for a reason that is not the motion;
+4. `prepare_reactivity`: how much the history of each pixel can be believed, and the locks of what is thin;
+5. `luma_instability`: where the light goes up and down with the jitter;
+6. `accumulate`: the picture of the window.
+
+What it takes from the frame:
+
+- **depth** reversed and without an end, as the engine has it, and **motion vectors** without jitter, turned around: FSR wants
+  them from now to before;
+- **exposure**: the picture is multiplied by the tone mapping only later, by what the automatic exposure finds. FSR gets the one
+  of the frame before (`fsr_exposure`, one number), and the change of the exposure of the camera. AMD's own automatic
+  exposure, which looks for it in a pyramid of the whole picture, is left out;
+- **see-through things** have neither depth nor motion. The picture is copied before they are drawn, and where they changed it
+  the history counts less: AMD's own way to make the reactive mask, without its threshold, which would flicker. Water is among
+  them. `r.fsr.reactive_mask` says how much (1: as much as the picture changed; above it the trail behind glass that moves is
+  fainter still, and water holds fewer frames; 0 skips the copy and the pass). The fogs come after and do not count;
+- **sharpening**: `sharpening` of the settings is the same algorithm as FSR's own (RCAS), so that one is left out.
+
+TSR takes its place, with a line in the log, for a camera without perspective, a picture drawn in fewer than 32 pixels a side and
+a graphics card that cannot write one-channel textures from a compute shader; and for the first moments, while the programs are
+compiled ([shader-preparation.md](shader-preparation.md): from the second start on they are ready before the level is seen).
+
+The memory is 17 bytes for each pixel of the window (TSR has 18) and 51 more for each pixel drawn: 147 MB at 2560 by 1440 and
+67 %, against 66.
 
 ## In the editor
 

@@ -1,0 +1,72 @@
+FidelityFX Super Resolution 3.1.6 (the upscaler)
+
+The shaders of crates/oxide_render/src/fsr (*.wesl, except exposure.wesl and show.wesl) and
+constants.rs in the same folder derive from AMD FidelityFX SDK 2.4.0, commit 7539ae8b:
+https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/7539ae8b
+by way of the port to Slang of RaySynapse, commit e72f4f01:
+https://github.com/georgevibing/raysynapse
+
+What is not as in the original:
+- It is written in WESL, with 32 bit numbers only, and with the bindings of this engine.
+- The atomic writes on textures are on buffers, of depths and of packed locks.
+- The depth is always reversed and without an end, and the motion vectors have no jitter.
+- The exposure is that of the tone mapping of the engine. The exposure AMD works out by
+  itself is left out, and with it the two luminance pyramids down to a single pixel: the far
+  depth and the changes of shading are reduced together, to the levels that are read.
+- Nothing of the frames before is read after a cut: the original clears the textures.
+- There is one reactive mask, and no mask of transparency and composition.
+- A colour that a 16 bit float does not hold is kept within it.
+- The sharpening (RCAS) is left to that of the engine, which is the same algorithm.
+- The generation of frames is not there.
+
+Both are under the MIT license.
+
+--------------------------------------------------------------------------------
+
+AMD FidelityFX SDK
+
+Copyright (C) 2026 Advanced Micro Devices, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+RaySynapse
+
+MIT License
+
+Copyright (c) 2026 georgevibing and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The notices of the code of others in this crate, for the packages of the games
+# (`oxide_build::package::licenses`).
+[package.metadata.oxide]
+notices = ["src/fsr/NOTICE.txt"]
+
 [features]
 default = ["bevy"]
 # Plugin, GPU passes and shaders. Without this feature only the CPU cores

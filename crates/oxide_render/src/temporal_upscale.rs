@@ -66,6 +66,8 @@ pub(crate) struct TemporalUpscale {
     pub frame: u32,
     /// The frames before are of something else.
     pub reset: bool,
+    /// FSR puts the frames together ([`crate::fsr`]), and not the pass of this file.
+    pub fsr: bool,
 }
 
 /// The picture as large as the window.
@@ -73,7 +75,7 @@ pub(crate) struct TemporalUpscale {
 pub(crate) struct OutputTarget(ViewTarget);
 
 #[derive(Component)]
-struct UpscaleHistory {
+pub(crate) struct UpscaleHistory {
     write: CachedTexture,
     read: CachedTexture,
     /// Where something thinner than a pixel was seen (`held` in the shader).
@@ -86,16 +88,39 @@ struct UpscaleHistory {
 /// longer it takes to pass over each pixel of the window.
 pub(crate) fn jitter(frame: u32, scale: f32) -> Vec2 {
     let length = (8.0 / (scale * scale)).ceil().clamp(8.0, 64.0) as u32;
-    let halton = |base: u32| {
-        let (mut index, mut fraction, mut value) = (frame % length + 1, 1.0, 0.0);
+    halton(frame % length + 1) - 0.5
+}
+
+/// A point of the sequence of Halton in bases 2 and 3, from 1 on.
+pub(crate) fn halton(index: u32) -> Vec2 {
+    let of = |base: u32| {
+        let (mut index, mut fraction, mut value) = (index, 1.0, 0.0);
         while index > 0 {
             fraction /= base as f32;
             value += fraction * (index % base) as f32;
             index /= base;
         }
-        value - 0.5
+        value
     };
-    Vec2::new(halton(2), halton(3))
+    Vec2::new(of(2), of(3))
+}
+
+/// Puts the picture as large as the window in the place of the one the scene was drawn in, and
+/// gives that one back: who comes after works on the large one. Drawn as large as the window,
+/// there is only one.
+pub(crate) fn enlarge_target(
+    target: &mut ViewTarget,
+    extracted: &mut ExtractedView,
+    output: Option<&OutputTarget>,
+    size: UVec2,
+) -> Option<TextureView> {
+    output.map(|output| {
+        let drawn = target.main_texture_view().clone();
+        *target = output.0.clone();
+        // Who comes after measures the picture with this (automatic exposure).
+        extracted.viewport = UVec4::from((UVec2::ZERO, size));
+        drawn
+    })
 }
 
 /// Has Bevy make the pictures of the upscaled cameras in the size of the window, before it
@@ -139,6 +164,11 @@ fn prepare_history(
     cameras: Query<(Entity, &TemporalUpscale)>,
 ) {
     for (entity, upscale) in &cameras {
+        if upscale.fsr {
+            // It has a history of its own; without this one the pass here does nothing.
+            commands.entity(entity).remove::<UpscaleHistory>();
+            continue;
+        }
         let mut texture = |label, format| {
             cache.get(
                 &device,
@@ -187,14 +217,14 @@ const FALLOFF: f32 = 6.0;
 
 /// `r.temporal_sharpness`, for the renderer.
 #[derive(Resource)]
-struct Falloff(f32);
+pub(crate) struct Falloff(f32);
 
 fn extract_falloff(scalability: bevy::render::Extract<Option<Res<crate::scalability::RenderScalability>>>, mut commands: Commands) {
     commands.insert_resource(Falloff(scalability.as_ref().map_or(FALLOFF, |s| s.temporal_sharpness)));
 }
 
 #[derive(Resource)]
-struct UpscaleShader {
+pub(crate) struct UpscaleShader {
     layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
     shader: Handle<Shader>,
@@ -202,7 +232,7 @@ struct UpscaleShader {
 }
 
 #[derive(Resource, Default)]
-struct UpscalePipelines(HashMap<TextureFormat, CachedRenderPipelineId>);
+pub(crate) struct UpscalePipelines(HashMap<TextureFormat, CachedRenderPipelineId>);
 
 fn init_shader(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Res<FullscreenShader>, asset_server: Res<AssetServer>) {
     commands.insert_resource(UpscaleShader {
@@ -232,7 +262,7 @@ fn init_shader(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Re
     });
 }
 
-fn temporal_upscale(
+pub(crate) fn temporal_upscale(
     view: ViewQuery<(
         &mut ViewTarget,
         &mut ExtractedView,
@@ -269,13 +299,7 @@ fn temporal_upscale(
     // Until the shader is ready the picture stays small, and is enlarged at the end.
     let Some(pipeline) = cache.get_render_pipeline(id) else { return };
 
-    let small = output.map(|output| {
-        let drawn = target.main_texture_view().clone();
-        *target = output.0.clone();
-        // Who comes after measures the picture with this (automatic exposure).
-        extracted.viewport = UVec4::from((UVec2::ZERO, upscale.output));
-        drawn
-    });
+    let small = enlarge_target(&mut target, &mut extracted, output, upscale.output);
     let post = target.post_process_write();
     let drawn = small.as_ref().unwrap_or(post.source);
 

@@ -43,6 +43,7 @@ mod post;
 pub use post::*;
 
 pub use crate::resolved::{LevelRenderSettings, ResolvedRenderSettings};
+use crate::fsr::WantsFsr;
 use crate::view_resolution::SuperResolution;
 
 /// The entities created by the renderer on behalf of the scene (atmosphere
@@ -296,12 +297,14 @@ pub enum AntiAliasing {
     /// Temporal super resolution: draws fewer pixels than the window has (two thirds per
     /// side, or `r.screen_percentage`) and the frames before fill in the rest.
     Tsr,
+    /// AMD FSR 3.1: like TSR, with the algorithm of AMD, on every graphics card.
+    Fsr,
 }
 
 impl AntiAliasing {
     /// It puts the frames together: motion vectors, jitter, no MSAA.
     pub fn is_temporal(self) -> bool {
-        matches!(self, Self::Taa | Self::Tsr)
+        matches!(self, Self::Taa | Self::Tsr | Self::Fsr)
     }
 }
 
@@ -842,7 +845,7 @@ fn forget_view_anti_aliasing(removed: On<Remove<ViewAntiAliasing>>, mut commands
 
 /// Everything an antialiasing puts on the camera. The temporal one brings a jitter and
 /// sharper textures with it: left behind, they fill the picture of the others with grain.
-type AnyAntiAliasing = (Fxaa, Smaa, TemporalAntiAliasing, SuperResolution, TemporalJitter, MipBias);
+type AnyAntiAliasing = (Fxaa, Smaa, TemporalAntiAliasing, SuperResolution, WantsFsr, TemporalJitter, MipBias);
 
 fn set_anti_aliasing(camera: &mut EntityCommands, wanted: AntiAliasing) {
     camera.remove::<AnyAntiAliasing>();
@@ -859,6 +862,9 @@ fn set_anti_aliasing(camera: &mut EntityCommands, wanted: AntiAliasing) {
         }
         AntiAliasing::Tsr => {
             camera.insert((TemporalAntiAliasing::default(), SuperResolution));
+        }
+        AntiAliasing::Fsr => {
+            camera.insert((TemporalAntiAliasing::default(), SuperResolution, WantsFsr));
         }
     }
 }
@@ -1234,7 +1240,7 @@ mod tests {
     fn a_new_antialiasing_leaves_nothing_of_the_one_before() {
         let mut world = World::new();
         let camera = world.spawn_empty().id();
-        for wanted in [AntiAliasing::Taa, AntiAliasing::Fxaa, AntiAliasing::Tsr, AntiAliasing::Taa, AntiAliasing::None] {
+        for wanted in [AntiAliasing::Taa, AntiAliasing::Fxaa, AntiAliasing::Fsr, AntiAliasing::Tsr, AntiAliasing::Taa, AntiAliasing::None] {
             set_anti_aliasing(&mut world.commands().entity(camera), wanted);
             world.flush();
             let temporal = wanted.is_temporal();
@@ -1242,7 +1248,8 @@ mod tests {
             assert_eq!(camera.contains::<TemporalAntiAliasing>(), temporal);
             assert_eq!(camera.contains::<TemporalJitter>(), temporal);
             assert_eq!(camera.contains::<MipBias>(), temporal, "sharper textures without the frames to blend");
-            assert_eq!(camera.contains::<SuperResolution>(), wanted == AntiAliasing::Tsr);
+            assert_eq!(camera.contains::<SuperResolution>(), matches!(wanted, AntiAliasing::Tsr | AntiAliasing::Fsr));
+            assert_eq!(camera.contains::<WantsFsr>(), wanted == AntiAliasing::Fsr);
             assert_eq!(camera.contains::<Fxaa>(), wanted == AntiAliasing::Fxaa);
         }
     }
