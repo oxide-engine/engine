@@ -144,21 +144,57 @@ at most 8 × 8 × 8 chunks: 32 m), and a group has a few **coarse cards** for al
   distance. Of a giant mesh, that is one group, the texels are wider.
 - *When*: they are wanted as far as the largest clipmap goes (225 m along each axis), which is
   where the hits are looked up, and leave 20% farther. They are captured first, in turn with the
-  near cards that have no light either, and before those that only want to be sharper
-  (`Queue::next_of`): all those of a floor fit in one picture. While more than 8 objects wait for
-  them and the camera stands still, all the cameras are at work. Those of objects that look small
-  from the camera (an object of their size would have no card) are the last, and never have more
-  than a quarter of the atlas: a town has thousands.
+  near cards that have no light either, and before those that only want to be sharper: all those
+  of a floor fit in one picture. While more than 8 objects wait for them and the camera stands
+  still, all the cameras are at work. In a walk there is always something far that arrives: it
+  has one capture every 4 frames, in turn with the near cards that want more texels.
+- *What looks small from the camera* (an object of its size would have no card) comes last: a town
+  has thousands. When cards that can wait are never done it still has one capture in eight
+  (`Queues::next`). A changed material takes turns with the cards that wait, so one that changes
+  in every frame does not stop them.
+- *Room*: the coarse cards have at most half of the atlas, and those of what looks small are not
+  taken beyond a quarter. Where they do not fit, the distance they go to shrinks a tenth at a time
+  (`settle_reach`), down to 50 m: the farthest leave their place to what comes nearer. It grows
+  again when there is room.
 - *Read* (`sdf_scene.wesl`): each chunk object knows its own cards and those of its group, all in
   mesh space. A hit looks at the cards of the chunks around it, and where none of them is captured
   or sees the point at the coarse ones. A cell of the farthest clipmap sees some 230 chunks of a
   floor and a ray looks at 128, so the groups of a cell are written after its objects, all of them.
+- *Whose light*: beyond the finest clipmap two voxels are from one to four metres, and what is
+  there is not one surface. A hit takes the light of the object closest to it: its own cards, or
+  the coarse ones if none of its own is captured for that side. Only then the other objects are
+  looked at, and the groups of the cell, of which the one whose surface is the closest to the hit
+  wins. A road lies less than a voxel above the ground that stands for a terrain, which keeps its
+  own cards much farther: in any order, the road took the light of the ground.
+- *Light* (`lighting.wesl`): the rays that light a texel start 1.25 voxels above it, of the clipmap
+  they start in. With the voxel of the finest one everywhere, most of those of the ground beyond
+  50 m stopped where they started, and a captured card stayed dark. In the finest clipmap nothing
+  changed.
+  The coarse tiles come after the others in the list, and have one in eight of those lit in turn
+  (`lighting::turns`), or more when the others leave some: the ground of a kilometre has more
+  tiles than what is near, which would be lit three times less often. Each of the two has its own
+  number of updates to average over.
 - *Depth test*: the surface at the centre of a texel can be anywhere from level with the hit to
   where the slope of the hit says, at most one texel up or down, plus the tolerance of the other
   cards. On level ground that is the same tolerance as before, so the storey below, the other side
   of a slab and the room behind a wall keep their light to themselves.
-- *Cost*: the cards of the chunks are not even listed for an object too far to want any, and
-  when they come or go the global field is not composed again.
+- *Field* (`global_sdf_compose.wesl`): the field of a mesh says no distance above its band, 40 cm
+  for a chunk, and a ray stops within half a voxel of a surface: 52 cm in the third clipmap and a
+  metre in the fourth. So anywhere in the box of a chunk was a hit there, and a hillside in chunks
+  was a pile of closed boxes, in the dark. Where a mesh says only that its surface is not near,
+  those clipmaps look for it at 14 points around (`distance_beyond_band`) and take the nearest of
+  the planes they find; in doubt the band, as before. Outside its box a mesh counts from its
+  surface, not from the bricks that go up to seven voxels past it. The second clipmap does the
+  first only for meshes scaled down, and the finest one never.
+- *Cost*: the cards of the chunks are not even listed for an object too far to want any. When they
+  come or go the global field is not composed again and its grids stay as they are
+  (`Changes::moved`), and the list of the cards is packed when most of it is empty, without the
+  objects getting other numbers (`SceneLists::pack_cards`).
+  `distance_beyond_band` takes some 20 to 200 reads of the field for a voxel that needs it: those
+  in the boxes of the meshes, away from their surface.
+- *Limits*: what is closer than half a voxel to a far surface does not shade it (one metre at
+  200 m). While the coarse cards of a level are more than their part of the atlas, those at the
+  edge of the reach can come and go.
 
 | With the camera in the middle | Coarse cards | Pages, of 256 | Pictures to light it, near cards in turn |
 |---|---|---|---|
@@ -569,8 +605,8 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
     lumen → candela) and the range window. The sun is the one the ground gets
     (see below);
   - shadows traced on the global SDF, origin offset along normal and light as
-    R04-12, bias of one voxel of the finest clipmap. No shadow maps
-    (R04-11).
+    R04-12, bias of one voxel of the finest clipmap, and of 1.25 voxels of
+    their own in the others. No shadow maps (R04-11).
 - **Radiosity** (R04-15…20):
   - one probe per 4×4 texel block, 16 rays with cosine distribution (one
     per texel of the block), one in each of 4×4 cells of the hemisphere,
@@ -611,10 +647,12 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
   limited to 0.99, finite values (R04-21).
 - **Global SDF hit → surface cache.** The 16³ object grid built to
   compose each clipmap now stays on the GPU. At a hit the objects of the
-  cell within two voxels are sampled (like the specification's object grid, §5.5).
+  cell within two voxels are sampled (like the specification's object grid, §5.5),
+  beyond the finest clipmap the closest one first.
 - **Amortized work**: 2048 tiles (1/32 of the atlas) per frame. First the tiles
   whose place in the atlas belonged to another card or to nobody, up to three
-  quarters of them, then the others in rotation. In turn with the rest a card
+  quarters of them, then the others in rotation, the coarse cards with a part
+  of their own. In turn with the rest a card
   that had just come stayed without light, or with somebody else's, for up to
   32 frames. Multiple bounces from the feedback of the final
   light (R04-23).

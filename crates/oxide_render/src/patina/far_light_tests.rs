@@ -1,15 +1,19 @@
 //! The light of what is far from the camera (#244): which cards the floors and the terrains
-//! have, which ones are captured first, which ones an object of the scene reads, and what a
-//! ray finds in them. All on the processor: the last part is `sample_cards` of
-//! `sdf_scene.wesl` once more.
+//! have, which ones are captured first, which ones an object of the scene reads, what a ray
+//! finds in them, and whether the rays that light them leave the surface. All on the processor:
+//! the last parts are `sample_cards` and `trace_global_sdf` of `sdf_scene.wesl` and the start of
+//! the rays of `lighting.wesl` once more. A card that is captured has a picture, not yet light.
 
 use super::*;
 use crate::patina::core::bvh::{TriangleBvh, Vec3 as Point};
 use crate::patina::core::made::{self, Made, Nowhere, Want};
+use crate::patina::core::mesh_sdf::MeshSdf;
 use crate::patina::lists::{ListedMesh, SceneLists, tests::asset};
 use crate::patina::scene::Place;
 
 const SCENE: &str = include_str!("shaders/sdf_scene.wesl");
+const LIGHTING: &str = include_str!("shaders/lighting.wesl");
+const COMPOSE: &str = include_str!("shaders/global_sdf_compose.wesl");
 
 #[derive(Clone, Default)]
 struct Shape {
@@ -41,7 +45,12 @@ impl Shape {
 
     /// What Patina makes of it, with the coarsest field: only the cards count here.
     fn made(&self) -> Made {
-        made::make(self.positions.clone(), &self.indices, Want { unit: 1.0, two_sided: false, foliage: false, level: 3 }, &Nowhere).unwrap()
+        self.made_at(3)
+    }
+
+    /// With a field of voxels of 10 cm, doubled `level` times.
+    fn made_at(&self, level: u8) -> Made {
+        made::make(self.positions.clone(), &self.indices, Want { unit: 1.0, two_sided: false, foliage: false, level }, &Nowhere).unwrap()
     }
 }
 
@@ -67,7 +76,8 @@ impl Level {
             Place { instance: Some(SdfInstance { entity, mesh, world_from_local }), changed: 1 }
         });
         let scene = SdfSceneSnapshot { places: places.collect(), revision: 1, ..default() };
-        Self { library, scene, cache: SurfaceCache::default(), mesh }
+        // No frame in which what is captured is captured again.
+        Self { library, scene, cache: SurfaceCache { frame: 1, ..default() }, mesh }
     }
 
     /// Every object is asked what it wants, seen from `camera`, and what is not wanted goes.
@@ -81,12 +91,13 @@ impl Level {
 
     /// Takes pictures, at most `most`, and gives how many.
     fn capture(&mut self, most: usize) -> usize {
-        let shots = self.cache.first_captures(&self.scene, most, &mut HashSet::default(), |_, _| false, Instant::now());
-        let count = shots.len();
-        for shot in shots {
-            self.cache.captured(&shot.job());
-        }
-        count
+        self.capture_with(most, &[]).len()
+    }
+
+    /// The same with some changed materials: whose pictures they are.
+    fn capture_with(&mut self, most: usize, redo: &[Entity]) -> Vec<Entity> {
+        let shots = self.cache.captures(&self.scene, most, redo, &mut HashSet::default(), |_, _| false, true, Instant::now());
+        shots.into_iter().map(|shot| (shot.entity, self.cache.captured(&shot.job())).0).collect()
     }
 
     /// Takes pictures until no object is without coarse light, and gives how many.
@@ -109,7 +120,7 @@ impl Level {
 
     /// For each object of the lists, how many of its own cards and of its coarse ones are in
     /// the atlas.
-    fn lit_cards(&self) -> Vec<[usize; 2]> {
+    fn captured_cards(&self) -> Vec<[usize; 2]> {
         let data = self.library.get(self.mesh).unwrap();
         let assets: Vec<_> = data.chunks.iter().map(|chunk| asset(&chunk.sdf)).collect();
         let numbers: Vec<u32> = (0..assets.len() as u32).collect();
@@ -123,16 +134,22 @@ impl Level {
 }
 
 #[test]
-fn a_floor_seen_from_afar_has_light() {
+fn a_floor_seen_from_afar_has_captured_cards() {
     let mut level = Level::new(Shape::ground(16, 4.0, |_, _| 0.0).made(), [Mat4::IDENTITY]);
     let over = |height: f32| Vec3::new(32.0, 32.0, height);
     level.look(over(120.0));
     // Of its 256 chunks nothing is kept, not even what they would have.
     assert_eq!((level.cards(1).coarse, level.cards(1).states.len()), (4, 4));
-    assert!(level.cache.dark.len() == 1 && level.lit_cards().iter().all(|lit| *lit == [0, 0]));
+    assert!(level.cache.dark.len() == 1 && level.captured_cards().iter().all(|lit| *lit == [0, 0]));
+    // So far it does not stop a walk, nearer it does.
+    assert!(level.cache.urgent.is_empty());
+    level.look(over(40.0));
+    assert!(level.cache.urgent.len() == 1);
+    level.cache = SurfaceCache { frame: 1, ..default() };
+    level.look(over(120.0));
     assert_eq!(level.light(over(120.0)), 1, "one picture for all of it");
     assert_eq!((level.cache.captured_cards, level.cache.captured_coarse, level.cache.pages_used()), (0, 4, 1));
-    let lit = level.lit_cards();
+    let lit = level.captured_cards();
     assert!(lit.len() == 256 && lit.iter().all(|lit| *lit == [0, 1]), "every chunk finds the card of its group");
 
     // Near it the chunks have their own, and the coarse ones stay.
@@ -142,7 +159,7 @@ fn a_floor_seen_from_afar_has_light() {
         level.capture(CAPTURE_CAMERAS);
         level.look(over(20.0));
     }
-    assert!(level.lit_cards().iter().all(|lit| lit[0] > 0 && lit[1] == 1), "{:?}", level.lit_cards());
+    assert!(level.captured_cards().iter().all(|lit| lit[0] > 0 && lit[1] == 1), "{:?}", level.captured_cards());
     // A step back from where they are wanted does not throw the list away, a few more do.
     level.look(over(52.0));
     assert!(level.cards(1).states.len() > 256 && level.cache.captured_cards == 0);
@@ -150,7 +167,7 @@ fn a_floor_seen_from_afar_has_light() {
     assert!(level.cards(1).states.len() > 256);
     level.look(over(70.0));
     assert_eq!((level.cards(1).states.len(), level.cache.captured_coarse, level.cache.pages_used()), (4, 4, 1));
-    assert!(level.lit_cards().iter().all(|lit| *lit == [0, 1]));
+    assert!(level.captured_cards().iter().all(|lit| *lit == [0, 1]));
 
     // As far as the largest clipmap, and a little more once it is there.
     level.look(over(COARSE_REACH * 1.1));
@@ -175,7 +192,7 @@ fn a_mesh_that_changes_has_the_cards_of_what_it_is_now() {
     level.look(camera);
     assert_eq!((level.cache.captured_coarse, level.cards(1).coarse, level.cache.pages_used()), (0, 9, 0));
     level.light(camera);
-    assert!(level.lit_cards().iter().all(|lit| *lit == [0, 1]));
+    assert!(level.captured_cards().iter().all(|lit| *lit == [0, 1]));
 }
 
 #[test]
@@ -200,7 +217,7 @@ fn a_mesh_that_is_scaled_or_mirrored_has_coarse_light() {
         let states = &level.cards(1).states;
         assert_eq!(states.len(), 4);
         assert!(states.iter().all(|(_, state)| state.rect.is_some_and(|rect| side / rect.w as f32 <= atlas::COARSE_TEXEL && side / rect.w as f32 > 0.5)));
-        assert!(level.lit_cards().iter().all(|lit| *lit == [0, 1]));
+        assert!(level.captured_cards().iter().all(|lit| *lit == [0, 1]));
     }
 }
 
@@ -254,8 +271,131 @@ fn a_town_leaves_room_for_what_is_near() {
         }
         level.look(camera);
     }
-    assert!(level.cache.room.coarse <= COARSE_SHARE + 4 * atlas::COARSE_MAX_SIZE * atlas::COARSE_MAX_SIZE);
+    assert!(level.cache.room.coarse <= COARSE_SHARE[1] + 4 * atlas::COARSE_MAX_SIZE * atlas::COARSE_MAX_SIZE);
     assert!(level.cache.dark.is_empty() && level.cache.urgent.is_empty());
+}
+
+/// Thousands of far houses wait, and the wall in front of the camera gets another material.
+#[test]
+fn a_changed_material_does_not_wait_for_a_town() {
+    let building = Shape::default().with_box(Vec3::ZERO, Vec3::new(16.0, 12.0, 10.0)).made();
+    let places = (0..1600).map(|i| Mat4::from_translation(Vec3::new((i % 40) as f32 - 20.0, (i / 40) as f32 - 20.0, 0.0) * 20.0));
+    let mut level = Level::new(building, places);
+    let camera = Vec3::new(3.0, -3.0, 2.0);
+    level.look(camera);
+    while !level.cache.dark.is_empty() || !level.cache.urgent.is_empty() {
+        assert!(level.capture(1) == 1);
+        level.look(camera);
+    }
+    assert!(level.cache.waiting_small > 500, "{}", level.cache.waiting_small);
+    // The house at the origin.
+    let near = Entity::from_raw_u32(20 * 40 + 20 + 1).unwrap();
+    level.cache.recapture(near, Instant::now());
+    // It takes turns with the cards near the camera, and the far houses have one in eight.
+    let waits = |cache: &SurfaceCache| cache.waiting_cards > cache.waiting_small;
+    let camera = camera + Vec3::new(-12.0, 5.0, 0.0);
+    level.look(camera);
+    assert!(waits(&level.cache));
+    let mut who = Vec::new();
+    while level.cache.redo.contains(&near) {
+        who.extend(level.capture_with(1, &[near]));
+        level.look(camera);
+    }
+    let pictures = who.iter().filter(|entity| **entity == near).count();
+    assert!(pictures > 0 && who.len() <= 2 * pictures + 2, "{pictures} of {}", who.len());
+    // One that changes in every frame does not stop the others, not even the small ones.
+    let others = |level: &mut Level, pictures: usize| {
+        let mut count = 0;
+        for _ in 0..pictures {
+            level.cache.recapture(near, Instant::now());
+            count += usize::from(level.capture_with(1, &[near]) != [near]);
+            level.look(camera);
+        }
+        count
+    };
+    let count = others(&mut level, 16);
+    assert!((7..=9).contains(&count), "{count}");
+    while waits(&level.cache) {
+        others(&mut level, 1);
+    }
+    let small = level.cache.waiting_small;
+    assert_eq!(others(&mut level, 32), 4);
+    assert!(level.cache.waiting_small < small);
+    // With something large without light they take turns.
+    let far = level.cache.cards.iter().find(|(entity, cards)| **entity != near && cards.states[0].1.captured).map(|(entity, _)| *entity).unwrap();
+    level.cache.forget(far);
+    level.cache.recapture(near, Instant::now());
+    let urgent = |card| Request { priority: 0.0, card, size: Some((8, 8)), urgent: true, at_once: true, coarse: true, lit: false };
+    level.cache.cards.insert(far, Cards { mesh: level.mesh, of: Weak::new(), coarse: 6, states: level.library.get(level.mesh).unwrap().coarse.iter().map(|card| (*card, CardState::NEW)).collect() });
+    let who: Vec<Entity> = (0..4)
+        .map(|_| {
+            // As it is asked again after each capture.
+            level.cache.stop_waiting(far);
+            let dark = (0..6).filter(|card| !level.cache.cards[&far].states[*card as usize].1.captured).map(urgent).collect();
+            level.cache.wait_for(far, dark);
+            level.capture_with(1, &[near])[0]
+        })
+        .collect();
+    assert!(who.windows(2).all(|two| two[0] != two[1]) && who[..2].contains(&near) && who[..2].contains(&far), "{who:?}");
+
+    // What is captured already is looked at again when only small things wait.
+    level.cache.redo.clear();
+    level.look(camera);
+    for _ in 0..2000 {
+        if level.cache.waiting_cards == level.cache.waiting_small {
+            break;
+        }
+        level.capture(1);
+        level.look(camera);
+    }
+    let coarse = level.cache.captured_coarse;
+    level.cache.turns = Turns::default();
+    level.cache.frame = REFRESH_INTERVAL;
+    level.capture(1);
+    assert_eq!(level.cache.captured_coarse, coarse);
+    level.cache.frame = 1;
+    level.capture(1);
+    assert!(level.cache.captured_coarse > coarse);
+}
+
+/// Towers side by side, in three layers: their coarse cards are more than the atlas can hold. The
+/// farthest go without, and what is near has its own cards.
+#[test]
+fn a_dense_city_leaves_room_for_what_is_near() {
+    let tower = Shape::default().with_box(Vec3::ZERO, Vec3::splat(30.0)).made();
+    let texels: u32 = tower.coarse.iter().map(|card| atlas::coarse_resolution([card.extent[0], card.extent[1]])).map(|(w, h)| w * h).sum();
+    let at = |i: usize| Vec3::new((i % 14) as f32 - 7.0, (i / 14 % 14) as f32 - 7.0, (i / 196) as f32 - 1.0) * 33.0;
+    let mut level = Level::new(tower, (0..588).map(|i| Mat4::from_translation(at(i))));
+    assert!(texels * 588 > COARSE_SHARE[0], "{texels}");
+    for camera in [Vec3::new(-1.5, -1.5, 15.0), Vec3::new(97.5, -1.5, 15.0)] {
+        for _ in 0..400 {
+            level.look(camera);
+            level.capture(CAPTURE_CAMERAS);
+            level.cache.frame = 2 * VISIT_FRAMES as u64;
+            level.cache.settle_reach();
+            level.cache.frame = 1;
+        }
+        level.look(camera);
+        assert!(level.cache.room.coarse <= COARSE_SHARE[0] + 12 * 64 * 64 && level.cache.coarse_reach[0] < COARSE_REACH);
+        assert!(level.cache.waiting.values().flatten().all(|request| request.coarse), "a near card has no place");
+        assert!(level.cache.captured_cards > 1000, "{}", level.cache.captured_cards);
+        // Of the towers, those with light are the nearest.
+        let distance = |i: usize| ((camera - at(i) - 15.0).abs() - 15.0).max_element();
+        let (mut lit, mut dark) = (0.0f32, f32::MAX);
+        for i in 0..588 {
+            let has = level.cache.cards.get(&Entity::from_raw_u32(i as u32 + 1).unwrap()).is_some_and(|cards| cards.states[..cards.coarse].iter().any(|(_, state)| state.captured));
+            if has { lit = lit.max(distance(i)) } else { dark = dark.min(distance(i)) }
+        }
+        println!("light to {lit} m, none from {dark} m, reach {:?}", level.cache.coarse_reach);
+        assert!(dark > 80.0 && lit < dark * 1.6, "{lit} {dark}");
+    }
+    // With nothing in the way it goes as far as it did.
+    level.look(Vec3::X * 2000.0);
+    for _ in 0..40 {
+        level.cache.frame = 2 * VISIT_FRAMES as u64;
+        level.cache.settle_reach();
+    }
+    assert_eq!(level.cache.coarse_reach, [COARSE_REACH; 2]);
 }
 
 // What a ray finds. The pictures are rays through the centres of the texels.
@@ -269,7 +409,10 @@ struct Picture {
 
 impl Picture {
     fn take(card: &Card, surface: &TriangleBvh) -> Self {
-        let (w, h) = atlas::coarse_resolution([card.extent[0], card.extent[1]]);
+        Self::of(card, surface, atlas::coarse_resolution([card.extent[0], card.extent[1]]))
+    }
+
+    fn of(card: &Card, surface: &TriangleBvh, (w, h): (u32, u32)) -> Self {
         let size = UVec2::new(w, h);
         let depths = (0..h).flat_map(|y| (0..w).map(move |x| UVec2::new(x, y))).map(|texel| {
             let at = Self::center(card, size, texel);
@@ -370,18 +513,25 @@ fn a_slab_and_two_storeys_do_not_share_their_light() {
     }
 }
 
-/// A house with walls of 20 cm: the street in the sun, and the room behind.
-#[test]
-fn a_wall_does_not_give_its_light_to_the_room_behind() {
-    let (low, high, thick) = (Vec3::ZERO, Vec3::new(12.0, 8.0, 3.2), 0.2);
-    let shape = Shape::default()
+const HOUSE: Vec3 = Vec3::new(12.0, 8.0, 3.2);
+const WALL: f32 = 0.2;
+
+fn house() -> Shape {
+    let (low, high, thick) = (Vec3::ZERO, HOUSE, WALL);
+    Shape::default()
         .with_box(low, Vec3::new(high.x, high.y, thick))
         .with_box(Vec3::new(low.x, low.y, high.z - thick), high)
         .with_box(Vec3::new(low.x, low.y, thick), Vec3::new(thick, high.y, high.z - thick))
         .with_box(Vec3::new(high.x - thick, low.y, thick), Vec3::new(high.x, high.y, high.z - thick))
         .with_box(Vec3::new(thick, low.y, thick), Vec3::new(high.x - thick, thick, high.z - thick))
-        .with_box(Vec3::new(thick, high.y - thick, thick), Vec3::new(high.x - thick, high.y, high.z - thick));
-    let pictures = pictures_of(&shape);
+        .with_box(Vec3::new(thick, high.y - thick, thick), Vec3::new(high.x - thick, high.y, high.z - thick))
+}
+
+/// A house with walls of 20 cm: the street in the sun, and the room behind.
+#[test]
+fn a_wall_does_not_give_its_light_to_the_room_behind() {
+    let (high, thick) = (HOUSE, WALL);
+    let pictures = pictures_of(&house());
     let (a, b) = (Vec3::splat(0.8), high - 0.8);
     // Outside.
     has_its_own_light(&pictures, a.with_x(0.0), b.with_x(0.0), Vec3::NEG_X);
@@ -461,6 +611,335 @@ fn slopes_pass_the_depth_test_and_the_storey_below_does_not() {
     assert_eq!(coarse_rise(slope(80.0), Vec2::X, 1.0), -1.0);
 }
 
+/// `object_distance`, in the units of the mesh.
+fn object_distance(sdf: &MeshSdf, p: Vec3) -> f32 {
+    let (low, high) = (Vec3::from_array(sdf.volume_min), Vec3::from_array(sdf.volume_max()));
+    if p.cmplt(low).any() || p.cmpgt(high).any() {
+        return (low + sdf.band() - p).max(p - high + sdf.band()).max(Vec3::ZERO).length();
+    }
+    sdf.sample(p.to_array())
+}
+
+/// `plane_near`.
+fn plane_near(sdf: &MeshSdf, p: Vec3, q: Vec3) -> Option<f32> {
+    let (band, e) = (sdf.band(), 0.5 * sdf.voxel_size);
+    let sample = |q: Vec3| sdf.sample(q.to_array());
+    let d = sample(q);
+    if d.abs() >= 0.98 * band {
+        return (d >= 0.0).then_some(3.5 * band);
+    }
+    let g = Vec3::from_array(Vec3::AXES.map(|axis| sample(q + axis * e) - sample(q - axis * e)));
+    if g.length() < 1.4 * e {
+        return None;
+    }
+    let n = g.normalize();
+    let plane = d + n.dot(p - q);
+    let away = if plane >= 0.0 { plane } else { (sample(q - n * (d + 0.9 * band)) - 0.9 * band - plane).max(0.0) };
+    let foot = p - n * if plane >= 0.0 { away } else { -away };
+    Some(if sample(foot).abs() < 0.5 * band { away } else { (p - q + n * d).length() })
+}
+
+/// `distance_beyond_band`, in the units of the mesh.
+fn distance_beyond_band(sdf: &MeshSdf, p: Vec3, distance: f32, voxel: f32) -> f32 {
+    let band = sdf.band();
+    if distance < 0.98 * band || distance >= 0.75 * voxel {
+        return distance;
+    }
+    let (mut nearest, mut doubt) = (3.5 * band, false);
+    for i in 0..14u32 {
+        let corner = UVec3::splat(i.wrapping_sub(6)) & UVec3::new(1, 2, 4);
+        let towards = band
+            * match i {
+                0..6 => Vec3::AXES[i as usize / 2] * if i % 2 == 1 { 1.0 } else { -1.0 },
+                _ => Vec3::select(corner.cmpne(UVec3::ZERO), Vec3::ONE, Vec3::NEG_ONE) / 3f32.sqrt(),
+            };
+        match plane_near(sdf, p, p + towards * 3.2).or_else(|| plane_near(sdf, p, p + towards * (3.2 - 0.9))) {
+            Some(away) => nearest = nearest.min(away),
+            None => doubt = true,
+        }
+    }
+    if doubt && nearest >= 3.5 * band { distance } else { distance.max(nearest) }
+}
+
+/// A thing of the scene, scaled: its field, and the pictures of the cards it has.
+struct Thing {
+    sdfs: Vec<MeshSdf>,
+    scale: f32,
+    at: Vec3,
+    own: Vec<Picture>,
+    coarse: Vec<Picture>,
+}
+
+impl Thing {
+    fn local(&self, p: Vec3) -> Vec3 {
+        (p - self.at) / self.scale
+    }
+
+    /// The shortest of `object_distance` for its chunks.
+    fn distance(&self, p: Vec3) -> f32 {
+        let p = self.local(p);
+        self.sdfs.iter().map(|sdf| object_distance(sdf, p)).fold(f32::MAX, f32::min) * self.scale
+    }
+
+    /// The same as a clipmap with voxels of `voxel` metres has it, no more than `most`: the
+    /// loop of `global_sdf_compose.wesl`.
+    fn distance_for(&self, p: Vec3, voxel: f32, most: f32) -> f32 {
+        let (p, voxel, mut distance) = (self.local(p), voxel / self.scale, most / self.scale);
+        for sdf in &self.sdfs {
+            let near = object_distance(sdf, p);
+            if near < distance {
+                distance = distance.min(if voxel * self.scale < 0.3 { near } else { distance_beyond_band(sdf, p, near, voxel) });
+            }
+        }
+        distance * self.scale
+    }
+
+    /// How much light a hit finds, and how far from it on average the surface is.
+    fn light(&self, pictures: &[Picture], p: Vec3, n: Vec3, bias: f32) -> (f32, f32) {
+        let found = sample(pictures, self.local(p), n, (bias / self.scale).max(self.sdfs[0].voxel_size));
+        let weight: f32 = found.iter().map(|(.., weight)| weight).sum();
+        (weight, found.iter().map(|(at, _, weight)| (*at - self.local(p)).dot(n).abs() * weight).sum::<f32>() * self.scale / weight.max(1e-6))
+    }
+}
+
+/// The order of `sample_global_hit` beyond the finest clipmap: which thing gives its light.
+fn lit_by(things: &[Thing], p: Vec3, n: Vec3, voxel: f32) -> Option<usize> {
+    let nearest = (0..things.len()).filter(|&i| things[i].distance(p) < 2.0 * voxel).min_by(|a, b| things[*a].distance(p).total_cmp(&things[*b].distance(p)));
+    if let Some(nearest) = nearest {
+        let thing = &things[nearest];
+        if thing.light(&thing.own, p, n, voxel).0 > 0.25 {
+            return Some(nearest);
+        }
+        let has_own_light = thing.own.iter().any(|picture| Vec3::from_array(picture.card.axes()[2]).dot(n) > 0.5);
+        if !has_own_light && thing.light(&thing.coarse, p, n, voxel).0 > 0.0 {
+            return Some(nearest);
+        }
+    }
+    let with_own = (0..things.len()).find(|&i| things[i].distance(p) < 2.0 * voxel && things[i].light(&things[i].own, p, n, voxel).0 > 0.0);
+    with_own.or_else(|| of_groups(things, p, n, voxel))
+}
+
+/// `sample_groups`.
+fn of_groups(things: &[Thing], p: Vec3, n: Vec3, voxel: f32) -> Option<usize> {
+    let gaps = things.iter().map(|thing| thing.light(&thing.coarse, p, n, voxel)).enumerate().filter(|(_, (weight, _))| *weight > 0.0);
+    gaps.min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i)
+}
+
+/// A road on the ground that stands for a terrain, which is in one piece of 128 m with voxels of
+/// three metres and keeps its own cards for a kilometre. From 80 m the road has only coarse ones.
+#[test]
+fn a_road_has_its_own_light_and_not_that_of_the_ground_under_it() {
+    let seen_from = |extent: f32| atlas::desired_resolution([extent; 2], 80.0, atlas::PAGE_SIZE);
+    assert!(seen_from(64.0).is_some() && seen_from(2.0).is_none());
+    let ground = Shape::ground(4, 1.0, |_, _| 0.0);
+    let road = Shape::ground(8, 4.0, |_, _| 0.0);
+    let ground_made = ground.made_at(0);
+    assert_eq!(ground_made.chunks.len(), 1);
+    let surface = TriangleBvh::new(&ground.positions, &ground.indices);
+    let own = |card: &Card| Picture::of(card, &surface, seen_from(card.extent[0].max(card.extent[1]) * 32.0).unwrap());
+    let things = [
+        Thing {
+            own: ground_made.chunks[0].cards.iter().map(own).collect(),
+            // As if it had coarse ones too.
+            coarse: ground_made.chunks[0].cards.iter().map(own).collect(),
+            sdfs: ground_made.chunks.into_iter().map(|chunk| chunk.sdf).collect(),
+            scale: 32.0,
+            at: Vec3::ZERO,
+        },
+        Thing { own: Vec::new(), coarse: pictures_of(&road), sdfs: road.made_at(0).chunks.into_iter().map(|chunk| chunk.sdf).collect(), scale: 1.0, at: Vec3::new(40.0, 40.0, 0.8) },
+    ];
+    for voxel in [0.52, 1.04, 2.08] {
+        for (i, j, k) in (0..6).flat_map(|i| (0..6).flat_map(move |j| (0..5).map(move |k| (i as f32, j as f32, k as f32)))) {
+            // A ray stops within half a voxel of the surface.
+            let p = Vec3::new(41.0 + i * 5.9, 41.0 + j * 5.9, 0.8 + k * 0.12 * voxel);
+            assert_eq!(lit_by(&things, p, Vec3::Z, voxel), Some(1), "{p} {voxel}");
+            assert_eq!(of_groups(&things, p, Vec3::Z, voxel), Some(1), "{p} {voxel}");
+            // Beside the road.
+            let p = p.with_z(k * 0.12 * voxel) - Vec3::X * 34.0;
+            assert_eq!(lit_by(&things, p, Vec3::Z, voxel), Some(0), "{p} {voxel}");
+        }
+        // What was wrong: the ground sees the points of the road too.
+        let p = Vec3::new(50.0, 50.0, 0.8 + 0.1 * voxel);
+        assert!(voxel < 1.0 || things[0].distance(p) < 2.0 * voxel && things[0].light(&things[0].own, p, Vec3::Z, voxel).0 > 0.75);
+    }
+}
+
+// Whether the rays that light a card leave its surface.
+
+/// The global field around a camera: four cubes of 192 voxels a side, each twice as large as the
+/// one before.
+struct Field<'a> {
+    thing: &'a Thing,
+    camera: Vec3,
+}
+
+const CLIPMAPS: usize = 4;
+
+impl Field<'_> {
+    fn half(clipmap: usize) -> f32 {
+        units::GLOBAL_SDF_CLIPMAP_EXTENT * (1 << clipmap) as f32
+    }
+
+    fn voxel(clipmap: usize) -> f32 {
+        2.0 * Self::half(clipmap) / 192.0
+    }
+
+    /// From the corner of a clipmap, in voxels.
+    fn at(&self, clipmap: usize, p: Vec3) -> Vec3 {
+        let snap = Self::half(clipmap) / 8.0;
+        let center = (self.camera / snap).round() * snap;
+        (p - center) / Self::voxel(clipmap) + 96.0
+    }
+
+    fn holds(&self, clipmap: usize, p: Vec3) -> bool {
+        let at = self.at(clipmap, p);
+        at.min_element() >= 1.0 && at.max_element() <= 191.0
+    }
+
+    fn sample(&self, clipmap: usize, p: Vec3) -> f32 {
+        let voxel = Self::voxel(clipmap);
+        let at = self.at(clipmap, p) - 0.5;
+        let (base, f) = (at.floor(), at - at.floor());
+        let corners = (0..8).map(|corner| Vec3::new((corner & 1) as f32, (corner >> 1 & 1) as f32, (corner >> 2) as f32));
+        corners.map(|o| (o * f + (1.0 - o) * (1.0 - f)).element_product() * self.thing.distance_for(p + (base + o - at) * voxel, voxel, 4.0 * voxel).max(-4.0 * voxel)).sum()
+    }
+
+    /// `trace_global_sdf`: whether something is in the way.
+    fn blocks(&self, origin: Vec3, dir: Vec3, t_max: f32) -> bool {
+        let mut t = 0.0;
+        for clipmap in 0..CLIPMAPS {
+            let voxel = Self::voxel(clipmap);
+            for _ in 0..256 {
+                let p = origin + dir * t;
+                if !self.holds(clipmap, p) {
+                    break;
+                }
+                let distance = self.sample(clipmap, p);
+                if distance < 0.5 * voxel {
+                    return true;
+                }
+                t += distance.max(0.25 * voxel);
+                if t >= t_max {
+                    return false;
+                }
+            }
+        }
+        false
+    }
+
+    /// `lift_of`.
+    fn lift(&self, p: Vec3, n: Vec3) -> f32 {
+        let mut lift = BIAS;
+        for clipmap in 1..CLIPMAPS {
+            if self.holds(clipmap - 1, p + n * lift) {
+                break;
+            }
+            lift = 1.25 * Self::voxel(clipmap);
+        }
+        lift
+    }
+
+    /// Whether the sun reaches a texel, and whether the sky does along the same direction.
+    fn reached(&self, p: Vec3, n: Vec3, towards: Vec3, lift: f32) -> [bool; 2] {
+        let offset = BIAS + 2.0 * BIAS * (1.0 - n.dot(towards).clamp(0.0, 1.0));
+        [p + n * lift + towards * offset, p + n * lift].map(|origin| !self.blocks(origin, towards, 50.0))
+    }
+}
+
+/// The bias of `light_surface_cache`.
+const BIAS: f32 = 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0;
+/// How far the camera is for a point to be in each clipmap.
+const AWAY: [f32; CLIPMAPS] = [10.0, 37.0, 75.0, 150.0];
+
+fn towards(elevation: f32, around: f32) -> Vec3 {
+    let (up, flat) = elevation.to_radians().sin_cos();
+    let (y, x) = around.to_radians().sin_cos();
+    Vec3::new(flat * x, flat * y, up)
+}
+
+fn field_of(shape: &Shape, level: u8) -> Thing {
+    Thing { sdfs: shape.made_at(level).chunks.into_iter().map(|chunk| chunk.sdf).collect(), scale: 1.0, at: Vec3::ZERO, own: Vec::new(), coarse: Vec::new() }
+}
+
+/// The ground was lit by nothing beyond 50 m: the rays that left it stopped where they started.
+#[test]
+fn the_sun_and_the_sky_reach_a_floor_in_every_clipmap() {
+    let sheet = Shape::ground(6, 4.0, |_, _| 0.0);
+    let slab = Shape::default().with_box(Vec3::new(0.0, 0.0, -0.3), Vec3::new(24.0, 24.0, 0.0));
+    // The field of a shape can have larger voxels where the atlas is full.
+    for (shape, level) in [(&sheet, 0), (&sheet, 1), (&sheet, 2), (&slab, 0), (&slab, 1)] {
+        let mut floor = field_of(shape, level);
+        for (clipmap, away) in AWAY.into_iter().enumerate() {
+            let (mut all, mut with_one_bias) = (0, [0; 2]);
+            for step in 0..26 {
+                // At every height against the voxels, in the middle of a chunk and where four meet.
+                floor.at = Vec3::new(0.0, 0.0, step as f32 * 0.17);
+                for at in [Vec2::new(10.1, 9.7), Vec2::new(8.0, 12.0), Vec2::new(11.3, 12.6)] {
+                    let p = at.extend(0.0) + floor.at;
+                    let field = Field { thing: &floor, camera: p - Vec3::X * away + Vec3::Z * 2.0 };
+                    let lift = field.lift(p, Vec3::Z);
+                    assert!(lift == if clipmap == 0 { BIAS } else { 1.25 * Field::voxel(clipmap) });
+                    for towards in [towards(20.0, 0.0), towards(20.0, 100.0), towards(45.0, 200.0), towards(60.0, 30.0), towards(90.0, 0.0)] {
+                        assert_eq!(field.reached(p, Vec3::Z, towards, lift), [true; 2], "level {level}, clipmap {clipmap}, {p} {towards}");
+                        all += 1;
+                        let before = field.reached(p, Vec3::Z, towards, BIAS);
+                        (0..2).for_each(|ray| with_one_bias[ray] += usize::from(before[ray]));
+                    }
+                }
+            }
+            println!("level {level}, clipmap {clipmap}: with one bias the sun reached {} and the sky {} of {all}", with_one_bias[0], with_one_bias[1]);
+            assert!(clipmap < 2 || with_one_bias[1] < all, "the test would not see the defect");
+        }
+    }
+}
+
+/// The rays that start higher do not start outside a room: nor do they on a hillside.
+#[test]
+fn a_room_far_from_the_camera_stays_in_the_shade() {
+    let house = field_of(&house(), 0);
+    let (a, b) = (Vec3::splat(0.8), HOUSE - 0.8);
+    let sides = [(Vec3::Z, 2, WALL), (Vec3::X, 0, WALL), (Vec3::NEG_X, 0, HOUSE.x - WALL), (Vec3::Y, 1, WALL), (Vec3::NEG_Y, 1, HOUSE.y - WALL)];
+    for (clipmap, away) in AWAY.into_iter().enumerate() {
+        let (mut all, mut leaks) = (0, 0);
+        for (n, axis, at) in sides {
+            for (i, j, shift) in (0..5).flat_map(|i| (0..5).flat_map(move |j| (0..4).map(move |k| (i as f32 / 4.0, j as f32 / 4.0, k as f32 * 0.5)))) {
+                let t = [Vec3::new(0.0, i, j), Vec3::new(i, 0.0, j), Vec3::new(i, j, 0.0)][axis];
+                let mut p = a + (b - a) * t;
+                p[axis] = at;
+                let field = Field { thing: &house, camera: p - Vec3::new(away, shift, shift - 2.0) };
+                let lift = field.lift(p, n);
+                for towards in [towards(30.0, 20.0), towards(45.0, 110.0), towards(45.0, 200.0), towards(60.0, 290.0), towards(90.0, 0.0)] {
+                    if towards.dot(n) > 0.05 {
+                        all += 2;
+                        leaks += field.reached(p, n, towards, lift).iter().filter(|reached| **reached).count();
+                    }
+                }
+            }
+        }
+        println!("clipmap {clipmap}: {leaks} of {all} rays leave the room");
+        assert_eq!(leaks, 0, "clipmap {clipmap}, of {all}");
+    }
+}
+
+#[test]
+fn the_light_reaches_hills_far_from_the_camera() {
+    let hills = field_of(&Shape::ground(8, 4.0, hills), 0);
+    let mut lit = [0; CLIPMAPS];
+    let mut all = 0;
+    for (x, y) in (0..12).flat_map(|i| (0..12).map(move |j| (4.0 + i as f32 * 2.1, 4.0 + j as f32 * 2.1))) {
+        let height = |x: f32, y: f32| self::hills(x, y);
+        let (p, e) = (Vec3::new(x, y, height(x, y)), 0.5);
+        let n = Vec3::new(height(x - e, y) - height(x + e, y), height(x, y - e) - height(x, y + e), 2.0 * e).normalize();
+        all += 1;
+        for (clipmap, away) in AWAY.into_iter().enumerate() {
+            let field = Field { thing: &hills, camera: p - Vec3::X * away };
+            lit[clipmap] += usize::from(field.reached(p, n, Vec3::Z, field.lift(p, n))[0]);
+        }
+    }
+    println!("the sun reaches {lit:?} of {all}");
+    assert!(lit.iter().all(|lit| lit * 100 >= all * 90), "{lit:?} of {all}");
+}
+
 /// The functions of above are those of the shader, which is valid, and counts as the code does.
 #[test]
 fn the_shader_says_the_same() {
@@ -475,6 +954,27 @@ fn the_shader_says_the_same() {
     ] {
         assert!(SCENE.contains(line), "{line}");
     }
+    for line in [
+        "let distance = distance_within(object, p, nearest_distance);",
+        "if own.weight > 0.25 {",
+        "if card.atlas.w > 0u && dot(n, card_axes(u32(card.center_direction.w))[2]) > 0.5 {",
+        "if s.weight > 0.0 && s.gap < gap {",
+        "if distance < 0.5 * voxel {",
+        "t += max(distance, 0.25 * voxel);",
+    ] {
+        assert!(SCENE.contains(line), "{line}");
+    }
+    for line in [
+        "var lift = params.values.y;",
+        "if starts_in(clipmap - 1u, p + n * lift) {",
+        "const LIFT: f32 = 1.25;",
+        "lift = LIFT * global_voxel_size(clipmap);",
+        "let offset = bias + 2.0 * bias * (1.0 - saturate(n_dot_l));",
+        "let origin = t.p + t.n * lift + l * offset;",
+        "let origin = t.p + t.n * lift_of(t.p, t.n);",
+    ] {
+        assert!(LIGHTING.contains(line), "{line}");
+    }
     // The cards of the chunks as they always were.
     assert!(SCENE.contains("visibility = 1.0 - saturate((abs(hit_depth - d) - threshold) / max(falloff, 1e-5));"));
     valid(SCENE);
@@ -488,22 +988,88 @@ fn valid(source: &str) {
         .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
 }
 
-/// The visualizer with what it imports, in one source.
+/// A shader without what it imports.
+fn own(source: &str) -> String {
+    let mut out = String::new();
+    let mut importing = false;
+    for line in source.lines() {
+        importing |= line.starts_with("import ");
+        if !importing {
+            out.push_str(line);
+            out.push('\n');
+        }
+        importing &= !line.trim_end().ends_with(';');
+    }
+    out
+}
+
+/// The three passes that light the cards, each with what it imports and without the others.
 #[test]
-fn the_visualizer_is_valid() {
-    let own = |source: &str| {
-        let mut out = String::new();
-        let mut importing = false;
-        for line in source.lines() {
-            importing |= line.starts_with("import ");
-            if !importing {
+fn the_passes_of_the_light_are_valid() {
+    for pass in ["@if(PASS_DIRECT)", "@if(PASS_RADIOSITY)", "@if(PASS_COMBINE)"] {
+        let (mut out, mut skips, mut passes) = (own(SCENE), false, 0);
+        for line in own(LIGHTING).lines() {
+            if line.starts_with("@if(") {
+                skips = line != pass;
+                passes += usize::from(!skips);
+                continue;
+            }
+            if !skips {
                 out.push_str(line);
                 out.push('\n');
             }
-            importing &= !line.trim_end().ends_with(';');
+            // The end of a variable or of a function.
+            skips &= !(line == "}" || line.starts_with(['@', 'v']) && line.ends_with(';'));
         }
-        out
-    };
+        assert!(passes > 1);
+        valid(&out);
+    }
+}
+
+/// A far clipmap knows how far a surface is where the field of the object does not say it.
+#[test]
+fn far_clipmaps_see_beyond_the_band_of_an_object() {
+    // A plane that crosses the boxes of its chunks, at any angle. By how much it is said to be
+    // farther than it is, in metres, and nearer where a ray would stop, in voxels.
+    let mut worst = [(0.0f32, Vec2::ZERO, 0.0); 2];
+    for (slope, around) in (0..8).flat_map(|i| (0..6).map(move |j| (i as f32 * 0.25, j as f32 * 0.6))) {
+        let along = Vec2::from_angle(around) * slope;
+        let sheet = field_of(&Shape::ground(6, 4.0, |x, y| along.dot(Vec2::new(x - 12.0, y - 12.0))), 0);
+        let normal = Vec3::new(-along.x, -along.y, 1.0).normalize();
+        for step in 1..24 {
+            let (away, p) = (step as f32 * 0.125, Vec3::new(11.0, 12.7, along.dot(Vec2::new(-1.0, 0.7))));
+            for clipmap in [2, 3] {
+                let voxel = Field::voxel(clipmap);
+                let said = sheet.distance_for(p + normal * away, voxel, 4.0 * voxel);
+                for (worst, by) in worst.iter_mut().zip([said - away, (away.min(0.55 * voxel) - said) / voxel]) {
+                    if by > worst.0 {
+                        *worst = (by, along, away);
+                    }
+                }
+            }
+        }
+    }
+    println!("farther {:?}, nearer {:?}", worst[0], worst[1]);
+    assert!(worst[0].0 < 0.12 && worst[1].0 < 0.2, "farther {:?}, nearer {:?}", worst[0], worst[1]);
+    // The corner of a room: the two walls and the floor are one chunk, and its box is the room.
+    let room = Shape::default().with_box(Vec3::ZERO, Vec3::new(4.0, 4.0, 0.2)).with_box(Vec3::ZERO, Vec3::new(0.2, 4.0, 4.0)).with_box(Vec3::ZERO, Vec3::new(4.0, 0.2, 4.0));
+    let room = field_of(&room, 0);
+    let voxel = Field::voxel(3);
+    for at in [1.2, 1.5, 2.0, 2.5] {
+        let (p, away) = (Vec3::splat(at), at - 0.2);
+        let said = room.distance_for(p, voxel, 4.0 * voxel);
+        assert!(room.distance(p) < 0.41 && said <= away + 0.12 && said >= away.min(0.55 * voxel) - 0.12, "{away}: {said}");
+    }
+    let source = format!("{}{}", own(SCENE), own(COMPOSE)).replace("@if(GLOBAL_R16F)\n@group(0) @binding(0) var global_out: texture_storage_3d<r16float, write>;\n@if(!GLOBAL_R16F)\n", "");
+    valid(&source);
+    for line in ["const PROBE: f32 = 3.2;", "const PROBED: f32 = 3.5;", "if distance < 0.98 * band * object.scale.x || distance >= 0.75 * voxel {", "if length(g) < 1.4 * e {"] {
+        assert!(SCENE.contains(line), "{line}");
+    }
+}
+
+/// The visualizer with what it imports, in one source.
+#[test]
+fn the_visualizer_is_valid() {
     let view = "struct View { world_from_clip: mat4x4<f32>, clip_from_view: mat4x4<f32>, world_position: vec3<f32>, exposure: f32, }\n";
     let source = [
         view.to_owned(),

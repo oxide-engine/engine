@@ -85,11 +85,23 @@ const DARK_OBJECTS: usize = 8;
 const COARSE_REACH: f32 = units::GLOBAL_SDF_CLIPMAP_EXTENT * (1 << (GLOBAL_CLIPMAPS - 1)) as f32 * 1.125;
 /// What is there stays until it is this much farther than where it comes.
 const KEEP: f32 = 1.2;
-/// The part of the atlas that coarse cards can take, in texels, while they are of objects that
-/// look small from the camera: a town has thousands of those.
-const COARSE_SHARE: u32 = ATLAS_SIZE * ATLAS_SIZE / 4;
+/// A coarse card nearer than this, in metres, does not wait while the camera moves: it is where
+/// the chunks of the mesh have their own cards.
+const COARSE_NEAR: f32 = 50.0;
+/// How many texels of the atlas the coarse cards can have together when one more is asked: for an
+/// object that is large from the camera, and for one that looks small. A dense city would leave
+/// no place for what is near, and a town has thousands of small houses.
+const COARSE_SHARE: [u32; 2] = [ATLAS_SIZE * ATLAS_SIZE / 2, ATLAS_SIZE * ATLAS_SIZE / 4];
+/// Of each of these parts, how much is to be taken before the coarse cards go farther again.
+const COARSE_FILL: f32 = 0.6;
 /// Frames between two periodic recaptures, when no card needs one right away.
 const REFRESH_INTERVAL: u64 = 8;
+/// While the camera moves, frames between two captures when there are far objects without coarse
+/// light: there always are, in a town.
+const ARRIVAL_INTERVAL: u64 = 4;
+/// Of the captures of cards that can wait, one in this many is of the coarse card of something
+/// small.
+const SMALL_TURN: u32 = 8;
 /// An edited material is drawn as it was while its new textures load: its cards are
 /// captured right away, and again after these times.
 const RECAPTURE_AFTER: [Duration; 2] = [Duration::from_millis(1500), Duration::from_secs(6)];
@@ -310,10 +322,19 @@ struct Request {
     size: Option<(u32, u32)>,
     /// It is large or near and has no light yet.
     urgent: bool,
+    /// So much that it does not wait while the camera moves either.
+    at_once: bool,
     /// Of a group of chunks.
     coarse: bool,
     /// It has a capture, and would like one of another size.
     lit: bool,
+}
+
+impl Request {
+    /// A coarse card that can wait: its object looks small from the camera.
+    fn is_small(&self) -> bool {
+        self.coarse && !self.urgent && !self.lit
+    }
 }
 
 /// Requests from the most important on. They are put in order a few at a time: thousands may be
@@ -330,9 +351,7 @@ impl Queue {
         if self.next == self.ordered {
             let rest = &mut self.requests[self.next..];
             let some = rest.len().min(REQUESTS_AT_ONCE);
-            // Coarse cards of what looks small are the last of their kind.
-            let small = |request: &Request| request.coarse && !request.urgent;
-            let first = |(_, a): &(Entity, Request), (_, b): &(Entity, Request)| small(a).cmp(&small(b)).then(a.priority.total_cmp(&b.priority));
+            let first = |(_, a): &(Entity, Request), (_, b): &(Entity, Request)| a.priority.total_cmp(&b.priority);
             if some < rest.len() {
                 rest.select_nth_unstable_by(some, first);
             }
@@ -348,18 +367,95 @@ impl Queue {
         Some(first)
     }
 
-    /// The next card to capture, a coarse one without light or any other. They take turns, as
-    /// `coarse_turn` says: a large level would leave what is in front of the camera for last, and
-    /// a walk in a wood, where there is always a tree that comes near, what is far. But what has
-    /// no light and is large from here does not wait for what can: a coarse card for one that
-    /// is only to be sharper, a near one for the coarse card of a small thing.
-    fn next_of(coarse: &mut Queue, others: &mut Queue, coarse_turn: bool) -> Option<(Entity, Request)> {
-        let from_coarse = match (coarse.first(), others.first()) {
-            (Some((_, coarse)), Some((_, other))) if coarse.urgent => other.lit || coarse_turn,
-            (Some(_), Some((_, other))) => !other.urgent && coarse_turn,
-            (coarse, _) => coarse.is_some(),
-        };
-        if from_coarse { coarse.take() } else { others.take() }
+    /// Nobody of those that are left.
+    fn close(&mut self) {
+        self.requests.truncate(self.next);
+        self.ordered = self.next;
+    }
+}
+
+/// What a capture is of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// A coarse card without light, of an object that is large from the camera.
+    Coarse,
+    /// The same, of one that looks small.
+    Small,
+    /// Any other card.
+    Near,
+}
+
+/// The cards that want a capture, in a frame.
+#[derive(Default)]
+struct Queues {
+    coarse: Queue,
+    small: Queue,
+    near: Queue,
+    /// The sizes there is no room for.
+    no_room: Vec<(u32, u32)>,
+}
+
+/// Whose turn it is among the captures.
+struct Turns {
+    /// Of a coarse card, when a near one waits too.
+    coarse: bool,
+    /// Of a changed material, when a card waits too: one can change in every frame.
+    redo: bool,
+    /// Captures since the last of something small.
+    since_small: u32,
+}
+
+impl Queues {
+    /// What is captured next. The coarse cards and the near ones take turns: a large level would
+    /// leave what is in front of the camera for last, and a walk in a wood, where there is always
+    /// a tree that comes near, what is far. A card that is only to be sharper waits for all the
+    /// coarse ones while the camera is `still`, that is for a moment: in a walk there is always
+    /// something far that arrives. Small things come after every other, apart from one turn in
+    /// [`SMALL_TURN`] of the cards that can wait; out of turn only if `small_too`.
+    fn next(&mut self, turns: &Turns, still: bool, small_too: bool) -> Option<Kind> {
+        match (self.coarse.first(), self.near.first(), self.small.first()) {
+            (Some((_, coarse)), Some((_, near)), _) => {
+                let first = turns.coarse || near.lit && (still || coarse.at_once);
+                Some(if first { Kind::Coarse } else { Kind::Near })
+            }
+            (Some(_), None, _) => Some(Kind::Coarse),
+            (None, Some((_, near)), small) => {
+                let turn = small.is_some() && !near.urgent && turns.is_of_small();
+                Some(if turn { Kind::Small } else { Kind::Near })
+            }
+            (None, None, small) => small.filter(|_| small_too || turns.is_of_small()).map(|_| Kind::Small),
+        }
+    }
+
+    fn of(&mut self, kind: Kind) -> &mut Queue {
+        match kind {
+            Kind::Coarse => &mut self.coarse,
+            Kind::Small => &mut self.small,
+            Kind::Near => &mut self.near,
+        }
+    }
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self { coarse: true, redo: true, since_small: 0 }
+    }
+}
+
+impl Turns {
+    fn is_of_small(&self) -> bool {
+        self.since_small + 1 >= SMALL_TURN
+    }
+
+    fn took_changed(&mut self) {
+        self.redo = false;
+        self.since_small += 1;
+    }
+
+    fn took(&mut self, kind: Kind) {
+        self.coarse = kind != Kind::Coarse;
+        self.redo = true;
+        self.since_small = if kind == Kind::Small { 0 } else { self.since_small + 1 };
     }
 }
 
@@ -383,14 +479,15 @@ const JUMP: f32 = 5.0;
 /// would like more texels (every tree that comes nearer), and four cameras never
 /// stopped: five views drawn for one seen. A card that has light already, only
 /// coarser, waits for one camera: always when the camera is still, once in
-/// [`REFRESH_INTERVAL`] frames while it moves, when nobody could tell.
-fn capture_budget(opening: bool, urgent: bool, still: bool, frame: u64) -> (usize, usize) {
+/// [`REFRESH_INTERVAL`] frames while it moves, when nobody could tell. So do the far objects that
+/// arrive without coarse light, a little less: in a town there is one at every step.
+fn capture_budget(opening: bool, urgent: bool, arriving: bool, still: bool, frame: u64) -> (usize, usize) {
     if opening {
         (CAPTURE_CAMERAS, CAPTURE_CAMERAS)
     } else if urgent {
         (CAPTURE_CAMERAS_URGENT, 1)
     } else {
-        (1, usize::from(still || frame.is_multiple_of(REFRESH_INTERVAL)))
+        (1, usize::from(still || frame.is_multiple_of(if arriving { ARRIVAL_INTERVAL } else { REFRESH_INTERVAL })))
     }
 }
 
@@ -430,16 +527,23 @@ pub struct SurfaceCache {
     /// What the cards of each entity wait for, and how many cards that is.
     waiting: EntityHashMap<Vec<Request>>,
     waiting_cards: usize,
+    /// Of those, the coarse cards of what looks small.
+    waiting_small: usize,
     /// Of those that wait, who has a card that is no longer wanted.
     letting_go: EntityHashSet,
-    /// Of those that wait, who has a card that is large or near without any light.
+    /// Of those that wait, who has a card that does not wait for the camera to stop
+    /// ([`Request::at_once`]).
     urgent: EntityHashSet,
-    /// Of those, who waits for a coarse card.
+    /// Who waits for a coarse card of a large object ([`Request::urgent`]), near or far.
     dark: EntityHashSet,
     /// The atlas had no place for one of them.
     full: bool,
-    /// Whose turn it is: see [`Queue::next_of`].
-    coarse_turn: bool,
+    turns: Turns,
+    /// How far the coarse cards are wanted, in metres: of what is large from the camera, and of
+    /// what looks small ([`COARSE_REACH`], less where they do not all fit).
+    coarse_reach: [f32; 2],
+    /// One of them had no place since [`Self::settle_reach`] looked.
+    refused: [bool; 2],
     /// How far the cards of a mesh go: see [`reach_of`].
     reaches: HashMap<AssetId<Mesh>, (Weak<MeshData>, Reach)>,
     /// Who has cards to capture again before the others (`captured_at` 0).
@@ -475,11 +579,14 @@ impl Default for SurfaceCache {
             scene_revision: 0,
             waiting: EntityHashMap::default(),
             waiting_cards: 0,
+            waiting_small: 0,
             letting_go: EntityHashSet::default(),
             urgent: EntityHashSet::default(),
             dark: EntityHashSet::default(),
             full: false,
-            coarse_turn: true,
+            turns: Turns::default(),
+            coarse_reach: [COARSE_REACH; 2],
+            refused: [false; 2],
             reaches: HashMap::default(),
             redo: EntityHashSet::default(),
             visit: EntityHashSet::default(),
@@ -507,7 +614,31 @@ impl SurfaceCache {
 
     /// Whether `request` can have a place, if there is one.
     fn allows(&self, request: &Request) -> bool {
-        !request.coarse || request.urgent || self.room.coarse < COARSE_SHARE
+        !request.coarse || request.lit || self.room.coarse < COARSE_SHARE[usize::from(!request.urgent)]
+    }
+
+    /// Whether next to nothing is captured of what counts, with `dark` large objects without
+    /// coarse light. What looks small is not worth all the cameras: seen from above, a town has
+    /// thousands of houses, and not one near card.
+    fn is_opening(&self, dark: usize) -> bool {
+        dark > DARK_OBJECTS || self.waiting_cards - self.waiting_small > CAPTURE_BACKLOG && self.captured_cards < OPENING_CARDS
+    }
+
+    /// Where the coarse cards do not fit in their part of the atlas they go less far, a tenth at a
+    /// time: what is farthest leaves its place, and what comes nearer finds one. They go farther
+    /// again when there is room to spare.
+    fn settle_reach(&mut self) {
+        // Everybody was asked since the last time, and what is not wanted is gone.
+        if !self.frame.is_multiple_of(2 * VISIT_FRAMES as u64) {
+            return;
+        }
+        for ((reach, refused), share) in self.coarse_reach.iter_mut().zip(&mut self.refused).zip(COARSE_SHARE) {
+            if std::mem::take(refused) {
+                *reach = (*reach * 0.9).max(COARSE_NEAR);
+            } else if (self.room.coarse as f32) < COARSE_FILL * share as f32 {
+                *reach = (*reach * 1.05).min(COARSE_REACH);
+            }
+        }
     }
 
     /// Whether what looks like this waits before it is captured again.
@@ -630,6 +761,7 @@ impl SurfaceCache {
     fn stop_waiting(&mut self, entity: Entity) -> Vec<Request> {
         let Some(mut requests) = self.waiting.remove(&entity) else { return Vec::new() };
         self.waiting_cards -= requests.len();
+        self.waiting_small -= requests.iter().filter(|request| request.is_small()).count();
         self.letting_go.remove(&entity);
         self.urgent.remove(&entity);
         self.dark.remove(&entity);
@@ -642,10 +774,11 @@ impl SurfaceCache {
             return;
         }
         self.waiting_cards += requests.len();
+        self.waiting_small += requests.iter().filter(|request| request.is_small()).count();
         if requests.iter().any(|request| request.size.is_none()) {
             self.letting_go.insert(entity);
         }
-        if requests.iter().any(|request| request.urgent) {
+        if requests.iter().any(|request| request.at_once) {
             self.urgent.insert(entity);
         }
         if requests.iter().any(|request| request.urgent && request.coarse) {
@@ -753,6 +886,7 @@ impl SurfaceCache {
             return;
         }
         let mut requests = self.stop_waiting(instance.entity);
+        let reaches = self.coarse_reach;
         let new = |card: &Card| (*card, CardState::NEW);
         let Cards { coarse, states, .. } = self.cards.entry(instance.entity).or_insert_with(|| {
             Cards { mesh: instance.mesh, of: Arc::downgrade(data), coarse: data.coarse.len(), states: data.coarse.iter().map(new).collect() }
@@ -773,21 +907,23 @@ impl SurfaceCache {
             let wanted = match current {
                 _ if coarse => {
                     let half = (0..3).map(|axis| axes[axis].abs() * extent[axis]).sum::<Vec3>();
-                    let reach = if current.is_some() { COARSE_REACH * KEEP } else { COARSE_REACH };
+                    let reach = reaches[usize::from(seen.is_none())] * if current.is_some() { KEEP } else { 1.0 };
                     ((local.abs() - half).max_element() <= reach).then(|| atlas::coarse_resolution([extent.x, extent.y]))
                 }
                 Some(current) if state.captured => settled_size(current, seen),
                 _ => seen,
             };
             if wanted != current || state.pending.is_some() || (wanted.is_some() && !state.captured) {
+                // A coarse card is as an object of its size: the far ones that would have no card at
+                // all can wait.
+                let urgent = !state.captured && wanted.is_some_and(|(w, h)| if coarse { seen.is_some() } else { w.max(h) >= URGENT_RESOLUTION });
                 requests.push(Request {
                     // First those that matter most for the light: large and near.
                     priority: distance * distance / (extent.x * extent.y).max(1e-4),
                     card: index as u32,
                     size: wanted,
-                    // A coarse card is as an object of its size: the far ones that would have no
-                    // card at all can wait.
-                    urgent: !state.captured && wanted.is_some_and(|(w, h)| if coarse { seen.is_some() } else { w.max(h) >= URGENT_RESOLUTION }),
+                    urgent,
+                    at_once: urgent && (!coarse || distance <= COARSE_NEAR),
                     coarse,
                     lit: state.captured,
                 });
@@ -809,46 +945,144 @@ impl SurfaceCache {
         }
     }
 
-    /// The captures of the cards that want one, `free` at most: one camera each, for all the
-    /// cards that fit in its picture. `in_flight` are those that have a camera.
-    fn first_captures(
+    /// The cards that want a capture.
+    fn queues(&self) -> Queues {
+        let mut queues = Queues::default();
+        for (entity, waiting) in &self.waiting {
+            for request in waiting.iter().filter(|request| request.size.is_some()) {
+                let kind = match request {
+                    Request { lit: true, .. } | Request { coarse: false, .. } => Kind::Near,
+                    Request { urgent: true, .. } => Kind::Coarse,
+                    _ => Kind::Small,
+                };
+                queues.of(kind).requests.push((*entity, *request));
+            }
+        }
+        queues
+    }
+
+    /// The captures of a frame, `free` at most: one camera each, for all the cards that fit in its
+    /// picture. `in_flight` are those that have a camera, and `redo` who has a changed material.
+    #[allow(clippy::too_many_arguments)]
+    fn captures(
         &mut self,
         scene: &SdfSceneSnapshot,
         mut free: usize,
+        redo: &[Entity],
         in_flight: &mut HashSet<(Entity, u32)>,
         rests: impl Fn(&Self, Entity) -> bool,
+        still: bool,
         now: Instant,
     ) -> Vec<Shot> {
         let mut shots: Vec<Shot> = Vec::new();
-        let (mut coarse, mut others) = (Queue::default(), Queue::default());
-        if free > 0 {
-            self.full = false;
-            for (entity, waiting) in &self.waiting {
-                for request in waiting.iter().filter(|request| request.size.is_some()) {
-                    let queue = if request.coarse && !request.lit { &mut coarse } else { &mut others };
-                    queue.requests.push((*entity, *request));
-                }
+        if free == 0 {
+            return shots;
+        }
+        self.full = false;
+        let mut queues = self.queues();
+        // A changed material comes in turn with the cards that wait, and before those of what looks
+        // small: of the far houses of a town there are thousands.
+        let first = self.turns.redo;
+        if first && let Some(shot) = self.recapture_oldest(scene, redo.iter().copied(), true, in_flight, now) {
+            self.turns.took_changed();
+            shots.push(shot);
+            free -= 1;
+        }
+        self.first_captures(scene, &mut free, &mut queues, &mut shots, in_flight, &rests, (still, false), now);
+        // Recapture (R03-20) of the card captured longest ago. It costs a whole view of CPU, so
+        // every frame only while needed: the cards with a changed material. The others every
+        // `REFRESH_INTERVAL` frames, if nothing near waits.
+        if free > 0 && !first && let Some(shot) = self.recapture_oldest(scene, redo.iter().copied(), true, in_flight, now) {
+            self.turns.took_changed();
+            shots.push(shot);
+            free -= 1;
+        }
+        if free > 0 && redo.is_empty() && self.frame.is_multiple_of(REFRESH_INTERVAL) {
+            let everyone: Vec<Entity> = self.cards.keys().copied().filter(|&entity| !rests(self, entity)).collect();
+            let shot = self.recapture_oldest(scene, everyone.into_iter(), false, in_flight, now);
+            free -= usize::from(shot.is_some());
+            shots.extend(shot);
+        }
+        self.first_captures(scene, &mut free, &mut queues, &mut shots, in_flight, &rests, (still, true), now);
+        shots
+    }
+
+    /// A new capture of the card of `entities` that was captured longest ago, with those that fit
+    /// in its picture. `changed`: only if it is to be captured again before the others.
+    fn recapture_oldest(
+        &self,
+        scene: &SdfSceneSnapshot,
+        entities: impl Iterator<Item = Entity>,
+        changed: bool,
+        in_flight: &mut HashSet<(Entity, u32)>,
+        now: Instant,
+    ) -> Option<Shot> {
+        let (_, entity, card, rect) = entities
+            .filter_map(|entity| Some((entity, self.cards.get(&entity)?)))
+            .flat_map(|(entity, cards)| cards.states.iter().enumerate().map(move |(i, (_, state))| (entity, i as u32, state)))
+            .filter(|(.., state)| state.captured && (!changed || state.captured_at == 0))
+            .filter_map(|(entity, card, state)| state.rect.map(|rect| (state.captured_at, entity, card, rect)))
+            .filter(|(_, entity, card, _)| !in_flight.contains(&(*entity, *card)) && !self.card_rests(*entity, *card, now))
+            .min_by_key(|(at, ..)| *at)?;
+        let instance = self.instance(scene, entity)?;
+        let states = &self.cards[&entity].states;
+        let mut shot = Shot::new(entity, card, rect, states, &instance.world_from_local);
+        in_flight.insert((entity, card));
+        for (other, (_, state)) in states.iter().enumerate() {
+            let other = other as u32;
+            if let Some(rect) = state.rect.filter(|_| state.captured && other != card)
+                && !in_flight.contains(&(entity, other))
+                && shot.fits(other, (rect.w, rect.h))
+            {
+                in_flight.insert((entity, other));
+                shot.add(other, rect);
             }
         }
-        // The sizes there is no room for.
-        let mut no_room: Vec<(u32, u32)> = Vec::new();
-        while free > 0 {
-            let Some((entity, request)) = Queue::next_of(&mut coarse, &mut others, self.coarse_turn) else { break };
+        Some(shot)
+    }
+
+    /// The captures of the cards that wait, in the order of [`Queues::next`], that is told whether
+    /// the camera is `still` and if it is the moment of what looks small (`small_too`).
+    #[allow(clippy::too_many_arguments)]
+    fn first_captures(
+        &mut self,
+        scene: &SdfSceneSnapshot,
+        free: &mut usize,
+        queues: &mut Queues,
+        shots: &mut Vec<Shot>,
+        in_flight: &mut HashSet<(Entity, u32)>,
+        rests: &impl Fn(&Self, Entity) -> bool,
+        (still, small_too): (bool, bool),
+        now: Instant,
+    ) {
+        while *free > 0 {
+            let Some(kind) = queues.next(&self.turns, still, small_too) else { break };
+            let Some((entity, request)) = queues.of(kind).take() else { break };
             let Request { card, size: wanted, .. } = request;
-            if in_flight.contains(&(entity, card)) || self.card_rests(entity, card, now) || rests(self, entity) || !self.allows(&request) {
+            if !self.allows(&request) {
+                // Nor can those after it, that are farther.
+                self.refused[usize::from(kind == Kind::Small)] = true;
+                self.full |= kind == Kind::Coarse;
+                queues.of(kind).close();
                 continue;
             }
-            let rect = if wanted.is_some_and(|size| no_room.contains(&size)) { None } else { self.rect_for(entity, card, wanted, true) };
+            if in_flight.contains(&(entity, card)) || self.card_rests(entity, card, now) || rests(self, entity) {
+                continue;
+            }
+            let rect = if wanted.is_some_and(|size| queues.no_room.contains(&size)) { None } else { self.rect_for(entity, card, wanted, true) };
             let Some(rect) = rect else {
-                no_room.extend(wanted);
-                self.full |= request.coarse && request.urgent;
+                queues.no_room.extend(wanted);
+                if kind != Kind::Near {
+                    self.refused[usize::from(kind == Kind::Small)] = true;
+                    self.full |= kind == Kind::Coarse;
+                }
                 continue;
             };
             let Some(instance) = self.instance(scene, entity) else { continue };
-            free -= 1;
+            *free -= 1;
             in_flight.insert((entity, card));
-            let for_coarse = request.coarse && !request.lit;
-            self.coarse_turn = !for_coarse;
+            self.turns.took(kind);
+            let for_coarse = kind != Kind::Near;
             let mut shot = Shot::new(entity, card, rect, &self.cards[&entity].states, &instance.world_from_local);
             // The other cards that wait and can be taken from the same picture. With a coarse one the
             // other coarse ones first: a picture is large enough for all those of a floor, and a card
@@ -868,7 +1102,6 @@ impl SurfaceCache {
             }
             shots.push(shot);
         }
-        shots
     }
 
     /// Captures the cards of `entity` first, and again a little later.
@@ -1186,55 +1419,22 @@ fn update_surface_cache(
     // over a wood few cards are captured too, but what is seen is on its way out.
     let waiting = cache.waiting_cards;
     // The coarse light is captured once: as long as many objects have none, and the atlas has room.
-    let dark = !cache.full && cache.dark.iter().filter(|entity| !rests(cache, **entity)).nth(DARK_OBJECTS).is_some();
-    let opening = still && (dark || waiting > CAPTURE_BACKLOG && cache.captured_cards < OPENING_CARDS);
-    // The captures of a changed material (3b).
+    let dark = if cache.full { 0 } else { cache.dark.iter().filter(|entity| !rests(cache, **entity)).take(DARK_OBJECTS + 1).count() };
+    let opening = still && cache.is_opening(dark);
+    // The captures of a changed material.
     let to_redo = |cache: &SurfaceCache, entity: Entity| cache.cards.get(&entity).is_some_and(|cards| cards.states.iter().any(|(_, state)| state.captured && state.captured_at == 0));
     let redo: Vec<Entity> = cache.redo.iter().copied().filter(|&entity| to_redo(cache, entity) && !rests(cache, entity)).collect();
-    let urgent = !redo.is_empty() || cache.urgent.iter().any(|entity| !rests(cache, *entity));
+    let urgent = !redo.is_empty() || still && dark > 0 || cache.urgent.iter().any(|entity| !rests(cache, *entity));
     cache.frame = cache.frame.wrapping_add(1);
-    let (cameras, starts) = capture_budget(opening, urgent, still, cache.frame);
+    let (cameras, starts) = capture_budget(opening, urgent, dark > 0, still, cache.frame);
     let idle = capture_cameras.iter().filter(|(capture, ..)| capture.job.is_none()).count();
-    let mut free = cameras.saturating_sub(busy).min(starts).min(idle);
+    let free = cameras.saturating_sub(busy).min(starts).min(idle);
 
     // 3. What is no longer wanted leaves its place in the atlas. Then the captures there is a
-    //    camera for, by priority.
+    //    camera for.
     cache.let_go(&in_flight);
-    let mut shots = cache.first_captures(&scene, free, &mut in_flight, |cache, entity| rests(cache, entity), now);
-    free -= shots.len();
-
-    // 3b. Recapture (R03-20) of the card captured longest ago, with those that fit in its
-    //     picture. It costs a whole view of CPU, so every frame only while needed: the
-    //     cards with a changed material. The others every `REFRESH_INTERVAL` frames.
-    if free > 0 {
-        let everyone = redo.is_empty() && cache.frame.is_multiple_of(REFRESH_INTERVAL);
-        let others = everyone.then(|| cache.cards.keys().copied().filter(|&entity| !rests(cache, entity)));
-        let oldest = redo
-            .iter()
-            .copied()
-            .chain(others.into_iter().flatten())
-            .flat_map(|entity| cache.cards[&entity].states.iter().enumerate().map(move |(i, (_, state))| (entity, i as u32, state)))
-            .filter(|(.., state)| state.captured)
-            .filter_map(|(entity, card, state)| state.rect.map(|rect| (state.captured_at, entity, card, rect)))
-            .filter(|(_, entity, card, _)| !in_flight.contains(&(*entity, *card)) && !cache.card_rests(*entity, *card, now))
-            .min_by_key(|(at, ..)| *at);
-        if let Some((_, entity, card, rect)) = oldest
-            && let Some(instance) = cache.instance(&scene, entity)
-        {
-            let states = &cache.cards[&entity].states;
-            let mut shot = Shot::new(entity, card, rect, states, &instance.world_from_local);
-            for (other, (_, state)) in states.iter().enumerate() {
-                let other = other as u32;
-                if let Some(rect) = state.rect.filter(|_| state.captured && other != card)
-                    && !in_flight.contains(&(entity, other))
-                    && shot.fits(other, (rect.w, rect.h))
-                {
-                    shot.add(other, rect);
-                }
-            }
-            shots.push(shot);
-        }
-    }
+    cache.settle_reach();
+    let shots = cache.captures(&scene, free, &redo, &mut in_flight, |cache, entity| rests(cache, entity), still, now);
 
     // 4. The capture cameras for this frame.
     let mut shots = shots.into_iter();
@@ -1471,41 +1671,66 @@ mod tests {
 
     #[test]
     fn a_card_that_has_light_waits_for_one_camera() {
-        let average = |urgent, still| (0..80).map(|frame| capture_budget(false, urgent, still, frame).1).sum::<usize>() as f32 / 80.0;
-        assert_eq!(capture_budget(true, false, false, 3), (CAPTURE_CAMERAS, CAPTURE_CAMERAS));
-        assert_eq!(average(true, false), 1.0);
-        assert_eq!(average(false, true), 1.0);
-        assert_eq!(average(false, false), 1.0 / REFRESH_INTERVAL as f32);
+        let average = |urgent, arriving, still| (0..80).map(|frame| capture_budget(false, urgent, arriving, still, frame).1).sum::<usize>() as f32 / 80.0;
+        assert_eq!(capture_budget(true, false, false, false, 3), (CAPTURE_CAMERAS, CAPTURE_CAMERAS));
+        assert_eq!(average(true, false, false), 1.0);
+        assert_eq!(average(false, false, true), 1.0);
+        assert_eq!(average(false, false, false), 1.0 / REFRESH_INTERVAL as f32);
+        // Far objects that arrive in a walk: one camera, and not in every frame.
+        assert_eq!(average(false, true, false), 1.0 / ARRIVAL_INTERVAL as f32);
+        assert_eq!(capture_budget(false, false, true, false, 8).0, 1);
     }
 
     #[test]
     fn coarse_light_and_near_cards_take_turns() {
-        let request = |card, priority, urgent, lit| Request { priority, card, size: Some((8, 8)), urgent, coarse: card < 100, lit };
-        let order = |coarse: &[Request], others: &[Request]| {
-            let queue = |requests: &[Request]| Queue { requests: requests.iter().map(|request| (Entity::PLACEHOLDER, *request)).collect(), ..default() };
-            let (mut coarse, mut others, mut turn) = (queue(coarse), queue(others), true);
+        let request = |card, priority, urgent, lit| Request { priority, card, size: Some((8, 8)), urgent, at_once: urgent, coarse: card < 100, lit };
+        let order = |requests: &[Request], still: bool| {
+            let mut cache = SurfaceCache::default();
+            cache.waiting.insert(Entity::PLACEHOLDER, requests.to_vec());
+            let (mut queues, mut turns) = (cache.queues(), Turns::default());
             let mut cards = Vec::new();
-            while let Some((_, request)) = Queue::next_of(&mut coarse, &mut others, turn) {
-                turn = !(request.coarse && !request.lit);
-                cards.push(request.card);
+            while let Some(kind) = queues.next(&turns, still, true) {
+                turns.took(kind);
+                cards.push(queues.of(kind).take().unwrap().1.card);
             }
             cards
         };
         // One each, the nearest first.
         let coarse = [request(0, 5.0, true, false), request(1, 2.0, true, false), request(2, 9.0, true, false)];
         let near = [request(100, 1.0, true, false), request(101, 0.5, true, false)];
-        assert_eq!(order(&coarse, &near), [1, 101, 0, 100, 2]);
+        assert_eq!(order(&[coarse.as_slice(), &near].concat(), true), [1, 101, 0, 100, 2]);
         // A card that is only to be sharper comes after all the coarse light.
-        assert_eq!(order(&coarse, &[request(100, 0.1, false, true)]), [1, 0, 2, 100]);
-        // What is small from here waits for the near cards, and is the last of the coarse ones.
+        let sharper = [request(100, 0.1, false, true), request(101, 0.2, false, true)];
+        assert_eq!(order(&[coarse.as_slice(), &sharper].concat(), true), [1, 0, 2, 100, 101]);
+        // In a walk that is without an end, if it is of what is far.
+        let far = coarse.map(|request| Request { at_once: false, ..request });
+        assert_eq!(order(&[far.as_slice(), &sharper].concat(), false), [1, 100, 0, 101, 2]);
+        assert_eq!(order(&[coarse.as_slice(), &sharper].concat(), false), [1, 0, 2, 100, 101]);
+        // What is small from here waits for all the others.
         let small = request(3, 0.0, false, false);
-        assert_eq!(order(&[small, coarse[0]], &near), [0, 101, 100, 3]);
-        // A town has thousands of those: a card that comes near does not wait for all of them.
-        let sharper = [request(100, 4.0, false, true), request(101, 6.0, false, true)];
-        assert_eq!(order(&[small, request(4, 1.0, false, false), request(5, 2.0, false, false)], &sharper), [3, 100, 4, 101, 5]);
-        // More than are put in order at once.
-        let many: Vec<Request> = (0..90).map(|card| request(card, ((card * 37) % 90) as f32, true, false)).collect();
-        assert!(order(&many, &[]).is_sorted_by_key(|card| (card * 37) % 90));
+        assert_eq!(order(&[&[small, coarse[0]], near.as_slice()].concat(), true), [0, 101, 100, 3]);
+        // But a town has thousands of those, and near cards that can wait, with light or without, are
+        // never all done: one turn in eight.
+        let can_wait: Vec<Request> = (0..20).map(|card| request(100 + card, card as f32, false, card % 2 == 0)).collect();
+        let many: Vec<Request> = (0..90).map(|card| request(card, ((card * 37) % 90) as f32, false, false)).collect();
+        for still in [true, false] {
+            let order = order(&[can_wait.as_slice(), &many].concat(), still);
+            let small: Vec<usize> = (0..22).filter(|at| order[*at] < 100).collect();
+            assert_eq!(small, [7, 15], "{order:?}");
+            assert!(order[22..].iter().all(|card| *card < 100) && order.len() == 110);
+            // More than are put in order at once.
+            assert!(order.iter().filter(|card| **card < 100).is_sorted_by_key(|card| (*card * 37) % 90));
+        }
+        // They are not counted among those for which a level is opening.
+        let mut cache = SurfaceCache::default();
+        cache.wait_for(Entity::PLACEHOLDER, many.clone());
+        assert!(!cache.is_opening(0) && cache.is_opening(DARK_OBJECTS + 1) && cache.urgent.is_empty());
+        let entity = Entity::from_raw_u32(1).unwrap();
+        cache.wait_for(entity, many.iter().map(|request| Request { urgent: true, ..*request }).collect());
+        assert!(cache.is_opening(0) && cache.dark.contains(&entity) && cache.urgent.is_empty());
+        cache.stop_waiting(entity);
+        cache.stop_waiting(Entity::PLACEHOLDER);
+        assert_eq!((cache.waiting_cards, cache.waiting_small), (0, 0));
     }
 
     #[test]
