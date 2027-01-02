@@ -36,6 +36,7 @@ fn apply_to_camera(
         Wanted::Smaa => Some(AntiAliasing::Smaa),
         Wanted::Taa => Some(AntiAliasing::Taa),
         Wanted::Tsr => Some(AntiAliasing::Tsr),
+        Wanted::Fsr => Some(AntiAliasing::Fsr),
     }
     .map(ViewAntiAliasing);
     let percentage = scalability.map_or(0.0, |limits| limits.screen_percentage);

@@ -1615,7 +1615,7 @@ pub mod methods {
         (PROJECT_PACKAGE_STATUS, "{}"),
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
-        (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa" | "tsr", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 0 (what the antialiasing wants) | 50 | 75 | 100 }"#),
+        (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa" | "tsr" | "fsr", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 0 (what the antialiasing wants) | 50 | 75 | 100 }"#),
         (VIEWPORT_LOOK_THROUGH, r#"{ "entity"?: <id> | "name"?: string } | { "off": true } | {}"#),
         (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "motion_paths"?: bool, "icons"?: bool, "volumes"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool, "ai_sight"?: bool, "ai_memory"?: bool, "ai_noises"?: bool, "ai_queries"?: bool, "ai_all"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
