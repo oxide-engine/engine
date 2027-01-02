@@ -11,23 +11,26 @@ use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Exposure;
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::atmosphere::ScatteringMedium;
-use bevy::light::{Atmosphere, DirectionalLight, GlobalAmbientLight, PointLight, SpotLight, SunDisk};
+use bevy::light::{Atmosphere, DirectionalLight, GlobalAmbientLight, PointLight, SpotLight, SpotLightTexture, SunDisk};
 use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use bevy::core_pipeline::schedule::camera_driver;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{
-    storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_storage_2d, uniform_buffer_sized,
+    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_2d_array, texture_storage_2d, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
+use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
+use bevy::render::texture::GpuImage;
 use bevy::render::{RenderApp, RenderStartup};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashSet;
 
 use super::atmosphere::Air;
 use super::core::units;
+use super::light_pictures::LightPictures;
 use super::sdf_gpu::SdfGpu;
 use super::settings::{Patina, PatinaSettings, PatinaQuality};
 use super::surface_cache_gpu::{DIRECT_FORMAT, FINAL_FORMAT, INDIRECT_FORMAT, SurfaceCacheGpu, TILES_PER_SIDE};
@@ -43,11 +46,11 @@ const RADIOSITY_UPDATES: u32 = 4;
 /// when one ray met a small bright object, squares that came and went in the reflections (#192).
 const RADIOSITY_WINDOW: u32 = 128;
 /// Most updates in the average: beyond, the picture gains nothing.
-const RADIOSITY_MOST_UPDATES: u32 = 64;
+pub(super) const RADIOSITY_MOST_UPDATES: u32 = 64;
 /// In the list of tiles of a frame: the tile holds the light of another card, to forget.
 const FRESH_TILE: u32 = 1 << 31;
 /// Maximum lights in the cache (the specification: 8 per tile, chosen by contribution).
-const MAX_LIGHTS: usize = 32;
+pub(super) const MAX_LIGHTS: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default, Debug)]
@@ -58,6 +61,8 @@ pub struct GpuLight {
     /// change of its colour counts (`same_light_color`). The shader does not read it.
     color: [f32; 4],
     spot: [f32; 4],
+    /// The top of its picture, and the layer of the small copy plus one: written while drawing.
+    picture: [f32; 4],
 }
 
 impl GpuLight {
@@ -77,15 +82,17 @@ impl GpuLight {
 
 impl PatinaLights {
     /// Whether the global light is clearly the one of `before`, for the radiance cache
-    /// (R06-16): number and colour of the lights, direction of the directional ones, sky. The
-    /// positions of the local lights do not matter: a light that moves does not empty the whole
-    /// cache. Nor does a sun that crosses the sky, at every frame: its probes follow it as they
-    /// are traced again, and the cache restarts about once a degree, a few times more while it
-    /// sets, never once it is down (`same_light`).
+    /// (R06-16): number and colour of the lights, the pictures they project (which take light
+    /// away as a darker colour does), direction of the directional ones, sky. The positions of
+    /// the local lights do not matter: a light that moves does not empty the whole cache. Nor
+    /// does a sun that crosses the sky, at every frame: its probes follow it as they are traced
+    /// again, and the cache restarts about once a degree, a few times more while it sets, never
+    /// once it is down (`same_light`).
     pub fn same_global_light(&self, before: &PatinaLights) -> bool {
         // Not `w` of the sky: the ray limit follows the exposure, not the light.
         self.lights.len() == before.lights.len()
             && same_color(&self.sky, &before.sky, 0.0)
+            && self.pictures == before.pictures
             && self.lights.iter().zip(&before.lights).all(|(a, b)| match (a.position[3], b.position[3]) {
                 (0.0, 0.0) => same_light(a, b),
                 (a_kind, b_kind) => a_kind == b_kind && same_light_color(a, b),
@@ -97,6 +104,7 @@ impl PatinaLights {
 #[derive(Default)]
 struct SteadyLights {
     lights: Vec<GpuLight>,
+    pictures: Vec<Option<AssetId<Image>>>,
     sky: [f32; 4],
     frames: u32,
 }
@@ -107,11 +115,12 @@ impl SteadyLights {
     fn follow(&mut self, now: &PatinaLights) -> u32 {
         let same = self.lights.len() == now.lights.len()
             && same_color(&self.sky, &now.sky, 0.0)
+            && self.pictures == now.pictures
             && self.lights.iter().zip(&now.lights).all(|(before, now)| same_light(before, now));
         if same {
             self.frames = self.frames.saturating_add(1);
         } else {
-            *self = Self { lights: now.lights.clone(), sky: now.sky, frames: 0 };
+            *self = Self { lights: now.lights.clone(), pictures: now.pictures.clone(), sky: now.sky, frames: 0 };
         }
         self.frames
     }
@@ -144,7 +153,10 @@ fn same_light(a: &GpuLight, b: &GpuLight) -> bool {
         _ => xyz(&a.position).distance(xyz(&b.position)) <= 0.1,
     };
     let aim = a.position[3] != 2.0 || xyz(&a.direction).dot(xyz(&b.direction)) >= one_degree;
-    a.position[3] == b.position[3] && place && aim && same_light_color(a, b)
+    // A cone is the same however it turns around its axis, a picture is not.
+    let (top, other_top) = (xyz(&a.picture), xyz(&b.picture));
+    let turn = top == other_top || top.dot(other_top) >= one_degree;
+    a.position[3] == b.position[3] && place && aim && turn && same_light_color(a, b)
 }
 
 /// Updates of a tile that the radiosity averages over: `tiles` in the list, `per_frame` of them
@@ -206,6 +218,8 @@ fn tiles_of_the_frame(tiles: &[u32], most: usize, cursor: &mut usize, waiting: &
 #[extract_app(RenderApp)]
 pub struct PatinaLights {
     pub lights: Vec<GpuLight>,
+    /// The picture each light projects (`crate::light_patterns`), in the order of `lights`.
+    pub pictures: Vec<Option<AssetId<Image>>>,
     /// Radiance of the sky (linear); `w` is the maximum radiance of a ray.
     pub sky: [f32; 4],
     /// The exposure of the view Patina lights (the active camera with Patina,
@@ -266,7 +280,7 @@ fn gather_lights(
     media: Option<Res<Assets<ScatteringMedium>>>,
     directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>, Option<&SunDisk>)>,
     point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
-    spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
+    spot: Query<(&SpotLight, Option<&SpotLightTexture>, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     scalability: Option<Res<crate::scalability::RenderScalability>>,
     level: Option<Res<crate::resolved::LevelRenderSettings>>,
 ) {
@@ -275,7 +289,7 @@ fn gather_lights(
     }
     // The lights of the asset previews are on their own layer: they are not scene.
     let outside = |layers: Option<&RenderLayers>| layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default()));
-    let mut lights = Vec::new();
+    let mut lights: Vec<(GpuLight, Option<AssetId<Image>>)> = Vec::new();
     // The level's settings: with the level sky the clouds are those of its weather.
     let level = level.as_deref().and_then(|level| level.0.as_ref());
     let clouds = sun_cloud_factor(level, scalability.as_deref());
@@ -300,7 +314,7 @@ fn gather_lights(
         // Towards the light: opposite to the direction the light looks in.
         let to_light = -transform.forward().as_vec3();
         let through = air.as_ref().map_or(Vec3::ONE, |air| air.reaches_the_ground(to_light, disc.unwrap_or_default().angular_size));
-        lights.push(GpuLight::directional(to_light, linear(light.color) * light.illuminance * clouds, through));
+        lights.push((GpuLight::directional(to_light, linear(light.color) * light.illuminance * clouds, through), None));
     }
     for (light, transform, visible, layers) in &point {
         if !visible.get() || outside(layers) {
@@ -309,14 +323,15 @@ fn gather_lights(
         let p = transform.translation();
         // Lumen → candela, like Bevy (isotropic source).
         let color = linear(light.color) * light.intensity / (4.0 * std::f32::consts::PI);
-        lights.push(GpuLight {
+        let light = GpuLight {
             position: [p.x, p.y, p.z, 1.0],
             direction: [0.0, 0.0, 0.0, light.range],
             color: [color.x, color.y, color.z, 0.0],
-            spot: [0.0; 4],
-        });
+            ..default()
+        };
+        lights.push((light, None));
     }
-    for (light, transform, visible, layers) in &spot {
+    for (light, picture, transform, visible, layers) in &spot {
         if !visible.get() || outside(layers) {
             continue;
         }
@@ -324,26 +339,31 @@ fn gather_lights(
         let d = transform.forward().as_vec3();
         let color = linear(light.color) * light.intensity / (4.0 * std::f32::consts::PI);
         let (cos_outer, cos_inner) = (light.outer_angle.cos(), light.inner_angle.cos());
-        lights.push(GpuLight {
+        let top = if picture.is_some() { transform.up().as_vec3() } else { Vec3::ZERO };
+        let light = GpuLight {
             position: [p.x, p.y, p.z, 2.0],
             direction: [d.x, d.y, d.z, light.range],
             color: [color.x, color.y, color.z, 0.0],
-            spot: [cos_outer, 1.0 / (cos_inner - cos_outer).max(1e-4), 0.0, 0.0],
-        });
+            spot: [cos_outer, 1.0 / (cos_inner - cos_outer).max(1e-4), light.outer_angle.min(1.57).tan(), 0.0],
+            picture: [top.x, top.y, top.z, 0.0],
+        };
+        lights.push((light, picture.map(|picture| picture.image.id())));
     }
     // Directional ones first, then the most intense.
-    lights.sort_by(|a, b| {
+    lights.sort_by(|(a, _), (b, _)| {
         (a.position[3] > 0.5).cmp(&(b.position[3] > 0.5)).then(
             (b.color[0] + b.color[1] + b.color[2]).total_cmp(&(a.color[0] + a.color[1] + a.color[2])),
         )
     });
     lights.truncate(MAX_LIGHTS);
+    let (lights, pictures): (Vec<_>, Vec<_>) = lights.into_iter().unzip();
     let sky = linear(ambient.color) * ambient.brightness;
     let exposure = drawing()
         .map(|(_, e, ..)| e.copied().unwrap_or_default().exposure())
         .fold(f32::MAX, f32::min);
     let sun = lights.iter().filter(|l| l.position[3] == 0.0).flat_map(|l| l.color[..3].to_vec()).fold(0.0, f32::max);
     out.lights = lights;
+    out.pictures = pictures;
     out.sky = [sky.x, sky.y, sky.z, ray_radiance_limit(exposure, sun)];
     out.exposure = exposure;
 }
@@ -398,7 +418,14 @@ fn init_lighting(
         "patina_lighting_direct",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
-            (common().0, common().1, common().2, texture_storage_2d(DIRECT_FORMAT, StorageTextureAccess::WriteOnly)),
+            (
+                common().0,
+                common().1,
+                common().2,
+                texture_storage_2d(DIRECT_FORMAT, StorageTextureAccess::WriteOnly),
+                texture_2d_array(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+            ),
         ),
     );
     let radiosity = BindGroupLayoutDescriptor::new(
@@ -461,11 +488,13 @@ fn init_lighting(
 #[allow(clippy::too_many_arguments)]
 fn light_surface_cache(
     mut lighting: ResMut<LightingGpu>,
+    mut light_pictures: ResMut<LightPictures>,
+    images: Res<RenderAssets<GpuImage>>,
     sdf: Res<SdfGpu>,
     surface: Option<Res<SurfaceCacheGpu>>,
     lights: Option<Res<PatinaLights>>,
     settings: Option<Res<PatinaSettings>>,
-    device: Res<RenderDevice>,
+    (device, adapter): (Res<RenderDevice>, Res<RenderAdapter>),
     queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
     views: Query<&Patina>,
@@ -503,6 +532,18 @@ fn light_surface_cache(
         return;
     }
     let lighting = &mut *lighting;
+    // The pictures of the lights. Where the surfaces do not get them the bounce does not either.
+    let mut light_data = lights.lights.clone();
+    if lights.pictures.iter().any(Option::is_some) && crate::light_patterns::are_drawn(&device, &adapter) {
+        let (layers, new) = light_pictures.update(&lights.pictures, &images, &pipeline_cache, &mut ctx);
+        for (light, layer) in light_data.iter_mut().zip(layers) {
+            light.picture[3] = layer;
+        }
+        if new {
+            // It was a plain light until now, or it had another picture: what bounced is to forget.
+            lighting.steady = SteadyLights::default();
+        }
+    }
     let still = lighting.steady.follow(&lights);
     let place = |tile: u32| {
         let [x, y] = sdf.atlas_tile(tile);
@@ -531,9 +572,11 @@ fn light_surface_cache(
         sky: lights.sky,
     };
     let [params_buffer, lights_buffer, tiles_buffer] = &mut lighting.buffers;
-    let light_data: &[GpuLight] = if lights.lights.is_empty() { &[GpuLight::default()] } else { &lights.lights };
+    if light_data.is_empty() {
+        light_data.push(GpuLight::default());
+    }
     write(&device, &queue, params_buffer, "patina_lighting_params", BufferUsages::UNIFORM, bytemuck::bytes_of(&params));
-    write(&device, &queue, lights_buffer, "patina_lighting_lights", BufferUsages::STORAGE, bytemuck::cast_slice(light_data));
+    write(&device, &queue, lights_buffer, "patina_lighting_lights", BufferUsages::STORAGE, bytemuck::cast_slice(&light_data));
     write(&device, &queue, tiles_buffer, "patina_lighting_tiles", BufferUsages::STORAGE, bytemuck::cast_slice(&batch));
     let [Some(params_buffer), Some(lights_buffer), Some(tiles_buffer)] = &lighting.buffers else { return };
     let layout = |i: usize| pipeline_cache.get_bind_group_layout(&lighting.layouts[i]);
@@ -545,6 +588,8 @@ fn light_surface_cache(
             lights_buffer.as_entire_binding(),
             tiles_buffer.as_entire_binding(),
             direct_view,
+            &light_pictures.view,
+            &light_pictures.sampler,
         )),
     );
     let radiosity_group = device.create_bind_group(
@@ -621,6 +666,35 @@ mod sun_cloud_tests {
     fn gather_lights_initializes_without_conflicts() {
         let mut world = World::new();
         IntoSystem::into_system(gather_lights).initialize(&mut world);
+        IntoSystem::into_system(light_surface_cache).initialize(&mut World::new());
+    }
+
+    /// The uv of a picture in the cache (`light_picture`) are those of the surfaces on screen
+    /// (`spot_light_picture` in `bevy_pbr`), which has the matrix of the light and not its axes.
+    #[test]
+    fn the_cache_sees_the_picture_where_the_surfaces_do() {
+        let light = GlobalTransform::from(Transform::from_xyz(1.0, -2.0, 3.0).looking_to(Vec3::new(0.8, 0.3, -0.5), crate::axes::UP));
+        let tangent = 0.6f32.tan();
+        let on_screen = |point: Vec3| {
+            let local = light.affine().inverse().transform_point3(point);
+            local.truncate() / (local.z * tangent) * 0.5 + 0.5
+        };
+        let in_cache = |point: Vec3| {
+            let (from_light, forward, top) = (point - light.translation(), light.forward().as_vec3(), light.up().as_vec3());
+            0.5 - 0.5 * Vec2::new(from_light.dot(forward.cross(top)), from_light.dot(top)) / (from_light.dot(forward) * tangent)
+        };
+        let ahead = light.translation() + 5.0 * light.forward().as_vec3();
+        for point in [ahead, ahead + Vec3::new(0.2, 1.0, 0.4), ahead + Vec3::new(-0.7, -1.3, 0.1)] {
+            assert!(on_screen(point).abs_diff_eq(in_cache(point), 1e-5), "{} {}", on_screen(point), in_cache(point));
+        }
+        assert!(on_screen(ahead).abs_diff_eq(Vec2::splat(0.5), 1e-5), "the axis of the cone is the middle of the picture");
+        // As who stands at the light sees it: what is on their right is on the right of the picture.
+        let right = ahead + crate::axes::look_right(light.rotation());
+        assert!(on_screen(right).x > 0.6 && (on_screen(right).y - 0.5).abs() < 1e-5);
+        assert!(on_screen(ahead + light.up().as_vec3()).y < 0.4, "the first row of a picture is its top");
+        // The sides of the picture touch the edge of the cone.
+        let edge = ahead + 5.0 * tangent * crate::axes::look_right(light.rotation());
+        assert!((on_screen(edge).x - 1.0).abs() < 1e-5);
     }
 
     /// The lights of a level with a sun at `degrees` over the horizon, and a camera with or
@@ -692,7 +766,7 @@ mod radiosity_tests {
             ..default()
         };
         let lamp = GpuLight { position: [2.0, 1.0, 0.0, 1.0], color: [5.0, 4.0, 3.0, 0.0], ..default() };
-        let scene = |lights| PatinaLights { lights, sky: [0.1, 0.2, 0.3, 7.0], exposure: 1.0 };
+        let scene = |lights| PatinaLights { lights, sky: [0.1, 0.2, 0.3, 7.0], exposure: 1.0, ..default() };
         let mut steady = SteadyLights::default();
         let still = scene(vec![sun(40.0), lamp]);
         assert_eq!(steady.follow(&still), 0);
@@ -707,6 +781,10 @@ mod radiosity_tests {
             scene(vec![sun(41.5)]),
             scene(vec![sun(41.5), GpuLight { position: [2.5, 1.0, 0.0, 1.0], ..lamp }]),
             scene(vec![sun(41.5), GpuLight { color: [2.0, 1.5, 1.0, 0.0], ..lamp }]),
+            // And one that gets a picture, or turns it.
+            PatinaLights { pictures: vec![None, Some(AssetId::default())], ..scene(vec![sun(41.5), lamp]) },
+            scene(vec![sun(41.5), GpuLight { picture: [0.0, 0.6, 0.8, 0.0], ..lamp }]),
+            scene(vec![sun(41.5), GpuLight { picture: [0.0, 0.8, 0.6, 0.0], ..lamp }]),
         ] {
             assert_eq!(steady.follow(&changed), 0);
             assert_eq!(steady.follow(&changed), 1);
@@ -804,7 +882,7 @@ mod global_key_tests {
     fn global_lighting_changes_reset_the_radiance_cache() {
         let sun = GpuLight { position: [0.0, 1.0, 0.0, 0.0], color: [1.0; 4], ..default() };
         let lamp = GpuLight { position: [2.0, 1.0, 0.0, 1.0], color: [5.0, 4.0, 3.0, 0.0], ..default() };
-        let base = PatinaLights { lights: vec![sun, lamp], sky: [0.1, 0.2, 0.3, 0.0], exposure: 1.0 };
+        let base = PatinaLights { lights: vec![sun, lamp], sky: [0.1, 0.2, 0.3, 0.0], exposure: 1.0, ..default() };
         // A local light that moves: the cache stays.
         let mut moved = base.clone();
         moved.lights[1].position[0] = 5.0;
@@ -820,6 +898,9 @@ mod global_key_tests {
         let mut sunset = base.clone();
         sunset.lights[0].position = [0.0, 0.2, 1.0, 0.0];
         assert!(!sunset.same_global_light(&base));
+        let mut pattern = base.clone();
+        pattern.pictures = vec![None, Some(AssetId::default())];
+        assert!(!pattern.same_global_light(&base));
         let mut sky = base.clone();
         sky.sky[2] = 1.0;
         assert!(!sky.same_global_light(&base));
@@ -834,7 +915,7 @@ mod global_key_tests {
 
     #[test]
     fn a_light_without_light_is_the_same_wherever_it_is() {
-        let scene = |light: GpuLight| PatinaLights { lights: vec![light], sky: [0.0; 4], exposure: 1.0 };
+        let scene = |light: GpuLight| PatinaLights { lights: vec![light], exposure: 1.0, ..default() };
         let sun = |to_light: Vec3, through: f32| scene(GpuLight::directional(to_light, Vec3::splat(100_000.0), Vec3::splat(through)));
         let same = |a: &PatinaLights, b: &PatinaLights| {
             let mut steady = SteadyLights::default();
@@ -865,7 +946,7 @@ mod global_key_tests {
             let to_sun = Vec3::new(degrees.to_radians().cos(), 0.0, degrees.to_radians().sin());
             let above = if of_the_sky { crate::sky::sun_visibility(to_sun) } else { 1.0 } * 100_000.0;
             let sun = GpuLight::directional(to_sun, Vec3::splat(above), air.reaches_the_ground(to_sun, SunDisk::EARTH.angular_size));
-            PatinaLights { lights: vec![sun], sky: [0.0; 4], exposure: 1.0 }
+            PatinaLights { lights: vec![sun], exposure: 1.0, ..default() }
         };
         // Restarts of the radiance cache and of the average of the radiosity, which are as many.
         let restarts = |from: f32, to: f32, frames_per_degree: f32, of_the_sky: bool| {

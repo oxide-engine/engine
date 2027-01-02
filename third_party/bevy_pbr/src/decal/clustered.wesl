@@ -171,7 +171,8 @@ fn apply_decals(pbr_input: ptr<function, PbrInput>) {
     var metallic = (*pbr_input).material.metallic;
     var perceptual_roughness = (*pbr_input).material.perceptual_roughness;
 
-@if(CLUSTERED_DECALS_ARE_USABLE) {
+// Oxide: the bindings are there for the pictures of the lights too; the decals are a feature.
+@if(CLUSTERED_DECALS_ARE_USABLE && CLUSTERED_DECALS_IN_MATERIALS) {
     // Fetch the clusterable object index ranges for this world position.
 
     let view_z = get_view_z(world_position);

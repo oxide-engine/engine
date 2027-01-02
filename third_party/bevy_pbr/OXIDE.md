@@ -45,6 +45,25 @@ stops drawing, `oxide_render/src/settings.rs` has the others choose again. Putti
 light back does it too, and starts from a new, black map: a flash in every reflection (issue
 #236). With the component alone the map stays as it is.
 
+## The pictures of the spot lights, without the clustered decals
+
+`src/decal/clustered.rs` and `.wesl`, `spot_light_picture` in `src/render/pbr_lighting.wesl`, and
+`CLUSTERED_DECALS_IN_MATERIALS` where the materials and the deferred lighting choose their
+definitions.
+
+Bevy draws the picture of a light (`SpotLightTexture`, feature `pbr_light_textures`) with the
+bindings of its clustered decals, and turning it on puts the search for decals in every material
+drawn forward too. Here the feature stands alone: the bindings and the picture, and no decals in
+the materials unless `pbr_clustered_decals` is on. The array holds 64 textures in place of 1024
+(8 where the device wants it full), each view has its bind group with what the scene uses, and a
+picture too many leaves its light plain, where Bevy would bind more than the layout has. So does
+an image that is not a flat picture (`is_flat_picture`): Bevy binds a cubemap too, and the device
+refuses the bind group of every view.
+
+The picture of a spot light is a function of its own, so that the fog can ask for it. It follows
+the axes of the engine (the local +X of a light is its left), reads the mip that fits a pixel,
+where Bevy reads the first, and does not take a texel from the opposite side.
+
 ## When it goes
 
 When Bevy lets the number be chosen, or when the shadows of the sun are a pass of ours (virtual

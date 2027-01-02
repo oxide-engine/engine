@@ -28,6 +28,9 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod estimate;
+use estimate::{COMPILING, Estimate, Left, Times};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Configuration {
     /// `dist` profile: full optimization, the game to distribute.
@@ -79,56 +82,70 @@ enum Status {
 #[derive(Debug, Clone)]
 struct Progress {
     step: SharedString,
+    configuration: Configuration,
     fraction: f32,
     since: Instant,
-    /// When `fraction` changed, and how much was missing then.
-    estimate: Option<(Instant, Duration)>,
-    /// How long the last package of the same project and configuration lasted.
-    previous: Option<Duration>,
+    estimate: Estimate,
 }
 
 impl Progress {
-    fn new(previous: Option<Duration>) -> Self {
-        Self { step: tr("Starting…"), fraction: 0., since: Instant::now(), estimate: None, previous }
+    fn new(configuration: Configuration, previous: Option<Times>) -> Self {
+        let estimate = Estimate::new(configuration == Configuration::Shipping, previous);
+        Self { step: tr("Starting…"), configuration, fraction: 0., since: Instant::now(), estimate }
     }
 
-    fn advance(&mut self, done: f32) {
-        if done > self.fraction {
-            self.fraction = done;
-            self.estimate = remaining(self.since.elapsed(), done).map(|left| (Instant::now(), left));
+    /// Seconds from the start.
+    fn now(&self) -> f32 {
+        self.since.elapsed().as_secs_f32()
+    }
+
+    /// What `oxide_build` and cargo say.
+    fn step(&mut self, step: &str) {
+        let (label, done) = stage(step);
+        self.step = label;
+        let now = self.now();
+        if done >= COMPILING {
+            self.estimate.rest(done, now);
+        } else if step.starts_with("building") {
+            self.estimate.compile(now);
         }
     }
 
-    /// "about 4 min left", when there is something to estimate it from.
+    fn cargo(&mut self, output: &CargoOutput) {
+        let now = self.now();
+        match output {
+            CargoOutput::Units { done, total } => self.estimate.units(*done, *total, now),
+            CargoOutput::Line(text) => {
+                if let Some(name) = text.trim_start().strip_prefix("Compiling ").and_then(|rest| rest.split_whitespace().next()) {
+                    self.estimate.starts(name, now);
+                }
+            }
+        }
+        if self.estimate.in_program() {
+            self.step = match self.configuration {
+                Configuration::Shipping => tr("Optimizing the whole game…"),
+                Configuration::Development => tr("Linking the game…"),
+            };
+        }
+    }
+
+    /// The time passes: the bar goes on inside a step too.
+    fn tick(&mut self) {
+        self.fraction = self.estimate.fraction(self.now());
+    }
+
+    /// "about 4 min left", when there is something to estimate it from; for a long step without
+    /// an end in sight, for how long it has been going on.
     fn left(&self) -> Option<String> {
-        let from_progress = self.estimate.map(|(at, left)| left.saturating_sub(at.elapsed()));
-        let left = blend(from_progress, self.previous, self.since.elapsed(), self.fraction)?;
-        Some(match left.as_secs() {
-            0 if self.fraction > 0.9 => tr("almost done").to_string(),
-            // It takes longer than thought: better to say nothing.
-            0 => return None,
-            1..=60 => tr("less than a minute left").to_string(),
-            seconds => trf("about {minutes} min left", &[("minutes", &seconds.div_ceil(60))]),
+        let minutes = |time: Duration| time.as_secs().div_ceil(60);
+        Some(match self.estimate.left(self.now()) {
+            Left::About(left) if left.as_secs() == 0 => return (self.fraction > COMPILING).then(|| tr("almost done").to_string()),
+            Left::About(left) if left.as_secs() <= 60 => tr("less than a minute left").to_string(),
+            Left::About(left) => trf("about {minutes} min left", &[("minutes", &minutes(left))]),
+            Left::SoFar(time) if time.as_secs() < 60 && self.configuration == Configuration::Shipping => tr("it is the longest step").to_string(),
+            Left::SoFar(time) if time.as_secs() >= 60 => trf("{minutes} min so far", &[("minutes", &(time.as_secs() / 60))]),
+            Left::SoFar(_) | Left::Unknown => return None,
         })
-    }
-}
-
-/// How much is missing, combining the last package (which counts more
-/// at the start, when progress says little) and how this one is going (which
-/// counts more as it goes on).
-fn blend(from_progress: Option<Duration>, previous: Option<Duration>, elapsed: Duration, done: f32) -> Option<Duration> {
-    // Of the last one the remaining part counts: with the compilation already done (the
-    // cargo cache) it gets to the end right away. When this one lasts longer
-    // than the other, the other no longer says anything.
-    let from_history = previous
-        .map(|total| total.saturating_sub(elapsed).min(total.mul_f32((1. - done).clamp(0., 1.))))
-        .filter(|left| !left.is_zero());
-    match (from_progress, from_history) {
-        (Some(progress), Some(history)) => {
-            let weight = done.clamp(0., 1.);
-            Some(history.mul_f32(1. - weight) + progress.mul_f32(weight))
-        }
-        (progress, history) => progress.or(history),
     }
 }
 
@@ -138,26 +155,21 @@ fn times_file(root: &std::path::Path) -> PathBuf {
     root.join(".oxide").join("package-times.json")
 }
 
-fn previous_time(root: &std::path::Path, configuration: Configuration) -> Option<Duration> {
+fn previous_times(root: &std::path::Path, configuration: Configuration) -> Option<Times> {
     let text = std::fs::read_to_string(times_file(root)).ok()?;
     let times: serde_json::Map<String, Value> = serde_json::from_str(&text).ok()?;
-    times.get(configuration.key())?.as_f64().filter(|seconds| *seconds > 0.).map(Duration::from_secs_f64)
+    serde_json::from_value(times.get(configuration.key())?.clone()).ok()
 }
 
-fn remember_time(root: &std::path::Path, configuration: Configuration, took: Duration) {
+fn remember_times(root: &std::path::Path, configuration: Configuration, took: Times) {
     let file = times_file(root);
     let mut times: serde_json::Map<String, Value> =
         std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    times.insert(configuration.key().to_owned(), json!(took.as_secs_f64().round()));
+    times.insert(configuration.key().to_owned(), json!(took));
     let written = std::fs::create_dir_all(root.join(".oxide")).and_then(|()| std::fs::write(&file, Value::Object(times).to_string()));
     if let Err(error) = written {
         eprintln!("cannot write {}: {error}", file.display());
     }
-}
-
-/// How much is missing, if the rest goes like what has already been done. Too early to know.
-fn remaining(elapsed: Duration, done: f32) -> Option<Duration> {
-    (elapsed >= Duration::from_secs(8) && done > 0.02).then(|| elapsed.mul_f32((1. - done).max(0.) / done))
 }
 
 enum Message {
@@ -181,13 +193,7 @@ pub struct Packaging {
     timing: Option<(PathBuf, Configuration)>,
 }
 
-/// How much of the work is compilation.
-const COMPILING: f32 = 0.9;
-/// Cargo counts the packages, but the last one is the whole optimized game: it takes
-/// by itself the time left until [`COMPILING`].
-const CRATES: f32 = 0.75;
-
-/// A step of `oxide_build`, told to whoever is watching, and how much is already done.
+/// A step of `oxide_build`, told to whoever is watching, and how much of the bar comes before it.
 fn stage(step: &str) -> (SharedString, f32) {
     const STAGES: [(&str, &str, f32); 6] = [
         ("building", "Compiling the game…", 0.),
@@ -259,7 +265,7 @@ impl Packaging {
         log(Level::Info, trf("Packaging {name}: the details are in the Package log", &[("name", &self.name)]).to_string(), cx);
         self.cancel = Cancel::default();
         let cancel = self.cancel.clone();
-        self.status = Status::Running(Progress::new(previous_time(&project.root, request.configuration)));
+        self.status = Status::Running(Progress::new(request.configuration, previous_times(&project.root, request.configuration)));
         self.timing = Some((project.root.clone(), request.configuration));
         self.toast = self.progress_toast().show(cx);
         std::thread::Builder::new()
@@ -282,6 +288,9 @@ impl Packaging {
                 let running = this.update(cx, |this, cx| {
                     for message in messages {
                         this.apply(message, cx);
+                    }
+                    if let Status::Running(progress) = &mut this.status {
+                        progress.tick();
                     }
                     if news && this.running() {
                         this.progress_toast().replace(this.toast, cx);
@@ -320,11 +329,18 @@ impl Packaging {
         match message {
             Message::Step(text) => {
                 self.log.editor(Level::Info, format!("— {text}"));
-                let (label, done) = stage(&text);
-                self.advance(Some(label), done);
+                if let Status::Running(progress) = &mut self.status {
+                    progress.step(&text);
+                }
             }
-            Message::Cargo(CargoOutput::Percent(percent)) => self.advance(None, f32::from(percent) / 100. * CRATES),
-            Message::Cargo(CargoOutput::Line(text)) => self.log.editor(Level::Info, text),
+            Message::Cargo(output) => {
+                if let Status::Running(progress) = &mut self.status {
+                    progress.cargo(&output);
+                }
+                if let CargoOutput::Line(text) = output {
+                    self.log.editor(Level::Info, text);
+                }
+            }
             Message::Diagnostic(text) => {
                 let level = if text.trim_start().starts_with("error") { Level::Error } else { Level::Warn };
                 for line in text.lines() {
@@ -333,7 +349,7 @@ impl Packaging {
             }
             Message::Done(Ok((dist_dir, summary))) => {
                 if let (Status::Running(progress), Some((root, configuration))) = (&self.status, self.timing.take()) {
-                    remember_time(&root, configuration, progress.since.elapsed());
+                    remember_times(&root, configuration, progress.estimate.times(progress.now()));
                 }
                 let title = trf("{name} is ready", &[("name", &self.name)]);
                 self.log.editor(Level::Info, summary.clone());
@@ -366,14 +382,6 @@ impl Packaging {
         }
     }
 
-    fn advance(&mut self, label: Option<SharedString>, done: f32) {
-        if let Status::Running(progress) = &mut self.status {
-            progress.advance(done);
-            if let Some(label) = label {
-                progress.step = label;
-            }
-        }
-    }
 }
 
 fn log(level: Level, text: String, cx: &mut App) {
@@ -621,31 +629,53 @@ impl Render for PackagingView {
 
 #[cfg(test)]
 mod tests {
-    use super::{blend, remaining};
-    use std::time::Duration;
+    use super::*;
 
-    #[test]
-    fn the_last_package_counts_most_at_the_start() {
-        let seconds = Duration::from_secs;
-        // Only the last package: 10 minutes, one has passed.
-        assert_eq!(blend(None, Some(seconds(600)), seconds(60), 0.), Some(seconds(540)));
-        // Halfway they are worth the same.
-        assert_eq!(blend(Some(seconds(100)), Some(seconds(600)), seconds(300), 0.5), Some(seconds(200)));
-        // This one already lasts longer than the last: only the progress counts.
-        assert_eq!(blend(Some(seconds(30)), Some(seconds(600)), seconds(700), 0.2), Some(seconds(30)));
-        assert_eq!(blend(None, None, seconds(5), 0.), None);
-        // Compilation already cached: at 90% after a few seconds a tenth of the last remains.
-        assert_eq!(blend(None, Some(seconds(460)), seconds(4), 0.9).map(|left| left.as_secs()), Some(46));
+    fn cargo(line: &str) -> CargoOutput {
+        CargoOutput::Line(line.to_owned())
     }
 
     #[test]
-    fn the_time_left_follows_what_is_done() {
-        let seconds = Duration::from_secs;
-        assert_eq!(remaining(seconds(60), 0.25), Some(seconds(180)));
-        // At the start there is nothing to estimate from.
-        assert_eq!(remaining(seconds(2), 0.25), None);
-        assert_eq!(remaining(seconds(60), 0.), None);
-        assert_eq!(remaining(seconds(60), 1.), Some(seconds(0)));
+    fn the_last_crate_is_a_step_of_its_own() {
+        let mut progress = Progress::new(Configuration::Shipping, None);
+        progress.step("building game/game");
+        progress.cargo(&CargoOutput::Units { done: 3, total: 1190 });
+        progress.cargo(&cargo("   Compiling bevy_ecs v0.20.1"));
+        progress.tick();
+        assert_eq!((progress.step.clone(), progress.left()), (tr("Compiling the game…"), None));
+        progress.cargo(&CargoOutput::Units { done: 1189, total: 1190 });
+        progress.tick();
+        assert_eq!(progress.step, tr("Optimizing the whole game…"));
+        assert!(progress.fraction < COMPILING);
+        progress.step("distribution folder");
+        progress.tick();
+        assert_eq!((progress.step.clone(), progress.fraction, progress.left()), (tr("Copying the game…"), COMPILING, None));
+    }
+
+    #[test]
+    fn a_step_without_an_end_says_how_long_it_has_been() {
+        let mut progress = Progress::new(Configuration::Shipping, None);
+        progress.step("building game/game");
+        progress.cargo(&CargoOutput::Units { done: 1189, total: 1190 });
+        assert_eq!(progress.left().as_deref(), Some("it is the longest step"));
+        progress.since = Instant::now().checked_sub(Duration::from_secs(390)).unwrap();
+        assert_eq!(progress.left().as_deref(), Some("6 min so far"));
+        // With the last package, when it ends.
+        let mut progress = Progress::new(Configuration::Shipping, Some(Times { total: 1118., program: Some(1110.), rest: 4. }));
+        progress.step("building game/game");
+        assert_eq!(progress.left().as_deref(), Some("about 19 min left"));
+        progress.cargo(&CargoOutput::Units { done: 1189, total: 1190 });
+        progress.since = Instant::now().checked_sub(Duration::from_secs(600)).unwrap();
+        assert_eq!(progress.left().as_deref(), Some("about 9 min left"));
+    }
+
+    #[test]
+    fn the_times_of_a_package_are_for_the_next_one() {
+        let root = std::env::temp_dir().join(format!("oxide-package-times-{}", std::process::id()));
+        let times = Times { total: 1970., program: Some(1125.), rest: 17. };
+        remember_times(&root, Configuration::Shipping, times);
+        assert_eq!((previous_times(&root, Configuration::Shipping), previous_times(&root, Configuration::Development)), (Some(times), None));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

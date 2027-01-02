@@ -792,6 +792,47 @@ fn point_light(
         rangeAttenuation * texture_sample;
 }
 
+/// Oxide: the side of a pixel of the view at `P`, in metres.
+@if(LIGHT_TEXTURES)
+fn pixel_size(P: vec3<f32>) -> f32 {
+    let clip_from_view = view_bindings::view.clip_from_view;
+    // At one metre from the eye, or anywhere in a view without perspective.
+    let size = 2.0 / (abs(clip_from_view[1][1]) * view_bindings::view.viewport.w) * exp2(view_bindings::view.mip_bias);
+    return size * select(distance(P, view_bindings::view.world_position), 1.0, clip_from_view[3].w == 1.0);
+}
+
+/// Oxide: how much of a spot light its picture lets through towards `P`, 1 for a light without
+/// one. The picture fills the cone: its sides touch the circle of the outer angle. `footprint` is
+/// how wide, in metres, the surface is that the answer is for: a picture seen from far away is
+/// read from a mip where that is a texel, when it has mips, or it would glitter.
+@if(LIGHT_TEXTURES)
+fn spot_light_picture(light_id: u32, P: vec3<f32>, footprint: f32) -> f32 {
+    let light = &view_bindings::clustered_lights.data[light_id];
+    if (*light).decal_index == 0xFFFFFFFFu {
+        return 1.0;
+    }
+    let decal = &view_bindings::clustered_decals.decals[(*light).decal_index];
+    let local_position = ((*decal).local_from_world * vec4(P, 1.0)).xyz;
+    // Behind the light there is none of it anyway.
+    if local_position.z >= 0.0 {
+        return 1.0;
+    }
+    // As who stands at the light sees it: the local +X of a light is their left, +Y their top.
+    let uv = local_position.xy / (local_position.z * (*light).spot_light_tan_angle) * 0.5 + 0.5;
+    let image_index = (*decal).base_color_texture_index;
+    let size = vec2<f32>(textureDimensions(view_bindings::clustered_decal_textures[image_index]));
+    let across = 2.0 * (*light).spot_light_tan_angle * distance(P, (*light).position_radius.xyz);
+    let texels = max(footprint * max(size.x, size.y) / max(across, 1e-6), 1.0);
+    // Half a texel in from the sides, so a sampler that repeats does not bring in the other one.
+    let side = min(0.5 * texels / size, vec2(0.5));
+    return textureSampleLevel(
+        view_bindings::clustered_decal_textures[image_index],
+        view_bindings::clustered_decal_sampler,
+        clamp(uv, side, 1.0 - side),
+        log2(texels)
+    ).r;
+}
+
 fn spot_light(
     light_id: u32,
     input: ptr<function, LightingInput>,
@@ -819,22 +860,9 @@ fn spot_light(
 
     var texture_sample = 1f;
 
-@if(LIGHT_TEXTURES)
-    if (*light).decal_index != 0xFFFFFFFFu {
-        let local_position = (view_bindings::clustered_decals.decals[(*light).decal_index].local_from_world *
-            vec4((*input).P, 1.0)).xyz;
-        if local_position.z < 0.0 {
-            let decal_uv = (local_position.xy / (local_position.z * (*light).spot_light_tan_angle)) * vec2(-0.5, 0.5) + 0.5;
-            let image_index = view_bindings::clustered_decals.decals[(*light).decal_index].base_color_texture_index;
-
-            texture_sample = textureSampleLevel(
-                view_bindings::clustered_decal_textures[image_index],
-                view_bindings::clustered_decal_sampler,
-                decal_uv,
-                0.0
-            ).r;
-        }
-    }
+    // Oxide: see `spot_light_picture`.
+    @if(LIGHT_TEXTURES)
+    texture_sample = spot_light_picture(light_id, (*input).P, pixel_size((*input).P));
 
     return point_light * spot_attenuation * texture_sample;
 }

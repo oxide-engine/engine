@@ -24,6 +24,8 @@ pub const FOG_VOLUME: &str = "bevy_light::volumetric::FogVolume";
 pub const DIRECTIONAL_LIGHT: &str = "bevy_light::directional_light::DirectionalLight";
 pub const POINT_LIGHT: &str = "bevy_light::point_light::PointLight";
 pub const SPOT_LIGHT: &str = "bevy_light::spot_light::SpotLight";
+/// The picture a spot light projects.
+pub const LIGHT_PATTERN: &str = "oxide_render::light_patterns::LightPattern";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BakeProbe {

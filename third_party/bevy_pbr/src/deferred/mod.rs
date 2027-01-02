@@ -322,6 +322,10 @@ impl SpecializedRenderPipeline for DeferredLightingLayout {
 
         if self.mesh_pipeline.clustered_decals_are_usable {
             shader_defs.push("CLUSTERED_DECALS_ARE_USABLE".into());
+            // Oxide: without the feature no material looks for decals.
+            if cfg!(feature = "pbr_clustered_decals") {
+                shader_defs.push("CLUSTERED_DECALS_IN_MATERIALS".into());
+            }
             if cfg!(feature = "pbr_light_textures") {
                 shader_defs.push("LIGHT_TEXTURES".into());
             }

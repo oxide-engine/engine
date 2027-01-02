@@ -436,7 +436,8 @@ struct LightSeen {
 impl LightSeen {
     /// Signature of the global light: if it clearly changes (light on, off, moved; sky), the
     /// cache restarts from zero in the same frame (§2.3.1, R06-16).
-    fn key(&mut self, lights: Option<&PatinaLights>, pre_exposure: f32) -> u64 {
+    /// `pictures` is the revision of those of the lights: the same picture may have another content.
+    fn key(&mut self, lights: Option<&PatinaLights>, pictures: u32, pre_exposure: f32) -> u64 {
         if let Some(lights) = lights
             && !lights.same_global_light(&self.lights)
         {
@@ -444,7 +445,7 @@ impl LightSeen {
             self.times += 1;
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (pre_exposure.to_bits(), self.times).hash(&mut hasher);
+        (pre_exposure.to_bits(), pictures, self.times).hash(&mut hasher);
         hasher.finish()
     }
 }
@@ -454,6 +455,7 @@ fn prepare_radiance_cache(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     lights: Option<Res<PatinaLights>>,
+    pictures: Option<Res<super::light_pictures::LightPictures>>,
     settings: Option<Res<PatinaSettings>>,
     hardware: Option<Res<HardwareRtStatus>>,
     active: Option<Res<ActiveVisualization>>,
@@ -463,7 +465,7 @@ fn prepare_radiance_cache(
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let enabled_setting = settings.as_ref().is_none_or(|s| s.radiance_cache);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
-    let key = light.key(lights.as_deref(), pre_exposure);
+    let key = light.key(lights.as_deref(), pictures.map_or(0, |pictures| pictures.revision), pre_exposure);
     // Ray queries also need the TLAS and the pipeline: if they are missing at the
     // time of the dispatch, the variant without RT ignores the flag.
     let hardware_rt = hardware.as_ref().is_some_and(|h| h.mode(settings.as_deref(), active.and_then(|a| a.0)) == 1);
@@ -703,14 +705,15 @@ mod tests {
         let mut light = LightSeen::default();
         let day = PatinaLights { sky: [1.0, 1.0, 1.0, 0.0], ..default() };
         let dusk = PatinaLights { sky: [0.2, 0.1, 0.1, 0.0], ..default() };
-        let first = light.key(Some(&day), 0.5);
-        assert_eq!(light.key(Some(&day), 0.5), first);
-        assert_ne!(light.key(Some(&day), 0.25), first);
-        let later = light.key(Some(&dusk), 0.5);
+        let first = light.key(Some(&day), 0, 0.5);
+        assert_eq!(light.key(Some(&day), 0, 0.5), first);
+        assert_ne!(light.key(Some(&day), 0, 0.25), first);
+        assert_ne!(light.key(Some(&day), 1, 0.5), first, "a picture with another content");
+        let later = light.key(Some(&dusk), 0, 0.5);
         assert_ne!(later, first);
         // The caches hold the light of the dusk now: back to the day is a change too.
-        assert_ne!(light.key(Some(&day), 0.5), first);
-        assert_ne!(light.key(Some(&day), 0.5), later);
+        assert_ne!(light.key(Some(&day), 0, 0.5), first);
+        assert_ne!(light.key(Some(&day), 0, 0.5), later);
     }
 
     fn probe_center(origin: Vec3, level: usize, coord: Vec3) -> Vec3 {
