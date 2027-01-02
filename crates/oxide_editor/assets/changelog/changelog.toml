@@ -10,6 +10,53 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2027-01-02"
+title = "Light in the shade, and fewer surprises"
+summary = "The bounced light reaches places that were black, FSR 3.1 joins the ways to draw fewer pixels, and a long list of crashes and flashes is gone."
+also = [
+    "+ A project says its console variables for each quality level: Project Settings > Quality.",
+    "+ place_body, and Physics.place in scripts, put a body somewhere else at rest: a respawn, a car back on its wheels.",
+    "Metal seen in a reflection has its colour: it was black.",
+    "The sun that bounces is the one you see, redder and weaker as it goes down.",
+    "Packaging says an honest time, and its bar moves during the last step.",
+    "Depth of field and motion blur work with TSR and FSR, and the viewport draws the picture the way the game does.",
+    "After a cut from one camera to another nothing is left of the first one.",
+]
+fixed = [
+    "The game no longer freezes for good while a level loads, or while new meshes come with ray tracing on.",
+    "Turning ray tracing on during play no longer closes the game.",
+    "Stop, or a level that goes away, no longer closes the game now and then.",
+    "An error of the graphics card leaves a report and a message: the game closed without a word, or stayed still for ever.",
+    "An object that appears no longer flashes for a frame in the middle of the level, black in the reflections.",
+    "The sky in reflections no longer goes black when a render setting changes.",
+    "Black spots no longer stay in the reflections of a room with a lamp at the height of a beam.",
+    "Hundreds of bodies that stand still no longer make the shadows of what moves coarse.",
+    "A vehicle the game puts somewhere else while it turns is no longer thrown into the air.",
+]
+
+[[release.highlight]]
+title = "The shade is no longer black"
+text = "A cube stretched into a wall or a roof took the sun away from the bounced light of the whole level, and the ground far from the camera had none. Rooms of simple shapes, porches and distant fields are lit as they should be: if you had turned lights up to make up for it, turn them down."
+media = "shade.webp"
+docs = "rendering/patina"
+
+[[release.highlight]]
+title = "Patterns in spot lights"
+text = "Give a spot light a picture and its light takes that shape: a window, the leaves of a tree, a headlight on the road. Details, Light Pattern, and choose a texture; the bounced light and the fog follow it."
+media = "light-pattern.webp"
+docs = "rendering/overview"
+
+[[release.highlight]]
+title = "FSR 3.1"
+text = "AMD's temporal upscaling, on every graphics card, is a choice beside TSR in the antialiasing of the level and of the viewport: sharper on grass and leaves, a little heavier. Try both on your scene."
+docs = "rendering/overview"
+
+[[release.highlight]]
+title = "Characters that touch the ground"
+text = "In the shade, where the sun makes no shadow, a character now darkens the floor and the walls next to it, and the shadow follows every limb."
+docs = "rendering/patina"
+
+[[release]]
 date = "2027-01-01"
 title = "A new Mannequin, and previews that flow"
 summary = "The character of the templates has a new body, the animation preview turns at the rate of your monitor, and keys and clicks go where you expect them."
