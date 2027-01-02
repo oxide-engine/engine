@@ -8,10 +8,11 @@
 //! Every field of a supported type ([`CvarKind`]) becomes a variable
 //! `prefix.field`; nested structs add a level. Per-field options
 //! with reflect attributes: [`CvarRange`], [`CvarFlags`],
-//! [`CvarHelp`] (text in English, like the editor UI), [`CvarName`], [`CvarSkip`]. The options of a struct field also apply to
+//! [`CvarHelp`] (text in English, like the editor UI), [`CvarName`], [`CvarSkip`],
+//! [`CvarZeroIsNoLimit`]. The options of a struct field also apply to
 //! the fields inside it.
 
-use crate::registry::{CvarAccess, CvarDesc, CvarFlags, CvarHelp, CvarName, CvarSkip, register_cvar};
+use crate::registry::{CvarAccess, CvarDesc, CvarFlags, CvarHelp, CvarName, CvarSkip, CvarZeroIsNoLimit, register_cvar};
 use crate::value::{CvarKind, CvarRange, CvarValue};
 use bevy::ecs::component::{Component, Mutable};
 use bevy::prelude::*;
@@ -100,6 +101,7 @@ fn collect<'a>(
                     kind,
                     flags,
                     range: attributes.get::<CvarRange>().copied(),
+                    zero_is_no_limit: attributes.contains::<CvarZeroIsNoLimit>(),
                 },
             });
         } else if let TypeInfo::Struct(inner) = info {

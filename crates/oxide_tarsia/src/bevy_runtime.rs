@@ -919,6 +919,7 @@ pub fn register_tarsia_cvars(world: &mut World) {
                     kind,
                     flags: CvarFlags::GAMEPLAY,
                     range: field.range.map(|(mn, mx)| CvarRange::new(mn as f64, mx as f64)),
+                    zero_is_no_limit: false,
                 };
                 to_register.push((
                     desc,

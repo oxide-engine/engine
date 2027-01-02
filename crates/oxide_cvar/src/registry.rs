@@ -100,6 +100,13 @@ pub struct CvarHelp(pub &'static str);
 #[derive(Reflect, Clone, Copy, Debug)]
 pub struct CvarName(pub &'static str);
 
+/// Says that 0 is no limit at all, and not the least the variable can be:
+/// `#[reflect(@CvarZeroIsNoLimit)]` on a distance whose 0 is as far as it goes. A quality level
+/// then does not take it for lighter than the distance it would write
+/// (`scalability_groups` of the renderer).
+#[derive(Reflect, Clone, Copy, Debug)]
+pub struct CvarZeroIsNoLimit;
+
 /// Excludes a field from the console variables: `#[reflect(@CvarSkip)]`.
 #[derive(Reflect, Clone, Copy, Debug)]
 pub struct CvarSkip;
@@ -119,6 +126,8 @@ pub struct CvarDesc {
     pub kind: CvarKind,
     pub flags: CvarFlags,
     pub range: Option<CvarRange>,
+    /// See [`CvarZeroIsNoLimit`].
+    pub zero_is_no_limit: bool,
 }
 
 struct Entry {
@@ -278,6 +287,16 @@ impl CvarRegistry {
     /// The type of a variable.
     pub fn kind(&self, name: &str) -> Option<&CvarKind> {
         Some(&self.entries[*self.index.get(&normalize(name))?].desc.kind)
+    }
+
+    /// Whether 0 is no limit for a variable ([`CvarZeroIsNoLimit`]).
+    pub fn zero_is_no_limit(&self, name: &str) -> bool {
+        self.index.get(&normalize(name)).is_some_and(|slot| self.entries[*slot].desc.zero_is_no_limit)
+    }
+
+    /// The limits of a variable.
+    pub fn range(&self, name: &str) -> Option<CvarRange> {
+        self.entries[*self.index.get(&normalize(name))?].desc.range
     }
 
     pub fn is_started(&self) -> bool {
