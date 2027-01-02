@@ -293,6 +293,12 @@ Both read `oxide.render.state` at intervals. The "pinned" inspector is the `Deta
 
 Values are changed with `entity.set_field` (e.g. `component=oxide_render::settings::RenderSettings path=.bloom.enabled value=true`).
 
+## Meshes that are only on the graphics card
+
+A mesh made with `RenderAssetUsages::RENDER_WORLD` alone has no data in the main world after its first frame: hardware
+rays, effects on its surface, virtual geometry made during play and the navigation map leave it out. The log says it once
+for the rays.
+
 ## Checks
 
 In the editor (port 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):
@@ -312,7 +318,7 @@ In the editor (port 17821, control API: `component.add`, `entity.set_field`, `ed
 | Scene saved and reloaded | settings and fog box come back; the internal planet is not saved |
 | Sponza (Facet + Patina, game in release), global settings | post-processing, fog and sky without errors (`docs/rendering/sponza-impostazioni.png`) |
 | Sandbox: color-only forward decal; probe with bake | the decal on the floor; after the bake the cube's ambient light changes (`docs/rendering/sandbox-decal-probe.png`) |
-| FacetTest (Megascans): bake of a 256² probe | 3 MiB KTX2 in `Content/probes`; continuous faces along the edges, sky at the top and ground at the bottom (`docs/rendering/probe-cubemap.png`); after the import and the scene reload Bevy generates the filtered map from the file |
+| FacetTest (scanned rocks): bake of a 256² probe | 3 MiB KTX2 in `Content/probes`; continuous faces along the edges, sky at the top and ground at the bottom (`docs/rendering/probe-cubemap.png`); after the import and the scene reload Bevy generates the filtered map from the file |
 | Sponza: forward decal with a Content texture | on the floor |
 | `facet_demo --facet-deferred --decal` | the decal on the Facet sphere, cut where there is no surface (`docs/rendering/decal-su-facet.png`) |
 | New project from the template (`oxide new`), opened in the editor | the cube with the Content shader's stripes, in deferred; saving `pulse.wesl` with red stripes changes it at once, without restarting the game (`docs/rendering/materiale-custom-hot-reload.png`) |

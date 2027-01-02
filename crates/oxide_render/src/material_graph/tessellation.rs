@@ -598,10 +598,10 @@ fn subdivided_around(mesh: &Mesh, edge: f32, margin: f32, around: Option<&Around
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
         return Err("not a triangle list".to_owned());
     }
+    let attributes = mesh.try_attributes().map_err(|_| "kept only on the GPU".to_owned())?;
     if mesh.has_morph_targets() {
         return Err("it has morph targets".to_owned());
     }
-    let attributes = mesh.try_attributes().map_err(|_| "kept only on the GPU".to_owned())?;
     let mut positions = Vec::new();
     let mut channels = Vec::new();
     let mut layout = Vec::new();

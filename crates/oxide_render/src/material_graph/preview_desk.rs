@@ -170,7 +170,7 @@ impl PreviewDesk<'_, '_> {
                 .preview
                 .subject()
                 .and_then(|subject| self.subjects.get(subject).ok())
-                .and_then(|mesh| self.meshes.get(mesh)?.indices())
+                .and_then(|mesh| self.meshes.get(mesh)?.try_indices().ok())
                 .map(|indices| (indices.len() / 3) as u64),
         };
         Ok(reply)
