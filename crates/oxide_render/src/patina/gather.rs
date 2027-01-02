@@ -8,7 +8,7 @@
 //! to the scene after Bevy's direct light.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
@@ -38,6 +38,7 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 use oxide_protocol::visualization::Visualization;
 
+use super::body_shadows::ViewBodyShadows;
 use super::core::units;
 use super::lighting::PatinaLights;
 use super::hardware_rt::{HardwareRtInUse, HardwareRtStatus};
@@ -100,7 +101,7 @@ struct GpuOcclusionParams {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuCompositeParams {
     /// x: split screen; y: the view has the short-range occlusion; z: the gather has lit
-    /// this view.
+    /// this view; w: the view has the shadow of the characters.
     flags: [u32; 4],
     /// x: pre-exposure; y: maximum roughness with traced reflections; z: intensity
     /// of the view's environment map (0: none).
@@ -145,6 +146,9 @@ pub struct GatherTextures {
     /// decals on it ([`ViewSurfaceLight`]).
     surface_light: (Texture, TextureView),
     frame: AtomicU32,
+    /// Where the last frame left the light of the screen probes: 0 nowhere (Low quality traces
+    /// none), 1 in `sh_buffer`, 2 in `sh_filtered`.
+    probes_lit: AtomicU8,
 }
 
 impl GatherTextures {
@@ -155,6 +159,30 @@ impl GatherTextures {
 
     pub fn probe_buffer(&self) -> &Buffer {
         &self.probe_buffer
+    }
+
+    /// The light of the screen probes after the spatial filter, if they were traced.
+    pub(super) fn light_of_probes(&self) -> Option<&Buffer> {
+        match self.probes_lit.load(Ordering::Relaxed) {
+            0 => None,
+            1 => Some(&self.sh_buffer),
+            _ => Some(&self.sh_filtered),
+        }
+    }
+
+    /// Screen probes per axis.
+    pub(super) fn probes(&self) -> UVec2 {
+        self.probes
+    }
+
+    /// The same for a view of this size.
+    pub(super) fn probes_of(size: UVec2) -> UVec2 {
+        UVec2::new(size.x.div_ceil(PROBE_TILE), size.y.div_ceil(PROBE_TILE))
+    }
+
+    /// How many times the gather has lit this view.
+    pub(super) fn frame(&self) -> u32 {
+        self.frame.load(Ordering::Relaxed)
     }
 
     /// The reflections of this frame (after the accumulation and the spatial filter).
@@ -529,6 +557,8 @@ pub(super) fn init_gather(
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 // The light of the surfaces, for the decals on them.
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                // The shadow of the characters.
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -605,11 +635,11 @@ pub(super) fn init_gather(
     });
 }
 
-fn storage_texture(device: &RenderDevice, label: &'static str, size: UVec2) -> (Texture, TextureView) {
+pub(super) fn storage_texture(device: &RenderDevice, label: &'static str, size: UVec2) -> (Texture, TextureView) {
     storage_texture_with(device, label, size, TextureFormat::Rgba16Float)
 }
 
-fn storage_texture_with(
+pub(super) fn storage_texture_with(
     device: &RenderDevice,
     label: &'static str,
     size: UVec2,
@@ -663,7 +693,7 @@ fn prepare_gather(
         if existing.is_some_and(|g| g.size == size) {
             continue;
         }
-        let probes = UVec2::new(size.x.div_ceil(PROBE_TILE), size.y.div_ceil(PROBE_TILE));
+        let probes = GatherTextures::probes_of(size);
         let count = (probes.x * probes.y) as u64;
         let buffer = |label: &'static str, bytes: u64| {
             device.create_buffer(&BufferDescriptor { label: Some(label), size: bytes, usage: BufferUsages::STORAGE, mapped_at_creation: false })
@@ -703,6 +733,7 @@ fn prepare_gather(
             occlusion_drawn: AtomicBool::new(false),
             surface_light,
             frame: AtomicU32::new(0),
+            probes_lit: AtomicU8::new(0),
         });
     }
 }
@@ -838,6 +869,8 @@ pub(crate) fn patina_gather(
     let filter_group = |pass: u32| if pass % 2 == 0 { &bind_group } else { swapped_group.as_ref().expect("filter passes > 0") };
     // After an odd number of passes the result is in `sh_filtered`.
     let integrate_group = if filter_passes % 2 == 1 { filter_group(1) } else { &bind_group };
+    let probes_lit = if quality == PatinaQuality::Low { 0 } else { 1 + (filter_passes % 2) as u8 };
+    gather.probes_lit.store(probes_lit, Ordering::Relaxed);
     let size = gather.size;
     // Radiance cache: the update between placement and the trace of the screen probes,
     // the lookup (group 4) in the trace.
@@ -1139,6 +1172,7 @@ pub(crate) fn patina_composite(
         Option<&RenderEnvironmentMap>,
         &ExtractedView,
         Has<ShortRangeOcclusion>,
+        Option<&ViewBodyShadows>,
     )>,
     pipelines: Option<Res<GatherPipelines>>,
     mut composite_pipelines: ResMut<CompositePipelines>,
@@ -1152,7 +1186,8 @@ pub(crate) fn patina_composite(
     fallback: Res<FallbackImage>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, gather, patina, environment, extracted, occlusion) = view.into_inner();
+    let (target, prepass, view_offset, gather, patina, environment, extracted, occlusion, bodies) = view.into_inner();
+    let bodies = bodies.and_then(ViewBodyShadows::drawn);
     // The map of a view whose environment lighting was turned off stays on it: the key
     // of the view says whether Bevy would light with one (as for `scene_sky`).
     let environment = environment
@@ -1196,7 +1231,7 @@ pub(crate) fn patina_composite(
     let lit = gather.frame.load(Ordering::Relaxed) > 0;
     let sky_intensity = environment.filter(|_| table.is_some()).map(|env| env.intensity).unwrap_or(0.0);
     let params = GpuCompositeParams {
-        flags: [compare as u32, (occlusion && gather.occlusion_drawn.load(Ordering::Relaxed)) as u32, lit as u32, 0],
+        flags: [compare as u32, (occlusion && gather.occlusion_drawn.load(Ordering::Relaxed)) as u32, lit as u32, bodies.is_some() as u32],
         values: [pre_exposure, max_roughness, sky_intensity, patina.sky_leaking.clamp(0.0, 1.0)],
         environment_rotation: environment.map(|env| env.rotation.inverse()).unwrap_or(Quat::IDENTITY).into(),
     };
@@ -1226,6 +1261,7 @@ pub(crate) fn patina_composite(
             table.map(|table| &table.texture_view).unwrap_or(&fallback.d2.texture_view),
             &gather.occlusion.1,
             &gather.surface_light.1,
+            bodies.unwrap_or(&fallback.d2.texture_view),
         )),
     );
     let diagnostics = ctx.diagnostic_recorder();
@@ -1320,5 +1356,64 @@ mod tests {
             assert!(!source.contains("params.sky.rgb"), "{name}: the ambient light is part of `sky_light`");
             assert!(!source.contains("environment_irradiance"), "{name}: the cache has the sky");
         }
+    }
+
+    /// What goes into an average over the frames passes from `storable`, and so does the light
+    /// of every ray before it is added to the others: a texel that is not a number would stay
+    /// there, and spread (#237).
+    #[test]
+    fn nothing_that_is_not_a_number_enters_a_history() {
+        let gather = include_str!("shaders/gather.wesl");
+        let reflections = include_str!("shaders/reflections.wesl");
+        let radiance_cache = include_str!("shaders/radiance_cache.wesl");
+        let lighting = include_str!("shaders/lighting.wesl");
+        let volume = include_str!("shaders/translucency_volume.wesl");
+        for (name, source, kept) in [
+            ("gather", gather, &["history_out", "frames_out"][..]),
+            ("reflections", reflections, &["history_out", "frames_out"]),
+            ("radiance_cache", radiance_cache, &["filtered_out"]),
+            ("lighting", lighting, &["direct_out", "final_out"]),
+            ("translucency_volume", volume, &[]),
+        ] {
+            for texture in kept {
+                let writes: Vec<&str> = source.lines().filter(|line| line.contains(&format!("textureStore({texture}, "))).collect();
+                assert!(writes.iter().any(|line| line.contains("storable(")), "{name}: {texture}");
+                for write in writes {
+                    assert!(write.contains("storable(") || write.contains("vec4(0.0))"), "{name}: {write}");
+                }
+            }
+            let rays = source.matches("let peak = ").count();
+            let guarded = source.matches("storable(vec4(radiance, 0.0)).rgb;").count()
+                + source.matches("storable(trace_radiance(").count()
+                + source.matches("storable(vec4(froxel_ray(").count();
+            assert_eq!((rays, guarded), (1, 1), "{name}: a ray whose light is limited");
+            assert!(!source.contains("radiance == radiance"), "{name}: a compiler may take it for true");
+            // The parser of WESL is stricter than the one of naga.
+            if let Err(error) = wgsl_parse::parse_str(source) {
+                panic!("{name}: {error}");
+            }
+        }
+    }
+
+    /// The function itself is a shader, and does this.
+    #[test]
+    fn what_is_stored_is_a_number_a_half_float_holds() {
+        let scene = include_str!("shaders/sdf_scene.wesl").replace("\r\n", "\n");
+        let from = scene.find("fn storable(").unwrap();
+        let function = &scene[from..from + scene[from..].find("\n}\n").unwrap() + 3];
+        let module = naga::front::wgsl::parse_str(function).unwrap_or_else(|error| panic!("{}", error.emit_to_string(function)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+        let upscale = include_str!("../temporal_upscale.wesl");
+        for test in ["& vec4(0x7FFFFFFFu)) <= vec4(0x7F800000u)", "vec4(65000.0)"] {
+            assert!(function.contains(test), "{test}");
+            assert!(upscale.contains(&test.replace("vec4", "vec3")), "{test}");
+        }
+        let storable = |value: f32| if value.to_bits() & 0x7FFF_FFFF <= 0x7F80_0000 { value.clamp(0.0, 65000.0) } else { 0.0 };
+        for nothing in [f32::NAN, -f32::NAN, f32::NEG_INFINITY, -1.0, -0.0, 0.0] {
+            assert_eq!(storable(nothing), 0.0, "{nothing}");
+        }
+        assert_eq!((storable(f32::INFINITY), storable(1e9), storable(3.5)), (65000.0, 65000.0, 3.5));
+        // The largest half float is 65504: what is stored never rounds to infinity.
+        assert!(storable(f32::MAX) < 65504.0);
     }
 }

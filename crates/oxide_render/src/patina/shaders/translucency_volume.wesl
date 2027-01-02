@@ -5,7 +5,7 @@
 // luminance (xyz) are stored, with the reprojected temporal accumulation (history 0.9).
 
 import bevy_render::view::View;
-import package::patina::shaders::sdf_scene::{trace_global_sdf, shade_global_hit};
+import package::patina::shaders::sdf_scene::{trace_global_sdf, shade_global_hit, storable};
 import package::patina::shaders::radiance_cache_lookup::{
     radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache,
 };
@@ -106,7 +106,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var i = 0u; i < 9u; i++) {
             let cell = vec2(f32(i % 3u), f32(i / 3u));
             let dir = rc_square_to_sphere((cell + direction_jitter) / 3.0);
-            var radiance = froxel_ray(p, dir);
+            var radiance = storable(vec4(froxel_ray(p, dir), 0.0)).rgb;
             let peak = max(max(radiance.r, radiance.g), radiance.b);
             radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
             ambient += radiance / 9.0;

@@ -1401,6 +1401,8 @@ impl crate::Device for super::Device {
             counters: Arc::clone(&self.counters),
             current_pipeline_is_multiview: false,
             resets: 0,
+            marks: Vec::new(),
+            marked: None,
         })
     }
 
@@ -2574,10 +2576,15 @@ impl crate::Device for super::Device {
         &self,
         fence: &super::Fence,
     ) -> Result<crate::FenceValue, crate::DeviceError> {
-        fence.get_latest(
+        let latest = fence.get_latest(
             &self.shared.raw,
             self.shared.extension_fns.timeline_semaphore.as_ref(),
-        )
+        );
+        // Oxide: see `checkpoints`.
+        if matches!(latest, Err(crate::DeviceError::Lost)) {
+            self.shared.checkpoints.tell(self.shared.raw_queue);
+        }
+        latest
     }
     unsafe fn wait(
         &self,
@@ -3069,7 +3076,7 @@ impl super::DeviceShared {
                 match result {
                     Ok(()) => Ok(true),
                     Err(vk::Result::TIMEOUT) => Ok(false),
-                    Err(other) => Err(super::map_host_device_oom_and_lost_err(other)),
+                    Err(other) => Err(self.map_lost_err(other)),
                 }
             }
             super::Fence::FencePool(ref pool) => {
@@ -3096,7 +3103,7 @@ impl super::DeviceShared {
                             } {
                                 Ok(()) => Ok(true),
                                 Err(vk::Result::TIMEOUT) => Ok(false),
-                                Err(other) => Err(super::map_host_device_oom_and_lost_err(other)),
+                                Err(other) => Err(self.map_lost_err(other)),
                             }
                         }
                         None => {

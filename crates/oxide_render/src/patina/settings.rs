@@ -27,7 +27,7 @@ pub struct Patina {
     /// Maximum ray distance, in metres (post-process `MaxTraceDistance`,
     /// scaled by `gi.TraceDistanceScale`).
     pub max_trace_distance: f32,
-    /// Detail of the proxy scene (post-process `LumenSceneDetail`), clamped to [0.125, 8].
+    /// Detail of the proxy scene (post-process), clamped to [0.125, 8].
     pub scene_detail: f32,
     /// Update speed of the cache light (post-process), clamped to [0.5, 16].
     pub scene_lighting_update_speed: f32,
@@ -205,6 +205,13 @@ pub struct PatinaSettings {
         @CvarHelp("How much of the light of the sky gets through the crown of a tree to what is under it (0: the crowns are solid).")
     )]
     pub crown_openness: f32,
+    /// How much of the shadow that the characters leave in the indirect light there is, 0 to 1
+    /// (see [`super::body_shadows`]). 0 turns it off, and then it costs nothing.
+    #[reflect(
+        @CvarRange::new(0.0, 1.0),
+        @CvarHelp("Strength of the soft shadow of characters in the indirect light, on the ground, on walls and on each other (0 is off).")
+    )]
+    pub character_shadows: f32,
     /// Ceiling of the folder where the distance fields of the meshes are kept from one run to
     /// the next, in MiB: beyond it, those that no game read for longest go away. All the games
     /// of the user share it. 0 keeps nothing, and every run makes its fields again.
@@ -231,6 +238,7 @@ impl Default for PatinaSettings {
             reflections_denoise: 1.0,
             foliage_rt_distance: 70.0,
             foliage_rt_max_instances: 96,
+            character_shadows: 1.0,
             saved_fields_mib: 2048,
         }
     }

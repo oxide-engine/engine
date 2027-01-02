@@ -15,4 +15,7 @@ pub(crate) fn is_pending() -> bool {
 pub fn wait() {}
 
 #[inline]
+pub(crate) fn settle() {}
+
+#[inline]
 pub(crate) fn wait_for_the_driver() {}

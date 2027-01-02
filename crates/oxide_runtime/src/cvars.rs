@@ -2,7 +2,8 @@
 //!
 //! At startup these come in, from the lowest priority: `[cvars]` of the project file (in a
 //! shipped game, the copy in its archive), `Saved/cvars.toml` of the project, `--set name=value` from the command
-//! line. A broken file, an unknown name or a wrong value end up
+//! line. What the project says for each quality level (`[scalability.ultra]`) goes to the
+//! quality groups of the renderer, which apply it. A broken file, an unknown name or a wrong value end up
 //! in the log: the game starts anyway. See `docs/console-variables.md`.
 
 use crate::assets::{PACK_ARG, PROJECT_ARG, ProjectAssets};
@@ -10,7 +11,7 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_cvar::{CvarKind, CvarPlugin, CvarSource, cvar_info, format_cvar_list, list_cvars, preset_cvar, reset_cvar, set_cvar};
 use oxide_project::Project;
-use oxide_project::cvars::{CvarFileKind, flatten, read_file, write_value};
+use oxide_project::cvars::{CvarFileKind, LevelValues, flatten, read_file, write_value};
 use oxide_protocol::cvar::methods;
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params};
 use serde_json::{Value, json};
@@ -77,13 +78,14 @@ fn is_shipping(profile: Option<&str>) -> bool {
     profile == Some("dist")
 }
 
-/// Startup values: `[cvars]` of the project or `packed` in the archive of a shipped game,
-/// `Saved/cvars.toml`, `--set`.
+/// Startup values: `[cvars]` and `[scalability.*]` of the project or `packed` in the archive of
+/// a shipped game, `Saved/cvars.toml`, `--set`.
 /// Every problem ends up in the log; nothing blocks the start.
-pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, packed: Vec<(String, String)>, args: Vec<String>) {
+pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, (packed, mut levels): (Vec<(String, String)>, LevelValues), args: Vec<String>) {
     let mut startup: Vec<_> = packed.into_iter().map(|(name, value)| (name, value, CvarSource::Project)).collect();
     if let Some(project) = project {
         startup.extend(flatten(&project.config.cvars).into_iter().map(|(name, value)| (name, value, CvarSource::Project)));
+        levels = project.config.scalability.flatten();
         let user = project.user_cvars_file();
         match read_file(&user) {
             Ok(values) => startup.extend(values.into_iter().map(|(name, value)| (name, value, CvarSource::User))),
@@ -93,6 +95,11 @@ pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, 
     } else {
         world.init_resource::<CvarFiles>();
     }
+    #[cfg(feature = "render")]
+    world.insert_resource(oxide_render::scalability_groups::ProjectLevels(levels));
+    // Without a renderer there are no quality levels.
+    #[cfg(not(feature = "render"))]
+    drop(levels);
     startup.extend(oxide_cvar::parse_set_args(args).into_iter().map(|(name, value)| (name, value, CvarSource::CommandLine)));
     for (name, value, source) in startup {
         if let Err(err) = preset_cvar(world, &name, &value, source) {
@@ -244,7 +251,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(CvarPlugin);
         let packed = packed.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
-        load_startup_values(app.world_mut(), project, packed, args.iter().map(|a| a.to_string()).collect());
+        load_startup_values(app.world_mut(), project, (packed, default()), args.iter().map(|a| a.to_string()).collect());
         app.register_cvars::<Sample>("t");
         app
     }
@@ -263,6 +270,24 @@ enabled = false").unwrap();
         assert_eq!(*sample, Sample { enabled: true, scale: 3.0 });
         assert_eq!(cvar_info(app.world(), "t.scale").unwrap().source, CvarSource::User);
         assert_eq!(cvar_info(app.world(), "t.enabled").unwrap().source, CvarSource::CommandLine);
+        std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    /// From the project file while it is made, from the archive when it is shipped: the same.
+    #[cfg(feature = "render")]
+    #[test]
+    fn the_values_of_each_quality_level_reach_the_renderer() {
+        use oxide_render::scalability_groups::ProjectLevels;
+        let mut project = temp_project("levels");
+        *project.config.scalability.get_mut("ultra").unwrap() = toml::from_str("\"t.scale\" = 2.0").unwrap();
+        let making = app(Some(&project), &[]);
+        let index = oxide_project::pack::PackIndex::of(&project.config);
+        let mut shipped = App::new();
+        shipped.add_plugins(CvarPlugin);
+        load_startup_values(shipped.world_mut(), None, (index.cvars, index.scalability), vec![]);
+        let wanted = ProjectLevels([vec![], vec![], vec![], vec![("t.scale".to_owned(), "2.0".to_owned())]]);
+        assert_eq!(*making.world().resource::<ProjectLevels>(), wanted);
+        assert_eq!(*shipped.world().resource::<ProjectLevels>(), wanted);
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 

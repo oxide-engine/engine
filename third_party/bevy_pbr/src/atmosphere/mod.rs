@@ -76,8 +76,10 @@ use bevy_shader::load_shader_library;
 use environment::{
     atmosphere_environment, init_atmosphere_probe_layout, init_atmosphere_probe_pipeline,
     on_insert_atmosphere_environment_map_light, on_remove_atmosphere_environment_map_light,
-    prepare_atmosphere_probe_bind_groups, prepare_probe_textures, AtmosphereEnvironmentMap,
+    prepare_atmosphere_probe_bind_groups, prepare_probe_textures,
 };
+// Oxide: public, for who has the map of a camera take the tables of the sky again.
+pub use environment::AtmosphereEnvironmentMap;
 use node::{atmosphere_luts, render_sky};
 use resources::{
     prepare_atmosphere_transforms, prepare_atmosphere_uniforms, queue_render_sky_pipelines,

@@ -153,6 +153,8 @@ pub(crate) struct VirtualSun {
     /// The squares over the old pages still to draw again in this round, how many it had,
     /// and the frame the last of them was drawn in.
     round: (VecDeque<Square>, usize, u32),
+    /// Since this frame more changed than could be followed: only a whole round makes up for it.
+    lost: Option<u32>,
 }
 
 impl VirtualSun {
@@ -396,6 +398,8 @@ pub(crate) fn place_squares(
         *sun = default();
         if let Some(meshes) = &mut moving_meshes {
             (meshes.stale, meshes.sent) = default();
+            // Nothing is kept, and what comes is drawn with everything in it.
+            meshes.caught_up = true;
         }
         return;
     };
@@ -461,6 +465,7 @@ pub(crate) fn place_squares(
         sun.changed.retain(|change| !known(change));
         if changes.len() > MOST_CHANGES {
             everywhere = true;
+            sun.lost = Some(serial);
         } else if !changes.is_empty() {
             let pages = changed_pages(&levels, &sun.on_screen, &changes);
             let squares = squares_over(&pages, square_pages);
@@ -475,6 +480,11 @@ pub(crate) fn place_squares(
         sun.changed.clear();
         sun.next.clear();
         everywhere = true;
+        sun.lost = Some(serial);
+    }
+    // A frame that knew of it has no old page on screen any more.
+    if sun.lost.is_some_and(|lost| sun.waiting.0.wrapping_sub(lost) as i32 > 0) && sun.old.is_empty() && sun.round.0.is_empty() {
+        sun.lost = None;
     }
     let known = sun.waiting.0;
     sun.asked.retain(|(asked, _)| serial.wrapping_sub(*asked) < PATIENCE && known.wrapping_sub(*asked) > u32::MAX / 2);
@@ -519,6 +529,9 @@ pub(crate) fn place_squares(
         if !again.contains(&square) {
             again.push(square);
         }
+    }
+    if let Some(meshes) = &mut moving_meshes {
+        meshes.caught_up = sun.changed.is_empty() && sun.next.is_empty() && sun.lost.is_none();
     }
     let mut squares = plan(&sun.waiting.1, &skip, most - again.len(), square_pages);
     sun.asked.extend(squares.iter().map(|square| (serial, *square)));

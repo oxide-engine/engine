@@ -1833,7 +1833,7 @@ pub mod methods {
         (PROJECT_README_OPEN, r#"{ "open"?: bool }"#),
         (PROJECT_SETTINGS, "{}"),
         (PROJECT_SET, r#"{ "key": "<table>.<name>", "value": any | null (default) }"#),
-        (PROJECT_SETTINGS_OPEN, r#"{ "open"?: bool, "section"?: "game" | "project" | "packaging" | "import" }"#),
+        (PROJECT_SETTINGS_OPEN, r#"{ "open"?: bool, "section"?: "game" | "project" | "quality" | "packaging" | "import" }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "template"?: <id from project.templates>, "force"?: bool }"#),
         (PROJECT_TEMPLATES, "{}"),
         (PROJECT_BROWSER, r#"{ "template"?: <id>, "name"?: string, "location"?: <folder> }"#),

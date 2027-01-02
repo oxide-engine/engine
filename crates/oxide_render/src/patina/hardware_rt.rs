@@ -13,6 +13,8 @@
 //!   single neutral material: the light of the hits comes from the surface cache, so
 //!   Solari needs neither the textures nor the emissive meshes as lights (with the 10k
 //!   candles of Sponza the frame froze).
+//! - A mesh with a skin has no copy, which would be in its pose at rest: see
+//!   [`super::scene::KeepsItsShape`].
 //! - Solari does not look at visibility: the child has the `RaytracingMesh3d` only
 //!   while the entity is visible, as for the distance fields.
 //! - `rt_compare` traces the left half with the distance fields and the right with
@@ -21,6 +23,7 @@
 //!   (off by default in the specification) is not there.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::platform::collections::HashMap;
 use bevy::ecs::schedule::ScheduleConfigs;
@@ -36,6 +39,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::facet_fallback::FacetFallbackMeshes;
+use super::scene::KeepsItsShape;
 use super::settings::PatinaSettings;
 use super::surface_cache::{PatinaCardProxy, PatinaInternal};
 use crate::facet::FacetMesh3d;
@@ -222,6 +226,56 @@ fn raytracing_copy(mesh: &Mesh) -> Option<(Mesh, u64)> {
     Some((copy, bytes))
 }
 
+/// The copy of `entity` in the scene of the rays. It is made after the places of the frame have
+/// been worked out, so it says itself where it is: with the place of a new entity, the origin, it
+/// stood for a frame in the middle of the world. What is there went black in the reflections each
+/// time a tree came into the scene of the rays (#233).
+fn rt_proxy(entity: Entity, at: &GlobalTransform, copy: Handle<Mesh>, material: &Handle<StandardMaterial>) -> impl Bundle {
+    (
+        Name::new("Patina RT Proxy"),
+        PatinaRtProxy,
+        PatinaInternal,
+        RaytracingMesh3d(copy),
+        MeshMaterial3d(material.clone()),
+        Transform::IDENTITY,
+        *at,
+        Visibility::Inherited,
+        ChildOf(entity),
+    )
+}
+
+/// The copy of the mesh of `entity`, made now if the budget of the frame allows it. A mesh
+/// that is not there yet, or that must wait for the next frame, is `pending`.
+fn copy_of(
+    id: AssetId<Mesh>,
+    entity: Entity,
+    copies: &mut RtMeshCopies,
+    meshes: &mut Assets<Mesh>,
+    budget: &mut usize,
+    pending: &mut u32,
+) -> Option<Handle<Mesh>> {
+    if let Some(copy) = copies.0.get(&id) {
+        return copy.as_ref().map(|copy| copy.handle.clone());
+    }
+    let Some(mesh) = meshes.get(id).filter(|_| *budget > 0) else {
+        *pending += 1;
+        return None;
+    };
+    // The data of the others went to the graphics card: they cost nothing, `raytracing_copy`
+    // turns them down, and counting their vertices would be a panic (#209).
+    if mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) {
+        *budget = budget.saturating_sub(mesh.count_vertices());
+    } else {
+        warn_once!(
+            "hardware ray tracing: rays do not see the mesh of entity {entity} ({id}), which is only on the graphics card: make it with RenderAssetUsages::default() instead of RENDER_WORLD"
+        );
+    }
+    let built = raytracing_copy(mesh).map(|(copy, bytes)| RtMeshCopy { handle: meshes.add(copy), bytes });
+    let handle = built.as_ref().map(|copy| copy.handle.clone());
+    copies.0.insert(id, built);
+    handle
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_raytracing_meshes(
     mut commands: Commands,
@@ -236,15 +290,16 @@ fn sync_raytracing_meshes(
     mut copies: ResMut<RtMeshCopies>,
     mut status: ResMut<HardwareRtStatus>,
     sources: Query<
-        (Entity, super::sdf::MeshOf, Option<&FacetMesh3d>, &InheritedVisibility, Option<&HasRtProxy>),
+        (Entity, super::sdf::MeshOf, Option<&FacetMesh3d>, &InheritedVisibility, &GlobalTransform, Option<&HasRtProxy>),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+            KeepsItsShape,
             Without<PatinaRtProxy>,
             Without<PatinaCardProxy>,
             Without<crate::settings::RenderInternal>,
         ),
     >,
-    stale_holders: Query<(Entity, &HasRtProxy), (Without<Mesh3d>, Without<FacetMesh3d>)>,
+    stale_holders: Query<(Entity, &HasRtProxy), Or<(With<SkinnedMesh>, (Without<Mesh3d>, Without<FacetMesh3d>))>>,
     proxies: Query<(Entity, Has<RaytracingMesh3d>), With<PatinaRtProxy>>,
     cameras: Query<&super::settings::Patina>,
     scene_materials: super::sdf::SceneMaterials,
@@ -266,7 +321,7 @@ fn sync_raytracing_meshes(
         for (proxy, _) in &proxies {
             commands.entity(proxy).try_despawn();
         }
-        for (entity, _, _, _, proxy) in &sources {
+        for (entity, .., proxy) in &sources {
             if proxy.is_some() {
                 commands.entity(entity).try_remove::<HasRtProxy>();
             }
@@ -286,7 +341,7 @@ fn sync_raytracing_meshes(
     let mut budget = VERTICES_PER_FRAME;
     let mut pending = 0;
     let mut active_proxies = 0;
-    for (entity, mesh3d, facet, visibility, has_proxy) in &sources {
+    for (entity, mesh3d, facet, visibility, at, has_proxy) in &sources {
         let source_id = super::sdf::lit_mesh(mesh3d)
             .filter(|m| !facet_use.will_replace(m))
             .map(|m| m.id())
@@ -303,32 +358,6 @@ fn sync_raytracing_meshes(
             continue;
         };
 
-        let get_or_build = |id: AssetId<Mesh>,
-                            copies: &mut RtMeshCopies,
-                            meshes: &mut Assets<Mesh>,
-                            budget: &mut usize,
-                            pending: &mut u32|
-         -> Option<Handle<Mesh>> {
-            match copies.0.get(&id) {
-                Some(copy) => copy.as_ref().map(|c| c.handle.clone()),
-                None => {
-                    let Some(mesh) = meshes.get(id) else {
-                        *pending += 1;
-                        return None;
-                    };
-                    if *budget == 0 {
-                        *pending += 1;
-                        return None;
-                    }
-                    *budget = budget.saturating_sub(mesh.count_vertices());
-                    let built = raytracing_copy(mesh).map(|(copy, bytes)| RtMeshCopy { handle: meshes.add(copy), bytes });
-                    let handle = built.as_ref().map(|c| c.handle.clone());
-                    copies.0.insert(id, built);
-                    handle
-                }
-            }
-        };
-
         if let Some(has_proxy) = has_proxy {
             let Ok((_, traced)) = proxies.get(has_proxy.proxy) else {
                 commands.entity(entity).try_remove::<HasRtProxy>();
@@ -336,7 +365,7 @@ fn sync_raytracing_meshes(
             };
             if has_proxy.source != id {
                 if visible {
-                    if let Some(copy) = get_or_build(id, &mut copies, &mut meshes, &mut budget, &mut pending) {
+                    if let Some(copy) = copy_of(id, entity, &mut copies, &mut meshes, &mut budget, &mut pending) {
                         commands.entity(has_proxy.proxy).try_insert(RaytracingMesh3d(copy));
                         commands.entity(entity).try_insert(HasRtProxy { proxy: has_proxy.proxy, source: id });
                         active_proxies += 1;
@@ -353,7 +382,7 @@ fn sync_raytracing_meshes(
             }
             match (visible, traced) {
                 (true, false) => {
-                    if let Some(copy) = get_or_build(id, &mut copies, &mut meshes, &mut budget, &mut pending) {
+                    if let Some(copy) = copy_of(id, entity, &mut copies, &mut meshes, &mut budget, &mut pending) {
                         commands.entity(has_proxy.proxy).try_insert(RaytracingMesh3d(copy));
                         active_proxies += 1;
                     }
@@ -369,19 +398,8 @@ fn sync_raytracing_meshes(
         if !visible {
             continue;
         }
-        let Some(copy) = get_or_build(id, &mut copies, &mut meshes, &mut budget, &mut pending) else { continue };
-        let proxy = commands
-            .spawn((
-                Name::new("Patina RT Proxy"),
-                PatinaRtProxy,
-                PatinaInternal,
-                RaytracingMesh3d(copy),
-                MeshMaterial3d(material.0.clone()),
-                Transform::IDENTITY,
-                Visibility::Inherited,
-                ChildOf(entity),
-            ))
-            .id();
+        let Some(copy) = copy_of(id, entity, &mut copies, &mut meshes, &mut budget, &mut pending) else { continue };
+        let proxy = commands.spawn(rt_proxy(entity, at, copy, &material.0)).id();
         commands.entity(entity).try_insert(HasRtProxy { proxy, source: id });
         active_proxies += 1;
     }
@@ -407,6 +425,16 @@ mod tests {
     #[test]
     fn sync_raytracing_meshes_has_no_access_conflicts() {
         IntoSystem::into_system(sync_raytracing_meshes).initialize(&mut World::new());
+    }
+
+    /// #233: in the frame it is made it is already where its object is.
+    #[test]
+    fn a_copy_for_the_rays_is_never_at_the_origin() {
+        let mut world = World::new();
+        let at = GlobalTransform::from(Transform::from_xyz(40.0, -7.0, 2.0).with_scale(Vec3::splat(3.0)));
+        let tree = world.spawn((Transform::default(), at)).id();
+        let copy = world.spawn(rt_proxy(tree, &at, Handle::default(), &Handle::default())).id();
+        assert_eq!(world.get::<GlobalTransform>(copy), Some(&at));
     }
 
     /// #191: Patina's pipelines looked for the ray tracing scene before Bevy had made it.
@@ -494,6 +522,29 @@ mod tests {
             assert_eq!(hits, samples.len(), "{name}: hardware, mesh and global hits");
             assert!(!source.contains("hw_shade"), "{name}: only the light of the cache");
         }
+    }
+
+    /// #209: hardware rays turned on during play closed the game. A mesh made for the graphics
+    /// card alone has no data left here after its first frame.
+    #[test]
+    fn a_mesh_that_is_only_on_the_graphics_card_is_left_out() {
+        let triangle = |usage| {
+            Mesh::new(PrimitiveTopology::TriangleList, usage)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        };
+        let mut meshes = Assets::<Mesh>::default();
+        let mut gone = triangle(RenderAssetUsages::RENDER_WORLD);
+        gone.take_gpu_data().unwrap();
+        let (gone, kept) = (meshes.add(gone), meshes.add(triangle(RenderAssetUsages::default())));
+        let (mut copies, mut budget, mut pending) = (RtMeshCopies::default(), 10, 0);
+        // Asked again in the frames after, as the system does: it is not waiting for anything.
+        for _ in 0..2 {
+            assert!(copy_of(gone.id(), Entity::PLACEHOLDER, &mut copies, &mut meshes, &mut budget, &mut pending).is_none());
+        }
+        assert_eq!((budget, pending), (10, 0));
+        // The others have their copy, and the budget is theirs.
+        assert!(copy_of(kept.id(), Entity::PLACEHOLDER, &mut copies, &mut meshes, &mut budget, &mut pending).is_some());
+        assert_eq!((budget, pending), (7, 0));
     }
 
     #[test]

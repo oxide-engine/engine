@@ -56,7 +56,8 @@ fn coverage(distance: f32, width: f32) -> f32 {
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<i32>(textureDimensions(mask));
     let pixel = vec2<i32>(in.position.xy * outline.mask_scale);
-    if textureLoad(scene_depth, pixel, 0) > GIZMO_DEPTH {
+    // The depth is as large as what was drawn, or as the picture when an effect wanted it so.
+    if textureLoad(scene_depth, vec2<i32>(in.uv * vec2<f32>(textureDimensions(scene_depth))), 0) > GIZMO_DEPTH {
         discard;
     }
     let own = textureLoad(mask, pixel, 0).r;
@@ -67,6 +68,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var hidden = array<f32, 4>(FAR, FAR, FAR, FAR);
     let reach = outline.reach;
     let disc = f32(reach * reach) + 0.5;
+    // Where in the mask this pixel is: in a picture made larger, between its pixels, or the
+    // line would have steps as large as the pixels drawn.
+    let here = in.position.xy * outline.mask_scale;
     for (var y = -reach; y <= reach; y++) {
         for (var x = -reach; x <= reach; x++) {
             let squared = f32(x * x + y * y);
@@ -83,7 +87,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             if tier == 0u || tier == own_class || (own_class != 0u && own_class < tier) {
                 continue;
             }
-            let distance = sqrt(squared);
+            let distance = length(vec2<f32>(at) + 0.5 - here);
             if (other & HIDDEN) == 0u {
                 visible[tier] = min(visible[tier], distance);
             } else {

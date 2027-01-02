@@ -10,6 +10,9 @@
 pub mod core;
 
 #[cfg(feature = "bevy")]
+mod atmosphere;
+pub mod body_shadows;
+#[cfg(feature = "bevy")]
 pub mod facet_fallback;
 #[cfg(feature = "bevy")]
 pub mod gather;
@@ -126,6 +129,7 @@ mod plugin {
             super::hardware_rt::build(app);
             super::radiance_cache::build(app);
             super::gather::build(app);
+            super::body_shadows::build(app);
             super::translucency_volume::build(app);
             super::reference::build(app);
             visualize::build(app);

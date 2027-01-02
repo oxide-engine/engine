@@ -25,6 +25,7 @@ pub use super::core::made::ChunkData;
 use super::core::made::{self, Book, Folder, Keep, Name, Things, Want};
 use super::facet_fallback::{FacetFallbackMeshes, PatinaFoliageProxy};
 use super::saved::{self, SavedFields, Unsaved};
+use super::scene::KeepsItsShape;
 use super::sdf_fit::{self, Bricks};
 use super::settings::Patina;
 use super::surface_cache::PatinaCardProxy;
@@ -252,6 +253,7 @@ fn request_bakes(
         (Entity, MeshOf, Option<&FacetMesh3d>, Has<PatinaFoliageProxy>),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+            KeepsItsShape,
             Without<crate::settings::RenderInternal>,
             Without<PatinaCardProxy>,
         ),
@@ -260,6 +262,7 @@ fn request_bakes(
         (MeshOf, Option<&FacetMesh3d>, &GlobalTransform),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+            KeepsItsShape,
             Without<crate::settings::RenderInternal>,
             Without<PatinaCardProxy>,
         ),

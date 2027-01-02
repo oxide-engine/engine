@@ -261,10 +261,12 @@ fn spot_shadow(light_id: u32, world: vec3<f32>, frag: vec2<f32>, spot_dir: vec3<
     let surface_to_light = (*light).position_radius.xyz - world;
     let offset_position = -surface_to_light + (*light).shadow_depth_bias * normalize(surface_to_light);
     let projected = offset_position * orthonormalize(-spot_dir);
-    let f_div_minus_z = 1.0 / ((*light).spot_light_tan_angle * -projected.z);
+    // Never zero: level with the light, or behind it, there is nothing to divide by.
+    let away = max(-projected.z, 1e-4);
+    let f_div_minus_z = 1.0 / ((*light).spot_light_tan_angle * away);
     let uv = projected.xy * f_div_minus_z * vec2(0.5, -0.5) + vec2(0.5);
     // 0.1 as Bevy's POINT_LIGHT_NEAR_Z.
-    let depth = 0.1 / -projected.z;
+    let depth = 0.1 / away;
     return sample_shadow_map(uv, depth, i32(light_id) + lights.spot_light_shadowmap_offset, frag, SPOT_SHADOW_TEXEL_SIZE);
 }
 

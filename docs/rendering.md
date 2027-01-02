@@ -66,7 +66,7 @@ Notes:
 With `sky.mode = Atmosphere`:
 - the renderer creates an internal "Atmosphere" entity (the planet, center at −6360 km on Z, ground at z = 0), hidden from the editor and not saved;
 - the sun is the most intense `DirectionalLight` in the scene: it receives the disk (`SunDisk`) and, with volumetric fog, the `VolumetricLight`; if the light changes, the disk moves to the new one;
-- `environment_lighting` generates ambient light and reflections from the atmosphere. On a camera with Patina that light is Patina's: Bevy's lighting adds no environment map to the opaque surfaces, and the rays of the gather bring the sky back where nothing is in their way (see [patina.md](patina.md), "The light of the sky"). Translucent materials and cameras without Patina are lit by the map as it is. The filtered maps of the sky (and of the reflection probes) are done again every four frames, one map at a time, and at once when they are new (`environment_pace.rs`): Bevy alone does all of them at every frame.
+- `environment_lighting` generates ambient light and reflections from the atmosphere. On a camera with Patina that light is Patina's: Bevy's lighting adds no environment map to the opaque surfaces, and the rays of the gather bring the sky back where nothing is in their way (see [patina.md](patina.md), "The light of the sky"). Translucent materials and cameras without Patina are lit by the map as it is. The filtered maps of the sky (and of the reflection probes) are done again every four frames, one map at a time, and at once when they are new (`environment_pace.rs`): Bevy alone does all of them at every frame. The map of the sky belongs to the camera as long as the light is on: a change of its strength, or of any other setting, keeps it. Putting the component on the camera again would start from a black one, a flash in every reflection. The same goes for the antialiasing and its history: `apply` in `settings.rs` gives an effect new values or takes it off, never off and on again.
 
 The sky is physical: with the sun in realistic lux (100,000 lux) it needs an outdoor exposure (`ev100` ≈ 14–15) or the automatic one. A `Sky` with `auto_exposure` gives it by the height of the sun (`sky::daylight_ev100`): 13.6 with the sun high, 10.5 on the horizon, 5 at night, one stop more open under full clouds, for a neutral tone curve. `AcesFitted` shows the middle grey of the scene half a stop darker, and under it the exposure is a third of a stop more open (`settings::daylight_opening`). The numbers were measured on the calibration scene of the study of 2026-12-29 (a slab of albedo 0.18 with a wall, a cube and spheres, sun at 40°, clear sky) and on the start level of a first-person demo: ground of middle grey in the sun stays where a neutral curve shows it (code 135 of 255 against 133) and the shaded front of a crate keeps 0.049 of the display's luminance (0.036 without the opening, 0.088 under the neutral curve), while the full half stop takes the red channel of a saturated red sphere in the sun to 255 on 12.5 % of a close-up (6.7 % at a third of a stop; a path tracer has 15.6 % on the same view). For now only Earth's atmosphere: Bevy's Martian one needs a dust phase texture.
 
@@ -231,8 +231,23 @@ works on a picture as large as the window:
   fewer frames still: over a wood, at speed, the near leaves pass in front of the far ones, and left a trail;
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
-- the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of
-  antialiasing, a picture drawn in fewer pixels stays small to the end and is enlarged with a bicubic filter.
+- the effects that follow and read the depth pixel by pixel (depth of field, motion blur) get it in the size of the picture
+  too, from a small pass (`temporal_upscale_depth`) that runs only for them, after TSR and after FSR: for each pixel the depth of the sample nearest to it. With Bokeh so does
+  the second picture the depth of field draws in. The effects are those of Bevy, unchanged, and the circle of confusion is
+  measured in pixels of the picture that is blurred. A pass of yours after the upscaling finds in `ViewDepthStencilTexture`
+  a depth as large as what was drawn, or as the picture with one of those effects: read it by UV;
+- the camera must fill the window and be the only one that draws the world in it. The 2D cameras of a higher order (an
+  interface, a menu with a camera of its own) do not count: they draw over the picture when it is large already, in all the
+  pixels of the window. With another 3D camera, or a viewport, Bevy's `taa` does its work (the log says so once); then, and
+  with the other kinds of antialiasing, a picture drawn in fewer pixels stays small to the end and is enlarged with a
+  bicubic filter, whatever draws in the window with it.
+
+The viewport of the editor takes the same path, while one edits and in Play: one camera draws in it at a time. In Play those
+are the cameras of the game that the game itself keeps on: one it has turned off (`Camera::is_active`) stays off.
+While simulating, or detached from the game, it is the camera of the editor that draws: it has the `RenderSettings` of the
+level, and nothing of what the code of the game puts on its own camera (an effect, another antialiasing). Possess the player
+to see those. `settings::ViewAntiAliasing` gives the viewport an antialiasing of its own, and `ViewResolution` its pixels: the
+quality menu of the viewport (`viewport.quality`) uses them. With the resolution on Automatic (0) it is drawn as the game is.
 
 **When the camera is cut**, the history is of another place and is dropped, with TSR and with FSR. A cut of the view of the game
 ([camera-rail.md](camera-rail.md)) and the middle of a fade to black say so. Any other jump is found where the picture is drawn:
@@ -240,19 +255,18 @@ more than 5 metres from one frame to the next, and more than eight times what th
 fast is not taken for one. Code that moves a camera less than that, to a place where everything seen is different, sets
 `TemporalAntiAliasing.reset` on it in the same frame; Bevy turns it off again.
 
-`settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them: with the
-resolution on Automatic (0) the view is drawn as the game is.
-
 ### FSR 3.1
 
 `AntiAliasing::Fsr`, "FSR 3.1" in the menus (`fsr/`), is AMD's temporal upscaling as another choice beside TSR: on every graphics
 card, with compute shaders of ours and no library of AMD's. Without the generation of frames. The notice of AMD and of the port
 it comes from is in `crates/oxide_render/src/fsr/NOTICE.txt`, with what changed, and goes in the licenses file of every packaged
-game: a crate names such a file in its manifest, `[package.metadata.oxide] notices`.
+game: a crate names every such file in its manifest, `[package.metadata.oxide] notices`, and one that is missing stops the
+packaging.
 
-It stands where TSR does. The pixels drawn, the picture as large as the window, the sharper textures and the rest of the frame
-are those above; `r.screen_percentage` sets the quality mode (67 is AMD's Quality, 59 Balanced, 50 Performance, 33 Ultra
-Performance, 100 native antialiasing). The jitter is as long as AMD wants it, 8 frames times the square of the ratio.
+It stands where TSR does, for the same cameras. The pixels drawn, the picture as large as the window with its depth, the sharper
+textures and the rest of the frame are those above; `r.screen_percentage` sets the quality mode (67 is AMD's Quality, 59
+Balanced, 50 Performance, 33 Ultra Performance, 100 native antialiasing). The jitter is as long as AMD wants it, 8 frames times
+the square of the ratio.
 
 Six programs, one after the other (`fsr` in the Profiler, then `fsr_show`, which puts the picture where the frame looks for it):
 
@@ -339,6 +353,39 @@ Both read `oxide.render.state` at intervals. The "pinned" inspector is the `Deta
 
 Values are changed with `entity.set_field` (e.g. `component=oxide_render::settings::RenderSettings path=.bloom.enabled value=true`).
 
+## When the rendering fails
+
+A shader that reads outside its memory or never ends, an unstable card or a driver that is updated: the game loses the
+card and cannot draw any more. Then:
+
+- **The log** (`game.log`) says which pass ended last and which had begun and not ended, and at which address the card
+  failed, as far as the driver knows (`third_party/wgpu-hal/OXIDE.md`). With Vulkan; the passes only on NVIDIA.
+- **The player** reads that the graphics card stopped responding (or has no memory left) and that the game has to close,
+  with the path of a report `crash-<date>.txt`, which ends with the last lines of the log. In the editor and on a server
+  there is the report and no message.
+- **The game closes**, also when a system is still waiting for the card: five seconds after the message, it is ended.
+
+**An error that is not the card's** (something wgpu does not accept, or no memory left) closes the game as a panic does:
+a report with the error, the thread and the stack it comes from, and a message. A game with a `RenderErrorHandler` of its
+own decides by itself.
+
+A game that goes down has **one report**. It fails in other places too: what comes right after the first error is added
+below it, up to twenty times, and the player reads one message. Not every error closes the game, though: what goes wrong
+more than 30 seconds after the report was begun and the message was read has a report and a message of its own.
+
+| Environment variable of the game | |
+|---|---|
+| `OXIDE_GPU_CHECKPOINTS=0` | no marks around the passes: the log does not name them |
+| `OXIDE_DEBUG_GPU_LOSS=1` | the card is made to stop after 600 frames, to see all of this. The whole screen stops for some seconds, and other programs may lose the card too: save your work first |
+| `OXIDE_DEBUG_RENDER_ERROR=1` | an error of wgpu after 600 frames |
+| `OXIDE_DEBUG_PANIC=render` | a panic after 600 frames, with a frame half drawn (any other value: a panic in the third frame of the game) |
+
+## Meshes that are only on the graphics card
+
+A mesh made with `RenderAssetUsages::RENDER_WORLD` alone has no data in the main world after its first frame: hardware
+rays, effects on its surface, virtual geometry made during play and the navigation map leave it out. The log says it once
+for the rays.
+
 ## Checks
 
 In the editor (port 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):
@@ -358,7 +405,7 @@ In the editor (port 17821, control API: `component.add`, `entity.set_field`, `ed
 | Scene saved and reloaded | settings and fog box come back; the internal planet is not saved |
 | Sponza (Facet + Patina, game in release), global settings | post-processing, fog and sky without errors (`docs/rendering/sponza-impostazioni.png`) |
 | Sandbox: color-only forward decal; probe with bake | the decal on the floor; after the bake the cube's ambient light changes (`docs/rendering/sandbox-decal-probe.png`) |
-| FacetTest (Megascans): bake of a 256² probe | 3 MiB KTX2 in `Content/probes`; continuous faces along the edges, sky at the top and ground at the bottom (`docs/rendering/probe-cubemap.png`); after the import and the scene reload Bevy generates the filtered map from the file |
+| FacetTest (scanned models): bake of a 256² probe | 3 MiB KTX2 in `Content/probes`; continuous faces along the edges, sky at the top and ground at the bottom (`docs/rendering/probe-cubemap.png`); after the import and the scene reload Bevy generates the filtered map from the file |
 | Sponza: forward decal with a Content texture | on the floor |
 | `facet_demo --facet-deferred --decal` | the decal on the Facet sphere, cut where there is no surface (`docs/rendering/decal-su-facet.png`) |
 | New project from the template (`oxide new`), opened in the editor | the cube with the Content shader's stripes, in deferred; saving `pulse.wesl` with red stripes changes it at once, without restarting the game (`docs/rendering/materiale-custom-hot-reload.png`) |

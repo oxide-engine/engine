@@ -573,7 +573,8 @@ pub fn remember(world: &mut World, shapes: impl IntoIterator<Item = (Entity, Nav
 
 fn mesh_triangles(mesh: &Mesh, global: &GlobalTransform) -> Vec<[Vec3; 3]> {
     use bevy::mesh::{Indices, VertexAttributeValues};
-    let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+    // `try_`: of a mesh that is only on the graphics card nothing is left here.
+    let Ok(VertexAttributeValues::Float32x3(positions)) = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION) else {
         return Vec::new();
     };
     let world: Vec<Vec3> = positions.iter().map(|p| global.transform_point(Vec3::from_array(*p))).collect();
@@ -1022,6 +1023,17 @@ mod tests {
         ok(follow_shapes);
         ok(start_build);
         ok(debug_draw);
+    }
+
+    /// A mesh made for the graphics card alone closed the game when the map was built.
+    #[test]
+    fn a_mesh_that_is_only_on_the_graphics_card_is_not_in_the_map() {
+        use bevy::asset::RenderAssetUsages;
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        assert_eq!(mesh_triangles(&mesh, &GlobalTransform::IDENTITY).len(), 1);
+        mesh.take_gpu_data().unwrap();
+        assert!(mesh_triangles(&mesh, &GlobalTransform::IDENTITY).is_empty());
     }
 
     /// The mesh lies on X and Y around a standing cylinder, and an agent

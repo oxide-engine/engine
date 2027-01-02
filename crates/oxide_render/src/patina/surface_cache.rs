@@ -57,6 +57,11 @@ const STILL_SPEED: f32 = 0.5;
 const RETRY_AFTER: Duration = Duration::from_millis(100);
 /// The longest of these waits.
 const RETRY_AT_MOST: Duration = Duration::from_secs(1);
+/// How long the cards themselves wait, which is longer than their material: the next to be tried
+/// is another one. First this long, then twice as long each time.
+const RETRY_CARD_AFTER: Duration = Duration::from_millis(500);
+/// The longest of these waits.
+const RETRY_CARD_AT_MOST: Duration = Duration::from_secs(16);
 /// Pending cards beyond which all the cameras are used, while fewer than
 /// `OPENING_CARDS` are captured: when a scene opens the indirect light is
 /// missing until the cards are captured.
@@ -304,6 +309,10 @@ pub struct SurfaceCache {
     again: HashMap<Entity, Vec<Instant>>,
     /// What could not be drawn yet: when to try again, and how long that wait is.
     resting: HashMap<Look, (Instant, Duration)>,
+    /// The same for the cards that were in those pictures. Without it the first in the queue
+    /// was the first again at every try, and if that one could never be drawn nothing else of its
+    /// material ever was.
+    resting_cards: HashMap<(Entity, u32), (Instant, Duration)>,
     /// The places of the scene as they were looked at last, up to `scene_revision`.
     places: Vec<Option<Entity>>,
     place_of: EntityHashMap<u32>,
@@ -343,6 +352,7 @@ impl Default for SurfaceCache {
             card_proxies: HashMap::default(),
             again: HashMap::default(),
             resting: HashMap::default(),
+            resting_cards: HashMap::default(),
             places: Vec::new(),
             place_of: EntityHashMap::default(),
             scene_revision: 0,
@@ -376,14 +386,15 @@ impl SurfaceCache {
     }
 
     /// A capture of what looks like this could not be drawn.
-    fn not_drawn(&mut self, look: Look, now: Instant) {
-        let wait = match self.resting.get(&look) {
-            // Another capture that had started together with the one that failed first.
-            Some((until, _)) if *until > now => return,
-            Some((_, wait)) => (*wait * 2).min(RETRY_AT_MOST),
-            None => RETRY_AFTER,
-        };
-        self.resting.insert(look, (now + wait, wait));
+    fn not_drawn(&mut self, look: Look, job: &CaptureJob, now: Instant) {
+        rest(&mut self.resting, look, now, RETRY_AFTER, RETRY_AT_MOST);
+        for taken in &job.cards {
+            rest(&mut self.resting_cards, (job.entity, taken.card), now, RETRY_CARD_AFTER, RETRY_CARD_AT_MOST);
+        }
+    }
+
+    fn card_rests(&self, entity: Entity, card: u32, now: Instant) -> bool {
+        self.resting_cards.get(&(entity, card)).is_some_and(|(until, _)| *until > now)
     }
 
     /// The rectangle a card is to be captured into, `None` when there is nothing to
@@ -821,8 +832,12 @@ fn update_surface_cache(
         if drawn {
             cache.captured(job);
             cache.resting.remove(&look);
+            for taken in &job.cards {
+                cache.resting_cards.remove(&(job.entity, taken.card));
+            }
         } else {
-            cache.not_drawn(look, now);
+            debug!("patina: {} cards of {} ({look:?}) could not be drawn yet, view {:.1} m deep", job.cards.len(), job.entity, job.depth);
+            cache.not_drawn(look, job, now);
         }
         capture.job = None;
     }
@@ -838,6 +853,7 @@ fn update_surface_cache(
     cache.follow(&scene);
     let place_of = &cache.place_of;
     cache.resting.retain(|look, _| !matches!(look, Look::Object(entity) if !place_of.contains_key(entity)));
+    cache.resting_cards.retain(|(entity, _), _| place_of.contains_key(entity));
     cache.recapture_due(now);
     let before = cache.viewer.replace((camera, now));
     let still = before.is_none_or(|(was, at)| {
@@ -912,7 +928,7 @@ fn update_surface_cache(
             if free == 0 {
                 break;
             }
-            if wanted.is_some_and(|size| no_room.contains(&size)) || in_flight.contains(&(entity, card)) || rests(cache, entity) {
+            if wanted.is_some_and(|size| no_room.contains(&size)) || in_flight.contains(&(entity, card)) || cache.card_rests(entity, card, now) || rests(cache, entity) {
                 continue;
             }
             let Some(rect) = cache.rect_for(entity, card, wanted, true) else {
@@ -927,7 +943,7 @@ fn update_surface_cache(
             let mut others = cache.waiting.get(&entity).cloned().unwrap_or_default();
             others.sort_unstable_by(|a, b| a.priority.total_cmp(&b.priority));
             for Request { card: other, size: wanted, .. } in others {
-                let Some(size) = wanted.filter(|_| !in_flight.contains(&(entity, other))) else { continue };
+                let Some(size) = wanted.filter(|_| !in_flight.contains(&(entity, other)) && !cache.card_rests(entity, other, now)) else { continue };
                 if shot.fits(other, size)
                     && let Some(rect) = cache.rect_for(entity, other, wanted, true)
                 {
@@ -952,7 +968,7 @@ fn update_surface_cache(
             .flat_map(|entity| cache.cards[&entity].1.iter().enumerate().map(move |(i, (_, state))| (entity, i as u32, state)))
             .filter(|(.., state)| state.captured)
             .filter_map(|(entity, card, state)| state.rect.map(|rect| (state.captured_at, entity, card, rect)))
-            .filter(|(_, entity, card, _)| !in_flight.contains(&(*entity, *card)))
+            .filter(|(_, entity, card, _)| !in_flight.contains(&(*entity, *card)) && !cache.card_rests(*entity, *card, now))
             .min_by_key(|(at, ..)| *at);
         if let Some((_, entity, card, rect)) = oldest
             && let Some(instance) = cache.instance(&scene, entity)
@@ -1012,6 +1028,17 @@ fn update_surface_cache(
         );
     }
     cache.publish(&mut snapshot);
+}
+
+/// `what` could not be drawn: it waits `first`, or twice what it waited before.
+fn rest<K: Eq + std::hash::Hash>(resting: &mut HashMap<K, (Instant, Duration)>, what: K, now: Instant, first: Duration, most: Duration) {
+    let wait = match resting.get(&what) {
+        // Another capture that had started together with the one that failed first.
+        Some((until, _)) if *until > now => return,
+        Some((_, wait)) => (*wait * 2).min(most),
+        None => first,
+    };
+    resting.insert(what, (now + wait, wait));
 }
 
 impl SurfaceCache {
@@ -1226,20 +1253,45 @@ mod tests {
         assert_eq!(cache.rect_for(entity, 0, wanted, true), None);
     }
 
+    /// A picture with one card of `entity`.
+    fn job_of(entity: Entity, card: u32) -> CaptureJob {
+        let taken = CapturedCard { card, rect: AtlasRect { x: 0, y: 0, w: 8, h: 8 }, place: CardPlace { corner: [0.0; 2], size: [1.0; 2], depth: [0.0; 2] } };
+        CaptureJob { entity, cards: vec![taken], axes: [Vec3::X, Vec3::Y, Vec3::Z], depth: 1.0, ready: true, waited: 0 }
+    }
+
     #[test]
     fn a_material_that_cannot_be_drawn_yet_is_tried_again_less_and_less_often() {
         let mut cache = SurfaceCache::default();
         let (start, bark) = (Instant::now(), Look::Material(AssetId::<StandardMaterial>::default().untyped()));
+        let job = job_of(Entity::PLACEHOLDER, 0);
         assert!(!cache.rests(bark, start));
         // Sixteen captures that started together count as one.
-        (0..16).for_each(|_| cache.not_drawn(bark, start));
+        (0..16).for_each(|_| cache.not_drawn(bark, &job, start));
         assert!(cache.rests(bark, start + RETRY_AFTER / 2) && !cache.rests(bark, start + RETRY_AFTER));
         let mut now = start;
         for _ in 0..10 {
             now = cache.resting[&bark].0;
-            cache.not_drawn(bark, now);
+            cache.not_drawn(bark, &job, now);
         }
         assert_eq!(cache.resting[&bark], (now + RETRY_AT_MOST, RETRY_AT_MOST));
+    }
+
+    /// One slab of a road that can never be drawn kept the whole road without light.
+    #[test]
+    fn what_cannot_be_drawn_lets_the_others_of_its_material_pass() {
+        let mut cache = SurfaceCache::default();
+        let road = Look::Material(AssetId::<StandardMaterial>::default().untyped());
+        let bad = Entity::PLACEHOLDER;
+        let mut now = Instant::now();
+        for _ in 0..12 {
+            cache.not_drawn(road, &job_of(bad, 3), now);
+            // The road can be tried again, and not with the same card.
+            let again = cache.resting[&road].0;
+            assert!(!cache.rests(road, again) && cache.card_rests(bad, 3, again) && !cache.card_rests(bad, 4, again));
+            cache.resting.remove(&road);
+            now = cache.resting_cards[&(bad, 3)].0;
+        }
+        assert_eq!(cache.resting_cards[&(bad, 3)].1, RETRY_CARD_AT_MOST);
     }
 
     /// A capture camera whose picture has just been drawn, for the first card of `entity`.

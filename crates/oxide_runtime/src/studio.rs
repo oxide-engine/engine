@@ -148,8 +148,9 @@ impl ModelParts<'_, '_> {
             }
             info.meshes += 1;
             info.triangles += match (mesh, facet) {
+                // `try_`: of a mesh that is only on the graphics card nothing is left to count.
                 (Some(mesh), _) => self.meshes.get(&mesh.0).map_or(0, |mesh| {
-                    mesh.indices().map_or(mesh.count_vertices(), |indices| indices.len()) as u64 / 3
+                    mesh.try_indices_option().map_or(0, |indices| indices.map_or_else(|| mesh.count_vertices(), |indices| indices.len())) as u64 / 3
                 }),
                 (None, Some(facet)) => self
                     .facets

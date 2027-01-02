@@ -9,7 +9,7 @@
 //!
 //! Code of others inside a crate of the engine (a shader, an algorithm) has its
 //! notice beside it, and the crate names the file in its manifest:
-//! `[package.metadata.oxide] notices = ["src/fsr/NOTICE.txt"]`.
+//! `[package.metadata.oxide] notices = ["NOTICE.md", "src/fsr/NOTICE.txt"]`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -305,21 +305,51 @@ mod tests {
         assert!(!text.contains("syn"));
     }
 
-    /// The renderer has AMD's FSR in it: its manifest says so, and the notice goes with every game.
+    /// The renderer has code of others in it: its manifest names the notices, and they go with
+    /// every game, once each.
     #[test]
     fn the_code_of_others_in_the_engine_has_its_notice() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../oxide_render/Cargo.toml");
         let written = std::fs::read_to_string(&manifest).unwrap().replace("\r\n", "\n");
-        assert!(written.contains("[package.metadata.oxide]\nnotices = [\"src/fsr/NOTICE.txt\"]"));
-        let metadata = serde_json::from_str(r#"{ "oxide": { "notices": ["src/fsr/NOTICE.txt"] }, "docs": { "rs": {} } }"#).unwrap();
-        let render_crate = Package { manifest_path: manifest, metadata: Some(metadata), ..pkg("oxide_render", "lib", None) };
-        let meta = Metadata {
-            packages: vec![pkg("game", "bin", None), render_crate],
-            resolve: Resolve { nodes: vec![Node { id: "game".into(), deps: vec![dep("oxide_render", None)] }] },
+        assert!(written.contains("[package.metadata.oxide]\nnotices = [\"NOTICE.md\", \"src/fsr/NOTICE.txt\"]"));
+        let game = |notices: &str| {
+            let metadata = serde_json::from_str(&format!(r#"{{ "oxide": {{ "notices": {notices} }}, "docs": {{ "rs": {{}} }} }}"#)).unwrap();
+            let render_crate = Package { manifest_path: manifest.clone(), metadata: Some(metadata), ..pkg("oxide_render", "lib", None) };
+            let node = Node { id: "game".into(), deps: vec![dep("oxide_render", None)] };
+            Metadata { packages: vec![pkg("game", "bin", None), render_crate], resolve: Resolve { nodes: vec![node] } }
         };
-        let (text, report) = render(&meta, "game", "Game").unwrap();
+        let (text, report) = render(&game(r#"["NOTICE.md", "src/fsr/NOTICE.txt"]"#), "game", "Game").unwrap();
         assert_eq!(report.crates, 0);
         assert!(text.contains("Advanced Micro Devices, Inc.") && text.contains("georgevibing and contributors"));
-        assert!(text.contains("src/fsr/NOTICE.txt — used by: oxide_render 1.0.0"));
+        for once in ["\nNOTICE.md — used by: oxide_render 1.0.0", "\nsrc/fsr/NOTICE.txt — used by: oxide_render 1.0.0", "# Notices of `oxide_render`"] {
+            assert_eq!(text.matches(once).count(), 1, "{once}");
+        }
+        // A game does not go out without one that is named.
+        assert!(render(&game(r#"["src/gone/NOTICE.txt"]"#), "game", "Game").is_err());
+    }
+
+    /// A notice that no manifest names would stay out of the games without a word.
+    #[test]
+    fn every_notice_of_the_engine_is_named_by_its_crate() {
+        fn notices(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
+                if path.is_dir() {
+                    notices(&path, found);
+                } else if matches!(name.as_str(), "NOTICE" | "NOTICE.MD" | "NOTICE.TXT") {
+                    found.push(path);
+                }
+            }
+        }
+        for krate in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap().flatten() {
+            let Ok(manifest) = std::fs::read_to_string(krate.path().join("Cargo.toml")) else { continue };
+            let mut found = Vec::new();
+            notices(&krate.path(), &mut found);
+            for notice in found {
+                let named = notice.strip_prefix(krate.path()).unwrap().display().to_string().replace('\\', "/");
+                assert!(manifest.contains(&format!("\"{named}\"")), "{} does not name {named} in [package.metadata.oxide] notices", krate.path().display());
+            }
+        }
     }
 }

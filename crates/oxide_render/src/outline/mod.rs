@@ -629,6 +629,20 @@ mod tests {
     use bevy::math::Vec3A;
     use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4};
 
+    /// The line without what comes from Bevy, so naga can read it.
+    #[test]
+    fn the_shader_of_the_line_passes_naga() {
+        let source = include_str!("outline.wesl");
+        let bevy = "struct FullscreenVertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }\n";
+        let source = format!("{bevy}{}", &source[source.find("struct Outline").unwrap()..]);
+        for (left_out, kept) in [("@if(MULTISAMPLED)\n@group(0) @binding(1) var scene_depth: texture_depth_multisampled_2d;\n@else\n", ""), ("@if(MULTISAMPLED)\n", "")] {
+            let mut source = source.replace("\r\n", "\n").replacen(left_out, kept, 1);
+            source = source.replace("@else\n@group(0) @binding(1) var scene_depth: texture_depth_2d;\n", "");
+            let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+        }
+    }
+
     #[test]
     fn stronger_class_wins() {
         let mut targets = OutlineTargets::default();

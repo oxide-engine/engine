@@ -183,6 +183,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         // Reset some state in case the last renderpass was never ended.
         self.rpass_debug_marker_active = false;
         self.end_of_pass_timer_query = None;
+        self.marks.clear();
+        self.marked = None;
 
         let vk_info = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -202,7 +204,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
             // VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR
             super::map_host_device_oom_err(err)
         }
-        Ok(super::CommandBuffer { raw })
+        Ok(super::CommandBuffer {
+            raw,
+            marks: mem::take(&mut self.marks),
+        })
     }
 
     unsafe fn discard_encoding(&mut self) {
@@ -584,6 +589,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
             >,
         >,
     {
+        // Oxide: see `checkpoints`. Until the build nothing is recorded.
+        self.begin_mark("(building of ray tracing structures)");
+
         const CAPACITY_OUTER: usize = 8;
         const CAPACITY_INNER: usize = 1;
         let descriptor_count = descriptor_count as usize;
@@ -792,6 +800,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 .acceleration_structure
                 .cmd_build_acceleration_structures(self.active, &geometry_infos, &ranges_ptrs);
         }
+        self.end_mark();
     }
 
     unsafe fn place_acceleration_structure_barrier(
@@ -925,6 +934,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             .clear_values(&vk_clear_values)
             .framebuffer(raw_framebuffer);
 
+        // Oxide: see `checkpoints`.
+        self.begin_mark(desc.label.unwrap_or("(a render pass without a name)"));
         if let Some(label) = desc.label {
             unsafe { self.begin_debug_marker(label) };
             self.rpass_debug_marker_active = true;
@@ -967,6 +978,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         // After all other commands but before debug marker, so this is still seen as part of this pass.
         self.write_pass_end_timestamp_if_requested();
+        self.end_mark();
 
         if self.rpass_debug_marker_active {
             unsafe {
@@ -1356,6 +1368,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         desc: &crate::ComputePassDescriptor<'_, super::QuerySet>,
     ) {
         self.bind_point = vk::PipelineBindPoint::COMPUTE;
+        self.begin_mark(desc.label.unwrap_or("(a compute pass without a name)"));
         if let Some(label) = desc.label {
             unsafe { self.begin_debug_marker(label) };
             self.rpass_debug_marker_active = true;
@@ -1374,6 +1387,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     }
     unsafe fn end_compute_pass(&mut self) {
         self.write_pass_end_timestamp_if_requested();
+        self.end_mark();
 
         if self.rpass_debug_marker_active {
             unsafe { self.end_debug_marker() };
@@ -1414,12 +1428,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
     unsafe fn begin_ray_tracing_pass(&mut self, desc: &crate::RayTracingPassDescriptor<'_>) {
         self.bind_point = vk::PipelineBindPoint::RAY_TRACING_KHR;
+        self.begin_mark(desc.label.unwrap_or("(a ray tracing pass without a name)"));
         if let Some(label) = desc.label {
             unsafe { self.begin_debug_marker(label) };
             self.rpass_debug_marker_active = true;
         }
     }
     unsafe fn end_ray_tracing_pass(&mut self) {
+        self.end_mark();
         if self.rpass_debug_marker_active {
             unsafe { self.end_debug_marker() };
             self.rpass_debug_marker_active = false
@@ -1504,6 +1520,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         dst: &super::AccelerationStructure,
         copy: wgt::AccelerationStructureCopy,
     ) {
+        self.begin_mark("(copying of ray tracing structures)");
         let ray_tracing_functions = self
             .device
             .extension_fns
@@ -1533,6 +1550,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     },
                 );
         }
+        self.end_mark();
     }
 }
 

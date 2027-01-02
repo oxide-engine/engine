@@ -22,6 +22,7 @@ pub struct Section {
 pub const SECTIONS: &[Section] = &[
     Section { id: "game", title: "Game", icon: "play", description: "How your game appears to who plays it: in Explorer, on the taskbar and in the properties of its file." },
     Section { id: "project", title: "Project", icon: "folder", description: "What happens when the project opens and when its game starts." },
+    Section { id: "quality", title: "Quality", icon: "view-quality", description: "The console variables your game is drawn with, at every quality level and at each of them. They hold from the next time the game starts, and in the packaged game." },
     Section { id: "packaging", title: "Packaging", icon: "package", description: "Where the packaged game goes, and what its file is called." },
     Section { id: "import", title: "Import", icon: "import-settings", description: "How the assets of the whole project are imported. Each asset can have its own settings." },
 ];
@@ -36,6 +37,8 @@ pub enum Kind {
     Icon,
     /// A level of the project.
     Level,
+    /// Console variables and their values: `name = value, name = value`.
+    Variables,
 }
 
 impl Kind {
@@ -46,6 +49,7 @@ impl Kind {
             Kind::Choice => "choice",
             Kind::Icon => "icon",
             Kind::Level => "level",
+            Kind::Variables => "variables",
         }
     }
 }
@@ -82,6 +86,17 @@ pub const SETTINGS: &[Setting] = &[
         description: "How the editor compiles this project's game, for everyone who works on it. By default each person's Editor Preferences decide.",
         kind: Kind::Choice,
     },
+    Setting {
+        key: "cvars",
+        section: "quality",
+        title: "Every Level",
+        description: "Such as r.shadows.virtual_moving_error = 1, r.clouds.max_steps = 90. They hold at High and Ultra; Low and Medium can only make them lighter.",
+        kind: Kind::Variables,
+    },
+    Setting { key: "scalability.low", section: "quality", title: "Low", description: "What this level gives in your game, whatever it gives by default and whatever Every Level says.", kind: Kind::Variables },
+    Setting { key: "scalability.medium", section: "quality", title: "Medium", description: "The same at Medium.", kind: Kind::Variables },
+    Setting { key: "scalability.high", section: "quality", title: "High", description: "The same at High, the level a game starts with.", kind: Kind::Variables },
+    Setting { key: "scalability.ultra", section: "quality", title: "Ultra", description: "The same at Ultra.", kind: Kind::Variables },
     Setting { key: "package.output", section: "packaging", title: "Output Folder", description: "Where Package Project writes the game. A relative path starts from the project folder.", kind: Kind::Text },
     Setting { key: "package.executable", section: "packaging", title: "File Name", description: "The name of the .exe: letters, digits, - and _.", kind: Kind::Text },
     Setting { key: "import.quality", section: "import", title: "Texture Quality", description: "How carefully textures are compressed. Slower ones look a little better and take much longer.", kind: Kind::Choice },
@@ -130,8 +145,20 @@ pub fn choices(key: &str) -> Vec<(Value, &'static str)> {
     }
 }
 
+/// The table of a [`Kind::Variables`].
+fn variables<'a>(key: &str, config: &'a ProjectConfig) -> Option<&'a toml::Table> {
+    match key.split_once('.') {
+        None if key == "cvars" => Some(&config.cvars),
+        Some(("scalability", level)) => config.scalability.get(level),
+        _ => None,
+    }
+}
+
 /// What the project file says; `null` when it says nothing.
 pub fn get(key: &str, config: &ProjectConfig) -> Value {
+    if let Some(table) = variables(key, config) {
+        return if table.is_empty() { Value::Null } else { json!(oxide_project::cvars::to_line(table)) };
+    }
     let Some((table, name)) = key.split_once('.') else { return Value::Null };
     serde_json::to_value(config).ok().and_then(|config| config.get(table)?.get(name).cloned()).unwrap_or(Value::Null)
 }
@@ -171,6 +198,15 @@ pub fn changed(project: &Project, key: &str, value: &Value) -> Result<ProjectCon
         Value::Number(number) if setting.kind == Kind::Text => json!(number.to_string()),
         other => other.clone(),
     };
+    if setting.kind == Kind::Variables {
+        let table = variables_of(&value).with_context(|| format!("wrong value for {key}"))?;
+        let mut config = project.config.clone();
+        match key.split_once('.') {
+            Some((_, level)) => *config.scalability.get_mut(level).context("unknown quality level")? = table,
+            None => config.cvars = table,
+        }
+        return Ok(config);
+    }
     let value = check(project, setting, value)?;
     let (table, name) = key.split_once('.').context("a key is <table>.<key>")?;
     let mut json = serde_json::to_value(&project.config)?;
@@ -184,7 +220,34 @@ pub fn changed(project: &Project, key: &str, value: &Value) -> Result<ProjectCon
     let mut config: ProjectConfig = serde_json::from_value(json).with_context(|| format!("wrong value for {key}"))?;
     // TOML dates do not survive JSON.
     config.cvars = project.config.cvars.clone();
+    config.scalability = project.config.scalability.clone();
     Ok(config)
+}
+
+/// The variables of a line, or of an object `{ "name": value }` from the control API.
+fn variables_of(value: &Value) -> Result<toml::Table> {
+    use oxide_project::cvars::{checked_name, from_line};
+    match value {
+        Value::Null => Ok(toml::Table::new()),
+        Value::String(line) => from_line(line),
+        Value::Object(values) => values
+            .iter()
+            .map(|(name, value)| {
+                let name = checked_name(name)?;
+                let value = match value {
+                    Value::Bool(on) => toml::Value::Boolean(*on),
+                    Value::Number(number) => match number.as_i64() {
+                        Some(whole) => toml::Value::Integer(whole),
+                        None => toml::Value::Float(number.as_f64().context("not a number")?),
+                    },
+                    Value::String(text) => toml::Value::String(text.clone()),
+                    other => bail!("{name} is a number, a text, true or false, not {other}"),
+                };
+                Ok((name, value))
+            })
+            .collect(),
+        other => bail!("{other} is not `name = value, name = value`"),
+    }
 }
 
 fn check(project: &Project, setting: &Setting, value: Value) -> Result<Value> {
@@ -299,6 +362,7 @@ mod tests {
         std::fs::remove_dir_all(&base).ok();
         let mut project = Project::create(&base.join("game"), "My Game").unwrap();
         project.config.cvars.insert("r.x".into(), true.into());
+        project.config.scalability.low.insert("r.x".into(), false.into());
         std::fs::write(project.root.join("Cargo.toml"), "[package]\nname = \"my_game\"\nversion = \"0.3.0\"\n").unwrap();
 
         // Every key is in the file format: it takes a value and gives it back.
@@ -320,6 +384,7 @@ mod tests {
             let config = changed(&project, key, &value).unwrap_or_else(|error| panic!("{key}: {error:#}"));
             assert_eq!(get(key, &config), value, "{key}");
             assert_eq!(config.cvars, project.config.cvars);
+            assert_eq!(config.scalability, project.config.scalability);
             let back = changed(&Project { config, ..project.clone() }, key, &Value::Null);
             match key {
                 "project.name" => assert!(back.is_err()),
@@ -353,6 +418,28 @@ mod tests {
         assert_eq!(std::fs::read(project.root.join("icon.png")).unwrap(), b"mine");
         std::fs::write(base.join("text.png"), "no picture").unwrap();
         assert!(changed(&project, "package.icon", &json!(base.join("text.png").display().to_string())).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_variables_of_a_level_are_a_line_or_an_object() {
+        let base = std::env::temp_dir().join(format!("oxide_project_variables_{}", std::process::id()));
+        std::fs::remove_dir_all(&base).ok();
+        let mut project = Project::create(&base, "My Game").unwrap();
+        for key in ["cvars", "scalability.low", "scalability.medium", "scalability.high", "scalability.ultra"] {
+            assert_eq!(get(key, &project.config), Value::Null);
+            let typed = changed(&project, key, &json!("r.b = Low, r.a = 1.5")).unwrap();
+            assert_eq!(get(key, &typed), json!("r.a = 1.5, r.b = \"Low\""), "{key}");
+            assert_eq!(changed(&project, key, &json!({ "r.a": 1.5, "r.b": "Low" })).unwrap(), typed);
+            assert!(changed(&project, key, &json!("nonsense")).is_err() && changed(&project, key, &json!({ "r.a": [1] })).is_err());
+            project.config = typed;
+        }
+        // The file says the same, and putting one back leaves the others.
+        project.save().unwrap();
+        let read = Project::open(&base).unwrap();
+        assert_eq!(read.config, project.config);
+        let back = changed(&read, "scalability.high", &Value::Null).unwrap();
+        assert!(back.scalability.high.is_empty() && !back.scalability.ultra.is_empty() && !back.cvars.is_empty());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

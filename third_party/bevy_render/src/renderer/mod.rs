@@ -8,6 +8,7 @@ pub mod submission;
 #[cfg(target_arch = "wasm32")]
 #[path = "submission_web.rs"]
 pub mod submission;
+pub(crate) mod turns;
 mod wgpu_wrapper;
 
 pub use render_context::{
@@ -31,8 +32,8 @@ use bevy_log::{debug, info, warn};
 use bevy_render::camera::ExtractedCamera;
 use bevy_window::RawHandleWrapperHolder;
 use wgpu::{
-    Adapter, AdapterInfo, Backends, DeviceType, ForceShaderModelToken, Instance, Queue,
-    RequestAdapterOptions, Trace,
+    Adapter, AdapterInfo, Backends, Blas, CommandBuffer, DeviceType, ForceShaderModelToken,
+    Instance, Queue, RequestAdapterOptions, SubmissionIndex, SurfaceTexture, Trace,
 };
 
 /// Schedule label for the root render graph schedule. This schedule runs once per frame
@@ -152,7 +153,7 @@ pub fn render_system(
 /// This queue is used to enqueue tasks for the GPU to execute asynchronously.
 ///
 /// Oxide: in the render world, whoever uses it first waits for the frame that is being
-/// submitted ([`submission`]).
+/// submitted ([`submission`]), and submissions and compactions take turns ([`turns`]).
 #[derive(Resource, Clone)]
 pub struct RenderQueue {
     queue: Queue,
@@ -164,20 +165,49 @@ impl RenderQueue {
         Self { queue, waits: true }
     }
 
+    /// Oxide: what it gives goes around the turns of [`Self::submit`]: who submits with it while
+    /// ray tracing structures are compacted can stop the game.
     pub fn into_inner(self) -> Queue {
         self.queue
     }
 
     /// Oxide: for the main world, which knows nothing of the frame in progress and never
-    /// waited for it.
+    /// waited for it, and for who submits the frame.
     pub(crate) fn that_never_waits(&self) -> Self {
         Self { queue: self.queue.clone(), waits: false }
     }
 
-    /// Oxide: the queue without waiting, for who submits.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) fn at_once(&self) -> &Queue {
-        &self.queue
+    // Oxide: what follows has the names of `Queue` and is found before them, also through `Res`.
+    // Each waits for the frame first (the dereference does) and then takes its turn.
+
+    /// See [`Queue::submit`]. Oxide: never during a compaction ([`turns`]).
+    pub fn submit<I: IntoIterator<Item = CommandBuffer>>(&self, command_buffers: I) -> SubmissionIndex {
+        let queue: &Queue = self;
+        // Who gives them may still be finishing them, on threads that do other things meanwhile.
+        let command_buffers: Vec<_> = command_buffers.into_iter().collect();
+        let _turn = turns::share();
+        queue.submit(command_buffers)
+    }
+
+    /// See [`Queue::present`]. Oxide: it submits too.
+    pub fn present(&self, surface_texture: SurfaceTexture) {
+        let queue: &Queue = self;
+        let _turn = turns::share();
+        queue.present(surface_texture);
+    }
+
+    /// See [`Queue::on_submitted_work_done`]. Oxide: it submits what was written.
+    pub fn on_submitted_work_done(&self, callback: impl FnOnce() + Send + 'static) {
+        let queue: &Queue = self;
+        let _turn = turns::share();
+        queue.on_submitted_work_done(callback);
+    }
+
+    /// See [`Queue::compact_blas`]. Oxide: never during a submission.
+    pub fn compact_blas(&self, blas: &Blas) -> Blas {
+        let queue: &Queue = self;
+        let _turn = turns::alone();
+        queue.compact_blas(blas)
     }
 }
 

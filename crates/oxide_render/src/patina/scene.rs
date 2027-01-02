@@ -10,6 +10,7 @@ use bevy::camera::visibility::InheritedVisibility;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParam;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::RenderApp;
@@ -210,8 +211,18 @@ impl Follower {
     }
 }
 
+/// A mesh with a skin is not in Patina's scene, whose meshes keep the shape they were modelled
+/// with: a character would be there in its pose at rest, arms wide, and where its node is,
+/// which is not where its joints have taken it. Its surface would light itself from inside that
+/// shape. The shadow of a character comes from capsules on its bones (`body_shadows.rs`).
+///
+/// One with morph targets and no skin stays: it is where its node says, and its shape at rest
+/// is close to what is seen of it.
+pub(super) type KeepsItsShape = Without<SkinnedMesh>;
+
 type IsScene = (
     Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+    KeepsItsShape,
     // The internal meshes of the renderer (material preview, card proxies) are not scene.
     Without<RenderInternal>,
     Without<PatinaCardProxy>,
@@ -229,9 +240,12 @@ type HasChanged = Or<(
     Added<MeshMaterial3d<WaterMaterial>>,
 )>;
 
-/// The components that can be taken off an entity that stays, and make it another thing.
+/// The components that can be taken off an entity that stays, or given to it, and make it
+/// another thing.
 #[derive(SystemParam)]
 pub(super) struct Lost<'w, 's> {
+    has_skin: Query<'w, 's, Entity, Added<SkinnedMesh>>,
+    skin: RemovedComponents<'w, 's, SkinnedMesh>,
     mesh: RemovedComponents<'w, 's, Mesh3d>,
     tessellated: RemovedComponents<'w, 's, TessellatedMesh>,
     facet: RemovedComponents<'w, 's, FacetMesh3d>,
@@ -242,6 +256,8 @@ pub(super) struct Lost<'w, 's> {
 
 impl Lost<'_, '_> {
     fn read(&mut self, out: &mut EntityHashSet) {
+        out.extend(&self.has_skin);
+        out.extend(self.skin.read());
         out.extend(self.mesh.read());
         out.extend(self.tessellated.read());
         out.extend(self.facet.read());
@@ -458,6 +474,18 @@ mod tests {
         app.world_mut().entity_mut(b).remove::<Mesh3d>();
         app.update();
         assert!(seen(&app).is_empty());
+        app.world_mut().entity_mut(b).insert(Mesh3d(shape.clone()));
+        app.update();
+        assert_eq!(seen(&app), [b]);
+        // With a skin it has the shape of its joints, not the one of its mesh.
+        app.world_mut().entity_mut(b).insert(SkinnedMesh::default());
+        app.update();
+        assert!(seen(&app).is_empty());
+        app.world_mut().entity_mut(b).remove::<SkinnedMesh>();
+        app.update();
+        assert_eq!(seen(&app), [b]);
+        app.world_mut().entity_mut(b).remove::<Mesh3d>();
+        app.update();
         // What happens while no camera looks is seen when one comes back.
         app.world_mut().entity_mut(camera).remove::<Patina>();
         app.update();

@@ -226,12 +226,12 @@ menu from that list.
 - `games/sponza` (project `C:\OxideProjects\Sponza`): Patina is on the camera;
   `--no-patina` removes it.
 - `games/patina_test` (project `C:\OxideProjects\PatinaTest`): Cornell box,
-  corridor, emissive panel and 9 Megascans copied from `A:\FabLibraryCache`
-  (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
+  corridor, emissive panel and nine scanned models that are not in the
+  repository (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
   loop; `--camera x,y,z,tx,ty,tz` chooses the framing.
 - The Showcase template (`oxide new --template showcase`): `levels/patina.scn.ron`
   is the same Cornell box, corridor, emissive panel, glossy floor and chrome
-  sphere as `patina_test`, without the Megascans (their licence keeps them out
+  sphere as `patina_test`, without the scanned models (their licence keeps them out
   of the repository), plus coloured cubes around the emissive panel. It is the
   scene to show and to keep working as Patina changes; `patina_test` stays the
   bench.
@@ -340,7 +340,7 @@ Differences from the specification (to review when needed):
   traces. The coarse mips for streaming will come with Facet.
 - **Sign** from the normal of the closest triangle (pseudo-normal on
   edges/vertices), not from counting rays on back faces. Open meshes
-  and vegetation have noisy signs: it shows on the Megascans plants.
+  and vegetation have noisy signs: it shows on scanned plants.
 - **Bake at first use** while a game is developed, **with the package** for who plays it
   (`core::made`, `oxide_import::fields`): the archive has one file (`oxide/patina.oxfields`: a table
   and then the fields and the cards, read one by one) with those of the models with virtual
@@ -371,6 +371,11 @@ Differences from the specification (to review when needed):
   wait for its turn: its place in the atlas is somebody else's at once.
 - **The list of what is in the scene** (`patina::scene`) is shared with the render world in parts
   of 256 places: one object that moves copies its part, not the list of a whole city.
+- **The lists for the shaders** (`patina::lists`) are made again when most of their places are empty,
+  as after a large level. Objects and cards have other numbers then, or there is none left, so the
+  new lists say that they are new (`Changes::again`), and the tiles to light and the grids of the
+  global field are made again with them. Whose light a tile of the atlas holds is known by the entity
+  of its card, not by its number: what stays keeps its light.
 - **Moving objects**: a changed transform recomposes the clipmaps
   that touch the old or the new bound. The specification separates static and movable caches; to do if a game
   with lots of physics needs it.
@@ -469,6 +474,10 @@ Problems found and solved along the way:
 - **The first captures came out empty**: the capture view draws after a couple
   of frames (Bevy pipelines and render phases). Every capture now waits 2 frames,
   and one that could not be drawn does not reach the atlas ("New materials" below).
+- **One card that can never be drawn** kept all the objects of its material without
+  light: the material waited, and then the same card was the first in the queue
+  again. Now the card waits longer than its material (from half a second to 16),
+  so each try is for another one. `RUST_LOG=oxide_render::patina=debug` names it.
 - **Hits of large SDF meshes outside the cards' thin box**: the sampling
   bias is now at least one voxel of the mesh.
 
@@ -495,8 +504,8 @@ Differences and limits (to review):
   For us Facet will solve it, with separate instances, or an
   import step that splits large meshes.
 - **No resample** of the lighting between resolutions (R03-18/19). A card
-  keeps its old rectangle until the new one is captured, then the new one
-  waits for the relight (a few frames at 2048 tiles per frame).
+  keeps its old rectangle until the new one is captured, then the new one is
+  among the first to be lit again.
 - **Card visibility threshold at 4 texels**: the specification gives no default.
 - Card bake time: from seconds to minutes for meshes of 100,000+ triangles
   at first start; then from the cache.
@@ -512,7 +521,8 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
   - all with the fixed pre-exposure `2^-4` (R04-01).
 - **Direct light** per texel (R04-08…12):
   - Bevy's directional, point and spot lights, with Bevy's units (lux;
-    lumen → candela) and the range window;
+    lumen → candela) and the range window. The sun is the one the ground gets
+    (see below);
   - shadows traced on the global SDF, origin offset along normal and light as
     R04-12, bias of one voxel of the finest clipmap. No shadow maps
     (R04-11).
@@ -529,13 +539,39 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
     (`lighting::radiosity_updates`). A tile whose place in the atlas belonged
     to another card starts again from one update. The value is rounded at random
     to the 9 bits of rgb9e5, or so long an average would stop short of it.
+- **The sun of the cache** (`patina::atmosphere`, #180). In a view with the
+  atmosphere Bevy multiplies its direct light by the transmittance of the air
+  towards the sun and by the part of the disc above the horizon; the cache did
+  not, and the bounce was too white at noon (the clear sky lets through 0.92,
+  0.82, 0.67 of red, green, blue) and far too strong at sunset (0.43, 0.15,
+  0.02 at 5°, a tenth of the red and nothing else at half a degree). Now
+  `gather_lights` gives every directional light the same two numbers, before
+  the average of the clouds: without an atmosphere they are 1.
+  - They are computed on the CPU, with the sums, the steps and the medium of
+    Bevy's table. The table itself belongs to a view and is drawn with it, after
+    the cache was lit: it would be that of the frame before, and the limit of
+    the rays and the detection of changes need the number on the CPU.
+  - One number for the whole cache, for a point on the ground under the camera:
+    on a mountain of some thousand metres the sun is a little stronger than
+    that.
+  - Who reads `PatinaLights` gets this sun: the cache, and through it the gather,
+    the radiance cache, the reflections, the fog volume and the reflections of
+    the water; and the limit of the rays (never less than a white surface in
+    full sun), since no surface of the cache is lit by more. Who reads the
+    `DirectionalLight` or Bevy's lights does not change: the direct light, the
+    clouds and the light through the leaves apply the transmittance by
+    themselves, while the height fog, the overcast sky, the far rain and the
+    water take the sun above the air, as before.
 - **Composition** `(direct + indirect) · albedo/π + emissive`, albedo
   limited to 0.99, finite values (R04-21).
 - **Global SDF hit → surface cache.** The 16³ object grid built to
   compose each clipmap now stays on the GPU. At a hit the objects of the
   cell within two voxels are sampled (like the specification's object grid, §5.5).
-- **Amortized work**: 2048 tiles (1/32 of the atlas) per frame, in rotation
-  over the tiles of the captured cards. Multiple bounces from the feedback of the final
+- **Amortized work**: 2048 tiles (1/32 of the atlas) per frame. First the tiles
+  whose place in the atlas belonged to another card or to nobody, up to three
+  quarters of them, then the others in rotation. In turn with the rest a card
+  that had just come stayed without light, or with somebody else's, for up to
+  32 frames. Multiple bounces from the feedback of the final
   light (R04-23).
 
 Verification (screenshots on `patina_test`):
@@ -683,9 +719,18 @@ screen probes (ch. 06 §2):
   with trilinear weights and parallax correction on a sphere of 1.5 · TMin.
   If no probe has data yet, the ray goes on to the end.
 - **Reset** (R06-16): first frame, pre-exposure change, on
-  re-enabling, and at every global light change. What counts is the number
-  and color of the lights, direction of the directionals and sky, not the position of local
-  lights. The reset frame retraces up to 1024 probes.
+  re-enabling, and when the global light clearly changes
+  (`PatinaLights::same_global_light`): the number of the lights, a color or the
+  sky by 5%, the direction of a directional by a degree; not the position of
+  local lights. So a sun that crosses the sky does not restart it at every
+  frame: in between, the probes follow as their turn comes. The 5% of a
+  directional light is of what it has above the air: near the horizon the air
+  takes 5% of the rest every few hundredths of a degree, and a sunset would be
+  a new light every few frames. A light that is black on both sides is the same
+  wherever it is, so the sun under the horizon restarts nothing. From 2° down to
+  the night that is ten restarts at most, at any speed of the day; the average
+  of the radiosity (`SteadyLights`) has the same rule. The reset frame retraces
+  up to 1024 probes.
 - `PatinaSettings::radiance_cache` (default on), or
   `--oxide-patina-no-radiance-cache` for comparisons.
 
@@ -694,7 +739,7 @@ Verification:
   - probes on multiples of the cell, coinciding across levels;
   - clipmaps still while the camera stays in the cell;
   - the light signature changes with color, sun, sky and number of lights, not
-    with a moving local light.
+    with a moving local light, nor at every frame of a sun that crosses the sky.
 - Visualizers `radiance_cache` (probe spheres) and `radiance_cache.atlas`, on
   `patina_test`, Sponza and in the editor: probes allocated around the visible
   surfaces, about a third of the atlas used.
@@ -905,9 +950,20 @@ What exists (`reflections.wesl`, in the gather system):
   frame, is closer than 10 cm (under the bulge of a sphere the depth buffer
   shows the sphere itself) or is not on the ray (the edge of an object in
   front). So what is on screen reflects with its real shape and material: the
-  chrome sphere next to a mirror floor reflects as chrome, not as the coarse,
-  black shape of its distance field (metals have no diffuse albedo in the
-  cache).
+  chrome sphere next to a mirror floor reflects as chrome, not as the coarse
+  shape of its distance field, which has only the light of the cache.
+- **Metals in the cache** (#190, step 1). The cache keeps diffuse light alone,
+  and a metal has none: where a ray hit one it found black, and mirror spheres
+  next to each other reflected one another as black shapes. The capture now
+  gives a metal the albedo it would have if it were fully rough
+  (`cached_albedo` in `card_capture.wesl`): its colour times 4/3 (1 − ln 2) =
+  0.409, what the GGX lobe of roughness 1 sends back on average over the
+  hemisphere (one bounce, so rather less than more). Everything that is not
+  metal is as before. The albedo of the atlas is the only one a hit has, so
+  this covers every ray (mesh and global distance fields, hardware, the
+  radiosity of the cache itself) and everything that is in the scene through a
+  stand-in (terrain, foliage, Facet fallback meshes), and the water. It is a
+  colour, not a picture: mirrors inside mirrors are step 2.
 - **The sky**: a ray that nothing stops brings back the environment map along
   its direction (`sky_light`), read as wide as the roughness of the surface
   makes its reflection; what the rays hit has the light of the sky from the
@@ -1018,6 +1074,21 @@ queue, then the relight), so it disappeared from the rays and from the
 reflections. Now the card keeps its old rectangle until the capture at the
 new resolution is done (`CardState::pending`).
 
+**Black spots that stayed in the reflections of a room (#237).** A beam was at
+the height of the lamps, and gone from there the spots were gone too. The
+shadow of a spot light divides by how far in front of the light a point is,
+which is zero on a surface level with it; no light gets there, but zero times a
+shadow that is not a number is not a number. Those pixels of the scene went
+into the rays, and an average over the frames never gets rid of one: it spread.
+The quotient has a floor now (the corrections to Bevy's shaders in `axes.rs`),
+and so have the terms of the light that divide by a cosine. And whatever a
+material or a game puts on the screen, nothing that is not a number, is below
+zero or is more than a half float holds goes into an average over the frames:
+every ray and every history passes from `storable` (`sdf_scene.wesl`), in the
+surface cache, the radiance cache, the gather, the reflections and the volume
+of the fog. The temporal antialiasing has its own (`temporal_upscale.wesl`). It
+looks at the bits: a compiler may take `x == x` for always true.
+
 Differences from the specification:
 - the screen trace marches linearly on the full-resolution depth buffer, not
   on the HZB, and does not continue from where it left the screen;
@@ -1042,7 +1113,7 @@ Differences from the specification:
 - no hit lighting (R08-13).
 
 Separate problems, not Patina's:
-- In the Megascans the import does not produce the `_H` (height) textures that the glTF
+- In some scanned models the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
 
 ## The light of the sky
@@ -1094,6 +1165,25 @@ The final gather has a probe every 16 pixels and distance fields with voxels of 
 Why not Bevy's SSAO for this: its radius is in metres, one for the whole view, so near the camera it repeats what the gather has and far away it sees nothing; its bias on open surfaces would dim all of Patina's light; and it costs more (measured below). A camera without Patina still gets it.
 
 A game without rendering settings (no Sky, no `RenderSettings`) adds the component to its camera by itself. Limits: no temporal filter of its own (with TAA or TSR the pattern changes at every frame and they average it; without, the 4×4 average is all there is), no bent normal (the irradiance and the specular occlusion use the scalar), nothing on forward and translucent materials.
+
+## Characters
+
+Patina's scene is made of meshes that keep the shape they were modelled with. A mesh with a skin does not: until 2 January 2027 it entered the distance fields, the cards and the ray tracing copies in its pose at rest, arms wide, and where its node was, not where its joints had taken it. The rays that left its real surface could start inside that shape, and its light and its shade were those of something else in another place. A character in the shade looked glued on.
+
+- **A mesh with a skin is not in the scene** (`KeepsItsShape` in `scene.rs`, for the list of the instances, the bakes and the ray tracing copies). If the skin is added or taken off later, the scene follows. So a character throws no colour on what is around it, and a traced reflection shows it only where it is on the screen. One with morph targets and no skin stays: it is where its node says, and its shape at rest is close to what is seen of it.
+- **Its shadow comes from capsules on its bones** (`body_shadows.rs`, `core/capsules.rs`, `body_shadows.wesl`). Each joint has the capsule that fits the surface it moves, clothes included; then the neighbours that lose the least shape become one until there are 15 at most, so the fingers end up in a hand. It is done once per model, and again when its mesh or its skin changes (a new import), on a thread of its own, from the vertices, their weights and the matrices of the skin at rest. All the meshes with a skin on the same joints (body, head, clothes) are one body.
+- **At every frame** the capsules follow the `GlobalTransform` of their joints, for the 64 characters nearest to the cameras within 40 m. Those at the edge have less of their shadow, so none appears all at once; the log says it once when there are more than 64. A view draws only those whose shadow can be in its picture and that are on its render layers.
+- **How much light a capsule hides** has a closed form: no rays, no history, no noise when a leg moves. It is the share of the hemisphere of the surface, weighted by the cosine, within a hundredth of an integral ray by ray (test). The shadow falls away from where the light mostly comes from: the screen probes of the gather know it (their SH), averaged over some frames, and the share is scaled by the light that comes from the side of the capsule. At Low quality there are no screen probes and the light counts as even.
+- **The composite** multiplies what a surface scatters, and what a rough one mirrors, by what gets past the bodies. All of it, on a pale floor as on a dark one: the multi-bounce fit of the short-range occlusion is for a crease whose sides have one colour and light each other, and under a body it would take most of the shadow off a pale floor. It is on top of the occlusion of the material. With the short-range occlusion the darker of the two counts: where a foot stands both have found the same contact. Not on traced reflections, and never on the direct light.
+- **On itself a body keeps half of its shadow**: a capsule around loose clothes reaches past the limb, and in full an arm would leave a black stain on its own coat.
+- **From afar one capsule stands for all of them**, with the radius that hides as much. The shadow ends at four times the radius of the body, about four metres for a person, where a hundredth of the light is hidden.
+- **Cost**: nothing without characters near the camera. With them, a tile of 8×8 pixels reads its depths and looks at the bodies once; only the pixels that a shadow can reach work out the capsules. Not measured yet.
+
+`r.patina.character_shadows` is the strength (1, 0 off; off at `sg.gi` Low). A mesh with `NotShadowCaster` has no shadow here either (the arms of a first-person view, a ghost), nor has one with a translucent material.
+
+Limits: a mesh whose vertices are only on the GPU cannot be fitted; a big hollow thing with a skin (a house with skinned doors) is filled by its capsules; fingers and swords leave no outline; the light of lamps without shadow maps is not touched; the fog and the translucent materials do not see these shadows.
+
+The fit and the closed form are adapted from code under the MIT license: see `crates/oxide_render/NOTICE.md`, which the manifest of the crate names and `oxide-package` puts among the licenses of a game.
 
 ## Facet models and foliage (issue #25)
 

@@ -6,6 +6,7 @@ use crate::{
     renderer::{RenderAdapter, RenderDevice, RenderInstance},
     Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
 };
+use alloc::sync::Arc;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
@@ -14,7 +15,7 @@ use bevy_utils::default;
 use bevy_window::{
     CompositeAlphaMode, PresentMode, PrimaryWindow, RawHandleWrapper, Window, WindowClosing,
 };
-use core::num::NonZero;
+use core::{num::NonZero, ops::Deref};
 use wgpu::{
     SurfaceConfiguration, SurfaceTargetUnsafe, TextureFormat, TextureUsages, TextureViewDescriptor,
 };
@@ -86,10 +87,14 @@ pub struct ExtractedWindow {
     /// On Wayland, windows must present at least once before they are shown.
     /// See <https://wayland.app/protocols/xdg-shell#xdg_surface>
     pub needs_initial_present: bool,
+    /// Oxide: the surface that [`Self::swap_chain_texture`] comes from. An image goes back to its
+    /// surface when it is let go, and wgpu panics if that is gone: it must be after the image
+    /// here, and go away after it.
+    surface: Option<Arc<WindowSurface>>,
 }
 
 impl ExtractedWindow {
-    fn set_swapchain_texture(&mut self, frame: wgpu::SurfaceTexture) {
+    fn set_swapchain_texture(&mut self, frame: wgpu::SurfaceTexture, surface: &Arc<WindowSurface>) {
         self.swap_chain_texture_view_format = Some(frame.texture.format().add_srgb_suffix());
         let texture_view_descriptor = TextureViewDescriptor {
             format: self.swap_chain_texture_view_format,
@@ -99,6 +104,7 @@ impl ExtractedWindow {
             frame.texture.create_view(&texture_view_descriptor),
         ));
         self.swap_chain_texture = Some(SurfaceTexture::from(frame));
+        self.surface = Some(surface.clone());
     }
 
     fn has_swapchain_texture(&self) -> bool {
@@ -162,6 +168,7 @@ fn extract_windows(
                     present_mode_changed: false,
                     alpha_mode: window.composite_alpha_mode,
                     needs_initial_present: true,
+                    surface: None,
                 },
                 handle.clone(),
             ));
@@ -239,9 +246,27 @@ fn extract_windows(
 // TODO: what lifetime should this be?
 wgpu_wrapper!(struct WgpuSurface(wgpu::Surface<'static>));
 
+/// Oxide: a surface that waits, before it goes away, for the frame that is being submitted or
+/// presented aside: it draws in an image of this surface.
+struct WindowSurface(WgpuSurface);
+
+impl Deref for WindowSurface {
+    type Target = wgpu::Surface<'static>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for WindowSurface {
+    fn drop(&mut self) {
+        crate::renderer::submission::settle();
+    }
+}
+
 #[derive(Component)]
 pub struct SurfaceData {
-    surface: WgpuSurface,
+    surface: Arc<WindowSurface>,
     configuration: SurfaceConfiguration,
     texture_view_format: Option<TextureFormat>,
 }
@@ -329,7 +354,7 @@ pub fn prepare_windows(
         match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(surface_texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(surface_texture) => {
-                window.set_swapchain_texture(surface_texture);
+                window.set_swapchain_texture(surface_texture, surface);
             }
             #[cfg(target_os = "linux")]
             wgpu::CurrentSurfaceTexture::Timeout if may_erroneously_timeout() => {
@@ -352,7 +377,7 @@ pub fn prepare_windows(
                         continue;
                     }
                 };
-                window.set_swapchain_texture(frame);
+                window.set_swapchain_texture(frame, surface);
             }
             wgpu::CurrentSurfaceTexture::Occluded => {}
             other => {
@@ -459,7 +484,7 @@ pub fn create_surfaces(
             render_device.configure_surface(&surface, &configuration);
 
             commands.entity(entity).insert(SurfaceData {
-                surface: WgpuSurface::new(surface),
+                surface: Arc::new(WindowSurface(WgpuSurface::new(surface))),
                 configuration,
                 texture_view_format,
             });

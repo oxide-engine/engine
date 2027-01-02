@@ -10,10 +10,13 @@
 //!   once. When it appears, goes away, is hidden or moves for the first time, the pages it
 //!   fell on are drawn again ([`MeshShadows::stale`]);
 //! - a mesh that **moves** ([`Moves`]: it has a skin or morph targets, a graph material that
-//!   waves it, or it has moved since it was first seen; or the game says so, [`MovesShadow`]) is
-//!   left out of those squares, for good, and drawn at every frame into squares of its own,
-//!   placed around it ([`squares_of_movers`]). The renderer puts those into the pages of what
-//!   moves (`moved_meshes` in `resolve.wesl`).
+//!   waves it, or it has moved lately; or the game says so, [`MovesShadow`]) is left out of
+//!   those squares, and drawn at every frame into squares of its own, placed around it
+//!   ([`squares_of_movers`]). The renderer puts those into the pages of what moves
+//!   (`moved_meshes` in `resolve.wesl`);
+//! - one that moved and has stood still for a while ([`Rest`]) goes back among those that stand
+//!   still, some at a time ([`Settling`]). Until the pages it falls on are drawn again with it,
+//!   it is in both kinds of squares: its shadow is never missing.
 //!
 //! Which meshes a cascade of a light draws is a list Bevy makes in the main world
 //! (`CascadesVisibleEntities`): [`sort_casters`] takes from each square the meshes that are
@@ -25,8 +28,10 @@ use bevy::light::NotShadowCaster;
 use bevy::math::Affine3A;
 use bevy::mesh::morph::MeshMorphWeights;
 use bevy::mesh::skinning::SkinnedMesh;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
+use super::{Rest, same_place};
 use super::clipmap::{LEVELS, Levels, level_of};
 use super::windows::{Square, VirtualSun};
 use crate::light_shadows::layers_of;
@@ -43,7 +48,20 @@ pub struct MovesShadow;
 /// The same, on what the engine has found by itself. Not a type that can be reflected: it is
 /// about this run of the game, and a level saved in the editor must not have it.
 #[derive(Component, Clone, Copy, Debug)]
-pub(crate) struct Moves;
+pub(crate) struct Moves {
+    /// Where it was last seen to go, and for how long it has been there.
+    at: Affine3A,
+    still: u32,
+    rest: Rest,
+    /// Its vertices move, wherever it is: it never rests.
+    by_itself: bool,
+}
+
+impl Moves {
+    fn by_itself(at: Affine3A) -> Self {
+        Self { at, still: 0, rest: Rest::default(), by_itself: true }
+    }
+}
 
 /// Every mesh whose shadow moves, whoever said so.
 type Mover = Or<(With<Moves>, With<MovesShadow>)>;
@@ -73,6 +91,50 @@ pub(crate) struct StandsAt {
     low: Vec3,
     high: Vec3,
     layers: RenderLayers,
+    /// It moved before, and came to rest in this frame after so long a rest.
+    settled: Option<(u32, Rest)>,
+}
+
+/// The meshes that are going back among those that stand still. One lot at a time: the next
+/// waits until every page on screen that the one before falls on was drawn again.
+#[derive(Default)]
+struct Settling {
+    lot: Vec<Entity>,
+    frames: u32,
+    /// Those of the last lot, that nobody has looked at since.
+    look_at: Vec<Entity>,
+}
+
+impl Settling {
+    /// The boxes a lot is made of at most: far fewer than the changes that are followed one by
+    /// one, so that a heap of things that comes to rest does not have every page drawn again.
+    const MOST_BOXES: usize = 64;
+    const MOST_MESHES: usize = 1024;
+    /// Things this near to one another, in metres, have a box together.
+    const CELL: f32 = 4.0;
+    /// Frames it takes at least: the report of a frame that knew of it has to come back.
+    const FRAMES: u32 = 16;
+
+    /// Chooses a lot among the meshes that have rested, and gives the boxes over it.
+    fn choose(&mut self, rested: &[(Entity, Vec3, Vec3)]) -> (Vec<usize>, Vec<(Vec3, Vec3)>) {
+        let mut boxes: HashMap<IVec3, (Vec3, Vec3)> = HashMap::default();
+        let mut chosen = Vec::new();
+        for (index, &(entity, low, high)) in rested.iter().enumerate() {
+            let cell = ((low + high) / 2.0 / Self::CELL).floor().as_ivec3();
+            if boxes.len() == Self::MOST_BOXES && !boxes.contains_key(&cell) {
+                continue;
+            }
+            let all = boxes.entry(cell).or_insert((low, high));
+            *all = (all.0.min(low), all.1.max(high));
+            self.lot.push(entity);
+            chosen.push(index);
+            if chosen.len() == Self::MOST_MESHES {
+                break;
+            }
+        }
+        self.frames = 0;
+        (chosen, boxes.into_values().collect())
+    }
 }
 
 /// What the virtual shadow map is told about Bevy's meshes.
@@ -85,6 +147,11 @@ pub(crate) struct MeshShadows {
     pub sent: Vec<(Vec3, Vec3)>,
     /// The boxes of the meshes that move, in this frame.
     pub moving: Vec<(Vec3, Vec3)>,
+    /// Every page that changed has been drawn again, as far as the frame before knew
+    /// (`place_squares` says it).
+    pub caught_up: bool,
+    settling: Settling,
+    frame: u32,
 }
 
 impl MeshShadows {
@@ -119,7 +186,20 @@ type OfCaster = (
     Has<MeshMorphWeights>,
 );
 
-/// Looks at the meshes that changed: which stand still and where, which have begun to move.
+type OfMover = (
+    Entity,
+    &'static GlobalTransform,
+    &'static Aabb,
+    &'static InheritedVisibility,
+    Has<SkinnedMesh>,
+    Option<&'static mut Moves>,
+    Has<MovesShadow>,
+    Option<&'static StandsAt>,
+    Option<&'static RenderLayers>,
+);
+
+/// Looks at the meshes that changed: which stand still and where, which have begun to move,
+/// which have come to rest.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn follow_meshes(
     mut commands: Commands,
@@ -130,8 +210,10 @@ pub(crate) fn follow_meshes(
     casters: Query<OfCaster, (Caster, Without<Moves>, Without<MovesShadow>)>,
     (mut casts_again, mut without_layers): (RemovedComponents<NotShadowCaster>, RemovedComponents<RenderLayers>),
     no_more: Query<Entity, (With<StandsAt>, Or<(With<NotShadowCaster>, With<ShadowStandsStill>, With<MovesShadow>)>)>,
-    movers: Query<(&GlobalTransform, &Aabb, &InheritedVisibility, Has<SkinnedMesh>), (Caster, Mover)>,
+    mut movers: Query<OfMover, (Caster, Mover)>,
 ) {
+    let shadows = &mut *shadows;
+    shadows.frame = shadows.frame.wrapping_add(1);
     for changed in told.read() {
         shadows.stale(changed.low, changed.high);
     }
@@ -139,7 +221,9 @@ pub(crate) fn follow_meshes(
     for entity in &no_more {
         commands.entity(entity).try_remove::<StandsAt>();
     }
-    let again: Vec<Entity> = casts_again.read().chain(without_layers.read()).filter(|entity| !changed.contains(*entity)).collect();
+    // (What happened to them while they went back.)
+    let settled = std::mem::take(&mut shadows.settling.look_at);
+    let again: Vec<Entity> = casts_again.read().chain(without_layers.read()).chain(settled).filter(|entity| !changed.contains(*entity)).collect();
     for (entity, transform, aabb, visible, stood, layers, graph, skinned, morphed) in changed.iter().chain(casters.iter_many(&again).flatten()) {
         let world_from_local = transform.affine();
         // (Without the layer Patina adds for a moment to what it takes a picture of.)
@@ -147,37 +231,78 @@ pub(crate) fn follow_meshes(
         let waves = graph.and_then(|graph| graphs.as_ref()?.get(graph)).is_some_and(|material| material.extension.moving_outline);
         if skinned || morphed || waves {
             // Taking `StandsAt` away says that the pages under it are stale (`left`).
-            commands.entity(entity).try_remove::<StandsAt>().try_insert(Moves);
+            commands.entity(entity).try_remove::<StandsAt>().try_insert(Moves::by_itself(world_from_local));
             continue;
         }
         if !visible.get() {
             commands.entity(entity).try_remove::<StandsAt>();
             continue;
         }
+        // Written again with another last digit, it is where it was.
+        let moved = stood.is_some_and(|stood| !same_place(&stood.world_from_local, &world_from_local));
+        let world_from_local = stood.filter(|_| !moved).map_or(world_from_local, |stood| stood.world_from_local);
         let (low, high) = world_box(&world_from_local, aabb, 1.0);
         match stood {
             // It has just appeared, or is shown again.
             None => {
                 shadows.stale(low, high);
-                commands.entity(entity).try_insert(StandsAt { world_from_local, low, high, layers });
+                commands.entity(entity).try_insert(StandsAt { world_from_local, low, high, layers, settled: None });
             }
-            Some(stood) if stood.world_from_local != world_from_local => {
-                commands.entity(entity).try_remove::<StandsAt>().try_insert(Moves);
+            Some(stood) if moved => {
+                let rest = stood.settled.map_or(Rest::default(), |(since, rest)| rest.broken(shadows.frame.wrapping_sub(since)));
+                let moves = Moves { at: world_from_local, still: 0, rest, by_itself: false };
+                commands.entity(entity).try_remove::<StandsAt>().try_insert(moves);
             }
             // Another mesh in the same place, or other lights see it: the sun may be one of
             // them, or not any more.
             Some(stood) if (stood.low, stood.high) != (low, high) || stood.layers != layers => {
                 shadows.stale(stood.low.min(low), stood.high.max(high));
-                commands.entity(entity).try_insert(StandsAt { world_from_local, low, high, layers });
+                commands.entity(entity).try_insert(StandsAt { world_from_local, low, high, layers, settled: stood.settled });
             }
             Some(_) => {}
         }
     }
     shadows.moving.clear();
-    for (transform, aabb, visible, skinned) in &movers {
+    let mut rested = Vec::new();
+    for (entity, transform, aabb, visible, skinned, moves, told, stood, _) in &mut movers {
+        let now = transform.affine();
         if visible.get() {
             // The box of a mesh with a skin is that of its pose at rest: an arm reaches out of it.
-            shadows.moving.push(world_box(&transform.affine(), aabb, if skinned { 1.5 } else { 1.0 }));
+            shadows.moving.push(world_box(&now, aabb, if skinned { 1.5 } else { 1.0 }));
+        }
+        let Some(mut moves) = moves.filter(|moves| !told && !moves.by_itself) else { continue };
+        moves.still = moves.still.saturating_add(1);
+        if !same_place(&moves.at, &now) {
+            (moves.at, moves.still) = (now, 0);
+        }
+        if stood.is_some() {
+            // It moved again, or was hidden, before it was back among those that stand still.
+            if moves.still == 0 || !visible.get() {
+                commands.entity(entity).try_remove::<StandsAt>();
+                (moves.rest, moves.still) = (moves.rest.broken(0), 0);
+            }
+        } else if visible.get() && moves.still >= moves.rest.frames() {
+            let (low, high) = world_box(&moves.at, aabb, 1.0);
+            rested.push((entity, low, high));
+        }
+    }
+    if shadows.settling.lot.is_empty() {
+        let (chosen, boxes) = shadows.settling.choose(&rested);
+        for (entity, low, high) in chosen.into_iter().map(|index| rested[index]) {
+            let Ok((.., Some(moves), _, _, layers)) = movers.get(entity) else { continue };
+            let settled = Some((shadows.frame, moves.rest));
+            commands.entity(entity).try_insert(StandsAt { world_from_local: moves.at, low, high, layers: layers_of(layers), settled });
+        }
+        boxes.into_iter().for_each(|(low, high)| shadows.stale(low, high));
+        return;
+    }
+    shadows.settling.frames += 1;
+    if shadows.settling.frames >= Settling::FRAMES && shadows.caught_up {
+        for entity in std::mem::take(&mut shadows.settling.lot) {
+            if movers.get(entity).is_ok_and(|(.., stood, _)| stood.is_some()) {
+                commands.entity(entity).try_remove::<Moves>();
+                shadows.settling.look_at.push(entity);
+            }
         }
     }
 }
@@ -252,15 +377,19 @@ pub(crate) fn squares_of_movers(levels: &Levels, boxes: &[(Vec3, Vec3)], eyes: &
 }
 
 /// Takes from each square of the sun the meshes that are not for it: those that move from
-/// the squares of the pages that stand still, the others from the squares of what moves.
-/// After Bevy has listed what each cascade of the light sees.
-pub(crate) fn sort_casters(sun: Res<VirtualSun>, mut lights: Query<&mut CascadesVisibleEntities>, movers: Query<(), Mover>) {
+/// the squares of the pages that stand still, the others from the squares of what moves. One
+/// that is going back among those that stand still stays in both. After Bevy has listed what
+/// each cascade of the light sees.
+pub(crate) fn sort_casters(sun: Res<VirtualSun>, mut lights: Query<&mut CascadesVisibleEntities>, movers: Query<Has<StandsAt>, Mover>) {
     let Some((light, camera, moving_from)) = sun.drawn() else { return };
     let Ok(mut visible) = lights.get_mut(light) else { return };
     let Some(squares) = visible.entities.get_mut(&camera) else { return };
     for (index, square) in squares.iter_mut().enumerate() {
         let moves = index >= moving_from;
-        square.entities.retain(|entity| movers.contains(*entity) == moves);
+        square.entities.retain(|entity| match movers.get(*entity) {
+            Ok(stands_too) => moves || stands_too,
+            Err(_) => !moves,
+        });
     }
 }
 
@@ -308,6 +437,112 @@ mod tests {
         app.world_mut().write_message(StillShadowChanged { low: Vec3::ZERO, high: Vec3::ONE });
         app.update();
         assert_eq!(app.world().resource::<MeshShadows>().stale, [(Vec3::ZERO, Vec3::ONE)]);
+    }
+
+    /// One frame, and what it found stale.
+    fn step(app: &mut App) -> Vec<(Vec3, Vec3)> {
+        app.update();
+        std::mem::take(&mut app.world_mut().resource_mut::<MeshShadows>().stale)
+    }
+
+    fn put(app: &mut App, entity: Entity, x: f32) {
+        *app.world_mut().get_mut::<GlobalTransform>(entity).unwrap() = GlobalTransform::from_xyz(x, 0.0, 0.0);
+    }
+
+    /// As many frames as it takes: how many, and how often something was stale.
+    fn until_it_stands(app: &mut App, entity: Entity) -> (u32, usize) {
+        let mut stale = 0;
+        for frame in 1..4000 {
+            stale += step(app).len();
+            if app.world().get::<Moves>(entity).is_none() {
+                return (frame, stale);
+            }
+        }
+        panic!("it never goes back");
+    }
+
+    #[test]
+    fn the_last_digit_is_not_a_move() {
+        let mut app = App::new();
+        app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_systems(Update, follow_meshes).add_observer(left);
+        let aabb = Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let tyre = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::from_xyz(310.0, 0.0, 0.0), aabb, InheritedVisibility::VISIBLE)).id();
+        step(&mut app);
+        for _ in 0..50 {
+            put(&mut app, tyre, 310.0f32.next_up());
+            assert!(step(&mut app).is_empty());
+            put(&mut app, tyre, 310.0);
+            assert!(step(&mut app).is_empty());
+        }
+        assert!(app.world().get::<Moves>(tyre).is_none());
+        // Slowly, and it is somewhere else in the end.
+        for step_ in 0..40 {
+            put(&mut app, tyre, 310.0 + step_ as f32 * 1e-4);
+            step(&mut app);
+        }
+        step(&mut app);
+        assert!(app.world().get::<Moves>(tyre).is_some());
+    }
+
+    #[test]
+    fn a_mesh_that_rests_goes_back_among_those_that_stand_still() {
+        let mut app = App::new();
+        app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_systems(Update, follow_meshes).add_observer(left);
+        let aabb = Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let crate_ = app.world_mut().spawn((Mesh3d::default(), GlobalTransform::default(), aabb, InheritedVisibility::VISIBLE)).id();
+        step(&mut app);
+        put(&mut app, crate_, 5.0);
+        assert_eq!(step(&mut app).len(), 1, "where it stood");
+        assert!(app.world().get::<Moves>(crate_).is_some());
+        // Its pages are asked for once, and until they are drawn it is among both.
+        for _ in 0..Rest::default().frames() + 2 * Settling::FRAMES {
+            step(&mut app);
+        }
+        assert!(app.world().get::<Moves>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_some());
+        assert_eq!(app.world().resource::<MeshShadows>().moving.len(), 1, "drawn at every frame all the same");
+        app.world_mut().resource_mut::<MeshShadows>().caught_up = true;
+        assert_eq!(until_it_stands(&mut app, crate_), (1, 0));
+        for _ in 0..3 {
+            assert!(step(&mut app).is_empty());
+        }
+        assert!(app.world().resource::<MeshShadows>().moving.is_empty());
+        // Moved again at once it waits twice as long the next time.
+        put(&mut app, crate_, 6.0);
+        assert_eq!(step(&mut app).len(), 1);
+        let (frames, stale) = until_it_stands(&mut app, crate_);
+        assert!(frames > 2 * Rest::default().frames() && stale == 1, "{frames} {stale}");
+        // What starts and stops every second is left where it is.
+        put(&mut app, crate_, 7.0);
+        step(&mut app);
+        for turn in 0..40 {
+            put(&mut app, crate_, 8.0 + turn as f32);
+            for _ in 0..60 {
+                assert!(step(&mut app).is_empty());
+            }
+        }
+        assert!(app.world().get::<Moves>(crate_).is_some());
+    }
+
+    #[test]
+    fn a_heap_that_comes_to_rest_asks_for_few_pages() {
+        let mut app = App::new();
+        app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_systems(Update, follow_meshes).add_observer(left);
+        app.world_mut().resource_mut::<MeshShadows>().caught_up = true;
+        let aabb = Aabb::from_min_max(Vec3::splat(-0.1), Vec3::splat(0.1));
+        let place = |index: usize, z: f32| GlobalTransform::from_xyz((index % 50) as f32 * 0.3, (index / 50) as f32 * 0.3, z);
+        let heap: Vec<Entity> = (0..3000).map(|index| app.world_mut().spawn((Mesh3d::default(), place(index, 1.0), aabb, InheritedVisibility::VISIBLE)).id()).collect();
+        step(&mut app);
+        for (index, entity) in heap.iter().enumerate() {
+            *app.world_mut().get_mut::<GlobalTransform>(*entity).unwrap() = place(index, 0.0);
+        }
+        step(&mut app);
+        step(&mut app);
+        let mut most = 0;
+        for _ in 0..Rest::default().frames() + 6 * Settling::FRAMES {
+            most = most.max(step(&mut app).len());
+        }
+        assert!(most > 0 && most <= Settling::MOST_BOXES, "{most}");
+        assert!(heap.iter().all(|entity| app.world().get::<Moves>(*entity).is_none() && app.world().get::<StandsAt>(*entity).is_some()));
     }
 
     #[test]

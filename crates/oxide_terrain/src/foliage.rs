@@ -432,7 +432,11 @@ fn update_prototypes(
                 }
                 mesh = light.clone().map_or(mesh, Mesh3d);
             }
-            let triangles = meshes.get(&mesh.0).map_or(SOME_TRIANGLES, |mesh| mesh.indices().map_or(mesh.count_vertices(), |indices| indices.len()) as f32 / 3.0);
+            // `try_`: of a mesh that is only on the graphics card nothing is left to count.
+            let triangles = meshes
+                .get(&mesh.0)
+                .and_then(|mesh| Some(mesh.try_indices_option().ok()?.map_or_else(|| mesh.count_vertices(), |indices| indices.len())))
+                .map_or(SOME_TRIANGLES, |corners| corners as f32 / 3.0);
             let plain = Part { local, top: 0.0, geometry: Geometry::Plain { mesh: mesh.clone(), material: material.cloned(), graph: graph.cloned(), triangles } };
             let Some(facets) = facets.as_mut().filter(|_| !graph_plain_only && !off) else {
                 out.push(plain);

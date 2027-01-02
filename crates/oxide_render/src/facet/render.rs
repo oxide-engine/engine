@@ -55,6 +55,7 @@ use super::{FacetDebugView, FacetStats};
 use crate::ground::GroundBindings;
 use crate::virtual_texture::stream::{FIRST_FACET_BINDING, VirtualTextureBindings};
 use crate::view_style::ViewStyle;
+use crate::virtual_shadows::{Rest, same_place};
 
 mod virtual_shadows;
 
@@ -700,8 +701,8 @@ struct ExtractedInstance {
     /// It moves, or did a moment ago: the shadow maps that stay do not hold it
     /// (`far_shadows.rs`).
     moving: bool,
-    /// It has moved since it appeared, with the virtual shadow maps on: their pages that
-    /// stand still do not hold it, ever again, and it is drawn at every frame into those of
+    /// It has moved and not rested since ([`Rest`]), with the virtual shadow maps on: their
+    /// pages that stand still do not hold it, and it is drawn at every frame into those of
     /// what moves (`docs/virtual-shadow-maps.md`). It stays among those written at every frame.
     moved: bool,
     material: super::material::InstanceMaterial,
@@ -716,6 +717,8 @@ struct Live {
     instance: ExtractedInstance,
     /// For how many frames it has not moved.
     still: u32,
+    /// How many it takes to put it back among what stands still, once it has moved.
+    rest: Rest,
     /// The frame it was last looked at in.
     seen: u32,
 }
@@ -727,8 +730,10 @@ struct Live {
 pub(crate) struct ExtractedInstances {
     live: EntityHashMap<Live>,
     frame: u32,
-    /// The virtual shadow maps are on: what moves once is told apart for good.
+    /// The virtual shadow maps are on: what moves is told apart until it has rested.
     keeps_moved: bool,
+    /// Those that rested, since when and after how long: who moves again soon waits longer.
+    rested: EntityHashMap<(u32, Rest)>,
     /// Instances that stand still and appeared, and those that stood still and went away,
     /// changed or began to move, as they were: what the virtual shadow maps hold is not that.
     changes: Vec<StillChange>,
@@ -746,6 +751,11 @@ struct StillChange {
 
 /// More instances than this that change at a time are not followed one by one.
 const MOST_STILL_CHANGES: usize = 4096;
+
+/// Instances that go back among what stands still in a frame, at most. They are drawn over what
+/// the pages hold in the same frame, as anything that appears: a heap that comes to rest does it
+/// a little at a time, far from where the changes are too many to be followed one by one.
+const MOST_RESTED: usize = 64;
 
 impl ExtractedInstances {
     pub(crate) fn materials(&self) -> impl Iterator<Item = super::material::InstanceMaterial> + '_ {
@@ -772,6 +782,7 @@ impl ExtractedInstances {
     /// An instance is gone.
     fn forget(&mut self, entity: Entity, bulk: &mut super::bulk::BulkInstances) {
         let live = self.live.remove(&entity).map(|live| live.instance);
+        self.rested.remove(&entity);
         let still = bulk.lift(entity);
         if let Some(instance) = live.filter(|instance| !instance.moved) {
             self.changes(instance.asset, instance.mesh, instance.world_from_local, instance.material, false);
@@ -868,6 +879,12 @@ impl ExtractedInstances {
     /// if it stands still.
     fn look_at(&mut self, mut instance: ExtractedInstance, bulk: &mut super::bulk::BulkInstances, settle: bool) {
         let entity = instance.entity;
+        // Written again with another last digit, it is where it was.
+        let was_at = self.live.get(&entity).map(|live| live.instance.world_from_local).or_else(|| bulk.settled.get(entity).map(|still| still.world_from_local));
+        if let Some(was_at) = was_at.filter(|was_at| same_place(was_at, &instance.world_from_local)) {
+            instance.world_from_local = was_at;
+        }
+        let mut rest = self.live.get(&entity).map_or(Rest::default(), |live| live.rest);
         // As it was: where, for how long, whether it had moved, and what.
         let before = match self.live.get(&entity) {
             Some(live) => Some((live.instance.world_from_local, live.still.saturating_add(1), live.instance.moved, (live.instance.asset, live.instance.mesh, live.instance.material))),
@@ -881,6 +898,9 @@ impl ExtractedInstances {
             // It has just appeared: it was not anywhere else.
             None => far_shadows::MEMORY,
         };
+        if still == 0 && let Some((since, before)) = self.rested.remove(&entity) {
+            rest = before.broken(self.frame.wrapping_sub(since));
+        }
         instance.moving = still < far_shadows::MEMORY;
         instance.moved = self.keeps_moved && (still == 0 || before.is_some_and(|(_, _, moved, ..)| moved));
         // What stood still and is not as it was, and what stands still and is new.
@@ -900,14 +920,18 @@ impl ExtractedInstances {
             return;
         }
         bulk.lift(entity);
-        self.live.insert(entity, Live { instance, still, seen: self.frame });
+        self.live.insert(entity, Live { instance, still, rest, seen: self.frame });
     }
 
     /// The instances that nothing happened to in this frame: those that have been still for
     /// long enough are written once and for all.
     fn rest(&mut self, bulk: &mut super::bulk::BulkInstances, settle: bool) {
         let frame = self.frame;
-        self.live.retain(|_, live| {
+        if frame.is_multiple_of(1024) {
+            self.rested.retain(|_, (since, rest)| !rest.forgotten(frame.wrapping_sub(*since)));
+        }
+        let mut room = MOST_RESTED.saturating_sub(self.changes.len());
+        self.live.retain(|entity, live| {
             if live.seen != frame {
                 live.instance.previous_world_from_local = live.instance.world_from_local;
                 live.still = live.still.saturating_add(1);
@@ -915,6 +939,13 @@ impl ExtractedInstances {
             }
             // With the virtual shadow maps off nothing is told apart for having moved.
             live.instance.moved &= self.keeps_moved;
+            if live.instance.moved && live.still >= live.rest.frames() && room > 0 {
+                room -= 1;
+                let ExtractedInstance { asset, mesh, world_from_local, material, .. } = live.instance;
+                live.instance.moved = false;
+                self.rested.insert(*entity, (frame, live.rest));
+                self.changes.push(StillChange { asset, mesh, world_from_local, material, appeared: true });
+            }
             !(settle && live.instance.can_settle() && bulk.settle(live.instance.settled()))
         });
     }
@@ -2441,6 +2472,59 @@ mod tests {
         assert_eq!(size_of::<super::GpuInstance>(), 144);
         assert_eq!(size_of::<super::GpuOcclusion>(), 144);
         assert!(super::ARGS_WORDS as u32 > super::ARGS_TRIANGLES);
+    }
+
+    #[test]
+    fn an_instance_that_rests_goes_back_among_those_that_stand_still() {
+        use super::*;
+        let (mut instances, mut bulk) = (ExtractedInstances { keeps_moved: true, ..default() }, crate::facet::bulk::BulkInstances::default());
+        let entity = Entity::from_raw_u32(1).unwrap();
+        // A frame: where it is written, if it is. Whether it is among those that stand still
+        // then, and what changed there: gone, appeared.
+        let mut frame = |at: Option<f32>| {
+            instances.frame += 1;
+            if let Some(x) = at {
+                let world_from_local = Affine3A::from_translation(Vec3::new(x, 0.0, 0.0));
+                let instance = ExtractedInstance {
+                    entity,
+                    asset: AssetId::default(),
+                    mesh: 0,
+                    world_from_local,
+                    previous_world_from_local: world_from_local,
+                    moving: false,
+                    moved: false,
+                    material: crate::facet::material::InstanceMaterial::Fallback,
+                    layers: RenderLayers::default(),
+                    paint: None,
+                };
+                instances.look_at(instance, &mut bulk, true);
+            }
+            instances.rest(&mut bulk, true);
+            let changes = std::mem::take(&mut instances.changes);
+            let appeared = changes.iter().filter(|change| change.appeared).count();
+            (bulk.settled.get(entity).is_some(), changes.len() - appeared, appeared)
+        };
+        assert_eq!(frame(Some(310.0)), (true, 0, 1));
+        // The last digit is not a move.
+        assert_eq!(frame(Some(310.0f32.next_up())), (true, 0, 0));
+        assert_eq!(frame(Some(311.0)), (false, 1, 0));
+        let wait = |frame: &mut dyn FnMut(Option<f32>) -> (bool, usize, usize)| {
+            (1..10_000)
+                .find(|_| match frame(None) {
+                    (true, 0, 1) => true,
+                    (false, 0, 0) => false,
+                    other => panic!("{other:?}"),
+                })
+                .unwrap()
+        };
+        let first = wait(&mut frame);
+        assert_eq!(first, Rest::default().frames());
+        // Again at once: it waits twice as long. After a long time it is as the first time.
+        assert_eq!(frame(Some(312.0)), (false, 1, 0));
+        assert_eq!(wait(&mut frame), 2 * first);
+        (0..20 * first).for_each(|_| assert_eq!(frame(None), (true, 0, 0)));
+        assert_eq!(frame(Some(313.0)), (false, 1, 0));
+        assert_eq!(wait(&mut frame), first);
     }
 
     #[test]

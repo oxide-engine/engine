@@ -7,7 +7,8 @@
 //! mapping, the depth, the motion vectors, the jitter. The camera, the two sizes of the
 //! picture and what comes after are those of `temporal_upscale` and `view_resolution`, which
 //! also says, frame by frame, whether FSR or TSR works ([`TemporalUpscale::fsr`]): TSR does
-//! until the programs are compiled, and for good where they cannot run.
+//! until the programs are compiled, and for good where they cannot run. The depth that the depth
+//! of field and the motion blur read is made as large as the picture there, for both.
 //!
 //! Two things of a frame are worked out around it:
 //!
@@ -77,6 +78,7 @@ impl Plugin for FsrPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
             .init_resource::<ReactiveScale>()
+            .init_resource::<FsrReady>()
             .add_systems(RenderStartup, init_fsr)
             .add_systems(bevy::render::ExtractSchedule, extract_reactive_scale)
             .add_systems(
@@ -257,14 +259,20 @@ pub(crate) struct Fsr {
     /// Asked for when the first camera wants them.
     programs: Option<[CachedComputePipelineId; PROGRAMS.len()]>,
     show: HashMap<TextureFormat, CachedRenderPipelineId>,
-    /// The formats of the picture that everything is compiled for.
-    ready: HashSet<TextureFormat>,
 }
 
-impl Fsr {
-    /// A camera with a picture of this format can have FSR in this frame.
-    pub(crate) fn is_ready(&self, format: TextureFormat) -> bool {
-        self.ready.contains(&format)
+/// The formats of the picture that everything is compiled for in this frame.
+#[derive(Resource, Default)]
+pub(crate) struct FsrReady(HashSet<TextureFormat>);
+
+impl FsrReady {
+    pub(crate) fn has(&self, format: TextureFormat) -> bool {
+        self.0.contains(&format)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(format: TextureFormat) -> Self {
+        Self([format].into_iter().collect())
     }
 }
 
@@ -308,13 +316,19 @@ fn init_fsr(
         missing: missing_on(&adapter, &device),
         programs: None,
         show: HashMap::default(),
-        ready: HashSet::default(),
     });
 }
 
 /// Asks for the programs when a camera wants them, and sees when they are there. In the list of
 /// the shaders to prepare they get by themselves, as all that goes through the cache.
-fn follow_programs(fsr: Option<ResMut<Fsr>>, cache: Res<PipelineCache>, cameras: Query<&ExtractedView, With<WantsFsr>>) {
+fn follow_programs(
+    fsr: Option<ResMut<Fsr>>,
+    mut ready: ResMut<FsrReady>,
+    cache: Res<PipelineCache>,
+    cameras: Query<&ExtractedView, With<WantsFsr>>,
+) {
+    // Asked again in every frame: a shader that is changed while the game runs is compiled anew.
+    ready.0.clear();
     let Some(mut fsr) = fsr else { return };
     if cameras.is_empty() {
         return;
@@ -337,9 +351,6 @@ fn follow_programs(fsr: Option<ResMut<Fsr>>, cache: Res<PipelineCache>, cameras:
     });
     for view in &cameras {
         let format = view.target_format;
-        if fsr.ready.contains(&format) {
-            continue;
-        }
         let show = *fsr.show.entry(format).or_insert_with(|| {
             cache.queue_render_pipeline(RenderPipelineDescriptor {
                 label: Some("fsr_show".into()),
@@ -354,14 +365,14 @@ fn follow_programs(fsr: Option<ResMut<Fsr>>, cache: Res<PipelineCache>, cameras:
             })
         });
         if cache.get_render_pipeline(show).is_some() && programs.iter().all(|id| cache.get_compute_pipeline(*id).is_some()) {
-            fsr.ready.insert(format);
+            ready.0.insert(format);
         }
     }
 }
 
 /// `r.fsr.reactive_mask`, for the renderer.
 #[derive(Resource, Default)]
-struct ReactiveScale(f32);
+pub(crate) struct ReactiveScale(f32);
 
 fn extract_reactive_scale(
     scalability: bevy::render::Extract<Option<Res<crate::scalability::RenderScalability>>>,
@@ -642,7 +653,7 @@ impl Fsr {
 }
 
 /// The picture of the window from the one drawn and from those before it.
-fn upscale(
+pub(crate) fn upscale(
     view: ViewQuery<(
         &mut ViewTarget,
         &mut ExtractedView,

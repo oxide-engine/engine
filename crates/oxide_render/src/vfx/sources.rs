@@ -314,7 +314,8 @@ pub fn surface_triangles(mesh: &Mesh, transform: Mat4) -> Vec<[f32; 4]> {
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
         return Vec::new();
     }
-    let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+    // `try_`: of a mesh that is only on the graphics card nothing is left here.
+    let Ok(VertexAttributeValues::Float32x3(positions)) = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION) else {
         return Vec::new();
     };
     let indices: Vec<usize> = match mesh.indices() {
@@ -385,6 +386,17 @@ mod tests {
         assert_eq!(f16_bits(1e6), 0x7c00);
         assert_eq!(f16_bits(6.0e-8), 0x0001);
         assert_eq!(f16_bits(1.0 / 3.0), 0x3555);
+    }
+
+    /// An effect on the surface of a mesh made for the graphics card alone closed the game.
+    #[test]
+    fn a_mesh_that_is_only_on_the_graphics_card_has_no_triangles() {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        assert_eq!(surface_triangles(&mesh, Mat4::IDENTITY).len(), 3);
+        mesh.take_gpu_data().unwrap();
+        assert!(surface_triangles(&mesh, Mat4::IDENTITY).is_empty());
+        assert!(crate::facet::FacetAsset::from_mesh(&mesh, true).is_none());
     }
 
     #[test]

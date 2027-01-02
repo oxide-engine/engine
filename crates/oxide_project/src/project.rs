@@ -58,6 +58,10 @@ pub struct ProjectConfig {
     /// (`"r.patina.radiance_cache" = false`) or nested tables (`[cvars.r.patina]`).
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub cvars: toml::Table,
+    /// The same at each quality level (`[scalability.ultra]`), before `[cvars]` and before
+    /// what the engine gives at that level.
+    #[serde(default, skip_serializing_if = "crate::cvars::LevelTables::is_empty")]
+    pub scalability: crate::cvars::LevelTables,
 }
 
 /// Where the game crate is. Without `dir`, a `Cargo.toml` is looked for in the
@@ -274,6 +278,7 @@ impl Project {
             package: PackageSection::default(),
             game: GameSection::default(),
             cvars: toml::Table::new(),
+            scalability: Default::default(),
         };
         let project = Self { root: root.to_owned(), file, config };
         project.save()?;
@@ -409,6 +414,20 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_has_its_values_for_each_quality_level() {
+        let text = "[project]\nname = \"X\"\n[cvars]\n\"r.a\" = 1\n[scalability.low]\n\"r.a\" = 4\n[scalability.ultra.r]\na = 0.5\n";
+        let config: ProjectConfig = toml::from_str(text).unwrap();
+        let levels = config.scalability.flatten();
+        let of = |value: &str| vec![("r.a".to_owned(), value.to_owned())];
+        assert_eq!(levels, [of("4"), vec![], vec![], of("0.5")]);
+        // Written and read again; a project that says nothing has no such section.
+        let written = toml::to_string_pretty(&config).unwrap();
+        assert_eq!(toml::from_str::<ProjectConfig>(&written).unwrap(), config);
+        let config: ProjectConfig = toml::from_str("[project]\nname = \"X\"\n").unwrap();
+        assert!(!toml::to_string_pretty(&config).unwrap().contains("scalability"));
+    }
 
     #[test]
     fn game_profile_is_read_from_the_project_file() {

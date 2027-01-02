@@ -480,6 +480,8 @@ mod natives {
         Noise(oxide_gameplay::ai::AiNoise),
         #[cfg(feature = "gameplay")]
         Ask(Entity, oxide_gameplay::ai::QueryAsk),
+        #[cfg(feature = "physics")]
+        Place(Entity, Vec3, Option<Quat>),
     }
 
     #[derive(Resource, Clone, Default)]
@@ -536,6 +538,8 @@ mod natives {
             })
         };
         hooks.natives.insert("level".into(), level);
+        #[cfg(feature = "physics")]
+        hooks.natives.insert("Physics".into(), physics_hook(&requests));
         #[cfg(feature = "render")]
         if let Some(compilation) = compilation.filter(|compilation| compilation.is_changed() || !hooks.natives.contains_key("shaders")) {
             hooks.natives.insert("shaders".into(), shaders_hook(&compilation));
@@ -656,6 +660,27 @@ mod natives {
                 hooks.natives.insert("track".into(), track);
             }
         }
+    }
+
+    /// `Physics.*`, but for the rays, which are answered at once (`EnginePhysics`).
+    #[cfg(feature = "physics")]
+    fn physics_hook(requests: &NativeRequests) -> NativeHook {
+        let requests = requests.clone();
+        Arc::new(move |name: &str, args: &[Value]| {
+            if name != "Physics.place" {
+                return None;
+            }
+            if let (Some(Value::Entity(body)), Some(Value::Vec3(position))) = (args.first(), args.get(1))
+                && let Some(body) = Entity::try_from_bits(*body)
+            {
+                let rotation = match args.get(2) {
+                    Some(Value::Quat(rotation)) => Some(Quat::from_array(*rotation)),
+                    _ => None,
+                };
+                requests.push(NativeRequest::Place(body, Vec3::from_array(*position), rotation));
+            }
+            Some(Value::Void)
+        })
     }
 
     /// `shaders.*`: for a loading screen (`docs/shader-preparation.md`).
@@ -842,7 +867,8 @@ mod natives {
         #[cfg(feature = "gameplay")] mut controls: Option<ResMut<oxide_gameplay::character::PlayerControls>>,
         #[cfg(feature = "gameplay")] mut noises: Option<ResMut<Messages<oxide_gameplay::ai::AiNoise>>>,
         #[cfg(feature = "gameplay")] mut agents: Query<&mut oxide_gameplay::ai::AiQueries>,
-        #[cfg(feature = "gameplay")] mut commands: Commands,
+        #[cfg(feature = "physics")] places: Query<&GlobalTransform>,
+        #[cfg(any(feature = "gameplay", feature = "physics"))] mut commands: Commands,
         mut levels: Option<ResMut<LevelRequests>>,
         #[cfg(feature = "audio")] mut music: Option<ResMut<oxide_audio::MusicPlayer>>,
     ) {
@@ -863,6 +889,14 @@ mod natives {
                     Ok(mut queries) => queries.ask(ask),
                     Err(_) => first_asks.entry(agent).or_default().ask(ask),
                 },
+                #[cfg(feature = "physics")]
+                NativeRequest::Place(body, position, rotation) => {
+                    use oxide_physics::PlaceBody;
+                    let rotation = rotation.or_else(|| places.get(body).ok().map(GlobalTransform::rotation));
+                    if let (Some(rotation), Ok(mut body)) = (rotation, commands.get_entity(body)) {
+                        body.place_body(position, rotation);
+                    }
+                }
                 #[cfg(feature = "audio")]
                 NativeRequest::Music(play) => {
                     if let Some(music) = music.as_mut() {
@@ -929,6 +963,28 @@ mod natives {
             IntoSystem::into_system(apply_native_requests).initialize(&mut world);
             #[cfg(feature = "gameplay")]
             IntoSystem::into_system(publish_ai_natives).initialize(&mut world);
+        }
+
+        #[cfg(feature = "physics")]
+        #[test]
+        fn a_script_places_a_body() {
+            let mut app = App::new();
+            app.init_resource::<NativeRequests>().add_systems(Update, apply_native_requests);
+            let turned = Quat::from_rotation_z(0.5);
+            let place = Transform::from_xyz(1.0, 2.0, 3.0).with_rotation(turned);
+            let moving = oxide_physics::Velocity { linear: Vec3::X, angular: Vec3::Z };
+            let car = app.world_mut().spawn((place, GlobalTransform::from(place), moving)).id();
+            let hook = physics_hook(app.world().resource::<NativeRequests>());
+            let who = Value::Entity(car.to_bits());
+            assert_eq!(hook("Physics.place", &[who.clone(), Value::Vec3([9.0, 8.0, 7.0])]), Some(Value::Void));
+            assert_eq!(hook("Physics.push", &[]), None);
+            app.update();
+            let at = *app.world().get::<Transform>(car).unwrap();
+            assert!(at.translation == Vec3::new(9.0, 8.0, 7.0) && at.rotation.angle_between(turned) < 1e-3, "{at:?}");
+            assert_eq!(*app.world().get::<oxide_physics::Velocity>(car).unwrap(), default());
+            hook("Physics.place", &[who, Value::Vec3([0.0; 3]), Value::Quat(Quat::IDENTITY.to_array())]);
+            app.update();
+            assert_eq!(app.world().get::<Transform>(car).unwrap().rotation, Quat::IDENTITY);
         }
 
         /// What a script asks an agent for the first time reaches it, and until the answer

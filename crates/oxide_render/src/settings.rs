@@ -28,8 +28,10 @@ use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::prepass::DeferredPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::atmosphere::ScatteringMedium;
-use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, SunDisk, VolumetricFog, VolumetricLight};
-use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
+use bevy::light::{
+    Atmosphere, AtmosphereEnvironmentMapLight, EnvironmentMapLight, GeneratedEnvironmentMapLight, SunDisk, VolumetricFog, VolumetricLight,
+};
+use bevy::pbr::{AtmosphereEnvironmentMap, AtmosphereSettings, DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
 use bevy::curve::cubic_splines::LinearSpline;
 use bevy::post_process::auto_exposure::{AutoExposure, AutoExposureCompensationCurve, AutoExposurePlugin};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
@@ -847,26 +849,41 @@ fn forget_view_anti_aliasing(removed: On<Remove<ViewAntiAliasing>>, mut commands
 /// sharper textures with it: left behind, they fill the picture of the others with grain.
 type AnyAntiAliasing = (Fxaa, Smaa, TemporalAntiAliasing, SuperResolution, WantsFsr, TemporalJitter, MipBias);
 
+/// Puts an antialiasing in the place of the one the camera has. One that is there already is
+/// not touched: a temporal one put back forgets the frames before.
 fn set_anti_aliasing(camera: &mut EntityCommands, wanted: AntiAliasing) {
-    camera.remove::<AnyAntiAliasing>();
-    match wanted {
-        AntiAliasing::None => {}
-        AntiAliasing::Fxaa => {
-            camera.insert(Fxaa::default());
+    camera.queue(move |mut camera: EntityWorldMut| {
+        let temporal = wanted.is_temporal();
+        let there = camera.contains::<Fxaa>() == (wanted == AntiAliasing::Fxaa)
+            && camera.contains::<Smaa>() == (wanted == AntiAliasing::Smaa)
+            && camera.contains::<TemporalAntiAliasing>() == temporal
+            && camera.contains::<TemporalJitter>() == temporal
+            && camera.contains::<MipBias>() == temporal
+            && camera.contains::<SuperResolution>() == matches!(wanted, AntiAliasing::Tsr | AntiAliasing::Fsr)
+            && camera.contains::<WantsFsr>() == (wanted == AntiAliasing::Fsr);
+        if there {
+            return;
         }
-        AntiAliasing::Smaa => {
-            camera.insert(Smaa::default());
+        camera.remove::<AnyAntiAliasing>();
+        match wanted {
+            AntiAliasing::None => {}
+            AntiAliasing::Fxaa => {
+                camera.insert(Fxaa::default());
+            }
+            AntiAliasing::Smaa => {
+                camera.insert(Smaa::default());
+            }
+            AntiAliasing::Taa => {
+                camera.insert(TemporalAntiAliasing::default());
+            }
+            AntiAliasing::Tsr => {
+                camera.insert((TemporalAntiAliasing::default(), SuperResolution));
+            }
+            AntiAliasing::Fsr => {
+                camera.insert((TemporalAntiAliasing::default(), SuperResolution, WantsFsr));
+            }
         }
-        AntiAliasing::Taa => {
-            camera.insert(TemporalAntiAliasing::default());
-        }
-        AntiAliasing::Tsr => {
-            camera.insert((TemporalAntiAliasing::default(), SuperResolution));
-        }
-        AntiAliasing::Fsr => {
-            camera.insert((TemporalAntiAliasing::default(), SuperResolution, WantsFsr));
-        }
-    }
+    });
 }
 
 fn create_media(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
@@ -954,11 +971,10 @@ fn apply_to_cameras(
                 if sky_ready && wanted.sky.mode == SkyMode::Atmosphere {
                     sky_cameras.push(camera);
                     // If a camera has stopped drawing the physical sky, the others
-                    // might still use its tables, now frozen:
-                    // putting the component back makes them choose again.
+                    // might still use its tables, now frozen: they choose again.
                     let lost = managed.sky_cameras.iter().any(|old| !is_sky_camera(*old, &cameras));
                     if lost && wanted.sky.environment_lighting {
-                        commands.entity(camera).insert(environment_light(&wanted));
+                        choose_sky_tables_again(&mut commands.entity(camera));
                     }
                 }
             }
@@ -976,8 +992,43 @@ fn is_sky_camera(camera: Entity, cameras: &CameraQuery) -> bool {
         .is_ok_and(|(_, resolved, _, view, _)| view.is_active && resolved.is_some_and(|resolved| resolved.settings.sky.mode == SkyMode::Atmosphere))
 }
 
-fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
-    AtmosphereEnvironmentMapLight { intensity: s.sky.environment_intensity, ..default() }
+/// The light of the sky, in reflections and all around. Bevy makes a new map, black until the
+/// sky is drawn in it, every time the component is put on the camera: on one that has it only
+/// its strength changes, where it is.
+fn light_from_the_sky(camera: &mut EntityCommands, s: &RenderSettings) {
+    let wanted = AtmosphereEnvironmentMapLight { intensity: s.sky.environment_intensity, ..default() };
+    camera.queue(move |mut camera: EntityWorldMut| {
+        let intensity = wanted.intensity;
+        match camera.get_mut::<AtmosphereEnvironmentMapLight>() {
+            Some(mut now) if now.size == wanted.size => {
+                if now.intensity == intensity {
+                    return;
+                }
+                now.intensity = intensity;
+            }
+            _ => {
+                camera.insert(wanted);
+                return;
+            }
+        }
+        // What Bevy made from it: who fills the map, and who reads it.
+        if let Some(mut map) = camera.get_mut::<GeneratedEnvironmentMapLight>() {
+            map.intensity = intensity;
+        }
+        if let Some(mut light) = camera.get_mut::<EnvironmentMapLight>() {
+            light.intensity = intensity;
+        }
+    });
+}
+
+/// Who draws the sky in the map of the camera takes again the tables of a camera that draws
+/// it. The map stays, with the sky it has.
+fn choose_sky_tables_again(camera: &mut EntityCommands) {
+    camera.queue(|mut camera: EntityWorldMut| {
+        if let Some(map) = camera.take::<AtmosphereEnvironmentMap>() {
+            camera.insert(map);
+        }
+    });
 }
 
 /// Removes everything [`apply`] can add (Hdr, Msaa and the prepasses stay).
@@ -988,11 +1039,26 @@ fn clear(camera: &mut EntityCommands) {
     post::clear(camera);
 }
 
-/// Puts the settings on the camera as Bevy's components. With `rebuild` the
-/// effects are taken off first and put back: needed when which effects are on
-/// changed ([`crate::resolved::structure`]). Without it the same components
-/// only take their new values, and the antialiasing, with its history, is not
-/// touched.
+/// Gives an effect its values, or takes it off (`None`) when which effects are on changed
+/// (`rebuild`). Never off and on again: an effect that stays keeps what it has in the renderer.
+fn put<C: Component>(camera: &mut EntityCommands, wanted: Option<C>, rebuild: bool) {
+    match wanted {
+        Some(wanted) => {
+            camera.insert(wanted);
+        }
+        None if rebuild => {
+            camera.remove::<C>();
+        }
+        None => {}
+    }
+}
+
+/// Puts the settings on the camera as Bevy's components. `rebuild`: which effects are on
+/// changed ([`crate::resolved::structure`]), and those that are off now are taken off.
+///
+/// What was on and still is only takes its new values. The antialiasing and the light of the
+/// sky, which start again when they are put on a camera, are not touched by a change of
+/// anything else.
 fn apply(
     camera: &mut EntityCommands,
     s: &RenderSettings,
@@ -1005,7 +1071,6 @@ fn apply(
 ) {
     let atmosphere = s.sky.mode == SkyMode::Atmosphere;
     if rebuild {
-        clear(camera);
         let needs_hdr = s.bloom.enabled || s.exposure.mode == ExposureMode::Auto || atmosphere;
         if needs_hdr {
             camera.insert(Hdr);
@@ -1019,89 +1084,88 @@ fn apply(
         set_anti_aliasing(camera, s.anti_aliasing);
     }
     let with_patina = patina.is_some();
-    post::apply(camera, s, deferred, with_patina);
+    post::apply(camera, s, deferred, with_patina, rebuild);
     camera.insert((s.tonemapping, s.color_grading.to_bevy(), Exposure { ev100: s.exposure.ev100 }));
     match patina {
         Some(patina) => camera.insert(patina),
         None => camera.remove::<crate::patina::Patina>(),
     };
-    if s.exposure.mode == ExposureMode::Auto {
-        let (min, max) = s.exposure.auto_range();
-        camera.insert(AutoExposure {
-            range: min..=max,
-            speed_brighten: s.exposure.auto_speed_brighten,
-            speed_darken: s.exposure.auto_speed_darken,
-            compensation_curve: adaptation,
-            ..default()
-        });
-    }
-    if s.bloom.enabled {
-        camera.insert(Bloom {
-            intensity: s.bloom.intensity,
-            low_frequency_boost: s.bloom.low_frequency_boost,
-            prefilter: BloomPrefilter { threshold: s.bloom.threshold, threshold_softness: s.bloom.threshold_softness },
-            composite_mode: match s.bloom.mode {
-                BloomMode::EnergyConserving => BloomCompositeMode::EnergyConserving,
-                BloomMode::Additive => BloomCompositeMode::Additive,
-            },
-            ..Bloom::NATURAL
-        });
-    }
+    let (min, max) = s.exposure.auto_range();
+    let auto_exposure = (s.exposure.mode == ExposureMode::Auto).then(|| AutoExposure {
+        range: min..=max,
+        speed_brighten: s.exposure.auto_speed_brighten,
+        speed_darken: s.exposure.auto_speed_darken,
+        compensation_curve: adaptation,
+        ..default()
+    });
+    put(camera, auto_exposure, rebuild);
+    let bloom = s.bloom.enabled.then(|| Bloom {
+        intensity: s.bloom.intensity,
+        low_frequency_boost: s.bloom.low_frequency_boost,
+        prefilter: BloomPrefilter { threshold: s.bloom.threshold, threshold_softness: s.bloom.threshold_softness },
+        composite_mode: match s.bloom.mode {
+            BloomMode::EnergyConserving => BloomCompositeMode::EnergyConserving,
+            BloomMode::Additive => BloomCompositeMode::Additive,
+        },
+        ..Bloom::NATURAL
+    });
+    put(camera, bloom, rebuild);
     // With Patina the occlusion is its own, short-range and on its light alone: Bevy's reaches
     // as far as the radius says, and there the gather has already put the shade.
-    if s.ambient_occlusion.enabled && with_patina {
+    let short_range = (s.ambient_occlusion.enabled && with_patina).then(|| {
         let (slices, steps) = match s.ambient_occlusion.quality {
             AmbientOcclusionQuality::Low => (1, 3),
             AmbientOcclusionQuality::Medium => (2, 3),
             AmbientOcclusionQuality::High => (2, 4),
             AmbientOcclusionQuality::Ultra => (3, 6),
         };
-        camera.insert(crate::patina::ShortRangeOcclusion { radius: s.ambient_occlusion.radius.max(1e-3), slices, steps });
-    } else if s.ambient_occlusion.enabled {
-        camera.insert(ScreenSpaceAmbientOcclusion {
-            quality_level: match s.ambient_occlusion.quality {
-                AmbientOcclusionQuality::Low => ScreenSpaceAmbientOcclusionQualityLevel::Low,
-                AmbientOcclusionQuality::Medium => ScreenSpaceAmbientOcclusionQualityLevel::Medium,
-                AmbientOcclusionQuality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,
-                AmbientOcclusionQuality::Ultra => ScreenSpaceAmbientOcclusionQualityLevel::Ultra,
-            },
-            radius: s.ambient_occlusion.radius.max(1e-3),
-            constant_object_thickness: s.ambient_occlusion.thickness.max(1e-3),
-        });
-    }
-    if s.fog.enabled {
-        let f = &s.fog;
-        camera.insert(DistanceFog {
-            color: f.color,
-            directional_light_color: f.sun_color,
-            directional_light_exponent: f.sun_exponent,
-            falloff: match f.falloff {
-                FogFalloffMode::Linear => FogFalloff::Linear { start: f.start, end: f.end.max(f.start + 1e-3) },
-                FogFalloffMode::Exponential => FogFalloff::Exponential { density: f.density.max(0.0) },
-                FogFalloffMode::ExponentialSquared => FogFalloff::ExponentialSquared { density: f.density.max(0.0) },
-                FogFalloffMode::Atmospheric => FogFalloff::from_visibility_color(f.visibility.max(1e-3), f.color),
-            },
-        });
-    }
+        crate::patina::ShortRangeOcclusion { radius: s.ambient_occlusion.radius.max(1e-3), slices, steps }
+    });
+    put(camera, short_range, rebuild);
+    let screen_space = (s.ambient_occlusion.enabled && !with_patina).then(|| ScreenSpaceAmbientOcclusion {
+        quality_level: match s.ambient_occlusion.quality {
+            AmbientOcclusionQuality::Low => ScreenSpaceAmbientOcclusionQualityLevel::Low,
+            AmbientOcclusionQuality::Medium => ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+            AmbientOcclusionQuality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,
+            AmbientOcclusionQuality::Ultra => ScreenSpaceAmbientOcclusionQualityLevel::Ultra,
+        },
+        radius: s.ambient_occlusion.radius.max(1e-3),
+        constant_object_thickness: s.ambient_occlusion.thickness.max(1e-3),
+    });
+    put(camera, screen_space, rebuild);
+    let f = &s.fog;
+    let fog = f.enabled.then(|| DistanceFog {
+        color: f.color,
+        directional_light_color: f.sun_color,
+        directional_light_exponent: f.sun_exponent,
+        falloff: match f.falloff {
+            FogFalloffMode::Linear => FogFalloff::Linear { start: f.start, end: f.end.max(f.start + 1e-3) },
+            FogFalloffMode::Exponential => FogFalloff::Exponential { density: f.density.max(0.0) },
+            FogFalloffMode::ExponentialSquared => FogFalloff::ExponentialSquared { density: f.density.max(0.0) },
+            FogFalloffMode::Atmospheric => FogFalloff::from_visibility_color(f.visibility.max(1e-3), f.color),
+        },
+    });
+    put(camera, fog, rebuild);
     // Height fog and clouds want the readable depth, which Bevy gives to
     // cameras with `VolumetricFog`; the fog boxes stay off if
     // the volumetric fog is not on (without `FogVolume` Bevy does not draw).
-    if s.volumetric_fog.enabled || s.height_fog.enabled || s.clouds.enabled {
-        let v = &s.volumetric_fog;
-        camera.insert(VolumetricFog {
-            ambient_color: v.ambient_color,
-            ambient_intensity: v.ambient_intensity,
-            step_count: v.step_count.max(1),
-            jitter: v.jitter,
-        });
-    }
+    let v = &s.volumetric_fog;
+    let volumetric = (v.enabled || s.height_fog.enabled || s.clouds.enabled).then(|| VolumetricFog {
+        ambient_color: v.ambient_color,
+        ambient_intensity: v.ambient_intensity,
+        step_count: v.step_count.max(1),
+        jitter: v.jitter,
+    });
+    put(camera, volumetric, rebuild);
     if atmosphere && sky_ready {
-        if rebuild {
-            camera.insert(AtmosphereSettings::default());
-        }
-        if s.sky.environment_lighting {
-            camera.insert(environment_light(s));
-        }
+        camera.insert_if_new(AtmosphereSettings::default());
+    } else if rebuild {
+        camera.remove::<AtmosphereSettings>();
+    }
+    if atmosphere && sky_ready && s.sky.environment_lighting {
+        light_from_the_sky(camera, s);
+    } else if rebuild {
+        camera.remove::<AtmosphereEnvironmentMapLight>();
     }
 }
 
@@ -1251,6 +1315,139 @@ mod tests {
             assert_eq!(camera.contains::<SuperResolution>(), matches!(wanted, AntiAliasing::Tsr | AntiAliasing::Fsr));
             assert_eq!(camera.contains::<WantsFsr>(), wanted == AntiAliasing::Fsr);
             assert_eq!(camera.contains::<Fxaa>(), wanted == AntiAliasing::Fxaa);
+        }
+    }
+
+    /// One that is there already is not put there again, and the others replace it whole.
+    #[test]
+    fn the_same_antialiasing_is_put_once() {
+        #[derive(Resource, Default)]
+        struct Started(u32);
+        let mut world = World::new();
+        world.init_resource::<Started>();
+        world.add_observer(|_: On<Insert<TemporalAntiAliasing>>, mut started: ResMut<Started>| started.0 += 1);
+        let camera = world.spawn_empty().id();
+        for (times, wanted) in [(1, AntiAliasing::Fsr), (2, AntiAliasing::Tsr), (3, AntiAliasing::Fsr), (4, AntiAliasing::Taa), (4, AntiAliasing::None)] {
+            for _ in 0..3 {
+                set_anti_aliasing(&mut world.commands().entity(camera), wanted);
+                world.flush();
+            }
+            assert_eq!(world.resource::<Started>().0, times, "{wanted:?}");
+            assert_eq!(world.entity(camera).contains::<WantsFsr>(), wanted == AntiAliasing::Fsr);
+        }
+    }
+
+    /// What starts again when it is put on a camera is put there once: a change of anything
+    /// else, of a value or of which effects are on, leaves it alone.
+    #[test]
+    fn a_change_of_something_else_does_not_start_the_sky_and_the_frames_again() {
+        #[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+        struct Put {
+            skies: u32,
+            antialiasing: u32,
+            taken_off: u32,
+        }
+        let mut app = App::new();
+        app.init_resource::<Managed>().init_resource::<Put>().add_systems(Update, apply_to_cameras);
+        // In the place of Bevy's: a new map at every insertion.
+        app.add_observer(|sky: On<Insert<AtmosphereEnvironmentMapLight>>, mut put: ResMut<Put>, mut commands: Commands| {
+            put.skies += 1;
+            commands.entity(sky.entity).insert((GeneratedEnvironmentMapLight::default(), EnvironmentMapLight::default()));
+        });
+        app.add_observer(|_: On<Insert<TemporalAntiAliasing>>, mut put: ResMut<Put>| put.antialiasing += 1);
+        app.add_observer(|_: On<Remove<AtmosphereEnvironmentMapLight>>, mut put: ResMut<Put>| put.taken_off += 1);
+        app.add_observer(|_: On<Remove<TemporalAntiAliasing>>, mut put: ResMut<Put>| put.taken_off += 1);
+        app.add_observer(|_: On<Remove<AtmosphereSettings>>, mut put: ResMut<Put>| put.taken_off += 1);
+        app.add_observer(|_: On<Remove<VolumetricFog>>, mut put: ResMut<Put>| put.taken_off += 1);
+
+        let mut settings = RenderSettings { anti_aliasing: AntiAliasing::Tsr, ..default() };
+        settings.sky.mode = SkyMode::Atmosphere;
+        settings.sky.environment_lighting = true;
+        settings.clouds.enabled = true;
+        app.world_mut().spawn((RenderInternal, Atmosphere::earth(Handle::default())));
+        let camera = app.world_mut().spawn((Camera3d::default(), ResolvedRenderSettings { settings: settings.clone(), sky: None })).id();
+        let mut change = |app: &mut App, change: &dyn Fn(&mut RenderSettings)| {
+            change(&mut settings);
+            app.world_mut().get_mut::<ResolvedRenderSettings>(camera).unwrap().settings = settings.clone();
+            app.update();
+            *app.world().resource::<Put>()
+        };
+        let once = Put { skies: 1, antialiasing: 1, taken_off: 0 };
+        assert_eq!(change(&mut app, &|_| ()), once);
+        // Values, and effects that come and go.
+        assert_eq!(change(&mut app, &|s| s.vignette.intensity += 0.1), once);
+        assert_eq!(change(&mut app, &|s| s.bloom.intensity += 0.1), once);
+        assert_eq!(change(&mut app, &|s| s.bloom.enabled = !s.bloom.enabled), once);
+        assert_eq!(change(&mut app, &|s| s.vignette.enabled = !s.vignette.enabled), once);
+        assert_eq!(change(&mut app, &|s| s.ambient_occlusion.enabled = !s.ambient_occlusion.enabled), once);
+        assert_eq!(change(&mut app, &|s| s.exposure.mode = ExposureMode::Auto), once);
+        // The strength of the light of the sky reaches the map it has.
+        assert_eq!(change(&mut app, &|s| s.sky.environment_intensity = 0.25), once);
+        let on = |app: &App| {
+            let camera = app.world().entity(camera);
+            (
+                camera.get::<AtmosphereEnvironmentMapLight>().unwrap().intensity,
+                camera.get::<GeneratedEnvironmentMapLight>().unwrap().intensity,
+                camera.get::<EnvironmentMapLight>().unwrap().intensity,
+            )
+        };
+        assert_eq!(on(&app), (0.25, 0.25, 0.25));
+        // What is turned off goes, and nothing else with it.
+        assert_eq!(change(&mut app, &|s| s.sky.environment_lighting = false), Put { taken_off: 1, ..once });
+        assert!(!app.world().entity(camera).contains::<AtmosphereEnvironmentMapLight>());
+        assert!(app.world().entity(camera).contains::<AtmosphereSettings>());
+        assert_eq!(change(&mut app, &|s| s.anti_aliasing = AntiAliasing::Smaa), Put { taken_off: 2, ..once });
+        assert!(!app.world().entity(camera).contains::<SuperResolution>());
+        assert_eq!(change(&mut app, &|s| s.clouds.enabled = false), Put { taken_off: 3, ..once });
+    }
+
+    /// Who fills the map of the sky chooses its tables again, and the map is the one of before.
+    #[test]
+    fn the_tables_of_the_sky_are_chosen_again_for_the_same_map() {
+        #[derive(Resource, Default)]
+        struct TakenOff(u32);
+        let mut world = World::new();
+        world.init_resource::<TakenOff>();
+        world.add_observer(|_: On<Remove<AtmosphereEnvironmentMap>>, mut taken: ResMut<TakenOff>| taken.0 += 1);
+        let image = Assets::<Image>::default().add(Image::default());
+        let map = AtmosphereEnvironmentMap { environment_map: image.clone(), size: UVec2::splat(128) };
+        let camera = world.spawn((AtmosphereEnvironmentMapLight::default(), map, EnvironmentMapLight::default())).id();
+        choose_sky_tables_again(&mut world.commands().entity(camera));
+        world.flush();
+        // Taken off the camera, which drops the tables in the renderer, and put back.
+        assert_eq!(world.resource::<TakenOff>().0, 1);
+        assert_eq!(world.get::<AtmosphereEnvironmentMap>(camera).unwrap().environment_map, image);
+        assert!(world.entity(camera).contains::<EnvironmentMapLight>());
+        // A camera without the light of the sky has nothing to choose for.
+        let other = world.spawn_empty().id();
+        choose_sky_tables_again(&mut world.commands().entity(other));
+        world.flush();
+        assert!(!world.entity(other).contains::<AtmosphereEnvironmentMap>());
+    }
+
+    /// An effect that is turned off leaves the camera.
+    #[test]
+    fn what_is_turned_off_leaves_the_camera() {
+        let mut world = World::new();
+        let camera = world.spawn_empty().id();
+        let mut settings = RenderSettings::default();
+        for on in [true, false, true] {
+            settings.bloom.enabled = on;
+            settings.fog.enabled = on;
+            settings.vignette.enabled = on;
+            settings.volumetric_fog.enabled = on;
+            settings.exposure.mode = if on { ExposureMode::Auto } else { ExposureMode::Manual };
+            apply(&mut world.commands().entity(camera), &settings, None, false, true, None, true, default());
+            world.flush();
+            let camera = world.entity(camera);
+            let there = [
+                camera.contains::<Bloom>(),
+                camera.contains::<DistanceFog>(),
+                camera.contains::<bevy::post_process::effect_stack::Vignette>(),
+                camera.contains::<VolumetricFog>(),
+                camera.contains::<AutoExposure>(),
+            ];
+            assert_eq!(there, [on; 5]);
         }
     }
 
