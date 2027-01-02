@@ -458,11 +458,7 @@ impl Plugin for RenderPlugin {
                 .get_schedule_mut(RenderStartup)
                 .unwrap()
                 .set_executor(bevy_ecs::schedule::SingleThreadedExecutor::new());
-            render_app.update_schedule = Some(RenderRecovery.intern());
-            render_app.add_systems(
-                RenderRecovery,
-                (run_render_schedule.run_if(renderer_is_ready), send_time).chain(),
-            );
+            add_render_recovery(render_app);
             render_app.add_systems(
                 Render,
                 (
@@ -509,6 +505,39 @@ impl Plugin for RenderPlugin {
 
 fn renderer_is_ready(state: Res<RenderState>) -> bool {
     matches!(*state, RenderState::Ready)
+}
+
+/// What the render world does in a frame, with the renderer or without.
+fn add_render_recovery(render_app: &mut SubApp) {
+    render_app.update_schedule = Some(RenderRecovery.intern());
+    render_app.add_systems(
+        RenderRecovery,
+        (
+            run_render_schedule.run_if(renderer_is_ready),
+            apply_extracted.run_if(not(renderer_is_ready)),
+            send_time,
+        )
+            .chain(),
+    );
+}
+
+/// Oxide: what is extracted comes as commands, and it is [`Render`] that applies them. An error
+/// stops the rendering and not the extraction: nobody applied them any more, they piled up, and
+/// when the game closed each system that extracts something left a warning for its own. Now what
+/// lives for a frame does so also where nothing is drawn.
+fn apply_extracted(
+    world: &mut World,
+    temporary: &mut QueryState<Entity, With<sync_world::TemporaryRenderEntity>>,
+) {
+    world.resource_scope(|world, mut schedules: Mut<Schedules>| {
+        if let Some(extraction) = schedules.get_mut(ExtractSchedule) {
+            extraction.apply_deferred(world);
+        }
+    });
+    let temporary: Vec<Entity> = temporary.iter(world).collect();
+    for entity in temporary {
+        world.despawn(entity);
+    }
 }
 
 fn run_render_schedule(world: &mut World) {
@@ -624,4 +653,67 @@ pub fn get_pixel10_driver_version(adapter_info: &RenderAdapterInfo) -> Option<u3
 /// if they are supported.
 pub fn storage_buffers_are_unsupported(limits: &WgpuLimits) -> bool {
     limits.max_storage_buffers_per_shader_stage == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error_handler::{ErrorType, RenderError};
+
+    #[derive(Resource, Default)]
+    struct Extracted(u32);
+
+    #[derive(Resource, Default)]
+    struct Drawn(u32);
+
+    /// It left hundreds of warnings when the game closed.
+    #[test]
+    fn what_is_extracted_does_not_pile_up_after_an_error() {
+        let mut app = App::new();
+        app.add_plugins(ExtractPlugin::<RenderApp>::new(
+            |_, _| {},
+            Render::base_schedule,
+            Render.intern(),
+            RenderSystems::ExtractCommands.intern(),
+            RenderSystems::PostCleanup.intern(),
+        ));
+        let (sender, receiver) = bevy_time::create_time_channels();
+        let render_app = app.sub_app_mut(RenderApp);
+        render_app.init_resource::<RenderScheduleOrder>();
+        render_app.init_resource::<Drawn>();
+        render_app.insert_resource(sender);
+        render_app.insert_resource(RenderState::Ready);
+        add_render_recovery(render_app);
+        render_app.add_systems(Render, |mut drawn: ResMut<Drawn>| drawn.0 += 1);
+        render_app.add_systems(
+            ExtractSchedule,
+            |mut commands: Commands, mut turn: Local<u32>| {
+                *turn += 1;
+                commands.insert_resource(Extracted(*turn));
+                commands.spawn(sync_world::TemporaryRenderEntity::default());
+            },
+        );
+        let mut update = |turn: u32, drawn: u32| {
+            app.update();
+            receiver.0.try_recv().unwrap();
+            let world = app.sub_app_mut(RenderApp).world_mut();
+            assert_eq!(world.resource::<Extracted>().0, turn);
+            assert_eq!(world.resource::<Drawn>().0, drawn);
+            let temporary = world
+                .query_filtered::<(), With<sync_world::TemporaryRenderEntity>>()
+                .iter(world)
+                .count();
+            assert_eq!(temporary, 0);
+            if turn == 1 {
+                world.insert_resource(RenderState::Errored(RenderError {
+                    ty: ErrorType::Validation,
+                    description: String::new(),
+                    source: None,
+                }));
+            }
+        };
+        update(1, 1);
+        update(2, 1);
+        update(3, 1);
+    }
 }

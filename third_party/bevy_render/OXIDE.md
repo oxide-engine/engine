@@ -116,6 +116,37 @@ of the device (`DeviceLostReason::Destroyed`), or when nobody filled it. `oxide_
 `diagnostics.rs`: a report and a message for the player. `device_was_lost` is for who would close
 the program for an error that comes from the loss: it waits for the player to have read.
 
+## An error that closes the game
+
+An error that is not a loss (something wgpu does not accept, no memory left) closes the game too, and
+all there was of it was a line in the log (#232).
+
+- `ON_RENDER_ERROR` (`src/error_handler.rs`) has two functions. `found` is called as soon as there is
+  an error, on the thread it comes from: where that is, is known only there. `closes` is called by the
+  default `RenderErrorHandler`, once, before the game closes, which waits for it. `oxide_runtime`
+  fills it: the same report and the same message as for a panic.
+- `apply_extracted` (`src/lib.rs`). After an error nothing is drawn any more, and the extraction goes
+  on. Its commands are applied by `Render`, which did not run: they piled up, and when the game closed
+  there were hundreds of "CommandQueue has un-applied commands being dropped". They are now applied
+  all the same, and what lives for a frame goes away.
+- `WindowSurface` (`src/view/window/mod.rs`). The image of a window goes back to its surface when it
+  is let go, and wgpu panics if the surface is gone. The world of the renderer is dropped in no
+  order that says so: the window keeps the surface together with the image, and a surface waits for
+  the frame that is being submitted aside before it goes.
+
+## Running the tests
+
+Those that make resources need the `noop` backend of wgpu, which the engine does not ask for. This
+crate is not a member of the workspace, and its features can only be named from its own folder:
+
+```
+cd third_party/bevy_render
+cp ../../Cargo.lock .
+cargo --config "patch.crates-io.wgpu-hal.path='../wgpu-hal'" test --offline --lib --features wgpu/noop,multi_threaded,morph
+```
+
+`Cargo.lock` is only to have the versions of the engine: do not commit it.
+
 ## In a browser
 
 A browser gives the program one thread, that cannot wait, and WebGPU in the place of Vulkan.

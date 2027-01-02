@@ -1,4 +1,4 @@
-# wgpu-hal, with three changes
+# wgpu-hal, with four changes
 
 `wgpu-hal` 30.0.2 as published on crates.io (MIT OR Apache-2.0, by the
 [wgpu](https://github.com/gfx-rs/wgpu) developers), without its examples and
@@ -72,10 +72,23 @@ a time, also for reading the marks: `Checkpoints::queue` is held around each use
 `OXIDE_DEBUG_GPU_LOSS=1` makes the card stop on purpose some seconds after the start
 (`oxide_render/src/card_loss.rs`): the log must name `card_loss_on_purpose`.
 
+## An image that outlives its window
+
+`src/vulkan/swapchain/native.rs`. `release_resources` wanted to be the only one left with the
+semaphores of a swapchain, and panicked with "Trying to destroy a SwapchainAcquireSemaphore that is
+still in use by a SurfaceTexture" when it was not. That happens while a game closes after a panic, or
+after its card was lost: a frame stays half done, its commands keep the view of the image, and wgpu
+only lets go of its own part of it (`SurfaceTexture::drop`, `Surface::release`). The second panic
+ended the program at once and hid the first one (#232).
+
+The semaphores now belong to whoever keeps them last, who destroys them: `release_resources` has
+waited for the device to be idle, and marks them (`retired`). Commands that draw in such an image
+and are submitted later are refused with an error, because the image is gone.
+
 ## Until when
 
 wgpu has two open proposals for it, [#10880](https://github.com/gfx-rs/wgpu/pull/10880)
 and [#11517](https://github.com/gfx-rs/wgpu/pull/11517). They free the command buffers
 that are not used and trim the pool, which was not enough here. When a version of wgpu with
 a fix that works on this driver comes with Bevy, take the first change away; the folder and the
-`[patch.crates-io]` sections go when wgpu has the other two as well.
+`[patch.crates-io]` sections go when wgpu has the other three as well.

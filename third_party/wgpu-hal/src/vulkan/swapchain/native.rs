@@ -285,7 +285,7 @@ impl Surface for NativeSurface {
             .collect::<Result<Vec<_>, _>>()?;
 
         let present_semaphores = (0..images.len())
-            .map(|i| Arc::new(Mutex::new(SwapchainPresentSemaphores::new(i))))
+            .map(|i| Arc::new(Mutex::new(SwapchainPresentSemaphores::new(&device.shared, i))))
             .collect::<Vec<_>>();
 
         Ok(Box::new(NativeSwapchain {
@@ -395,24 +395,15 @@ impl Swapchain for NativeSwapchain {
             unsafe { device.shared.raw.destroy_fence(fence, None) }
         }
 
-        // We cannot take this by value, as the function returns `self`.
-        for semaphore in self.acquire_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainAcquireSemaphore that is still in use by a SurfaceTexture",
-            );
-            let mutex_removed = arc_removed.into_inner();
-
-            unsafe { mutex_removed.destroy(&device.shared.raw) };
+        // Oxide: an image that was acquired and never presented can outlive the swapchain: its view
+        // is in the commands of a frame that a panic or a lost device left half done. Here it was
+        // a panic. Who lets go of the semaphores last destroys them: the device is idle, and from
+        // now on no submission takes them.
+        for semaphores in &self.present_semaphores {
+            semaphores.lock().retired = true;
         }
-
-        for semaphore in self.present_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainPresentSemaphores that is still in use by a SurfaceTexture",
-            );
-            let mutex_removed = arc_removed.into_inner();
-
-            unsafe { mutex_removed.destroy(&device.shared.raw) };
-        }
+        self.acquire_semaphores.clear();
+        self.present_semaphores.clear();
     }
 
     unsafe fn acquire(
@@ -732,15 +723,19 @@ struct SwapchainAcquireSemaphore {
     ///
     /// [`acquire`]: SwapchainAcquireSemaphore::acquire
     previously_used_submission_index: crate::FenceValue,
+
+    /// Oxide: to destroy the semaphore, whoever keeps it last.
+    device: Arc<DeviceShared>,
 }
 
 impl SwapchainAcquireSemaphore {
-    fn new(device: &DeviceShared, index: usize) -> Result<Self, crate::DeviceError> {
+    fn new(device: &Arc<DeviceShared>, index: usize) -> Result<Self, crate::DeviceError> {
         Ok(Self {
             acquire: device
                 .new_binary_semaphore(&format!("SwapchainImageSemaphore: Index {index} acquire"))?,
             should_wait_for_acquire: true,
             previously_used_submission_index: 0,
+            device: Arc::clone(device),
         })
     }
 
@@ -770,11 +765,12 @@ impl SwapchainAcquireSemaphore {
         // image, we can wait for it again.
         self.should_wait_for_acquire = true;
     }
+}
 
-    unsafe fn destroy(&self, device: &ash::Device) {
-        unsafe {
-            device.destroy_semaphore(self.acquire, None);
-        }
+/// Oxide: see `NativeSwapchain::release_resources`.
+impl Drop for SwapchainAcquireSemaphore {
+    fn drop(&mut self) {
+        unsafe { self.device.raw.destroy_semaphore(self.acquire, None) };
     }
 }
 
@@ -823,14 +819,22 @@ struct SwapchainPresentSemaphores {
 
     /// Which image this semaphore set is used for.
     frame_index: usize,
+
+    /// Oxide: the swapchain is gone, and the image with it.
+    retired: bool,
+
+    /// Oxide: to destroy the semaphores, whoever keeps them last.
+    device: Arc<DeviceShared>,
 }
 
 impl SwapchainPresentSemaphores {
-    pub fn new(frame_index: usize) -> Self {
+    pub fn new(device: &Arc<DeviceShared>, frame_index: usize) -> Self {
         Self {
             present: Vec::new(),
             present_index: 0,
             frame_index,
+            retired: false,
+            device: Arc::clone(device),
         }
     }
 
@@ -842,6 +846,12 @@ impl SwapchainPresentSemaphores {
         &mut self,
         device: &DeviceShared,
     ) -> Result<vk::Semaphore, crate::DeviceError> {
+        // Oxide: the commands would write where there is no image any more.
+        if self.retired {
+            log::error!("commands that draw in an image of a window were submitted after the window let go of it");
+            return Err(crate::DeviceError::Unexpected);
+        }
+
         // Try to recycle a semaphore we created for a previous presentation.
         let sem = match self.present.get(self.present_index) {
             Some(sem) => *sem,
@@ -880,12 +890,13 @@ impl SwapchainPresentSemaphores {
     fn get_present_wait_semaphores(&mut self) -> Vec<vk::Semaphore> {
         self.present[0..self.present_index].to_vec()
     }
+}
 
-    unsafe fn destroy(&self, device: &ash::Device) {
-        unsafe {
-            for sem in &self.present {
-                device.destroy_semaphore(*sem, None);
-            }
+/// Oxide: see `NativeSwapchain::release_resources`.
+impl Drop for SwapchainPresentSemaphores {
+    fn drop(&mut self) {
+        for sem in &self.present {
+            unsafe { self.device.raw.destroy_semaphore(*sem, None) };
         }
     }
 }

@@ -1,16 +1,20 @@
-//! The graphics card lost on purpose, to see what the game does then.
+//! What goes wrong in the rendering, on purpose, to see what the game does then.
 //!
 //! `OXIDE_DEBUG_GPU_LOSS=1` gives the card, some seconds after the start, a pass that never
 //! comes to an end in the time that the system allows it. Windows then resets the card: the
 //! screen stops for some seconds, and every program that draws may have to start again. What
 //! the log must say of the pass is in `third_party/wgpu-hal/OXIDE.md`.
+//!
+//! `OXIDE_DEBUG_RENDER_ERROR=1` asks the card for something that wgpu does not accept, and
+//! `OXIDE_DEBUG_PANIC=render` panics while a frame is half drawn: nothing happens to the card.
 
+use bevy::core_pipeline::schedule::camera_driver;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     BindGroupEntry, BindGroupLayout, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor,
     PipelineCompilationOptions, RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource,
 };
-use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 /// The frames drawn before, for the level to be on the screen.
@@ -34,11 +38,32 @@ fn main(@builtin(local_invocation_index) index: u32) {
 ";
 
 pub(crate) fn plugin(app: &mut App) {
-    if std::env::var_os("OXIDE_DEBUG_GPU_LOSS").is_none_or(|value| value == "0") {
-        return;
-    }
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+    let asked = |name: &str| std::env::var_os(name).is_some_and(|value| value != "0");
+    let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+    if asked("OXIDE_DEBUG_GPU_LOSS") {
         render_app.add_systems(Render, lose.in_set(RenderSystems::Cleanup));
+    }
+    if asked("OXIDE_DEBUG_RENDER_ERROR") {
+        render_app.add_systems(Render, ask_for_nonsense.in_set(RenderSystems::Cleanup));
+    }
+    if std::env::var_os("OXIDE_DEBUG_PANIC").is_some_and(|value| value == "render") {
+        // The cameras have drawn in the image of the window, and nothing was submitted.
+        render_app.add_systems(RenderGraph, panic_half_way.in_set(RenderGraphSystems::Render).after(camera_driver));
+    }
+}
+
+/// A buffer for no use.
+fn ask_for_nonsense(device: Res<RenderDevice>, mut frames: Local<u32>) {
+    *frames = frames.saturating_add(1);
+    if *frames == AFTER {
+        device.create_buffer(&BufferDescriptor { label: Some("render_error_on_purpose"), size: 16, usage: BufferUsages::empty(), mapped_at_creation: false });
+    }
+}
+
+fn panic_half_way(mut frames: Local<u32>) {
+    *frames = frames.saturating_add(1);
+    if *frames == AFTER {
+        panic!("test panic requested by OXIDE_DEBUG_PANIC=render");
     }
 }
 
@@ -77,6 +102,8 @@ mod tests {
     #[test]
     fn the_system_has_no_access_conflicts() {
         IntoSystem::into_system(lose).initialize(&mut World::new());
+        IntoSystem::into_system(ask_for_nonsense).initialize(&mut World::new());
+        IntoSystem::into_system(panic_half_way).initialize(&mut World::new());
     }
 
     #[test]

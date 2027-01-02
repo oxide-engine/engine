@@ -5,7 +5,7 @@ use bevy_ecs::{
     world::{Mut, World},
 };
 use core::{
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::Duration,
 };
 use std::sync::{Mutex, OnceLock};
@@ -84,6 +84,14 @@ impl Default for RenderErrorHandler {
             if LOSS.load(Ordering::Acquire) == BEING_TOLD {
                 return RenderErrorPolicy::StopRendering;
             }
+            // Oxide: here the game closes for this error, and not before.
+            if LOSS.load(Ordering::Acquire) == NONE
+                && error.ty != ErrorType::DeviceLost
+                && let Some(on_error) = ON_RENDER_ERROR.get()
+                && !CLOSING.swap(true, Ordering::AcqRel)
+            {
+                (on_error.closes)(error);
+            }
             bevy_log::error!("Quitting the application due to {:?} RenderError", error.ty);
             main_world.write_message(AppExit::error());
             RenderErrorPolicy::StopRendering
@@ -133,6 +141,23 @@ pub struct OnDeviceLost {
 /// Oxide: without it everything is as in Bevy. A game that recovers from the loss with a
 /// [`RenderErrorHandler`] of its own must leave it empty.
 pub static ON_DEVICE_LOST: OnceLock<OnDeviceLost> = OnceLock::new();
+
+/// Oxide: what the program does with an error that is not the loss of its graphics card: something
+/// wgpu does not accept, or no memory left. Bevy closes the game with a line in the log.
+pub struct OnRenderError {
+    /// An error was found. At once and on the thread it comes from, which is known only here. The
+    /// game may well go on: it is for its [`RenderErrorHandler`] to say.
+    pub found: fn(description: &str),
+    /// The game closes because of it: tells the player, and comes back when they have read it.
+    pub closes: fn(&RenderError),
+}
+
+/// Oxide: without it everything is as in Bevy. `closes` is called by the handler that Bevy gives:
+/// a game with a [`RenderErrorHandler`] of its own says what it wants.
+pub static ON_RENDER_ERROR: OnceLock<OnRenderError> = OnceLock::new();
+
+/// Oxide: `closes` was called. The handler is asked at every frame, until the game is closed.
+static CLOSING: AtomicBool = AtomicBool::new(false);
 
 /// Oxide: how long the game has to close by itself.
 const TO_CLOSE: Duration = Duration::from_secs(5);
@@ -216,6 +241,9 @@ impl DeviceErrorHandler {
             });
             device.on_uncaptured_error(Arc::new(move |e| {
                 bevy_log::error!("Caught rendering error: {e}");
+                if let Some(on_error) = ON_RENDER_ERROR.get() {
+                    (on_error.found)(&e.to_string());
+                }
                 uncaptured.lock().unwrap().get_or_insert(WgpuError::new(e));
             }));
         }
@@ -345,6 +373,40 @@ mod tests {
             source: None,
         };
         let closing = |main: &World| main.resource::<bevy_ecs::message::Messages<AppExit>>().len();
+
+        // An error that is not a loss: it is told once, by the handler that closes the game.
+        let refused = |description: &str| RenderError {
+            ty: ErrorType::Validation,
+            description: description.into(),
+            source: None,
+        };
+        handler.handle(&refused("before anybody listens"), &mut main, &mut render);
+        assert!(ON_RENDER_ERROR
+            .set(OnRenderError {
+                found: |description| {
+                    let here = std::thread::current().name().unwrap_or_default().to_string();
+                    assert!(here.contains("a_game_that_loses_its_card"), "on the thread it comes from");
+                    events().0.send(if description.contains("usage") { "found" } else { "?" }).unwrap();
+                },
+                closes: |error| events().0.send(if error.description == "refused" { "closes" } else { "?" }).unwrap(),
+            })
+            .is_ok());
+        let (device, _queue) = crate::test_utils::create_dummy_device();
+        let errors = DeviceErrorHandler::new(&device);
+        assert!(errors.poll().is_none());
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: wgpu::BufferUsages::empty(),
+            mapped_at_creation: false,
+        });
+        assert_eq!(next(), Ok("found"));
+        assert_eq!(errors.poll().unwrap().ty, ErrorType::Validation);
+        handler.handle(&refused("refused"), &mut main, &mut render);
+        handler.handle(&refused("refused"), &mut main, &mut render);
+        assert_eq!(next(), Ok("closes"));
+        assert_eq!(closing(&main), 3);
+        main.resource_mut::<bevy_ecs::message::Messages<AppExit>>().clear();
 
         // Nobody asked for it: as in Bevy.
         tell_and_end(wgpu::DeviceLostReason::Unknown, "gone");

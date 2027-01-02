@@ -545,6 +545,13 @@ struct DeviceShared {
     drop_guard: Option<crate::DropGuard>,
 }
 
+// Oxide: for who keeps it, as the semaphores of a swapchain do.
+impl fmt::Debug for DeviceShared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceShared").finish_non_exhaustive()
+    }
+}
+
 impl Drop for DeviceShared {
     fn drop(&mut self) {
         for &raw in self.render_passes.lock().values() {
