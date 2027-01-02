@@ -68,6 +68,40 @@ pub(crate) struct TemporalUpscale {
     pub reset: bool,
     /// FSR puts the frames together ([`crate::fsr`]), and not the pass of this file.
     pub fsr: bool,
+    pub stand: Stand,
+}
+
+/// Where a camera was in the last frame, to know a cut that nobody told of: a player put
+/// somewhere else, a camera of the editor sent to another place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Stand {
+    at: Vec3,
+    /// How far it goes in a frame, in metres. It is forgotten over some frames: a camera that
+    /// moves only at the steps of the physics stands still between them. So a second cut in the
+    /// five frames after one is taken for a run.
+    pace: f32,
+}
+
+impl Stand {
+    /// A step shorter than this is never a cut, in metres: most of what is seen stays in sight.
+    const CUT: f32 = 5.0;
+    /// Nor is one that is less than this many times as long as those before it: something fast
+    /// goes on, or the frame was a slow one.
+    const TIMES: f32 = 8.0;
+    /// What is left of the pace after a frame.
+    const KEPT: f32 = 0.7;
+
+    pub fn new(at: Vec3) -> Self {
+        Self { at, pace: 0.0 }
+    }
+
+    /// The stand of this frame, and whether the camera was cut to it. A turn is not looked at:
+    /// what comes into the picture has no history to read, and the rest is followed exactly.
+    pub fn step(self, at: Vec3) -> (Self, bool) {
+        let step = self.at.distance(at);
+        let cut = step > Self::CUT && step > self.pace * Self::TIMES;
+        (Self { at, pace: step.max(self.pace * Self::KEPT) }, cut)
+    }
 }
 
 /// The picture as large as the window.

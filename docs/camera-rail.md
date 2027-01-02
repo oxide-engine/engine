@@ -84,7 +84,7 @@ fn open_map(mut controls: ResMut<PlayerControls>) {
 
 ## Going from one camera to another
 
-A level can hold many cameras, but the game draws with **one**: its own (the Cameraman, else the first-person camera, else any other). Looking through another camera takes the picture of the own camera to where the other one is, with its field of view. So a transition is a movement of one camera, not a switch between two, and antialiasing and global illumination keep what they have gathered. The other cameras never draw.
+A level can hold many cameras, but the game draws with **one**: its own (the Cameraman, else the first-person camera, else any other). Looking through another camera takes the picture of the own camera to where the other one is, with its field of view. So a transition is a movement of one camera, not a switch between two, and antialiasing and global illumination keep what they have gathered. Only a cut, and the middle of a fade to black, have the antialiasing start again: what it has is of another place. The other cameras never draw.
 
 - Both ends stay alive: the player walks and the rail runs under the blend.
 - Position goes straight, the view turns the short way by the angles of a camera (so the horizon stays level), the field of view changes with them, all along the curve. A curve that goes past the end (Back Out) goes past the other camera and returns.

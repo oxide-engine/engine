@@ -234,6 +234,12 @@ works on a picture as large as the window:
 - the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of
   antialiasing, a picture drawn in fewer pixels stays small to the end and is enlarged with a bicubic filter.
 
+**When the camera is cut**, the history is of another place and is dropped, with TSR and with FSR. A cut of the view of the game
+([camera-rail.md](camera-rail.md)) and the middle of a fade to black say so. Any other jump is found where the picture is drawn:
+more than 5 metres from one frame to the next, and more than eight times what the camera did in the frames before, so what flies
+fast is not taken for one. Code that moves a camera less than that, to a place where everything seen is different, sets
+`TemporalAntiAliasing.reset` on it in the same frame; Bevy turns it off again.
+
 `settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them: with the
 resolution on Automatic (0) the view is drawn as the game is.
 

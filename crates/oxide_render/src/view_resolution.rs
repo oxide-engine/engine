@@ -28,7 +28,7 @@ use crate::fsr::{Fsr, WantsFsr, constants as fsr_constants};
 use crate::patina::surface_cache::PatinaInternal;
 use crate::scalability::RenderScalability;
 use crate::settings::RenderInternal;
-use crate::temporal_upscale::{OutputTarget, TemporalUpscale, jitter};
+use crate::temporal_upscale::{OutputTarget, Stand, TemporalUpscale, jitter};
 
 /// How much of the window resolution is really drawn, per side:
 /// 0.5 means a quarter of the pixels. It applies to all cameras that draw
@@ -189,10 +189,11 @@ pub(crate) fn shrink(
                 let drawn = if scale < 1.0 { scaled(output, scale) } else { output };
                 let fsr = wants_fsr && fsr_works(fsr.as_deref(), &view, drawn, output);
                 // TSR and FSR do not read each other's history.
-                let goes_on = upscaled
-                    .is_some_and(|last| last.output == output && last.fsr == fsr && last.frame.wrapping_add(1) == frame.0);
+                let last = upscaled.filter(|last| last.output == output && last.fsr == fsr && last.frame.wrapping_add(1) == frame.0);
+                let at = view.world_from_view.translation();
+                let (stand, cut) = last.map_or((Stand::new(at), true), |last| last.stand.step(at));
                 commands
-                    .insert(TemporalUpscale { output, frame: frame.0, reset: taa.reset || !goes_on, fsr })
+                    .insert(TemporalUpscale { output, frame: frame.0, reset: taa.reset || cut, fsr, stand })
                     // What Bevy made for it in the frames before goes too, or its pass still runs.
                     .remove::<(TemporalAntiAliasing, TemporalAntiAliasHistoryTextures, TemporalAntiAliasPipelineId)>();
                 if let Some(mut sampled) = sampled {
@@ -406,30 +407,60 @@ mod tests {
             app.world().get::<TemporalUpscale>(first).copied()
         };
         let output = UVec2::new(1500, 900);
-        assert_eq!(frame(&mut app, 8), Some(TemporalUpscale { output, frame: 8, reset: true, fsr: false }), "nothing before");
+        let tsr = |frame, reset| Some(TemporalUpscale { output, frame, reset, fsr: false, stand: default() });
+        assert_eq!(frame(&mut app, 8), tsr(8, true), "nothing before");
         assert_eq!(size(&app), Some(UVec2::new(750, 450)));
         assert_eq!(app.world().get::<MipBias>(first).unwrap().0, -2.0);
         assert!(app.world().get::<TemporalAntiAliasing>(first).is_none(), "Bevy's stays out");
-        assert_eq!(frame(&mut app, 9), Some(TemporalUpscale { output, frame: 9, reset: false, fsr: false }));
-        assert_eq!(frame(&mut app, 20), Some(TemporalUpscale { output, frame: 20, reset: true, fsr: false }), "after a pause");
+        assert_eq!(frame(&mut app, 9), tsr(9, false));
+        assert_eq!(frame(&mut app, 20), tsr(20, true), "after a pause");
 
         // Drawn as large as the window, the frames before still smooth it.
         app.insert_resource(TargetScales::default());
-        assert_eq!(frame(&mut app, 21), Some(TemporalUpscale { output, frame: 21, reset: false, fsr: false }));
+        assert_eq!(frame(&mut app, 21), tsr(21, false));
         assert_eq!(size(&app), Some(output));
         assert_eq!(app.world().get::<MipBias>(first).unwrap().0, -1.0);
         assert!(app.world().get::<TemporalAntiAliasing>(first).is_none(), "ours at every resolution");
 
         // Asked for and not compiled yet: nothing of the frame changes.
         app.world_mut().entity_mut(first).insert(WantsFsr);
-        assert_eq!(frame(&mut app, 22), Some(TemporalUpscale { output, frame: 22, reset: false, fsr: false }), "TSR until FSR is ready");
+        assert_eq!(frame(&mut app, 22), tsr(22, false), "TSR until FSR is ready");
 
         // From FSR back to TSR there is no history that TSR can read.
-        app.world_mut().entity_mut(first).insert(TemporalUpscale { output, frame: 22, reset: false, fsr: true });
-        assert_eq!(frame(&mut app, 23), Some(TemporalUpscale { output, frame: 23, reset: true, fsr: false }));
+        app.world_mut().entity_mut(first).insert(TemporalUpscale { output, frame: 22, reset: false, fsr: true, stand: default() });
+        assert_eq!(frame(&mut app, 23), tsr(23, true));
+
+        // The camera is somewhere else: what was drawn before is of another place.
+        let go = |app: &mut App, x: f32| app.world_mut().get_mut::<ExtractedView>(first).unwrap().world_from_view = GlobalTransform::from_xyz(x, 0.0, 0.0);
+        go(&mut app, 40.0);
+        assert!(frame(&mut app, 24).unwrap().reset);
+        assert!(!frame(&mut app, 25).unwrap().reset, "and there it goes on");
 
         camera(&mut app);
-        assert_eq!(frame(&mut app, 24), None, "two cameras on the window");
+        assert_eq!(frame(&mut app, 26), None, "two cameras on the window");
+    }
+
+    #[test]
+    fn a_cut_is_told_from_a_camera_that_runs() {
+        let cuts = |places: &[f32]| {
+            let mut stand = Stand::new(Vec3::X * places[0]);
+            places[1..]
+                .iter()
+                .map(|x| {
+                    let (next, cut) = stand.step(Vec3::X * x);
+                    stand = next;
+                    cut
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cuts(&[0.0, 0.1, 0.2, 60.0, 60.1]), [false, false, true, false]);
+        // And back, a moment later.
+        assert_eq!(cuts(&[0.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 0.0]), [true, false, false, false, false, false, false, true]);
+        // A walk, and a frame of a second in the middle of it.
+        assert_eq!(cuts(&[0.0, 0.03, 0.06, 1.8, 1.83]), [false; 4]);
+        // Hundreds of metres a second, from one frame to the next or at every fifth of them.
+        assert_eq!(cuts(&[0.0, 4.0, 12.0, 22.0, 32.0]), [false; 4]);
+        assert_eq!(cuts(&[0.0, 4.0, 4.0, 4.0, 4.0, 4.0, 10.0, 10.0, 10.0, 10.0, 10.0, 16.0]), [false; 11]);
     }
 
     #[test]
