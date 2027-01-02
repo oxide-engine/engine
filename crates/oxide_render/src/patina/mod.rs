@@ -11,6 +11,7 @@ pub mod core;
 
 #[cfg(feature = "bevy")]
 mod atmosphere;
+#[cfg(feature = "bevy")]
 pub mod body_shadows;
 #[cfg(feature = "bevy")]
 pub mod facet_fallback;
