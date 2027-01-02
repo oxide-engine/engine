@@ -5,25 +5,37 @@
 //!
 //! - writes the log to `%LOCALAPPDATA%\<title>\logs\game.log`; the log
 //!   of the previous start stays in `game.prev.log`;
-//! - on every panic writes `crash-YYYYMMDD-hhmmss.txt` in the same folder,
+//! - on a panic writes `crash-YYYYMMDD-hhmmss.txt` in the same folder,
 //!   with message, location, thread and backtrace, and reports it with a
-//!   dialog box (only when the game runs on its own, not in the editor).
+//!   dialog box (only when the game runs on its own, not in the editor);
+//! - does the same for an error of the rendering that closes the game
+//!   (something wgpu does not accept, no memory left);
+//! - when the graphics card stops responding, does the same with a report of
+//!   its own, and ends the game if it does not close by itself.
+//!
+//! A run has one report. A game that goes down fails in other places too, and
+//! what matters is the first: the rest is added below it, without a word to the
+//! player.
 //!
 //! `OXIDE_LOG_DIR` replaces the folder, useful in tests.
 //! `OXIDE_DEBUG_PANIC=1` causes a panic at the first frame, to check the
-//! report on an executable that is already packaged.
+//! report on an executable that is already packaged. `OXIDE_DEBUG_GPU_LOSS=1`
+//! makes the graphics card stop, for the same reason, `OXIDE_DEBUG_RENDER_ERROR=1`
+//! makes an error of the rendering and `OXIDE_DEBUG_PANIC=render` a panic while a
+//! frame is drawn (`oxide_render::card_loss`).
 
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::ThreadId;
 
 use bevy::log::BoxedLayer;
 use bevy::log::tracing_subscriber::Layer;
 use bevy::prelude::*;
 use oxide_platform::folders::local_data;
-use oxide_platform::time::LocalTime;
+use oxide_platform::time::{Duration, Instant, LocalTime};
 
 const LOG_FILE: &str = "game.log";
 const PREV_LOG_FILE: &str = "game.prev.log";
@@ -35,6 +47,8 @@ struct State {
     log: Mutex<File>,
     title: String,
     hosted: bool,
+    report: Mutex<Report>,
+    player: Player,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -49,10 +63,131 @@ pub(crate) fn init(title: &str, hosted: bool) {
     }
     let Some(dir) = log_dir(title) else { return };
     let Ok(log) = open_log(&dir) else { return };
-    let state = State { dir, log: Mutex::new(log), title: title.to_owned(), hosted };
+    let state = State { dir, log: Mutex::new(log), title: title.to_owned(), hosted, report: Mutex::default(), player: Player::default() };
     if STATE.set(state).is_ok() {
         install_panic_hook();
+        #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
+        rendering::watch();
     }
+}
+
+/// A panic with the lock held leaves everything as it was.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The report of a run.
+#[derive(Default)]
+struct Report {
+    path: Option<PathBuf>,
+    added: usize,
+}
+
+/// What is added to a report, at most: something may fail at every frame.
+const ADDED: usize = 20;
+
+impl Report {
+    /// Writes `text` in a new report, or below what this run already has in its own.
+    fn add(&mut self, dir: &Path, text: &str) -> io::Result<PathBuf> {
+        if let Some(path) = &self.path {
+            if self.added < ADDED {
+                self.added += 1;
+                write!(File::options().append(true).open(path)?, "\n\n=== Then, in the same run ===\n{text}")?;
+            }
+            return Ok(path.clone());
+        }
+        let (mut file, path) = new_report(dir)?;
+        file.write_all(text.as_bytes())?;
+        Ok(self.path.insert(path).clone())
+    }
+}
+
+/// A file that was not there: two copies of a game can fail in the same second.
+fn new_report(dir: &Path) -> io::Result<(File, PathBuf)> {
+    let now = local_timestamp();
+    let mut name = format!("crash-{now}.txt");
+    for other in 2.. {
+        let path = dir.join(&name);
+        match File::options().write(true).create_new(true).open(&path) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => name = format!("crash-{now}-{other}.txt"),
+            file => return Ok((file?, path)),
+        }
+    }
+    unreachable!("there is always another number")
+}
+
+/// What the player was told.
+#[derive(Default)]
+struct Player(Mutex<Told>);
+
+#[derive(Default)]
+struct Told {
+    /// Who is telling, until the player has read.
+    by: Option<ThreadId>,
+    /// When they had read.
+    at: Option<Instant>,
+}
+
+/// What goes wrong within this time of a message comes from the same thing. Later the game was
+/// still there, and the player has to know again.
+const SAME: Duration = Duration::from_secs(30);
+
+impl Player {
+    /// Calls `show`, which comes back when the player has read; if they are reading of something
+    /// else, or just did, only waits for that: a thread that went on could close the game under
+    /// their eyes.
+    fn tell(&self, show: impl FnOnce()) {
+        let here = std::thread::current().id();
+        loop {
+            let mut told = lock(&self.0);
+            match told.by {
+                // It went wrong inside of the message.
+                Some(by) if by == here => return,
+                Some(_) => {
+                    drop(told);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                None if told.at.is_some_and(|at| at.elapsed() < SAME) => return,
+                None => {
+                    told.by = Some(here);
+                    break;
+                }
+            }
+        }
+        show();
+        *lock(&self.0) = Told { by: None, at: Some(Instant::now()) };
+    }
+}
+
+impl State {
+    /// Writes what went wrong in the report and in the log.
+    fn write(&self, what: &str, text: &str) -> Option<PathBuf> {
+        let path = lock(&self.report).add(&self.dir, text).ok();
+        // Also in the log, so whoever reads only that sees it. try_lock: a panic may have
+        // happened while the lock was already taken.
+        if let Ok(mut file) = self.log.try_lock() {
+            let report = path.as_ref().map_or_else(|| "no report".to_owned(), |path| format!("report in {}", path.display()));
+            let _ = writeln!(file, "{what} — {report}\n{text}");
+        }
+        path
+    }
+
+    /// Tells it to the player, and comes back when they have read.
+    fn tell(&self, text: &str, report: Option<&Path>) {
+        if self.hosted {
+            return;
+        }
+        let report = match report {
+            Some(path) => format!("The report was saved to:\n{}", path.display()),
+            None => "The report could not be saved.".to_owned(),
+        };
+        self.player.tell(|| show_error(&self.title, &format!("{text}\n\n{report}")));
+    }
+}
+
+/// What the player reads when it is nothing they can do something about.
+fn closed(title: &str) -> String {
+    format!("{title} closed because of an error.")
 }
 
 /// The folder that whoever starts the program chose for its data (`--data`, `OXIDE_DATA_DIR`).
@@ -106,10 +241,28 @@ fn open_log(dir: &Path) -> io::Result<File> {
         // in that case write to a separate file instead of mixing the lines.
         let _ = std::fs::remove_file(dir.join(PREV_LOG_FILE));
         if std::fs::rename(&current, dir.join(PREV_LOG_FILE)).is_err() {
-            return File::create(dir.join(format!("game-{}.log", oxide_platform::process_id())));
+            return create_log(&dir.join(format!("game-{}.log", oxide_platform::process_id())));
         }
     }
-    File::create(current)
+    create_log(&current)
+}
+
+/// To read as well ([`written`]).
+fn create_log(path: &Path) -> io::Result<File> {
+    File::options().read(true).write(true).create(true).truncate(true).open(path)
+}
+
+/// The log so far. From the open file, not from its path: a second copy of the game takes the
+/// name for itself.
+#[cfg_attr(not(feature = "render"), allow(dead_code))]
+fn written(log: &Mutex<File>) -> io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = lock(log);
+    file.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    let read = file.read_to_end(&mut bytes);
+    file.seek(SeekFrom::End(0))?;
+    read.map(|_| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The layer that `LogPlugin` adds to the subscriber. Bevy's filter applies
@@ -149,20 +302,18 @@ fn install_panic_hook() {
     std::panic::set_hook(Box::new(move |info| {
         if let Some(state) = STATE.get() {
             let report = panic_report(&state.title, info, &std::backtrace::Backtrace::force_capture());
-            let path = state.dir.join(format!("crash-{}.txt", local_timestamp()));
-            let written = std::fs::write(&path, &report).is_ok();
-            // Also in the log, so whoever reads only that sees the crash. try_lock:
-            // the panic may have happened while the lock was already taken.
-            if let Ok(mut file) = state.log.try_lock() {
-                let _ = writeln!(file, "PANIC — report in {}\n{report}", path.display());
-            }
-            if !state.hosted {
-                let detail = if written {
-                    format!("The report was saved to:\n{}", path.display())
-                } else {
-                    "The report could not be saved.".to_owned()
-                };
-                show_error(&state.title, &format!("{} closed because of an error.\n\n{detail}", state.title));
+            // Without the graphics card many things fail. The player already knows why, and had
+            // read it when this comes back; the report has the rest.
+            #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
+            let known = rendering::card_was_lost();
+            #[cfg(not(all(feature = "render", not(target_arch = "wasm32"))))]
+            let known = false;
+            // An error of the rendering breaks what comes after it: it is the first to tell.
+            #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
+            rendering::write_found(state);
+            let path = state.write("PANIC", &report);
+            if !known {
+                state.tell(&closed(&state.title), path.as_deref());
             }
         }
         previous(info);
@@ -187,16 +338,17 @@ fn panic_report(
         .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
         .unwrap_or_else(|| "unknown".to_owned());
     let thread = std::thread::current();
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
 
-    let mut out = String::new();
-    let _ = writeln!(out, "=== Crash report of {title} ===");
-    let _ = writeln!(out, "Local time:  {}", local_timestamp());
-    let _ = writeln!(out, "Executable:  {exe}");
-    let _ = writeln!(out, "Process:     {}", oxide_platform::process_id());
+    let mut out = report_head(title);
     let _ = writeln!(out, "Thread:      {}", thread.name().unwrap_or("(unnamed)"));
     let _ = writeln!(out, "Location:    {location}");
     let _ = writeln!(out, "Message:     {message}");
+    write_stack(&mut out, backtrace);
+    out
+}
+
+/// Where in the program: the last part of a report.
+fn write_stack(out: &mut String, backtrace: &std::backtrace::Backtrace) {
     let _ = writeln!(out);
     // The .pdb is not shipped, so in the field std does not resolve names.
     // Module and offset are enough to resolve them later, with the .pdb
@@ -209,7 +361,139 @@ fn panic_report(
     if text.lines().any(|l| l.contains("::")) {
         let _ = writeln!(out, "\nSymbolic backtrace:\n{text}");
     }
+}
+
+/// What every report begins with.
+fn report_head(title: &str) -> String {
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    let mut out = String::new();
+    let _ = writeln!(out, "=== Crash report of {title} ===");
+    let _ = writeln!(out, "Local time:  {}", local_timestamp());
+    let _ = writeln!(out, "Executable:  {exe}");
+    let _ = writeln!(out, "Process:     {}", oxide_platform::process_id());
     out
+}
+
+/// What goes wrong with the rendering. Bevy closes the game without a word; when the graphics
+/// card is lost only if it gets there: a system that waits for the card keeps it from doing it,
+/// and the window stays still for ever (#172).
+#[cfg(all(feature = "render", not(target_arch = "wasm32")))]
+mod rendering {
+    use super::*;
+    use bevy::render::error_handler::{
+        ErrorType, ON_DEVICE_LOST, ON_RENDER_ERROR, OnDeviceLost, OnRenderError, RenderError, device_was_lost,
+    };
+
+    /// The lines of the log in the report: what the card was doing is among the last.
+    const LINES: usize = 80;
+
+    /// The first error that was found, with where it comes from. Only the first: of those after
+    /// it the log says enough.
+    #[derive(Default)]
+    pub(super) struct Found {
+        seen: bool,
+        text: Option<String>,
+    }
+
+    static FOUND: Mutex<Found> = Mutex::new(Found { seen: false, text: None });
+
+    impl Found {
+        pub(super) fn is_first(&mut self) -> bool {
+            !std::mem::replace(&mut self.seen, true)
+        }
+    }
+
+    pub(super) fn watch() {
+        let _ = ON_DEVICE_LOST.set(OnDeviceLost { tell: lost, end });
+        let _ = ON_RENDER_ERROR.set(OnRenderError { found, closes });
+    }
+
+    /// Whether the card was lost. It comes back when the player has been told.
+    pub(super) fn card_was_lost() -> bool {
+        device_was_lost()
+    }
+
+    /// On the thread that made the error, and the game may go on: nothing is written yet.
+    fn found(description: &str) {
+        if !lock(&FOUND).is_first() {
+            return;
+        }
+        let Some(state) = STATE.get() else { return };
+        let text = error_report(&state.title, description, &std::backtrace::Backtrace::force_capture());
+        lock(&FOUND).text = Some(text);
+    }
+
+    /// Writes the error that was found in the report of the run, if it is not there yet.
+    pub(super) fn write_found(state: &State) -> Option<PathBuf> {
+        let text = lock(&FOUND).text.take()?;
+        state.write("RENDERING ERROR", &text)
+    }
+
+    /// The game closes because of an error.
+    fn closes(error: &RenderError) {
+        let Some(state) = STATE.get() else { return };
+        let path = write_found(state).or_else(|| {
+            let mut text = report_head(&state.title);
+            let _ = writeln!(text, "Message:     {:?} error of the rendering: {}", error.ty, error.description);
+            state.write("RENDERING ERROR", &text)
+        });
+        let text = if error.ty == ErrorType::OutOfMemory { card_message(&state.title, true) } else { closed(&state.title) };
+        state.tell(&text, path.as_deref());
+    }
+
+    fn lost(description: &str) {
+        let Some(state) = STATE.get() else { return };
+        // Who found it out first may still be writing what the card was doing.
+        std::thread::sleep(Duration::from_millis(500));
+        write_found(state);
+        let log = written(&state.log).unwrap_or_default();
+        let path = lock(&state.report).add(&state.dir, &loss_report(&state.title, description, &log)).ok();
+        if let Some(path) = &path {
+            error!("the graphics card was lost: report in {}", path.display());
+        }
+        // wgpu gives the device up also when there is no memory left (`Device::lose`).
+        state.tell(&card_message(&state.title, description.contains("memory")), path.as_deref());
+    }
+
+    pub(super) fn card_message(title: &str, no_memory: bool) -> String {
+        let (what, often) = if no_memory {
+            ("There is no memory left on the graphics card", "close other programs, or lower the quality in the settings")
+        } else {
+            ("The graphics card stopped responding", "restart the PC and update the software of your graphics card")
+        };
+        format!("{what}, and {title} has to close.\n\nYou can start it again. If it happens often, {often}.")
+    }
+
+    pub(super) fn error_report(title: &str, description: &str, backtrace: &std::backtrace::Backtrace) -> String {
+        let thread = std::thread::current();
+        let mut out = report_head(title);
+        let _ = writeln!(out, "Thread:      {}", thread.name().unwrap_or("(unnamed)"));
+        let _ = writeln!(out, "Message:     error of the rendering: {}", description.trim_end());
+        write_stack(&mut out, backtrace);
+        out
+    }
+
+    pub(super) fn loss_report(title: &str, description: &str, log: &str) -> String {
+        let mut out = report_head(title);
+        let _ = writeln!(out, "Message:     the graphics card was lost: {description}");
+        let lines: Vec<&str> = log.lines().collect();
+        let _ = writeln!(out, "\nEnd of the log:");
+        for line in &lines[lines.len().saturating_sub(LINES)..] {
+            let _ = writeln!(out, "{line}");
+        }
+        out
+    }
+
+    /// The ordinary way out waits for the graphics driver, which may not answer any more.
+    fn end() {
+        #[cfg(windows)]
+        {
+            use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            // SAFETY: the process is this one.
+            let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+        }
+        std::process::abort();
+    }
 }
 
 /// The symbols are in the program itself: the backtrace above says it all.
@@ -283,7 +567,8 @@ pub(crate) struct DebugPanicPlugin;
 
 impl Plugin for DebugPanicPlugin {
     fn build(&self, app: &mut App) {
-        if std::env::var_os("OXIDE_DEBUG_PANIC").is_some() {
+        // `render`: in the rendering (`oxide_render::card_loss`).
+        if std::env::var_os("OXIDE_DEBUG_PANIC").is_some_and(|value| value != "render") {
             app.add_systems(Update, |mut frames: Local<u32>| {
                 *frames += 1;
                 if *frames == 3 {
@@ -316,6 +601,101 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join(PREV_LOG_FILE)).unwrap(), "first");
         assert_eq!(std::fs::read_to_string(dir.join(LOG_FILE)).unwrap(), "");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_log_is_read_while_it_is_written() {
+        let dir = std::env::temp_dir().join(format!("oxide-log-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = Mutex::new(open_log(&dir).unwrap());
+        writeln!(log.lock().unwrap(), "first").unwrap();
+        // A second copy of the game, with the same folder.
+        let second = open_log(&dir).unwrap();
+        assert_eq!(written(&log).unwrap(), "first\n");
+        writeln!(log.lock().unwrap(), "second").unwrap();
+        assert_eq!(written(&log).unwrap(), "first\nsecond\n");
+        drop((log, second));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A second panic while the game went down took the name of the first report.
+    #[test]
+    fn the_first_report_of_a_run_stays_and_the_rest_is_below_it() {
+        let dir = std::env::temp_dir().join(format!("oxide-report-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two copies of the game, in the same second.
+        let (mut mine, mut other) = (Report::default(), Report::default());
+        let paths = [&mut mine, &mut other].map(|report| report.add(&dir, "the cause").unwrap());
+        assert_ne!(paths[0], paths[1]);
+        for n in 0..ADDED + 5 {
+            assert_eq!(mine.add(&dir, &format!("consequence {n}.")).unwrap(), paths[0]);
+        }
+        let text = std::fs::read_to_string(&paths[0]).unwrap();
+        assert!(text.starts_with("the cause\n") && text.contains("consequence 0."));
+        assert!(text.contains(&format!("consequence {}.", ADDED - 1)) && !text.contains(&format!("consequence {ADDED}.")));
+        assert_eq!(std::fs::read_to_string(&paths[1]).unwrap(), "the cause");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_player_is_told_once_and_the_others_wait_for_it() {
+        use std::sync::mpsc::channel;
+        let all = Player::default();
+        let player = &all;
+        let (shown, is_shown) = channel();
+        let (read, is_read) = channel::<()>();
+        let (after, is_after) = channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                player.tell(|| {
+                    // A panic inside of the message does not wait for itself.
+                    player.tell(|| panic!("a message inside of a message"));
+                    shown.send(()).unwrap();
+                    is_read.recv().unwrap();
+                });
+            });
+            is_shown.recv().unwrap();
+            scope.spawn(move || {
+                player.tell(|| panic!("two messages for the same thing"));
+                after.send(()).unwrap();
+            });
+            assert!(is_after.recv_timeout(Duration::from_millis(200)).is_err(), "the player is reading");
+            read.send(()).unwrap();
+            is_after.recv_timeout(Duration::from_secs(60)).unwrap();
+        });
+        // Long after, it is another thing.
+        lock(&player.0).at = Instant::now().checked_sub(SAME);
+        let mut again = false;
+        player.tell(|| again = true);
+        assert!(again);
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_rendering_error_has_the_report_of_a_panic() {
+        let text = rendering::error_report("My Game", "Validation Error\n\n", &std::backtrace::Backtrace::force_capture());
+        assert!(text.starts_with("=== Crash report of My Game ===") && text.contains("error of the rendering: Validation Error\n"));
+        assert!(text.contains("Thread:      ") && text.contains("Stack (module+offset"));
+        let mut found = rendering::Found::default();
+        assert!(found.is_first() && !found.is_first());
+        assert_eq!(closed("My Game"), "My Game closed because of an error.");
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_lost_graphics_card_has_a_report_and_plain_words() {
+        let log: String = (0..200).map(|n| format!("line {n}\n")).collect();
+        let report = rendering::loss_report("My Game", "device is lost", &log);
+        assert!(report.starts_with("=== Crash report of My Game ==="));
+        assert!(report.contains("device is lost") && report.ends_with("line 199\n"));
+        assert!(!report.contains("line 100\n"));
+        let text = rendering::card_message("My Game", false);
+        assert!(text.contains("stopped responding, and My Game has to close"));
+        for word in ["device", "GPU", "driver", "Vulkan", "error"] {
+            assert!(!text.contains(word), "{word}");
+        }
+        assert!(rendering::card_message("My Game", true).starts_with("There is no memory left"));
     }
 
     #[test]

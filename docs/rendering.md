@@ -307,6 +307,38 @@ Both read `oxide.render.state` at intervals. The "pinned" inspector is the `Deta
 
 Values are changed with `entity.set_field` (e.g. `component=oxide_render::settings::RenderSettings path=.bloom.enabled value=true`).
 
+## When the rendering fails
+
+A shader that reads outside its memory or never ends, an unstable card or a driver that is updated: the game loses the
+card and cannot draw any more. Then:
+
+- **The log** (`game.log`) says which pass ended last and which had begun and not ended, and at which address the card
+  failed, as far as the driver knows (`third_party/wgpu-hal/OXIDE.md`). With Vulkan; the passes only on NVIDIA.
+- **The player** reads that the graphics card stopped responding (or has no memory left) and that the game has to close,
+  with the path of a report `crash-<date>.txt`, which ends with the last lines of the log. In the editor and on a server
+  there is the report and no message.
+- **The game closes**, also when a system is still waiting for the card: five seconds after the message, it is ended.
+
+**An error that is not the card's** (something wgpu does not accept, or no memory left) closes the game as a panic does:
+a report with the error, the thread and the stack it comes from, and a message. A game with a `RenderErrorHandler` of its
+own decides by itself.
+
+A run has **one report**. A game that goes down fails in other places too: what comes after the first error is added below
+it, up to twenty times, and the player reads one message.
+
+| Environment variable of the game | |
+|---|---|
+| `OXIDE_GPU_CHECKPOINTS=0` | no marks around the passes: the log does not name them |
+| `OXIDE_DEBUG_GPU_LOSS=1` | the card is made to stop after 600 frames, to see all of this. The whole screen stops for some seconds, and other programs may lose the card too: save your work first |
+| `OXIDE_DEBUG_RENDER_ERROR=1` | an error of wgpu after 600 frames |
+| `OXIDE_DEBUG_PANIC=render` | a panic after 600 frames, with a frame half drawn (any other value: a panic in the third frame of the game) |
+
+## Meshes that are only on the graphics card
+
+A mesh made with `RenderAssetUsages::RENDER_WORLD` alone has no data in the main world after its first frame: hardware
+rays, effects on its surface, virtual geometry made during play and the navigation map leave it out. The log says it once
+for the rays.
+
 ## Checks
 
 In the editor (port 17821, control API: `component.add`, `entity.set_field`, `editor.screenshot`):

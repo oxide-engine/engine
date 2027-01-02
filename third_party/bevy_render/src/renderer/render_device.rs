@@ -282,6 +282,7 @@ impl RenderDevice {
     ) {
         // Oxide: after the frame that is being submitted, which may write the buffer.
         super::submission::wait();
+        let _turn = super::turns::share();
         buffer.map_async(map_mode, callback);
     }
 

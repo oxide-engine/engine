@@ -1,7 +1,7 @@
 use alloc::{borrow::ToOwned as _, boxed::Box, collections::BTreeMap, sync::Arc, vec::Vec};
 use core::{ffi::CStr, marker::PhantomData};
 
-use ash::{ext, google, khr, vk};
+use ash::{ext, google, khr, nv, vk};
 use parking_lot::Mutex;
 
 use crate::{vulkan::semaphore_list::SemaphoreList, AllocationSizes};
@@ -146,6 +146,9 @@ pub struct PhysicalDeviceFeatures {
     vulkan_memory_model: Option<vk::PhysicalDeviceVulkanMemoryModelFeaturesKHR<'static>>,
 
     shader_draw_parameters: Option<vk::PhysicalDeviceShaderDrawParametersFeatures<'static>>,
+
+    /// Oxide: features provided by `VK_EXT_device_fault`, see `checkpoints`.
+    device_fault: Option<vk::PhysicalDeviceFaultFeaturesEXT<'static>>,
 }
 
 impl PhysicalDeviceFeatures {
@@ -237,7 +240,15 @@ impl PhysicalDeviceFeatures {
         if let Some(ref mut feature) = self.shader_draw_parameters {
             info = info.push_next(feature);
         }
+        if let Some(ref mut feature) = self.device_fault {
+            info = info.push_next(feature);
+        }
         info
+    }
+
+    fn supports_device_fault(&self) -> bool {
+        self.device_fault
+            .is_some_and(|features| features.device_fault != 0)
     }
 
     fn supports_storage_input_output_16(&self) -> bool {
@@ -644,6 +655,14 @@ impl PhysicalDeviceFeatures {
                 Some(
                     vk::PhysicalDeviceShaderDrawParametersFeatures::default()
                         .shader_draw_parameters(needed),
+                )
+            } else {
+                None
+            },
+            device_fault: if enabled_extensions.contains(&ext::device_fault::NAME) {
+                Some(
+                    vk::PhysicalDeviceFaultFeaturesEXT::default()
+                        .device_fault(phd_features.supports_device_fault()),
                 )
             } else {
                 None
@@ -1447,6 +1466,13 @@ impl PhysicalDeviceProperties {
             extensions.push(khr::cooperative_matrix::NAME);
         }
 
+        // Oxide: for when the device is lost.
+        extensions.extend(
+            super::checkpoints::extensions()
+                .iter()
+                .filter(|name| self.supports_extension(name)),
+        );
+
         extensions
     }
 
@@ -2205,6 +2231,13 @@ impl super::InstanceShared {
                 features2 = features2.push_next(next);
             }
 
+            if capabilities.supports_extension(ext::device_fault::NAME) {
+                let next = features
+                    .device_fault
+                    .insert(vk::PhysicalDeviceFaultFeaturesEXT::default());
+                features2 = features2.push_next(next);
+            }
+
             unsafe { get_device_properties.get_physical_device_features2(phd, &mut features2) };
             features2.features
         } else {
@@ -2665,6 +2698,18 @@ impl super::Adapter {
             None
         };
 
+        // Oxide: see `checkpoints`.
+        let checkpoints = super::checkpoints::Checkpoints::new(
+            enabled_extensions
+                .contains(&nv::device_diagnostic_checkpoints::NAME)
+                .then(|| {
+                    nv::device_diagnostic_checkpoints::Device::new(&self.instance.raw, &raw_device)
+                }),
+            (enabled_extensions.contains(&ext::device_fault::NAME)
+                && self.phd_features.supports_device_fault())
+            .then(|| ext::device_fault::Device::new(&self.instance.raw, &raw_device)),
+        );
+
         let naga_options = {
             use naga::back::spv;
 
@@ -2935,6 +2980,7 @@ impl super::Adapter {
             texture_identity_factory: super::ResourceIdentityFactory::new(),
             texture_view_identity_factory: super::ResourceIdentityFactory::new(),
             empty_descriptor_set_layout,
+            checkpoints,
         });
 
         let relay_semaphores = super::RelaySemaphores::new(&shared)?;

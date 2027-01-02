@@ -72,7 +72,8 @@ impl FacetAsset {
         if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
             return None;
         }
-        let positions: Vec<[f32; 3]> = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?.to_vec();
+        // `try_`: of a mesh that is only on the graphics card nothing is left here.
+        let positions: Vec<[f32; 3]> = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok()?.as_float3()?.to_vec();
         let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).and_then(|v| v.as_float3()).map(<[_]>::to_vec).unwrap_or_default();
         let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
             Some(Values::Float32x2(uvs)) => uvs.clone(),

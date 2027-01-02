@@ -25,7 +25,7 @@ use std::any::Any;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -122,12 +122,25 @@ pub(crate) fn wait_for_the_driver() {
     }
 }
 
-#[cold]
-fn wait_for(jobs: &AtomicUsize) {
+/// The same for who is being dropped, maybe because of a panic: it does not panic. What a job
+/// panicked with is left for the next who waits.
+pub(crate) fn settle() {
+    if is_pending() && !HERE.try_with(Cell::get).unwrap_or(false) {
+        drop(wait_quietly(&PENDING));
+    }
+}
+
+fn wait_quietly(jobs: &AtomicUsize) -> MutexGuard<'static, Option<Box<dyn Any + Send>>> {
     let mut panic = PANIC.lock().unwrap_or_else(PoisonError::into_inner);
     while jobs.load(Ordering::Acquire) > 0 {
         panic = DONE.wait(panic).unwrap_or_else(PoisonError::into_inner);
     }
+    panic
+}
+
+#[cold]
+fn wait_for(jobs: &AtomicUsize) {
+    let mut panic = wait_quietly(jobs);
     if let Some(payload) = panic.take() {
         drop(panic);
         resume_unwind(payload);
@@ -181,6 +194,10 @@ mod tests {
         wait_for_the_driver();
         // A panic reaches who waits, once.
         aside(|| panic!("lost"));
+        // Who is being dropped does not panic, and does not hide it.
+        settle();
+        assert!(!is_pending());
+        aside(|| {});
         assert!(catch_unwind(wait).is_err());
         wait();
     }

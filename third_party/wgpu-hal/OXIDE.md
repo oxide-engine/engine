@@ -1,4 +1,4 @@
-# wgpu-hal, with two changes
+# wgpu-hal, with four changes
 
 `wgpu-hal` 30.0.2 as published on crates.io (MIT OR Apache-2.0, by the
 [wgpu](https://github.com/gfx-rs/wgpu) developers), without its examples and
@@ -42,10 +42,53 @@ callbacks of the buffers that were mapped. The engine submits on a thread of its
 submission but not for those callbacks: one of them may want a lock that the waiting system
 keeps.
 
+## What the card was doing when it was lost
+
+`src/vulkan/checkpoints.rs`. "Device is lost" says nothing of why: a shader that reads outside its
+memory, a pass that takes too long and a driver that is updated look the same.
+
+- Where the card has `VK_NV_device_diagnostic_checkpoints`, every render, compute and ray tracing
+  pass, and every building or copying of ray tracing structures, has a mark at its beginning and
+  one at its end. Other copies have none: a frame has too many of them. A mark is a number; its
+  name and its place among the submissions are kept on our side, so the passes between the last
+  mark that was left behind and the last that was reached have a name too.
+- `VK_EXT_device_fault`, where there is, says at which address the card failed.
+- The first call that returns `VK_ERROR_DEVICE_LOST` writes it in the log, once for each device:
+
+```
+The graphics card stopped working and the device is lost.
+  Last pass that ended: facet_raster
+  Passes that had begun and not ended, the first is the likeliest: smoke_light, smoke_draw
+  The driver says: ...
+  At 0x12340000, give or take 0x1000: read where there is no memory
+```
+
+The names are the labels of the passes, which wgpu hands over in release builds too
+(`InstanceFlags::DISCARD_HAL_LABELS` is off, and Bevy leaves it so; `WGPU_DISCARD_HAL_LABELS=1`
+turns it on, and then passes have no name). The driver wants its queue to be used by one thread at
+a time, also for reading the marks: `Checkpoints::queue` is held around each use of it.
+
+`OXIDE_GPU_CHECKPOINTS=0` in the environment of the game asks for neither of the two extensions.
+`OXIDE_DEBUG_GPU_LOSS=1` makes the card stop on purpose some seconds after the start
+(`oxide_render/src/card_loss.rs`): the log must name `card_loss_on_purpose`.
+
+## An image that outlives its window
+
+`src/vulkan/swapchain/native.rs`. `release_resources` wanted to be the only one left with the
+semaphores of a swapchain, and panicked with "Trying to destroy a SwapchainAcquireSemaphore that is
+still in use by a SurfaceTexture" when it was not. That happens while a game closes after a panic, or
+after its card was lost: a frame stays half done, its commands keep the view of the image, and wgpu
+only lets go of its own part of it (`SurfaceTexture::drop`, `Surface::release`). The second panic
+ended the program at once and hid the first one (#232).
+
+The semaphores now belong to whoever keeps them last, who destroys them: `release_resources` has
+waited for the device to be idle, and marks them (`retired`). Commands that draw in such an image
+and are submitted later are refused with an error, because the image is gone.
+
 ## Until when
 
 wgpu has two open proposals for it, [#10880](https://github.com/gfx-rs/wgpu/pull/10880)
 and [#11517](https://github.com/gfx-rs/wgpu/pull/11517). They free the command buffers
 that are not used and trim the pool, which was not enough here. When a version of wgpu with
-a fix that works on this driver comes with Bevy, delete this folder and the
-`[patch.crates-io]` sections.
+a fix that works on this driver comes with Bevy, take the first change away; the folder and the
+`[patch.crates-io]` sections go when wgpu has the other three as well.

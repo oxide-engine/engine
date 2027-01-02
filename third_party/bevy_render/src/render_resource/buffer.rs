@@ -71,6 +71,7 @@ impl<'a> BufferSlice<'a> {
         callback: impl FnOnce(Result<(), wgpu::BufferAsyncError>) + Send + 'static,
     ) {
         crate::renderer::submission::wait();
+        let _turn = crate::renderer::turns::share();
         self.value.map_async(mode, callback);
     }
 }

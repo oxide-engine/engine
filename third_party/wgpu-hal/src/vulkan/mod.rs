@@ -25,6 +25,7 @@ Otherwise, we manage a pool of `VkFence` objects behind each `hal::Fence`.
 !*/
 
 mod adapter;
+mod checkpoints;
 mod command;
 pub mod conv;
 mod descriptor;
@@ -536,9 +537,19 @@ struct DeviceShared {
 
     empty_descriptor_set_layout: vk::DescriptorSetLayout,
 
+    /// Oxide: what the card was doing, for when it is lost.
+    checkpoints: checkpoints::Checkpoints,
+
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
     drop_guard: Option<crate::DropGuard>,
+}
+
+// Oxide: for who keeps it, as the semaphores of a swapchain do.
+impl fmt::Debug for DeviceShared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceShared").finish_non_exhaustive()
+    }
 }
 
 impl Drop for DeviceShared {
@@ -1094,6 +1105,11 @@ pub struct CommandEncoder {
 
     /// Oxide: how many times the pool was reset since it was made.
     resets: u32,
+
+    /// Oxide: the marks in the commands that are being recorded.
+    marks: Vec<checkpoints::Mark>,
+    /// Oxide: the pass that has a mark at its beginning and not yet at its end.
+    marked: Option<&'static str>,
 }
 
 impl Drop for CommandEncoder {
@@ -1146,6 +1162,8 @@ impl fmt::Debug for CommandEncoder {
 #[derive(Debug)]
 pub struct CommandBuffer {
     raw: vk::CommandBuffer,
+    /// Oxide: see `checkpoints`.
+    marks: Vec<checkpoints::Mark>,
 }
 
 impl crate::DynCommandBuffer for CommandBuffer {}
@@ -1493,13 +1511,21 @@ impl crate::Queue for Queue {
             &mut vk_timeline_info,
         );
 
+        // Oxide: before the driver has them, which may be lost at once.
+        self.device
+            .checkpoints
+            .submit(command_buffers.iter().map(|cmd| &cmd.marks[..]));
+
         profiling::scope!("vkQueueSubmit");
-        unsafe {
-            self.device
-                .raw
-                .queue_submit(self.raw, &[vk_info], fence_raw)
-                .map_err(map_host_device_oom_and_lost_err)?
+        let submitted = {
+            let _queue = self.device.checkpoints.queue.lock();
+            unsafe {
+                self.device
+                    .raw
+                    .queue_submit(self.raw, &[vk_info], fence_raw)
+            }
         };
+        submitted.map_err(|err| self.device.map_lost_err(err))?;
         // Oxide: see `AFTER_SUBMIT`.
         if let Some(after_submit) = AFTER_SUBMIT.get() {
             after_submit();
@@ -1522,8 +1548,11 @@ impl crate::Queue for Queue {
     }
 
     unsafe fn wait_for_idle(&self) -> Result<(), crate::DeviceError> {
-        unsafe { self.device.raw.queue_wait_idle(self.raw) }
-            .map_err(map_host_device_oom_and_lost_err)
+        let idle = {
+            let _queue = self.device.checkpoints.queue.lock();
+            unsafe { self.device.raw.queue_wait_idle(self.raw) }
+        };
+        idle.map_err(|err| self.device.map_lost_err(err))
     }
 }
 
@@ -1593,6 +1622,17 @@ fn map_host_device_oom_err(err: vk::Result) -> crate::DeviceError {
             get_oom_err(err)
         }
         e => get_unexpected_err(e),
+    }
+}
+
+impl DeviceShared {
+    /// Oxide: [`map_host_device_oom_and_lost_err`], and the log says what the card was doing.
+    /// Not with `checkpoints.queue` held.
+    fn map_lost_err(&self, err: vk::Result) -> crate::DeviceError {
+        if err == vk::Result::ERROR_DEVICE_LOST {
+            self.checkpoints.tell(self.raw_queue);
+        }
+        map_host_device_oom_and_lost_err(err)
     }
 }
 

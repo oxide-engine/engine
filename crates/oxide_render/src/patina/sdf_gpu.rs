@@ -35,7 +35,7 @@ use bytemuck::{Pod, Zeroable};
 
 use super::core::mesh_sdf::{BRICK_SIZE, MeshSdf};
 use super::core::units;
-use super::lists::{Changes, ListedMesh, ObjectGrid, SceneLists, joined, update_grids};
+use super::lists::{CardTiles, Changes, ListedMesh, ObjectGrid, SceneLists, joined, update_grids};
 use super::scene::{Place, SdfSceneSnapshot};
 use super::settings::Patina;
 use super::surface_cache::SurfaceCacheSnapshot;
@@ -204,8 +204,7 @@ pub struct SdfGpu {
     grid_cells_buffer: Buffer,
     grid_objects_buffer: Buffer,
     /// 8×8 tiles of the captured cards: 24 bits of card index, 4+4 of tile.
-    pub tiles: Vec<u32>,
-    pub tiles_revision: u64,
+    tiles: CardTiles,
     /// The composition bind group changes with the clipmap.
     compose_bind_group: Option<BindGroup>,
     /// Statistics for the log and the documentation.
@@ -490,8 +489,7 @@ pub(super) fn init_sdf_gpu(
         grids: vec![ObjectGrid::default(); GLOBAL_CLIPMAPS],
         grid_cells_buffer: storage_buffer(&device, "patina_global_sdf_grid_cells", 1024),
         grid_objects_buffer: storage_buffer(&device, "patina_global_sdf_grid_objects", 1024),
-        tiles: Vec::new(),
-        tiles_revision: 0,
+        tiles: CardTiles::default(),
         compose_bind_group: None,
         brick_count: 0,
     });
@@ -813,17 +811,32 @@ impl SdfGpu {
             self.write_places(snapshot, surface, &late);
             changes.boxes.extend(self.lists.take_changes().boxes);
             self.lists = SceneLists::default();
-            self.grids.fill(ObjectGrid::default());
             self.write_places(snapshot, surface, &(0..snapshot.places.len()).collect::<Vec<_>>());
-            // The same objects under other numbers: the global field stays as it is.
+            // The same objects under other numbers: the global field stays as it is. The changes
+            // say that the lists are others, also when nothing is left to write.
             changes = Changes { boxes: changes.boxes, ..self.lists.take_changes() };
         }
         changes
     }
 
+    /// The 8×8 tiles of the captured cards: 24 bits of card index, 4+4 of tile.
+    pub fn tiles(&self) -> &[u32] {
+        &self.tiles.list
+    }
+
+    /// Changes when [`Self::tiles`] does.
+    pub fn tiles_revision(&self) -> u64 {
+        self.tiles.revision
+    }
+
     /// Where a tile of [`Self::tiles`] is in the atlas, in tiles from its corner.
     pub fn atlas_tile(&self, tile: u32) -> [u32; 2] {
         self.lists.atlas_tile(tile)
+    }
+
+    /// Whose card a tile of [`Self::tiles`] is of: the same as long as its entity is there.
+    pub fn tile_owner(&self, tile: u32) -> u32 {
+        self.lists.tile_owner(tile)
     }
 
     fn write_places(&mut self, snapshot: &SdfSceneSnapshot, surface: Option<&SurfaceCacheSnapshot>, places: &[usize]) {
@@ -837,16 +850,16 @@ impl SdfGpu {
         }
     }
 
-    /// Sends the parts of the lists that changed.
+    /// Sends the parts of the lists that changed, and brings what is made from them along.
     fn send_lists(&mut self, device: &RenderDevice, queue: &RenderQueue, changes: &Changes) {
         let objects = upload_parts(device, queue, &mut self.objects_buffer, "patina_sdf_objects", &self.lists.objects, &changes.objects);
         let cards = upload_parts(device, queue, &mut self.cards_buffer, "patina_surface_cache_cards", &self.lists.cards, &changes.cards);
         if objects || cards {
             self.scene_bind_group = None;
         }
-        if !changes.cards.is_empty() {
-            self.lists.tiles(&mut self.tiles);
-            self.tiles_revision += 1;
+        self.tiles.follow(&self.lists, changes);
+        if changes.again {
+            self.grids.fill(ObjectGrid::default());
         }
     }
 }

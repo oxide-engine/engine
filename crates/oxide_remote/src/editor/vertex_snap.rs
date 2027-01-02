@@ -155,7 +155,8 @@ pub fn nearest_vertex(world: &mut World, cursor: Vec2, radius: f32, exclude: &[E
         if visibility.is_some_and(|visibility| !visibility.get()) || left_out(world, entity, exclude) {
             continue;
         }
-        let Some(VertexAttributeValues::Float32x3(positions)) = assets.get(&mesh.0).and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION)) else {
+        // `try_`: of a mesh that is only on the graphics card nothing is left here.
+        let Some(VertexAttributeValues::Float32x3(positions)) = assets.get(&mesh.0).and_then(|mesh| mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok()) else {
             continue;
         };
         search.visit(entity, place, aabb, positions);

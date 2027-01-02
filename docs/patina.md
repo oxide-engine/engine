@@ -371,6 +371,11 @@ Differences from the specification (to review when needed):
   wait for its turn: its place in the atlas is somebody else's at once.
 - **The list of what is in the scene** (`patina::scene`) is shared with the render world in parts
   of 256 places: one object that moves copies its part, not the list of a whole city.
+- **The lists for the shaders** (`patina::lists`) are made again when most of their places are empty,
+  as after a large level. Objects and cards have other numbers then, or there is none left, so the
+  new lists say that they are new (`Changes::again`), and the tiles to light and the grids of the
+  global field are made again with them. Whose light a tile of the atlas holds is known by the entity
+  of its card, not by its number: what stays keeps its light.
 - **Moving objects**: a changed transform recomposes the clipmaps
   that touch the old or the new bound. The specification separates static and movable caches; to do if a game
   with lots of physics needs it.

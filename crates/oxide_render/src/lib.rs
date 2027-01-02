@@ -56,6 +56,9 @@ pub mod materials;
 pub mod outline;
 #[cfg(feature = "bevy")]
 pub mod probes;
+/// The graphics card lost on purpose (`OXIDE_DEBUG_GPU_LOSS`).
+#[cfg(feature = "bevy")]
+mod card_loss;
 #[cfg(feature = "bevy")]
 mod gpu_frame;
 #[cfg(feature = "bevy")]
@@ -160,7 +163,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin, crate::texture_streaming::TextureStreamingPlugin),
-                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::virtual_shadows::VirtualShadowsPlugin, crate::light_shadows::plugin, crate::environment_pace::EnvironmentPacePlugin, crate::frame_commands::FrameCommandsPlugin, crate::shader_preparation::ShaderPreparationPlugin),
+                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::virtual_shadows::VirtualShadowsPlugin, crate::light_shadows::plugin, crate::environment_pace::EnvironmentPacePlugin, crate::frame_commands::FrameCommandsPlugin, crate::shader_preparation::ShaderPreparationPlugin, crate::card_loss::plugin),
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
         }

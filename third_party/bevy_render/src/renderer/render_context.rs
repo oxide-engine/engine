@@ -128,7 +128,7 @@ impl PendingCommandBuffers {
             return;
         }
         let commands = core::mem::take(&mut inner.commands);
-        let queue = queue.at_once().clone();
+        let queue = queue.that_never_waits();
         super::submission::submit(move || {
             #[cfg(feature = "trace")]
             let _span = info_span!("submit_aside").entered();
