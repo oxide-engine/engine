@@ -81,7 +81,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // The sun as in Bevy's `apply_pbr_lighting`.
     let N = pbr.N;
     let V = pbr.V;
-    let NdotV = max(dot(N, V), 0.0001);
+    let NdotV = clamp(dot(N, V), 0.0001, 1.0);
     let perceptual_roughness = pbr.material.perceptual_roughness;
     var input: lighting::LightingInput;
     input.layers[0].NdotV = NdotV;

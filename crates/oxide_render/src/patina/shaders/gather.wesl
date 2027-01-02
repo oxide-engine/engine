@@ -6,7 +6,7 @@
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, MeshSdfHit, trace_global_sdf, sample_global_hit, sample_mesh_hit, global_voxel_size,
-    cull_slice, cull_cell, cull_objects, sky_light, light_of_hit,
+    cull_slice, cull_cell, cull_objects, sky_light, light_of_hit, storable,
 };
 import package::patina::shaders::radiance_cache_lookup::{
     radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache_sky, sample_radiance_cache_irradiance,
@@ -270,7 +270,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
         if below < 0.0 && !on_leaf(probe) {
             dir = dir - 2.0 * below * n;
         }
-        let traced = trace_radiance(probe, dir);
+        let traced = storable(trace_radiance(probe, dir));
         radiance = traced.rgb;
         open_sky = traced.a;
         // Intensity limit of the rays before accumulation (R07-09).
@@ -515,8 +515,8 @@ fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, sky: f32, l
         result = mix(history, irradiance, 1.0 / frames);
         result_sky = mix(history_sky / total, sky, 1.0 / frames);
     }
-    textureStore(history_out, pixel, vec4(result, linear_depth));
-    textureStore(frames_out, pixel, vec4(frames, result_sky, 0.0, 0.0));
+    textureStore(history_out, pixel, storable(vec4(result, linear_depth)));
+    textureStore(frames_out, pixel, storable(vec4(frames, result_sky, 0.0, 0.0)));
 }
 
 // Gather as an irradiance field (Low quality, R09-18…21): no rays per pixel or

@@ -226,12 +226,12 @@ menu from that list.
 - `games/sponza` (project `C:\OxideProjects\Sponza`): Patina is on the camera;
   `--no-patina` removes it.
 - `games/patina_test` (project `C:\OxideProjects\PatinaTest`): Cornell box,
-  corridor, emissive panel and 9 Megascans copied from `A:\FabLibraryCache`
-  (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
+  corridor, emissive panel and nine scanned models that are not in the
+  repository (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
   loop; `--camera x,y,z,tx,ty,tz` chooses the framing.
 - The Showcase template (`oxide new --template showcase`): `levels/patina.scn.ron`
   is the same Cornell box, corridor, emissive panel, glossy floor and chrome
-  sphere as `patina_test`, without the Megascans (their licence keeps them out
+  sphere as `patina_test`, without the scanned models (their licence keeps them out
   of the repository), plus coloured cubes around the emissive panel. It is the
   scene to show and to keep working as Patina changes; `patina_test` stays the
   bench.
@@ -340,7 +340,7 @@ Differences from the specification (to review when needed):
   traces. The coarse mips for streaming will come with Facet.
 - **Sign** from the normal of the closest triangle (pseudo-normal on
   edges/vertices), not from counting rays on back faces. Open meshes
-  and vegetation have noisy signs: it shows on the Megascans plants.
+  and vegetation have noisy signs: it shows on scanned plants.
 - **Bake at first use** while a game is developed, **with the package** for who plays it
   (`core::made`, `oxide_import::fields`): the archive has one file (`oxide/patina.oxfields`: a table
   and then the fields and the cards, read one by one) with those of the models with virtual
@@ -1062,6 +1062,21 @@ queue, then the relight), so it disappeared from the rays and from the
 reflections. Now the card keeps its old rectangle until the capture at the
 new resolution is done (`CardState::pending`).
 
+**Black spots that stayed in the reflections of a room (#237).** A beam was at
+the height of the lamps, and gone from there the spots were gone too. The
+shadow of a spot light divides by how far in front of the light a point is,
+which is zero on a surface level with it; no light gets there, but zero times a
+shadow that is not a number is not a number. Those pixels of the scene went
+into the rays, and an average over the frames never gets rid of one: it spread.
+The quotient has a floor now (the corrections to Bevy's shaders in `axes.rs`),
+and so have the terms of the light that divide by a cosine. And whatever a
+material or a game puts on the screen, nothing that is not a number, is below
+zero or is more than a half float holds goes into an average over the frames:
+every ray and every history passes from `storable` (`sdf_scene.wesl`), in the
+surface cache, the radiance cache, the gather, the reflections and the volume
+of the fog. The temporal antialiasing has its own (`temporal_upscale.wesl`). It
+looks at the bits: a compiler may take `x == x` for always true.
+
 Differences from the specification:
 - the screen trace marches linearly on the full-resolution depth buffer, not
   on the HZB, and does not continue from where it left the screen;
@@ -1086,7 +1101,7 @@ Differences from the specification:
 - no hit lighting (R08-13).
 
 Separate problems, not Patina's:
-- In the Megascans the import does not produce the `_H` (height) textures that the glTF
+- In some scanned models the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
 
 ## The light of the sky

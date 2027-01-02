@@ -4,8 +4,7 @@
 // References:
 // - "A Survey of Temporal Antialiasing Techniques", Yang et al., 2020
 // - "High Quality Temporal Supersampling", Karis, 2014
-// - "Dynamic Temporal Antialiasing and Upsampling in Call of Duty", Jimenez, 2020
-// - "FidelityFX Super Resolution 2", AMD, 2022 (the locks of thin features)
+// - "Dynamic Temporal Antialiasing and Upsampling", Jimenez, 2020
 
 struct Params {
     /// Where in its pixel the scene was sampled, from the centre, in pixels drawn.
@@ -113,9 +112,17 @@ fn is_thin(light: array<f32, 9>) -> bool {
 
 fn largest(x: vec3<f32>) -> f32 { return max(x.r, max(x.g, x.b)); }
 
+/// What can go into the picture so far: nothing of what is not a number, which would never
+/// leave it and would spread to the pixels around, and of what has no end a lot. Asked of the
+/// bits, because a compiler may take `x == x` for always true.
+fn storable(color: vec3<f32>) -> vec3<f32> {
+    let is_number = (bitcast<vec3<u32>>(color) & vec3(0x7FFFFFFFu)) <= vec3(0x7F800000u);
+    return select(vec3(0.0), clamp(color, vec3(0.0), vec3(65000.0)), is_number);
+}
+
 /// Bright samples must not win over all the others.
 fn compress(color: vec3<f32>) -> vec3<f32> {
-    let c = max(color, vec3(0.0));
+    let c = storable(color);
     return select(c, c / (largest(c) + 1.0), params.hdr == 1u);
 }
 

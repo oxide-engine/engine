@@ -1321,4 +1321,63 @@ mod tests {
             assert!(!source.contains("environment_irradiance"), "{name}: the cache has the sky");
         }
     }
+
+    /// What goes into an average over the frames passes from `storable`, and so does the light
+    /// of every ray before it is added to the others: a texel that is not a number would stay
+    /// there, and spread (#237).
+    #[test]
+    fn nothing_that_is_not_a_number_enters_a_history() {
+        let gather = include_str!("shaders/gather.wesl");
+        let reflections = include_str!("shaders/reflections.wesl");
+        let radiance_cache = include_str!("shaders/radiance_cache.wesl");
+        let lighting = include_str!("shaders/lighting.wesl");
+        let volume = include_str!("shaders/translucency_volume.wesl");
+        for (name, source, kept) in [
+            ("gather", gather, &["history_out", "frames_out"][..]),
+            ("reflections", reflections, &["history_out", "frames_out"]),
+            ("radiance_cache", radiance_cache, &["filtered_out"]),
+            ("lighting", lighting, &["direct_out", "final_out"]),
+            ("translucency_volume", volume, &[]),
+        ] {
+            for texture in kept {
+                let writes: Vec<&str> = source.lines().filter(|line| line.contains(&format!("textureStore({texture}, "))).collect();
+                assert!(writes.iter().any(|line| line.contains("storable(")), "{name}: {texture}");
+                for write in writes {
+                    assert!(write.contains("storable(") || write.contains("vec4(0.0))"), "{name}: {write}");
+                }
+            }
+            let rays = source.matches("let peak = ").count();
+            let guarded = source.matches("storable(vec4(radiance, 0.0)).rgb;").count()
+                + source.matches("storable(trace_radiance(").count()
+                + source.matches("storable(vec4(froxel_ray(").count();
+            assert_eq!((rays, guarded), (1, 1), "{name}: a ray whose light is limited");
+            assert!(!source.contains("radiance == radiance"), "{name}: a compiler may take it for true");
+            // The parser of WESL is stricter than the one of naga.
+            if let Err(error) = wgsl_parse::parse_str(source) {
+                panic!("{name}: {error}");
+            }
+        }
+    }
+
+    /// The function itself is a shader, and does this.
+    #[test]
+    fn what_is_stored_is_a_number_a_half_float_holds() {
+        let scene = include_str!("shaders/sdf_scene.wesl").replace("\r\n", "\n");
+        let from = scene.find("fn storable(").unwrap();
+        let function = &scene[from..from + scene[from..].find("\n}\n").unwrap() + 3];
+        let module = naga::front::wgsl::parse_str(function).unwrap_or_else(|error| panic!("{}", error.emit_to_string(function)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+        let upscale = include_str!("../temporal_upscale.wesl");
+        for test in ["& vec4(0x7FFFFFFFu)) <= vec4(0x7F800000u)", "vec4(65000.0)"] {
+            assert!(function.contains(test), "{test}");
+            assert!(upscale.contains(&test.replace("vec4", "vec3")), "{test}");
+        }
+        let storable = |value: f32| if value.to_bits() & 0x7FFF_FFFF <= 0x7F80_0000 { value.clamp(0.0, 65000.0) } else { 0.0 };
+        for nothing in [f32::NAN, -f32::NAN, f32::NEG_INFINITY, -1.0, -0.0, 0.0] {
+            assert_eq!(storable(nothing), 0.0, "{nothing}");
+        }
+        assert_eq!((storable(f32::INFINITY), storable(1e9), storable(3.5)), (65000.0, 65000.0, 3.5));
+        // The largest half float is 65504: what is stored never rounds to infinity.
+        assert!(storable(f32::MAX) < 65504.0);
+    }
 }
