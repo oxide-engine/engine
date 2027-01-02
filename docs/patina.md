@@ -102,9 +102,10 @@ while the cards are being captured, the frame stays longer.
 **In a wood the captures never ended.** While the player walks, trees come and go around
 the camera and every one of them asks for its cards, so four capture cameras drew in every
 frame: 5 views and 95–99 command buffers, of which some 56 for the captures. How many run
-is now `capture_budget`: 16 while the level opens (few cards captured, or objects without any
-coarse light, and the camera still: in a flight over a far wood few are captured too), then
-never more than one new view in a frame: 3 at work for an object that has no light yet, 1 to sharpen the others when the
+is now `capture_budget`: 16 while the level opens (few cards captured, or a camera that has just
+arrived where many objects have no coarse light, and the camera still: in a flight over a far wood
+few are captured too), then never more than one new view in a frame: 3 at work for an object that
+has no light yet, 1 to sharpen the others when the
 camera stands still, 1 every 8 frames while it moves. A card keeps its size until the wanted one is four times smaller (`settled_size`), or walking
 back and forth asked for the same picture again and again.
 
@@ -143,19 +144,30 @@ at most 8 × 8 × 8 chunks: 32 m), and a group has a few **coarse cards** for al
 - *Size* (`atlas::coarse_resolution`): a texel every 1.5 m at most, up to 64 a side, whatever the
   distance. Of a giant mesh, that is one group, the texels are wider.
 - *When*: they are wanted as far as the largest clipmap goes (225 m along each axis), which is
-  where the hits are looked up, and leave 20% farther. They are captured first, in turn with the
-  near cards that have no light either, and before those that only want to be sharper: all those
-  of a floor fit in one picture. While more than 8 objects wait for them and the camera stands
-  still, all the cameras are at work. In a walk there is always something far that arrives: it
-  has one capture every 4 frames, in turn with the near cards that want more texels.
-- *What looks small from the camera* (an object of its size would have no card) comes last: a town
-  has thousands. When cards that can wait are never done it still has one capture in eight
-  (`Queues::next`). A changed material takes turns with the cards that wait, so one that changes
-  in every frame does not stop them.
-- *Room*: the coarse cards have at most half of the atlas, and those of what looks small are not
+  where the hits are looked up, around the camera and around where it will be in a second, and leave
+  20% farther. They are captured first, in turn with the near cards that have no light either, and
+  before those that only want to be sharper: all those of a floor fit in one picture. While more
+  than 8 objects wait for them in a level that opens, or where the camera has just arrived (a jump
+  of more than 50 m), all the cameras are at work. What a walk leaves behind is captured one picture
+  a frame when it stops.
+- *In a walk* there is always something far that arrives: it has one capture every 4 frames, or
+  every 2 when more than 8 objects wait. The near cards take turns with them, and those that only
+  want to be sharper have one in four.
+- *What can wait* comes last: what looks small from the camera (an object of its size would have no
+  card; a town has thousands), and the sides that look neither up nor towards the camera, where a
+  ray that starts from what is seen hardly ever lands. With the camera still they have a view in
+  every frame once nothing else waits, and when cards that can wait are never done one capture in
+  eight (`Queues::next`).
+- *A changed material* takes turns with the cards that wait, so one that changes in every frame
+  does not stop them. A town can share one: what is within 50 m of the camera is captured again
+  first, the largest and nearest before, and the rest has its turn among the small things.
+- *The periodic recapture* takes a coarse card once in eight, and the near ones have their own
+  rotation: those of a town would keep it for minutes.
+- *Room*: the coarse cards have at most half of the atlas, and those of what can wait are not
   taken beyond a quarter. Where they do not fit, the distance they go to shrinks a tenth at a time
   (`settle_reach`), down to 50 m: the farthest leave their place to what comes nearer. It grows
-  again when there is room.
+  again when there is room. The near cards leave them an eighth of the atlas in any case
+  (`COARSE_LEAST`), and while they have less than that they do not go less far because it is full.
 - *Read* (`sdf_scene.wesl`): each chunk object knows its own cards and those of its group, all in
   mesh space. A hit looks at the cards of the chunks around it, and where none of them is captured
   or sees the point at the coarse ones. A cell of the farthest clipmap sees some 230 chunks of a
@@ -165,11 +177,14 @@ at most 8 × 8 × 8 chunks: 32 m), and a group has a few **coarse cards** for al
   the coarse ones if none of its own is captured for that side. Only then the other objects are
   looked at, and the groups of the cell, of which the one whose surface is the closest to the hit
   wins. A road lies less than a voxel above the ground that stands for a terrain, which keeps its
-  own cards much farther: in any order, the road took the light of the ground.
+  own cards much farther: in any order, the road took the light of the ground. How close they are
+  the wide field says (below): within the band of their fields both were 40 cm away.
 - *Light* (`lighting.wesl`): the rays that light a texel start 1.25 voxels above it, of the clipmap
   they start in. With the voxel of the finest one everywhere, most of those of the ground beyond
   50 m stopped where they started, and a captured card stayed dark. In the finest clipmap nothing
   changed.
+  A ray to a lamp goes from where it starts to the lamp and ends half a voxel before it, and starts
+  lower for a lamp that is nearer than the lift.
   The coarse tiles come after the others in the list, and have one in eight of those lit in turn
   (`lighting::turns`), or more when the others leave some: the ground of a kilometre has more
   tiles than what is near, which would be lit three times less often. Each of the two has its own
@@ -177,31 +192,45 @@ at most 8 × 8 × 8 chunks: 32 m), and a group has a few **coarse cards** for al
 - *Depth test*: the surface at the centre of a texel can be anywhere from level with the hit to
   where the slope of the hit says, at most one texel up or down, plus the tolerance of the other
   cards. On level ground that is the same tolerance as before, so the storey below, the other side
-  of a slab and the room behind a wall keep their light to themselves.
+  of a slab and the room behind a wall keep their light to themselves. The width of a texel adds
+  half a metre at most, and the slope with the tolerance goes no deeper than 2.4 m: a giant mesh has
+  texels of fifteen metres, and a storey is three.
 - *Field* (`global_sdf_compose.wesl`): the field of a mesh says no distance above its band, 40 cm
   for a chunk, and a ray stops within half a voxel of a surface: 52 cm in the third clipmap and a
   metre in the fourth. So anywhere in the box of a chunk was a hit there, and a hillside in chunks
-  was a pile of closed boxes, in the dark. Where a mesh says only that its surface is not near,
-  those clipmaps look for it at 14 points around (`distance_beyond_band`) and take the nearest of
-  the planes they find; in doubt the band, as before. Outside its box a mesh counts from its
-  surface, not from the bricks that go up to seven voxels past it. The second clipmap does the
-  first only for meshes scaled down, and the finest one never.
+  was a pile of closed boxes, in the dark. So a field has also a **wide field** (`MeshSdf::wide`): the
+  distance as a byte every half brick, 35 cm for a chunk, up to 32 voxels away. Every clipmap but
+  the finest reads it where the field says only that the surface is not near (`wide_distance`). For a
+  pole or a column it says at most 10 cm more than the distance is. Outside its volume a mesh counts
+  from the box of its surface, or from what the nearest point of the volume says.
 - *Cost*: the cards of the chunks are not even listed for an object too far to want any. When they
   come or go the global field is not composed again and its grids stay as they are
   (`Changes::moved`), and the list of the cards is packed when most of it is empty, without the
   objects getting other numbers (`SceneLists::pack_cards`).
-  `distance_beyond_band` takes some 20 to 200 reads of the field for a voxel that needs it: those
-  in the boxes of the meshes, away from their surface.
+  The wide field is ten reads for a voxel or an object that needs it, and a few hundredths of the
+  memory of the bricks. It is made and saved with the field, whose format changed.
 - *Limits*: what is closer than half a voxel to a far surface does not shade it (one metre at
-  200 m). While the coarse cards of a level are more than their part of the atlas, those at the
-  edge of the reach can come and go.
+  200 m), and in the fourth clipmap a lamp half a metre behind a wall can be seen from the street. A
+  lamp closer than half a voxel to what it hangs from loses some of its rays there. While the coarse cards of a level are more than their part of the atlas, those at the edge
+  of the reach can come and go. In a town what looks small from the camera takes a picture for each
+  side: see the times below. A side of a hill or of a house that comes into view while the camera
+  moves waits for its turn.
 
-| With the camera in the middle | Coarse cards | Pages, of 256 | Pictures to light it, near cards in turn |
+The time it takes, counted in frames by the tests on the processor, with 60 frames a second and
+pictures that are all drawn at the first try:
+
+| Level | Standing still, all that is seen has light after | In a walk, the nearest object without any coarse light |
+|---|---|---|
+| Terrain of 1.5 km, pieces of 64 m | 2.5 s | none at 5 m/s, none at 40 m/s |
+| Town, a house of 16 m every 20 m | 18 s | 143 m along the axes (200 m away) at 5 and 15 m/s, 50 m at 40 m/s |
+| Town, a house of 8 m every 20 m | 27 s | |
+
+| With the camera in the middle | Coarse cards | Pages, of 256 | Pictures to light what is seen, near cards in turn |
 |---|---|---|---|
 | Floor of 92 m, 529 chunks | 9 | 1 | 1 |
 | Floor of 100 m (a giant: 64 chunks) | 1 | 1 | 1 |
-| Terrain of 1 km, pieces of 64 m with chunks of 4 m | 768 | 17 | 147 |
-| Terrain of 1 km, stand-ins of `oxide_terrain` | 192 | 4 | 63 |
+| Terrain of 1 km, pieces of 64 m with chunks of 4 m | 768 | 17 | 135 |
+| Terrain of 1 km, stand-ins of `oxide_terrain` | 192 | 3 | 39 |
 
 These are counted by `large_grounds_take_few_cards_and_pages` on the processor. The time it takes
 and the picture were not measured on a graphics card yet.
@@ -373,6 +402,7 @@ What exists:
   (§3.1):
   - 8³ bricks of 8 bits, 7³ unique;
   - 4-voxel band, bricks outside the band are not saved;
+  - the wide field, a byte every half brick beyond the band too ("Light beyond 50 m" above);
   - flat 32-bit indirection;
   - up to 128 voxels per axis, density of 10 voxels/m;
   - test against the analytic SDF of a cube.

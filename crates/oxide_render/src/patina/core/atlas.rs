@@ -71,6 +71,12 @@ impl PageAllocator {
         (rect.y / PAGE_SIZE) * self.pages_per_side + rect.x / PAGE_SIZE
     }
 
+    /// Whether a card of this size would take a page that no other has.
+    pub fn needs_page(&self, w: u32, h: u32) -> bool {
+        let size = (w.clamp(MIN_CARD_SIZE, PAGE_SIZE), h.clamp(MIN_CARD_SIZE, PAGE_SIZE));
+        self.classes.get(&size).is_none_or(|class| class.free.is_empty())
+    }
+
     /// Allocates `w × h` texels (powers of two between 8 and 128).
     pub fn allocate(&mut self, w: u32, h: u32) -> Option<AtlasRect> {
         debug_assert!(w.is_power_of_two() && h.is_power_of_two());

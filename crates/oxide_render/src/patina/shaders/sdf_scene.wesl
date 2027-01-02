@@ -27,6 +27,12 @@ struct SdfObject {
 
 const NO_BRICK: u32 = 0xFFFFFFFFu;
 const BRICK_UNIQUE: f32 = 7.0;
+// The wide field (`MeshSdf::wide` in `mesh_sdf.rs`): samples along a brick, and steps in a voxel
+// from as many voxels as the band has, behind the surface. Its bytes come after the bricks of the
+// asset in `sdf_indirection`.
+const WIDE_PER_BRICK: u32 = 2u;
+const WIDE_STEPS: f32 = 7.0;
+const BAND_VOXELS: f32 = 4.0;
 // Bricks of a layer of the atlas: they must match `sdf_gpu.rs`. How many layers it has
 // depends on the quality.
 const ATLAS_BRICKS: vec2<u32> = vec2<u32>(64u, 64u);
@@ -91,77 +97,56 @@ fn object_distance(object_index: u32, p_world: vec3<f32>) -> f32 {
     return sample_mesh_sdf(asset_index, p) * object.scale.x;
 }
 
-// One of 14 directions: the axes and the diagonals.
-fn probe_direction(i: u32) -> vec3<f32> {
-    var v = vec3(0.0);
-    if i < 6u {
-        v[i / 2u] = select(-1.0, 1.0, (i & 1u) == 1u);
-        return v;
+// The distance in the volume of an asset from a sample every half brick, with no band: up to 32
+// voxels away. Between the samples it can say a few centimetres more than it is, never less.
+fn sample_wide_sdf(asset_index: u32, p_volume: vec3<f32>) -> f32 {
+    let asset = sdf_assets[asset_index];
+    let bricks = asset.bricks_offset.xyz;
+    let samples = bricks * WIDE_PER_BRICK + 1u;
+    let first = asset.bricks_offset.w + bricks.x * bricks.y * bricks.z;
+    let voxel = asset.volume_min_voxel.w;
+    let u = (p_volume - asset.volume_min_voxel.xyz) / (BRICK_UNIQUE / f32(WIDE_PER_BRICK) * voxel);
+    let base = min(vec3<u32>(max(u, vec3(0.0))), samples - 2u);
+    let f = clamp(u - vec3<f32>(base), vec3(0.0), vec3(1.0));
+    var sum = 0.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let o = vec3(corner & 1u, (corner >> 1u) & 1u, corner >> 2u);
+        let at = base + o;
+        let index = (at.z * samples.y + at.y) * samples.x + at.x;
+        let value = (sdf_indirection[first + index / 4u] >> (8u * (index % 4u))) & 0xFFu;
+        let weight = select(1.0 - f, f, o == vec3(1u));
+        sum += weight.x * weight.y * weight.z * f32(value);
     }
-    return select(vec3(-1.0), vec3(1.0), (vec3(i - 6u) & vec3(1u, 2u, 4u)) != vec3(0u)) / sqrt(3.0);
+    return (sum / WIDE_STEPS - BAND_VOXELS) * voxel;
 }
 
-// How far along them, in bands: there they see all that is from one band to three and a half. One
-// that falls on a sheet, where the field has no side for two voxels, tries again nearer.
-const PROBE: f32 = 3.2;
-const PROBED: f32 = 3.5;
-
-// How far `p` is from the plane of the surface near `q`, in mesh space: `PROBED` where `q` sees
-// no surface, and -1 where the field does not say how the surface faces, as in the middle of a
-// wall or on a sheet.
-fn plane_near(asset: u32, p: vec3<f32>, q: vec3<f32>) -> f32 {
-    let band = sdf_assets[asset].misc.x;
-    let e = 0.5 * sdf_assets[asset].volume_min_voxel.w;
-    let d = sample_mesh_sdf(asset, q);
-    if abs(d) >= 0.98 * band {
-        return select(PROBED * band, -1.0, d < 0.0);
-    }
-    let g = vec3(
-        sample_mesh_sdf(asset, q + vec3(e, 0.0, 0.0)) - sample_mesh_sdf(asset, q - vec3(e, 0.0, 0.0)),
-        sample_mesh_sdf(asset, q + vec3(0.0, e, 0.0)) - sample_mesh_sdf(asset, q - vec3(0.0, e, 0.0)),
-        sample_mesh_sdf(asset, q + vec3(0.0, 0.0, e)) - sample_mesh_sdf(asset, q - vec3(0.0, 0.0, e)),
-    );
-    if length(g) < 1.4 * e {
-        return -1.0;
-    }
-    let n = normalize(g);
-    let plane = d + dot(n, p - q);
-    var away = plane;
-    if plane < 0.0 {
-        // This is the other side of a wall: less how thick it is.
-        away = max(sample_mesh_sdf(asset, q - n * (d + 0.9 * band)) - 0.9 * band - plane, 0.0);
-    }
-    // Past the edge of the surface its plane is empty: then as far as what `q` sees.
-    let foot = p - n * select(-away, away, plane >= 0.0);
-    return select(length(p - q + n * d), away, abs(sample_mesh_sdf(asset, foot)) < 0.5 * band);
-}
-
-// The distance of an object for a clipmap with voxels of `voxel` metres. `distance` is what
-// `object_distance` says, and that is never more than the band in the volume of the object:
-// 40 cm for a piece of ground, where a ray of the far clipmaps stops at 50 cm or a metre from a
-// surface. A hillside in chunks was a pile of closed boxes there. So where the field says only
-// that the surface is not near, it is looked for around the point, and the nearest of the planes
-// that are found says how far it is. In doubt it is as near as the band.
-fn distance_beyond_band(object_index: u32, p_world: vec3<f32>, distance: f32, voxel: f32) -> f32 {
+// The distance of an object (world) beyond its band too, or `most` when it is more than that.
+// `object_distance` never says more than the band in the volume of the object: 40 cm for a piece
+// of ground, where a ray of the far clipmaps stops at 50 cm or a metre from a surface. A hillside
+// in chunks was a pile of closed boxes there, and of a road and the ground under it nobody could
+// say which is closer. Outside the volume it is the distance from the box of the surface, or what
+// the nearest point of the volume says: over the low end of a slope its box is near, and it is not.
+// The surface is at least a band behind that point along every axis, so going away from it by `out`
+// the square of the distance grows by `out * (out + 2 * band)`, or more.
+fn wide_distance(object_index: u32, p_world: vec3<f32>, most: f32) -> f32 {
     let object = sdf_objects[object_index];
     let asset = object.info.x;
     let band = sdf_assets[asset].misc.x;
-    if distance < 0.98 * band * object.scale.x || distance >= 0.75 * voxel {
-        return distance;
-    }
     let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
-    var nearest = PROBED * band;
-    var doubt = false;
-    for (var i = 0u; i < 14u; i++) {
-        let towards = probe_direction(i) * band;
-        var away = plane_near(asset, p, p + towards * PROBE);
-        if away < 0.0 {
-            away = plane_near(asset, p, p + towards * (PROBE - 0.9));
-        }
-        doubt |= away < 0.0;
-        nearest = min(nearest, select(away, PROBED * band, away < 0.0));
+    let box_min = asset_box_min(asset);
+    let box_max = asset_box_max(asset);
+    let of_box = length(max(max(box_min + band - p, p - box_max + band), vec3(0.0)));
+    if of_box * object.scale.x >= most {
+        return most;
     }
-    return max(distance, select(nearest * object.scale.x, distance, doubt && nearest >= PROBED * band));
+    let inside = clamp(p, box_min, box_max);
+    let out = distance(p, inside);
+    let near = sample_mesh_sdf(asset, inside);
+    if out == 0.0 && near < 0.98 * band {
+        return min(near * object.scale.x, most);
+    }
+    let wide = max(sample_wide_sdf(asset, inside), 0.98 * band);
+    return min(max(sqrt(wide * wide + out * (out + 2.0 * band)), of_box) * object.scale.x, most);
 }
 
 struct MeshSdfHit {
@@ -333,11 +318,21 @@ fn coarse_rise(normal: vec3<f32>, offset: vec2<f32>, texel: f32) -> f32 {
     return clamp(-dot(normal.xy, offset) / max(normal.z, 0.1), -texel, texel);
 }
 
+// What the width of a texel adds to the depth test, at most, and how far from the hit the slope
+// can lead it, with the tolerance: in metres. A giant mesh has texels of fifteen metres, and the
+// storey under a roof is three metres below it. Where the normal of a hit is bent, as at the edge
+// of a balcony, the slope is not there.
+const COARSE_SLACK: f32 = 0.5;
+const COARSE_DEPTH: f32 = 2.4;
+
 // How much a texel of a coarse card is of the surface that was hit, when its depth is `behind`
 // that of the hit: all of it from level with the hit to the slope, with `tolerance` on both
-// sides. Level ground has no more than the tolerance, so what is under a floor stays there.
-fn coarse_visibility(behind: f32, rise: f32, tolerance: f32) -> f32 {
-    let out = max(min(rise, 0.0) - behind, behind - max(rise, 0.0));
+// sides. Level ground has no more than the tolerance, so what is under a floor stays there, and a
+// slope no more than `most` in all.
+fn coarse_visibility(behind: f32, rise: f32, tolerance: f32, most: f32) -> f32 {
+    let room = max(most - tolerance, 0.0);
+    let slope = clamp(rise, -room, room);
+    let out = max(min(slope, 0.0) - behind, behind - max(slope, 0.0));
     return 1.0 - saturate((out - tolerance) / (0.25 * tolerance));
 }
 
@@ -440,7 +435,8 @@ fn sample_cards(object_index: u32, range: vec2<u32>, coarse: bool, p_world: vec3
                 let at = clamp(vec2<f32>(base + o), vec2(0.0), size - 1.0) + 0.5;
                 let offset = vec2(at.x * texel_size.x - extent.x, extent.y - at.y * texel_size.y) - local.xy;
                 let behind = extent.z * (1.0 - 2.0 * d) - local.z;
-                visibility = coarse_visibility(behind, coarse_rise(n_hit, offset, widest), max(bias, 0.25 * widest));
+                let tolerance = max(bias, min(0.25 * widest, COARSE_SLACK / object.scale.y));
+                visibility = coarse_visibility(behind, coarse_rise(n_hit, offset, widest), tolerance, COARSE_DEPTH / object.scale.y);
                 away = abs(behind);
             } else if d < 1.0 {
                 visibility = 1.0 - saturate((abs(hit_depth - d) - threshold) / max(falloff, 1e-5));
@@ -606,13 +602,17 @@ fn hit_sample(s: CacheSample, open: f32) -> HitSample {
 const NO_OBJECT: u32 = 0xFFFFFFFFu;
 
 // How far an object of a cell is from a hit, or `far` when that is more. The cheap test first:
-// almost all the objects of the cell are far away.
-fn distance_within(object: u32, p: vec3<f32>, far: f32) -> f32 {
+// almost all the objects of the cell are far away. Beyond the finest clipmap a hit is farther from
+// its surface than the band of a chunk.
+fn distance_within(clipmap: u32, object: u32, p: vec3<f32>, far: f32) -> f32 {
     let sphere = sdf_objects[object].sphere;
     let offset = p - sphere.xyz;
     let reach = sphere.w + far;
     if dot(offset, offset) > reach * reach {
         return far;
+    }
+    if clipmap > 0u {
+        return wide_distance(object, p, far);
     }
     return min(object_distance(object, p), far);
 }
@@ -667,7 +667,7 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     if clipmap > 0u {
         for (var i = 0u; i < count; i++) {
             let object = global_grid_objects[first + i];
-            let distance = distance_within(object, p, nearest_distance);
+            let distance = distance_within(clipmap, object, p, nearest_distance);
             if distance < nearest_distance {
                 nearest = object;
                 nearest_distance = distance;
@@ -698,7 +698,7 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     }
     for (var i = 0u; i < count; i++) {
         let object = global_grid_objects[first + i];
-        let distance = distance_within(object, p, far);
+        let distance = distance_within(clipmap, object, p, far);
         if distance >= far {
             continue;
         }

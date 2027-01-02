@@ -71,9 +71,11 @@ fn starts_in(clipmap: u32, p: vec3<f32>) -> bool {
 }
 
 // In voxels, how far from its surface a ray starts where the voxels are wider than the bias. A ray
-// stops within half a voxel of a surface, and an object can say to be up to seven of its own
-// voxels nearer than it is (`object_distance`): with one voxel it could stop where it starts.
+// stops within half a voxel of a surface: with one voxel it could stop where it starts, where the
+// surface is not flat.
 const LIFT: f32 = 1.25;
+// The same for a lamp that is nearer than that, which the ray would leave behind.
+const LAMP_LIFT: f32 = 0.75;
 
 // How far along its normal the rays of a texel start: one voxel of the finest clipmap, and in
 // the others as much as their own voxels ask for. With the same bias everywhere the ground
@@ -219,11 +221,23 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
             if n_dot_l <= 0.0 || attenuation <= 0.0 {
                 continue;
             }
-            // Origin shifted along the normal and the light (R04-12). The ray ends as much before a
-            // lamp as it starts after the surface: the lamp has a shape too.
+            // Origin shifted along the normal and the light (R04-12). The ray ends a little before
+            // a lamp, that has a shape too.
             let offset = bias + 2.0 * bias * (1.0 - saturate(n_dot_l));
-            let origin = t.p + t.n * lift + l * offset;
-            let hit = trace_global_sdf(origin, l, 0.0, max(distance - offset - (2.0 * lift - bias), 0.0));
+            var origin = t.p + t.n * lift + l * offset;
+            var towards = l;
+            var reach = distance - offset - bias;
+            if light.position.w > 0.5 && lift > bias {
+                // In the far clipmaps the start is metres from the texel: from there the lamp is
+                // in another direction. The ray ends where the field would see what the lamp hangs
+                // from, and not before, or a lamp behind a wall would light the street.
+                let voxel = lift / LIFT;
+                origin = t.p + t.n * min(lift, max(0.5 * distance, LAMP_LIFT * voxel));
+                let to_lamp = light.position.xyz - origin;
+                towards = to_lamp / max(length(to_lamp), 1e-4);
+                reach = length(to_lamp) - 0.5 * voxel;
+            }
+            let hit = trace_global_sdf(origin, towards, 0.0, max(reach, 0.0));
             if hit.hit {
                 continue;
             }

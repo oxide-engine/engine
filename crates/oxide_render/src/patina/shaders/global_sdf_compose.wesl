@@ -2,7 +2,7 @@
 // One thread per voxel: minimum of the distances of the objects of its cell,
 // limited to the ±4 voxel band of the clipmap.
 
-import package::patina::shaders::sdf_scene::{object_distance, distance_beyond_band};
+import package::patina::shaders::sdf_scene::{object_distance, wide_distance};
 
 struct ComposeParams {
     // xyz: centre; w: half-extent.
@@ -41,15 +41,11 @@ fn compose(@builtin(global_invocation_id) slab_id: vec3<u32>) {
 
     var distance = band;
     for (var i = 0u; i < count; i++) {
-        let near = object_distance(cell_objects[first + i], p);
-        if near >= distance {
-            continue;
-        }
-        // The finest clipmap has voxels that the field of any object can fill.
+        // The finest clipmap has voxels that the band of any object can fill.
         if params.info.x == 0u {
-            distance = near;
+            distance = min(distance, object_distance(cell_objects[first + i], p));
         } else {
-            distance = min(distance, distance_beyond_band(cell_objects[first + i], p, near, voxel));
+            distance = wide_distance(cell_objects[first + i], p, distance);
         }
     }
     distance = clamp(distance, -band, band);
