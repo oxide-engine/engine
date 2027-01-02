@@ -19,9 +19,13 @@ pub const TARGET_VOXEL: f32 = super::units::CARD_BUILD_VOXEL;
 pub const DEFAULT_MAX_VOXELS: u32 = 64;
 pub const RAYS_PER_COLUMN: u32 = 32;
 pub const MAX_SURFELS: usize = 10_000;
-/// `r.MeshCardRepresentation.NormalTreshold`.
+/// How much a surface has to face a direction to be seen from there.
 pub const NORMAL_THRESHOLD: f32 = 0.25;
-/// `r.MeshCardRepresentation.MinDensity`, used divided by 3.
+/// The same for a coarse card: whatever its normal, a surface faces one of the directions more
+/// than this. The side of a hill is seen well from above, and the cards that look at it from
+/// the sides were most of those of a terrain.
+pub const COARSE_NORMAL_THRESHOLD: f32 = 0.55;
+/// How much of its box a card has to fill, used divided by 3.
 pub const MIN_DENSITY: f32 = 0.2;
 pub const DEFAULT_MAX_CARDS: usize = 12;
 /// At most 32 cards per mesh (32-bit mask per direction in the specification).
@@ -41,6 +45,11 @@ impl Card {
     /// The axes of the card in mesh space: x and y in the plane, z = outgoing normal.
     pub fn axes(&self) -> [Vec3; 3] {
         direction_axes(self.direction)
+    }
+
+    pub(crate) fn rescale(&mut self, factor: f32) {
+        self.center = self.center.map(|x| x * factor);
+        self.extent = self.extent.map(|x| x * factor);
     }
 }
 
@@ -67,11 +76,14 @@ pub struct CardSettings {
     pub max_cards: usize,
     /// "Generate as if two-sided": only the outer cards (vegetation).
     pub two_sided: bool,
+    /// How much a surface has to face a card to ask for it: [`NORMAL_THRESHOLD`], or
+    /// [`COARSE_NORMAL_THRESHOLD`].
+    pub facing: f32,
 }
 
 impl Default for CardSettings {
     fn default() -> Self {
-        Self { max_cards: DEFAULT_MAX_CARDS, two_sided: false }
+        Self { max_cards: DEFAULT_MAX_CARDS, two_sided: false, facing: NORMAL_THRESHOLD }
     }
 }
 
@@ -153,7 +165,7 @@ fn hemisphere(n: Vec3, i: u32) -> Vec3 {
 }
 
 /// Surfels of a direction.
-fn surfels(bvh: &TriangleBvh, grid: &Grid, direction: u8, two_sided: bool) -> Vec<Surfel> {
+fn surfels(bvh: &TriangleBvh, grid: &Grid, direction: u8, &CardSettings { two_sided, facing: least, .. }: &CardSettings) -> Vec<Surfel> {
     let basis = Basis::new(direction);
     let dir = basis.inward();
     let depth = basis.depth(grid);
@@ -182,7 +194,7 @@ fn surfels(bvh: &TriangleBvh, grid: &Grid, direction: u8, two_sided: bool) -> Ve
                     if two_sided {
                         n_dot_d = n_dot_d.abs();
                     }
-                    if n_dot_d >= NORMAL_THRESHOLD && z > last_hit_z + 1 {
+                    if n_dot_d >= least && z > last_hit_z + 1 {
                         let min_ray_z = if last_hit_z >= 0 { last_hit_z as u32 + 1 } else { 0 };
                         let facing = if dot(normal, dir) > 0.0 { scale(normal, -1.0) } else { normal };
                         samples.push((z as u32, min_ray_z, add(origin, scale(dir, hit.t)), facing));
@@ -369,7 +381,7 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
         let size = size_world.map(|e| ((e / voxel).round() as u32).clamp(1, max_voxels));
         let half = [0, 1, 2].map(|i| size[i] as f32 * voxel * 0.5);
         let grid = Grid { min: sub(center, half), voxel, size };
-        let per_direction: Vec<Vec<Surfel>> = (0..6u8).map(|d| surfels(&bvh, &grid, d, settings.two_sided)).collect();
+        let per_direction: Vec<Vec<Surfel>> = (0..6u8).map(|d| surfels(&bvh, &grid, d, settings)).collect();
         let total: usize = per_direction.iter().map(Vec::len).sum();
         if total <= MAX_SURFELS || max_voxels <= 2 {
             break (grid, per_direction);
@@ -579,7 +591,7 @@ mod tests {
                 let mut total_cards = 0;
                 for part in &parts {
                     let cards =
-                        generate(&part.positions, &part.indices, &CardSettings { max_cards, two_sided: false }).unwrap_or_default();
+                        generate(&part.positions, &part.indices, &CardSettings { max_cards, ..Default::default() }).unwrap_or_default();
                     total_cards += cards.len();
                     for t in part.indices.chunks_exact(3) {
                         let [a, b, c] = [0, 1, 2].map(|k| part.positions[t[k] as usize]);

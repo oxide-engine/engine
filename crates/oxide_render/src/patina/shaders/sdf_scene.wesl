@@ -17,14 +17,22 @@ struct SdfObject {
     volume_to_world: mat4x4<f32>,
     // xyz: centre of the sphere that contains the volume (world); w: radius.
     sphere: vec4<f32>,
-    // x: index of the asset; w: 1 for the crown of a tree (see `sky_through`).
+    // x: index of the asset; y: first card; z: cards; w: 1 for the crown of a tree (see
+    // `object_open`), and the coarse cards (see `coarse_cards`).
     info: vec4<u32>,
-    // x: minimum world/volume scale (converts the distances); y: maximum.
+    // x: minimum world/volume scale (converts the distances); y: maximum; z: how far from
+    // the centre of the sphere its coarse cards go.
     scale: vec4<f32>,
 };
 
 const NO_BRICK: u32 = 0xFFFFFFFFu;
 const BRICK_UNIQUE: f32 = 7.0;
+// The wide field (`MeshSdf::wide` in `mesh_sdf.rs`): samples along a brick, and steps in a voxel
+// from as many voxels as the band has, behind the surface. Its bytes come after the bricks of the
+// asset in `sdf_indirection`.
+const WIDE_PER_BRICK: u32 = 2u;
+const WIDE_STEPS: f32 = 7.0;
+const BAND_VOXELS: f32 = 4.0;
 // Bricks of a layer of the atlas: they must match `sdf_gpu.rs`. How many layers it has
 // depends on the quality.
 const ATLAS_BRICKS: vec2<u32> = vec2<u32>(64u, 64u);
@@ -72,26 +80,85 @@ fn asset_box_max(asset_index: u32) -> vec3<f32> {
     return asset.volume_min_voxel.xyz + vec3<f32>(asset.bricks_offset.xyz) * BRICK_UNIQUE * asset.volume_min_voxel.w;
 }
 
-// Approximate signed distance (world) from an object, never more than the true one.
+// How far (world) the box of the surface of an object is from `p`, in its volume; 0 inside.
 //
 // The distances of the volume are in the space of the mesh: with a different scale on each axis
-// only the smallest is safe. But how far the box of the mesh is can be measured along the axes
-// of the world. Without it a cube made into a roof of 14 by 14 by 0.3 metres was half a metre
-// from everything, and took the sun from the whole level (#245).
+// only the smallest is safe. The box can be measured along the axes of the world. Without it a
+// cube made into a roof of 14 by 14 by 0.3 metres was half a metre from everything, and took the
+// sun from the whole level (#245). The volume is a band larger than the box, and on the high side
+// up to seven empty voxels more: with those the ground was as far as its band where it was more
+// than a metre away.
+fn box_distance(object_index: u32, asset_index: u32, p: vec3<f32>) -> f32 {
+    let asset = sdf_assets[asset_index];
+    let low = asset.volume_min_voxel.xyz + asset.misc.x;
+    let beyond = p - clamp(p, low, max(low, asset.misc.yzw));
+    return length((sdf_objects[object_index].volume_to_world * vec4(beyond, 0.0)).xyz);
+}
+
+// Approximate signed distance (world) from an object, never more than the true one.
 fn object_distance(object_index: u32, p_world: vec3<f32>) -> f32 {
     let object = sdf_objects[object_index];
     let asset_index = object.info.x;
-    let band = sdf_assets[asset_index].misc.x;
     let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
-    let box_min = asset_box_min(asset_index);
-    let box_max = asset_box_max(asset_index);
-    let beyond = p - clamp(p, box_min + band, max(box_min + band, sdf_assets[asset_index].misc.yzw));
-    let box_distance = length((object.volume_to_world * vec4(beyond, 0.0)).xyz);
-    if any(p < box_min) || any(p > box_max) {
-        return max(box_distance, band * object.scale.x);
+    let of_box = box_distance(object_index, asset_index, p);
+    if any(p < asset_box_min(asset_index)) || any(p > asset_box_max(asset_index)) {
+        return max(of_box, sdf_assets[asset_index].misc.x * object.scale.x);
     }
     let distance = sample_mesh_sdf(asset_index, p) * object.scale.x;
-    return select(distance, max(distance, box_distance), box_distance > 0.0);
+    return select(distance, max(distance, of_box), of_box > 0.0);
+}
+
+// The distance in the volume of an asset from a sample every half brick, with no band: up to 32
+// voxels away. Between the samples it can say a few centimetres more than it is, never less.
+fn sample_wide_sdf(asset_index: u32, p_volume: vec3<f32>) -> f32 {
+    let asset = sdf_assets[asset_index];
+    let bricks = asset.bricks_offset.xyz;
+    let samples = bricks * WIDE_PER_BRICK + 1u;
+    let first = asset.bricks_offset.w + bricks.x * bricks.y * bricks.z;
+    let voxel = asset.volume_min_voxel.w;
+    let u = (p_volume - asset.volume_min_voxel.xyz) / (BRICK_UNIQUE / f32(WIDE_PER_BRICK) * voxel);
+    let base = min(vec3<u32>(max(u, vec3(0.0))), samples - 2u);
+    let f = clamp(u - vec3<f32>(base), vec3(0.0), vec3(1.0));
+    var sum = 0.0;
+    for (var corner = 0u; corner < 8u; corner++) {
+        let o = vec3(corner & 1u, (corner >> 1u) & 1u, corner >> 2u);
+        let at = base + o;
+        let index = (at.z * samples.y + at.y) * samples.x + at.x;
+        let value = (sdf_indirection[first + index / 4u] >> (8u * (index % 4u))) & 0xFFu;
+        let weight = select(1.0 - f, f, o == vec3(1u));
+        sum += weight.x * weight.y * weight.z * f32(value);
+    }
+    return (sum / WIDE_STEPS - BAND_VOXELS) * voxel;
+}
+
+// The distance of an object (world) beyond its band too, or `most` when it is more than that.
+// `object_distance` never says more than the band in the volume of the object: 40 cm for a piece
+// of ground, where a ray of the far clipmaps stops at 50 cm or a metre from a surface. A hillside
+// in chunks was a pile of closed boxes there, and of a road and the ground under it nobody could
+// say which is closer. Outside the volume it is the distance from the box of the surface, or what
+// the nearest point of the volume says: over the low end of a slope its box is near, and it is not.
+// The surface is at least a band behind that point along every axis, so going away from it by `out`
+// the square of the distance grows by `out * (out + 2 * band)`, or more.
+fn wide_distance(object_index: u32, p_world: vec3<f32>, most: f32) -> f32 {
+    let object = sdf_objects[object_index];
+    let asset = object.info.x;
+    let band = sdf_assets[asset].misc.x;
+    let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
+    let box_min = asset_box_min(asset);
+    let box_max = asset_box_max(asset);
+    let of_box = box_distance(object_index, asset, p);
+    if of_box >= most {
+        return most;
+    }
+    let inside = clamp(p, box_min, box_max);
+    let out = distance(p, inside);
+    let near = sample_mesh_sdf(asset, inside);
+    if out == 0.0 && near < 0.98 * band {
+        let distance = near * object.scale.x;
+        return min(select(distance, max(distance, of_box), of_box > 0.0), most);
+    }
+    let wide = max(sample_wide_sdf(asset, inside), 0.98 * band);
+    return min(max(sqrt(wide * wide + out * (out + 2.0 * band)) * object.scale.x, of_box), most);
 }
 
 struct MeshSdfHit {
@@ -240,24 +307,93 @@ struct CacheSample {
     // Normal from the cache, in the world.
     normal: vec3<f32>,
     depth: f32,
+    // How far along the cards the surface they have is from the hit, in metres: only of the
+    // coarse ones.
+    gap: f32,
     weight: f32,
     // Index of the card with the greatest weight (for the visualizers).
     best_card: u32,
 };
 
+// The coarse cards of an object: the first and how many. They are those of the whole group of
+// chunks it is of, at a metre or so a texel, and they are there as far as the global field
+// goes: a chunk loses its own at 50 m. None for an object in one piece.
+fn coarse_cards(object_index: u32) -> vec2<u32> {
+    let info = sdf_objects[object_index].info;
+    return vec2(info.y - (info.w >> 7u), (info.w >> 1u) & 63u);
+}
+
+// From the hit to the surface at the centre of a texel `offset` away, along the normal of a
+// coarse card: what the slope of the hit says. Never more than a texel is wide, that is a
+// slope of 45 degrees: steeper ones have another card that looks at them.
+fn coarse_rise(normal: vec3<f32>, offset: vec2<f32>, texel: f32) -> f32 {
+    return clamp(-dot(normal.xy, offset) / max(normal.z, 0.1), -texel, texel);
+}
+
+// What the width of a texel adds to the depth test, at most, and how far from the hit the slope
+// can lead it, with the tolerance: in metres. A giant mesh has texels of fifteen metres, and the
+// storey under a roof is three metres below it. Where the normal of a hit is bent, as at the edge
+// of a balcony, the slope is not there.
+const COARSE_SLACK: f32 = 0.5;
+const COARSE_DEPTH: f32 = 2.4;
+
+// How much a texel of a coarse card is of the surface that was hit, when its depth is `behind`
+// that of the hit: all of it from level with the hit to the slope, with `tolerance` on both
+// sides. Level ground has no more than the tolerance, so what is under a floor stays there, and a
+// slope no more than `most` in all.
+fn coarse_visibility(behind: f32, rise: f32, tolerance: f32, most: f32) -> f32 {
+    let room = max(most - tolerance, 0.0);
+    let slope = clamp(rise, -room, room);
+    let out = max(min(slope, 0.0) - behind, behind - max(slope, 0.0));
+    return 1.0 - saturate((out - tolerance) / (0.25 * tolerance));
+}
+
+// The surface cache at a hit on an object: its own cards, or the coarse ones where none of
+// its own is captured or sees the point. `min_bias` in metres.
+fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    let own = sample_own_cards(object_index, p_world, n_world, min_bias);
+    if own.weight > 0.0 {
+        return own;
+    }
+    return sample_coarse_cards(object_index, p_world, n_world, min_bias);
+}
+
+fn sample_own_cards(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    let info = sdf_objects[object_index].info;
+    return sample_cards(object_index, info.yz, false, p_world, n_world, min_bias);
+}
+
+fn sample_coarse_cards(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    return sample_cards(object_index, coarse_cards(object_index), true, p_world, n_world, min_bias);
+}
+
+// Whether one of its own cards that looks where the hit does is captured. If it does not see the
+// point something covers it, and what covers it has its own.
+fn has_own_light(object_index: u32, n_world: vec3<f32>) -> bool {
+    let object = sdf_objects[object_index];
+    let n = normalize((transpose(object.volume_to_world) * vec4(n_world, 0.0)).xyz);
+    for (var i = 0u; i < object.info.z; i++) {
+        let card = cards[object.info.y + i];
+        if card.atlas.w > 0u && dot(n, card_axes(u32(card.center_direction.w))[2]) > 0.5 {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Surface cache sampling at a hit (ch. 03 §8, R03-21/22): cards
 // chosen by the normal, bilinear weights for depth coherence.
-// `bias` in metres.
-fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
-    var result = CacheSample(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0xFFFFFFFFu);
+// `range`: the first card and how many.
+fn sample_cards(object_index: u32, range: vec2<u32>, coarse: bool, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
+    var result = CacheSample(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0, 0xFFFFFFFFu);
     let object = sdf_objects[object_index];
     // SDF mesh hits are within about one voxel of the surface: the bias
     // cannot be smaller (large meshes have large voxels). In
     // mesh space, like the cards.
     let voxel = sdf_assets[object.info.x].volume_min_voxel.w;
     let bias = max(min_bias / max(object.scale.x, 1e-6), voxel);
-    let first = object.info.y;
-    let count = object.info.z;
+    let first = range.x;
+    let count = range.y;
     let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
     // Normals go into mesh space with the transpose of volume_to_world.
     let n = normalize((transpose(object.volume_to_world) * vec4(n_world, 0.0)).xyz);
@@ -288,6 +424,9 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         let hit_depth = 0.5 - 0.5 * local.z / extent.z;
         let threshold = bias / (2.0 * extent.z);
         let falloff = 0.25 * threshold;
+        let texel_size = 2.0 * extent.xy / size;
+        let widest = max(texel_size.x, texel_size.y);
+        let n_hit = vec3(dot(n, axes[0]), dot(n, axes[1]), facing);
         var albedo = vec3(0.0);
         var emissive = vec3(0.0);
         var lighting = vec3(0.0);
@@ -295,6 +434,7 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         var indirect = vec3(0.0);
         var normal = vec2(0.0);
         var depth = 0.0;
+        var gap = 0.0;
         var texel_weight = 0.0;
         for (var k = 0u; k < 4u; k++) {
             let o = vec2<i32>(i32(k & 1u), i32(k >> 1u));
@@ -302,7 +442,15 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
             let bilinear = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
             let d = textureLoad(cache_depth, t, 0).r;
             var visibility = 0.0;
-            if d < 1.0 {
+            var away = 0.0;
+            if d < 1.0 && coarse {
+                let at = clamp(vec2<f32>(base + o), vec2(0.0), size - 1.0) + 0.5;
+                let offset = vec2(at.x * texel_size.x - extent.x, extent.y - at.y * texel_size.y) - local.xy;
+                let behind = extent.z * (1.0 - 2.0 * d) - local.z;
+                let tolerance = max(bias, min(0.25 * widest, COARSE_SLACK / object.scale.y));
+                visibility = coarse_visibility(behind, coarse_rise(n_hit, offset, widest), tolerance, COARSE_DEPTH / object.scale.y);
+                away = abs(behind);
+            } else if d < 1.0 {
                 visibility = 1.0 - saturate((abs(hit_depth - d) - threshold) / max(falloff, 1e-5));
             }
             let w = bilinear * visibility;
@@ -315,6 +463,7 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
                 indirect += rgb9e5_to_vec3(textureLoad(cache_indirect, t, 0).r) * w;
                 normal += (textureLoad(cache_normal, t, 0).xy * 2.0 - 1.0) * w;
                 depth += d * w;
+                gap += away * w;
                 texel_weight += w;
             }
         }
@@ -333,6 +482,7 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         result.indirect += indirect * inv * card_weight;
         result.normal += normalize((object.volume_to_world * vec4(n_local, 0.0)).xyz) * card_weight;
         result.depth += depth * inv * card_weight;
+        result.gap += gap * inv * object.scale.y * card_weight;
         result.weight += card_weight;
         if card_weight > best {
             best = card_weight;
@@ -348,6 +498,7 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         result.indirect *= inv;
         result.normal = normalize(result.normal);
         result.depth *= inv;
+        result.gap *= inv;
     }
     return result;
 }
@@ -370,8 +521,12 @@ struct GlobalSdfInfo {
 
 const GLOBAL_GRID_CELLS: u32 = 16u;
 // Objects looked at per cell: with meshes split into chunks the Sponza cells
-// have well over 24, and half of the hits came back black.
+// have well over 24, and half of the hits came back black. A cell of the farthest clipmap
+// can see 250 pieces of the ground.
 const GLOBAL_GRID_OBJECTS: u32 = 128u;
+// Groups of chunks looked at per cell, for their coarse cards. They come after all the
+// objects of the cell: how many, and an object of each.
+const GLOBAL_GRID_GROUPS: u32 = 64u;
 
 // ---- What is averaged over the frames ----------------------------------------
 
@@ -445,14 +600,63 @@ fn object_open(object: u32) -> f32 {
     return f32(sdf_objects[object].info.w & 1u);
 }
 
-// Surface cache radiance at a global SDF hit (ch. 05 §5.5): the
-// objects of the clipmap cell close to the point (within two voxels) are
-// sampled and averaged by weight. `w` = total weight (0 = no sample).
+// Surface cache radiance at a global SDF hit (ch. 05 §5.5): see `sample_global_hit`.
+// `w` = total weight (0 = no sample).
 fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let s = sample_global_hit(clipmap, p, n);
     return vec4(s.lighting, s.weight);
 }
 
+fn hit_sample(s: CacheSample, open: f32) -> HitSample {
+    return HitSample(s.lighting, s.albedo, s.weight, open);
+}
+
+const NO_OBJECT: u32 = 0xFFFFFFFFu;
+
+// How far an object of a cell is from a hit, or `far` when that is more. The cheap test first:
+// almost all the objects of the cell are far away. Beyond the finest clipmap a hit is farther from
+// its surface than the band of a chunk.
+fn distance_within(clipmap: u32, object: u32, p: vec3<f32>, far: f32) -> f32 {
+    let sphere = sdf_objects[object].sphere;
+    let offset = p - sphere.xyz;
+    let reach = sphere.w + far;
+    if dot(offset, offset) > reach * reach {
+        return far;
+    }
+    if clipmap > 0u {
+        return wide_distance(object, p, far);
+    }
+    return min(object_distance(object, p), far);
+}
+
+// The coarse cards of the groups of a cell, whose list begins at `list`: of those that see the
+// point, the ones whose surface is the closest to it.
+fn sample_groups(list: u32, p: vec3<f32>, n: vec3<f32>, voxel: f32, open: f32) -> HitSample {
+    var result = HitSample(vec3(0.0), vec3(0.0), 0.0, open);
+    var gap = 1e30;
+    let groups = min(global_grid_objects[list], GLOBAL_GRID_GROUPS);
+    for (var i = 0u; i < groups; i++) {
+        let object = global_grid_objects[list + 1u + i];
+        let offset = p - sdf_objects[object].sphere.xyz;
+        let reach = sdf_objects[object].scale.z + voxel;
+        if dot(offset, offset) > reach * reach {
+            continue;
+        }
+        let s = sample_coarse_cards(object, p, n, voxel);
+        if s.weight > 0.0 && s.gap < gap {
+            gap = s.gap;
+            result = hit_sample(s, open);
+        }
+    }
+    return result;
+}
+
+// The surface cache at a global SDF hit: first the surface that was hit, that is the object
+// closest to the point, with its own cards or, where it has none for that side, the coarse
+// ones. A road lies less than a voxel above the ground that stands for a terrain, and beyond
+// 50 m only the ground has cards of its own: looked at in any order, the road was as green and
+// as dark as what is under it. Then the objects within two voxels, averaged by weight, and the
+// coarse cards of the groups of the cell.
 fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     var result = HitSample(vec3(0.0), vec3(0.0), 0.0, 0.0);
     let uvw = global_uvw(clipmap, p);
@@ -463,19 +667,62 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     let index = clipmap * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS
         + (cell.z * GLOBAL_GRID_CELLS + cell.y) * GLOBAL_GRID_CELLS + cell.x;
     let first = global_grid_cells[index * 2u];
-    let count = min(global_grid_cells[index * 2u + 1u], GLOBAL_GRID_OBJECTS);
+    let objects = global_grid_cells[index * 2u + 1u];
+    let count = min(objects, GLOBAL_GRID_OBJECTS);
     let voxel = global_voxel_size(clipmap);
+    let far = 2.0 * voxel;
+    var nearest = NO_OBJECT;
+    var nearest_distance = far;
+    var nearest_seen = false;
+    // In the finest clipmap two voxels are half a metre, and the first object that sees the
+    // point will do.
+    if clipmap > 0u {
+        for (var i = 0u; i < count; i++) {
+            let object = global_grid_objects[first + i];
+            let distance = distance_within(clipmap, object, p, nearest_distance);
+            if distance < nearest_distance {
+                nearest = object;
+                nearest_distance = distance;
+            }
+        }
+        if nearest != NO_OBJECT {
+            result.open = object_open(nearest);
+        }
+        // In a crowded cell the surface can be of an object past those looked at: then its group
+        // is asked before the others.
+        if objects > count && nearest_distance > max(sample_global_sdf(clipmap, uvw), 0.0) + 0.25 * voxel {
+            let s = sample_groups(first + objects, p, n, voxel, 0.0);
+            if s.weight > 0.0 {
+                return s;
+            }
+        } else if nearest != NO_OBJECT {
+            let own = sample_own_cards(nearest, p, n, voxel);
+            if own.weight > 0.25 {
+                return hit_sample(own, result.open);
+            }
+            if !has_own_light(nearest, n) {
+                let coarse = sample_coarse_cards(nearest, p, n, voxel);
+                if coarse.weight > 0.0 {
+                    return hit_sample(coarse, result.open);
+                }
+            }
+        }
+    }
     for (var i = 0u; i < count; i++) {
         let object = global_grid_objects[first + i];
-        // The cheap test first: almost all the objects of the cell are far away.
-        let sphere = sdf_objects[object].sphere;
-        let offset = p - sphere.xyz;
-        let reach = sphere.w + 2.0 * voxel;
-        if dot(offset, offset) > reach * reach || object_distance(object, p) > 2.0 * voxel {
+        let distance = distance_within(clipmap, object, p, far);
+        if distance >= far {
             continue;
         }
-        result.open = max(result.open, object_open(object));
-        let s = sample_surface_cache(object, p, n, voxel);
+        let s = sample_own_cards(object, p, n, voxel);
+        if clipmap == 0u {
+            result.open = max(result.open, object_open(object));
+            if distance < nearest_distance {
+                nearest = object;
+                nearest_distance = distance;
+                nearest_seen = s.weight > 0.0;
+            }
+        }
         if s.weight > 0.0 {
             result.lighting += s.lighting * s.weight;
             result.albedo += s.albedo * s.weight;
@@ -486,16 +733,25 @@ fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
             }
         }
     }
-    if result.weight > 0.0 {
-        result.lighting /= result.weight;
-        result.albedo /= result.weight;
+    // A level that opens: what is near has no card yet either.
+    if clipmap == 0u && nearest != NO_OBJECT && !nearest_seen && !has_own_light(nearest, n) {
+        let coarse = sample_coarse_cards(nearest, p, n, voxel);
+        if coarse.weight > 0.0 {
+            return hit_sample(coarse, result.open);
+        }
     }
+    if result.weight <= 0.0 {
+        return sample_groups(first + objects, p, n, voxel, result.open);
+    }
+    result.lighting /= result.weight;
+    result.albedo /= result.weight;
     return result;
 }
 
 // Surface cache radiance at an SDF mesh hit; `w` = weight (0 = nothing).
 // If the hit object has no valid sample the neighbours are searched: two sheets
-// closer than a voxel (the double walls of Sponza) cover each other.
+// closer than a voxel (the double walls of Sponza) cover each other. But one that has no card of
+// its own for that side yet has the coarse ones, before the light of something else.
 fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let s = sample_mesh_hit(object, p, n);
     return vec4(s.lighting, s.weight);
@@ -503,9 +759,15 @@ fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
 
 fn sample_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     let open = object_open(object);
-    let s = sample_surface_cache(object, p, n, 0.2);
+    let s = sample_own_cards(object, p, n, 0.2);
     if s.weight > 0.0 {
-        return HitSample(s.lighting, s.albedo, s.weight, open);
+        return hit_sample(s, open);
+    }
+    if !has_own_light(object, n) {
+        let coarse = sample_coarse_cards(object, p, n, 0.2);
+        if coarse.weight > 0.0 {
+            return hit_sample(coarse, open);
+        }
     }
     for (var clipmap = 0u; clipmap < u32(global_info.params.y); clipmap++) {
         let uvw = global_uvw(clipmap, p);

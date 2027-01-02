@@ -22,7 +22,7 @@ use super::core::cards::Card;
 #[cfg(test)]
 use super::core::mesh_sdf::{self, MeshSdfSettings};
 pub use super::core::made::ChunkData;
-use super::core::made::{self, Book, Folder, Keep, Name, Things, Want};
+use super::core::made::{self, Book, Folder, Keep, Made, Name, Things, Want};
 use super::facet_fallback::{FacetFallbackMeshes, PatinaFoliageProxy};
 use super::saved::{self, SavedFields, Unsaved};
 use super::scene::KeepsItsShape;
@@ -49,6 +49,8 @@ pub struct MeshSdfLibrary {
 /// (`core::chunks`), each one a Patina object; small ones have one chunk.
 pub struct MeshData {
     pub chunks: Vec<ChunkData>,
+    /// The coarse cards of the groups of chunks: see [`Made`].
+    pub coarse: Vec<Card>,
     /// How many times its voxels were doubled, to make room (`sdf_fit`).
     pub level: u8,
     /// A tree of the foliage: one solid shape with the outline of its crown, which the
@@ -61,8 +63,14 @@ impl MeshData {
         self.chunks.iter().map(|chunk| chunk.sdf.brick_count() as u32).sum()
     }
 
-    /// The cards of all the chunks, in the order the surface cache keeps them.
+    /// All the cards, in the order the surface cache keeps them: the coarse ones, then those
+    /// of the chunks.
     pub fn cards(&self) -> impl Iterator<Item = &Card> {
+        self.coarse.iter().chain(self.chunk_cards())
+    }
+
+    /// The cards of all the chunks.
+    pub fn chunk_cards(&self) -> impl Iterator<Item = &Card> {
         self.chunks.iter().flat_map(|c| c.cards.iter())
     }
 }
@@ -114,9 +122,14 @@ impl MeshSdfLibrary {
     /// A mesh without a field, only with cards, for the tests.
     #[cfg(test)]
     pub(super) fn put_ready(&mut self, id: AssetId<Mesh>, cards: Vec<Card>) {
-        let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
         let sdf = mesh_sdf::bake(&[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], &[0, 1, 2], &MeshSdfSettings::default()).unwrap();
-        let data = Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards }], level: 0, foliage: false });
+        self.put_made(id, Made { chunks: vec![ChunkData { sdf, cards, coarse: 0..0 }], coarse: Vec::new() });
+    }
+
+    #[cfg(test)]
+    pub(super) fn put_made(&mut self, id: AssetId<Mesh>, Made { chunks, coarse }: Made) {
+        let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
+        let data = Arc::new(MeshData { chunks, coarse, level: 0, foliage: false });
         self.entries.insert(id, Entry::Ready(Ready { data, kind, bricks: Bricks::default(), again: None, fixed: false }));
         self.revision += 1;
     }
@@ -357,16 +370,17 @@ fn bake(positions: Vec<[f32; 3]>, indices: Vec<u32>, Kind { unit, two_sided, fol
     bake_pool().spawn(move || {
         let started = Instant::now();
         let made = made::make(positions, &indices, Want { unit, two_sided, foliage, level }, &shelf);
-        made.map(|chunks| {
+        made.map(|Made { chunks, coarse }| {
             debug!(
-                "patina: {} triangles, {} chunks, {} bricks, {} cards in {:.0} ms",
+                "patina: {} triangles, {} chunks, {} bricks, {} cards and {} coarse ones in {:.0} ms",
                 indices.len() / 3,
                 chunks.len(),
                 chunks.iter().map(|c| c.sdf.brick_count()).sum::<usize>(),
                 chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
+                coarse.len(),
                 started.elapsed().as_secs_f64() * 1000.0
             );
-            (Arc::new(MeshData { chunks, level, foliage }), shelf.unsaved.into_inner().ok().flatten())
+            (Arc::new(MeshData { chunks, coarse, level, foliage }), shelf.unsaved.into_inner().ok().flatten())
         })
     })
 }
@@ -548,7 +562,7 @@ mod tests {
         let p = [[-0.5, 0.0, -0.5], [0.5, 0.0, -0.5], [0.5, 0.0, 0.5], [-0.5, 0.0, 0.5]];
         let sdf = mesh_sdf::bake(&p, &[0, 2, 1, 0, 3, 2], &MeshSdfSettings::default()).unwrap();
         let near = sdf.sample([0.1, 0.1, 0.1]);
-        let mut chunk = ChunkData { sdf, cards: Vec::new() };
+        let mut chunk = ChunkData { sdf, cards: Vec::new(), coarse: 0..0 };
         chunk.rescale(100.0);
         assert!((chunk.sdf.sample([10.0, 10.0, 10.0]) - 100.0 * near).abs() < 0.5);
     }

@@ -597,7 +597,7 @@ impl SdfGpu {
         slots.sort_unstable();
         // A mesh that comes back finds the stretch it left: a long journey does not
         // make the table grow for ever.
-        let length = sdf.indirection.len();
+        let length = stretch_of(sdf.bricks) as usize;
         let offset = match self.free_stretches.get_mut(&(length as u32)).and_then(Vec::pop) {
             Some(offset) => offset,
             None => {
@@ -608,6 +608,9 @@ impl SdfGpu {
         let stretch = offset as usize..offset as usize + length;
         for (entry, &local) in self.indirection[stretch.clone()].iter_mut().zip(&sdf.indirection) {
             *entry = if local == u32::MAX { u32::MAX } else { slots[local as usize] };
+        }
+        for (entry, four) in self.indirection[stretch.start + sdf.indirection.len()..stretch.end].iter_mut().zip(sdf.wide.chunks(4)) {
+            *entry = four.iter().rev().fold(0, |word, &byte| word << 8 | u32::from(byte));
         }
         self.indirection_changed = Some(match self.indirection_changed.take() {
             Some(changed) => changed.start.min(stretch.start)..changed.end.max(stretch.end),
@@ -676,7 +679,7 @@ impl SdfGpu {
             self.free_bricks.extend(bricks);
             self.free_assets.push(asset);
             let [x, y, z, offset] = self.assets[asset as usize].bricks_offset;
-            self.free_stretches.entry(x * y * z).or_default().push(offset);
+            self.free_stretches.entry(stretch_of([x, y, z])).or_default().push(offset);
         }
     }
 
@@ -692,6 +695,12 @@ impl SdfGpu {
             queue.write_buffer(&self.indirection_buffer, (changed.start * 4) as u64, bytes);
         }
     }
+}
+
+/// How many words of `indirection` a field with these bricks has: where each of them is, and then
+/// its wide field, four samples a word.
+fn stretch_of(bricks: [u32; 3]) -> u32 {
+    bricks.iter().product::<u32>() + MeshSdf::wide_words(bricks)
 }
 
 /// Bricks loaded into the atlas per frame (2 MB): the library that arrives all at once
@@ -804,6 +813,7 @@ impl SdfGpu {
         self.late = late;
         (self.scene_revision, self.surface_revision) = (snapshot.revision, surface_revision);
         self.write_places(snapshot, surface, &places);
+        self.lists.pack_cards();
         let mut changes = self.lists.take_changes();
         if self.lists.is_wasteful() {
             // The global field learns here also of those that wait.
@@ -819,9 +829,15 @@ impl SdfGpu {
         changes
     }
 
-    /// The 8×8 tiles of the captured cards: 24 bits of card index, 4+4 of tile.
+    /// The 8×8 tiles of the captured cards, those of the coarse ones at the end: 22 bits of card
+    /// index, 4+4 of tile, and one that says if the card is coarse.
     pub fn tiles(&self) -> &[u32] {
         &self.tiles.list
+    }
+
+    /// How many of [`Self::tiles`] are not of coarse cards.
+    pub fn near_tiles(&self) -> usize {
+        self.tiles.near
     }
 
     /// Changes when [`Self::tiles`] does.
@@ -949,7 +965,7 @@ fn prepare_sdf_scene(
     let places: Vec<(Vec3, f32)> = gpu.clipmaps.iter().map(|clipmap| (clipmap.center, clipmap.half_extent)).collect();
     let grids_changed = {
         let _span = info_span!("patina_object_grids").entered();
-        update_grids(&mut gpu.grids, gpu.lists.objects_seen(), &places, &changes.objects)
+        update_grids(&mut gpu.grids, gpu.lists.objects_seen(), &places, &changes.moved)
     };
     if grids_changed {
         let mut all_ranges = Vec::with_capacity(GRID_BYTES as usize / 4 * GLOBAL_CLIPMAPS);

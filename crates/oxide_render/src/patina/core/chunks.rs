@@ -11,6 +11,10 @@
 //! give two 80 m chunks, with voxels of more than half a metre, and the
 //! reflection rays of an object lying on it would hit that swollen ground
 //! right away.
+//!
+//! Chunks side by side are a group ([`Chunk::group`]). A group has a few coarse cards
+//! for all of it, which give the chunks their light where the camera is too far for
+//! their own.
 
 use super::bvh::{Vec3, add, length_sq, scale, sub};
 
@@ -30,12 +34,17 @@ const GIANT_EXTENT_THRESHOLD: f32 = 96.0;
 /// Target cell count when scaling up giant meshes: each chunk caps at 128 voxels per
 /// axis, so ≤ 64 chunks keeps a single giant plane well under half of the brick atlas.
 const GIANT_MAX_CELLS: usize = 64;
+/// At most this many chunks along each axis are in a group: 32 m, and for a giant
+/// mesh, that has few chunks, more or all of it.
+pub const GROUP: usize = 8;
 
 /// A chunk: triangles with only the vertices they use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chunk {
     pub positions: Vec<Vec3>,
     pub indices: Vec<u32>,
+    /// The chunks with the same number are close to each other.
+    pub group: u32,
 }
 
 /// The chunks of a mesh: a single one (the whole mesh) if it is small. Triangles go
@@ -63,7 +72,7 @@ pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
     let extent = sub(max, min);
     let max_dim = extent[0].max(extent[1]).max(extent[2]);
     if max_dim <= SPLIT_THRESHOLD {
-        return vec![Chunk { positions: positions.to_vec(), indices: triangles.into_iter().flatten().collect() }];
+        return vec![Chunk { positions: positions.to_vec(), indices: triangles.into_iter().flatten().collect(), group: 0 }];
     }
     let grid_cells = |size: f32| {
         let d = extent.map(|e| ((e / size).ceil() as usize).max(1));
@@ -94,12 +103,20 @@ pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
         let c = [0, 1, 2].map(|k| (((centroid[k] - min[k]) / cell[k]) as usize).min(dims[k] - 1));
         buckets[(c[2] * dims[1] + c[1]) * dims[0] + c[0]].push(t);
     }
+    // Groups of the same size: nine chunks are five and four, not eight and one.
+    let groups = dims.map(|d| d.div_ceil(GROUP));
+    let group_of = |bucket: usize| {
+        let c = [bucket % dims[0], bucket / dims[0] % dims[1], bucket / (dims[0] * dims[1])];
+        let g = [0, 1, 2].map(|k| c[k] * groups[k] / dims[k]);
+        ((g[2] * groups[1] + g[1]) * groups[0] + g[0]) as u32
+    };
     buckets
         .into_iter()
-        .filter(|b| !b.is_empty())
-        .map(|bucket| {
+        .enumerate()
+        .filter(|(_, b)| !b.is_empty())
+        .map(|(index, bucket)| {
             let mut remap = std::collections::HashMap::new();
-            let mut chunk = Chunk { positions: Vec::new(), indices: Vec::with_capacity(bucket.len() * 3) };
+            let mut chunk = Chunk { positions: Vec::new(), indices: Vec::with_capacity(bucket.len() * 3), group: group_of(index) };
             for t in bucket {
                 for i in t {
                     let next = chunk.positions.len() as u32;
@@ -113,6 +130,17 @@ pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
             chunk
         })
         .collect()
+}
+
+/// Some chunks as one mesh.
+pub fn together<'a>(chunks: impl Iterator<Item = &'a Chunk>) -> (Vec<Vec3>, Vec<u32>) {
+    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    for chunk in chunks {
+        let first = positions.len() as u32;
+        positions.extend_from_slice(&chunk.positions);
+        indices.extend(chunk.indices.iter().map(|index| first + index));
+    }
+    (positions, indices)
 }
 
 /// Splits every triangle longer than `max_edge` at the middle of its longest
@@ -158,7 +186,30 @@ mod tests {
         let (mut p, mut i) = (Vec::new(), Vec::new());
         quad([0.0; 3], &mut p, &mut i);
         quad([3.0, 0.0, 2.0], &mut p, &mut i);
-        assert_eq!(split(&p, &i), vec![Chunk { positions: p.clone(), indices: i.clone() }]);
+        assert_eq!(split(&p, &i), vec![Chunk { positions: p.clone(), indices: i.clone(), group: 0 }]);
+    }
+
+    #[test]
+    fn groups_are_of_chunks_side_by_side_and_of_the_same_size() {
+        let plane = |x: f32, y: f32| split(&[[0.0; 3], [x, 0.0, 0.0], [x, y, 0.0], [0.0, y, 0.0]], &[0, 1, 2, 0, 2, 3]);
+        let chunks_of = |chunks: &[Chunk]| {
+            let mut count = std::collections::BTreeMap::new();
+            chunks.iter().for_each(|chunk| *count.entry(chunk.group).or_insert(0) += 1);
+            count.into_values().collect::<Vec<usize>>()
+        };
+        assert_eq!(chunks_of(&plane(64.0, 64.0)), [64; 4]);
+        assert_eq!(chunks_of(&plane(36.0, 4.0)), [5, 4]);
+        assert_eq!(chunks_of(&plane(8.0, 8.0)), [4]);
+        // The chunks of a giant are large, and all of them are one group.
+        assert_eq!(chunks_of(&plane(400.0, 400.0)).len(), 1);
+        for group in 0..4 {
+            let (p, i) = together(plane(64.0, 64.0).iter().filter(|chunk| chunk.group == group));
+            assert!(i.iter().all(|&v| (v as usize) < p.len()));
+            for axis in 0..2 {
+                let (low, high) = p.iter().fold((f32::MAX, f32::MIN), |(low, high), v| (low.min(v[axis]), high.max(v[axis])));
+                assert!(high - low <= GROUP as f32 * CHUNK_SIZE + 2.0 * MAX_EDGE, "{low} {high}");
+            }
+        }
     }
 
     #[test]

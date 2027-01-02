@@ -6,6 +6,9 @@
 //! would contain only the maximum distance are not stored, and a missing brick
 //! means "far" (`+band`).
 //!
+//! How far, the wide field says ([`MeshSdf::wide`]): a byte every half brick, up to eight bands. It
+//! is for who looks at the mesh from voxels wider than its band.
+//!
 //! Differences from the specification, noted in `docs/patina.md`:
 //! - a single level (the most detailed, the only one the specification traces);
 //!   the coarse mips for streaming will arrive with Facet;
@@ -23,8 +26,13 @@ pub const BRICK_UNIQUE: u32 = 7;
 pub const BAND_VOXELS: f32 = 4.0;
 /// Indirection index for a brick that is not stored.
 pub const NO_BRICK: u32 = u32::MAX;
+/// Samples of the wide field along a brick. With one, a pole half a metre from the point was said
+/// to be 20 cm farther than it is; with two, seven.
+pub const WIDE_PER_BRICK: u32 = 2;
+/// Steps of the wide field in a voxel: a byte goes from the band behind the surface to 32 voxels.
+pub const WIDE_STEPS: f32 = 7.0;
 /// Format version: it changes the disk cache key.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshSdfSettings {
@@ -61,6 +69,9 @@ pub struct MeshSdf {
     pub indirection: Vec<u32>,
     /// `BRICK_SIZE³` bytes per stored brick, x fastest, then y, then z.
     pub brick_data: Vec<u8>,
+    /// The distance once every half brick, beyond the band too: `WIDE_PER_BRICK` samples a brick
+    /// along each axis and one more, x fastest. Rounded towards the surface.
+    pub wide: Vec<u8>,
     /// Fraction of triangles that have back faces visible from outside: for
     /// now 0 (the specification uses it for "mostly two-sided" meshes).
     pub two_sided_fraction: f32,
@@ -91,6 +102,21 @@ impl MeshSdf {
 
     pub fn decode(encoded: u8, band: f32) -> f32 {
         (encoded as f32 / 255.0 - 0.5) * 2.0 * band
+    }
+
+    /// Samples of the wide field along each axis, with this many bricks.
+    pub fn wide_samples(bricks: [u32; 3]) -> [u32; 3] {
+        bricks.map(|bricks| bricks * WIDE_PER_BRICK + 1)
+    }
+
+    /// Words of four bytes that the wide field takes, with this many bricks.
+    pub fn wide_words(bricks: [u32; 3]) -> u32 {
+        Self::wide_samples(bricks).iter().product::<u32>().div_ceil(4)
+    }
+
+    /// Encoding of a distance of the wide field, in voxels.
+    fn encode_wide(voxels: f32) -> u8 {
+        ((voxels + BAND_VOXELS) * WIDE_STEPS).floor().clamp(0.0, 255.0) as u8
     }
 
     /// Samples the distance field with trilinear interpolation (like the GPU).
@@ -135,6 +161,40 @@ impl MeshSdf {
             }
         }
         value
+    }
+
+    /// The distance to the surface beyond the band too, and never less than that there: as
+    /// `wide_distance` of the shaders has it, in the units of the mesh. Outside the volume it is the
+    /// distance to the box of the surface, or what the nearest point of the volume says.
+    #[cfg(test)]
+    pub fn distance(&self, p: Vec3) -> f32 {
+        let (band, low, high) = (self.band(), self.volume_min, self.volume_max());
+        let inside = [0, 1, 2].map(|k| p[k].clamp(low[k], high[k]));
+        let out = length_sq(sub(p, inside)).sqrt();
+        let near = self.sample(inside);
+        if out == 0.0 && near < 0.98 * band {
+            return near;
+        }
+        let of_box = [0, 1, 2].map(|k| (low[k] + band - p[k]).max(p[k] - high[k] + band).max(0.0));
+        let wide = self.sample_wide(inside).max(0.98 * band);
+        (wide * wide + out * (out + 2.0 * band)).sqrt().max(length_sq(of_box).sqrt())
+    }
+
+    /// `sample_wide_sdf` of the shaders.
+    #[cfg(test)]
+    fn sample_wide(&self, p: Vec3) -> f32 {
+        let samples = Self::wide_samples(self.bricks);
+        let step = BRICK_UNIQUE as f32 / WIDE_PER_BRICK as f32 * self.voxel_size;
+        let u = scale(sub(p, self.volume_min), 1.0 / step);
+        let base = [0, 1, 2].map(|k| (u[k].max(0.0) as u32).min(samples[k] - 2));
+        let f = [0, 1, 2].map(|k| (u[k] - base[k] as f32).clamp(0.0, 1.0));
+        let corner = |corner: u32| {
+            let o = [corner & 1, corner >> 1 & 1, corner >> 2];
+            let at = [0, 1, 2].map(|k| base[k] + o[k]);
+            let weight: f32 = (0..3).map(|k| if o[k] == 1 { f[k] } else { 1.0 - f[k] }).product();
+            weight * self.wide[((at[2] * samples[1] + at[1]) * samples[0] + at[0]) as usize] as f32
+        };
+        ((0..8).map(corner).sum::<f32>() / WIDE_STEPS - BAND_VOXELS) * self.voxel_size
     }
 
     fn brick_linear(&self, b: [u32; 3]) -> usize {
@@ -266,7 +326,19 @@ pub fn bake_on(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings, 
             brick_data.extend_from_slice(&data);
         }
     }
-    Some(MeshSdf { volume_min, surface_max: bounds.max, voxel_size: voxel, bricks, indirection, brick_data, two_sided_fraction: 0.0 })
+    let samples = MeshSdf::wide_samples(bricks);
+    let step = brick_world / WIDE_PER_BRICK as f32;
+    let most = (255.0 / WIDE_STEPS - BAND_VOXELS) * voxel;
+    let wide = (0..samples.iter().product::<u32>())
+        .into_par_iter()
+        .with_min_len(if parallel { 64 } else { samples.iter().product::<u32>() as usize })
+        .map(|linear| {
+            let at = [linear % samples[0], linear / samples[0] % samples[1], linear / (samples[0] * samples[1])];
+            let p = add(volume_min, scale(at.map(|x| x as f32), step));
+            MeshSdf::encode_wide(signed_distance(&bvh, p, most * 1.01, voxel) / voxel)
+        })
+        .collect();
+    Some(MeshSdf { volume_min, surface_max: bounds.max, voxel_size: voxel, bricks, indirection, brick_data, wide, two_sided_fraction: 0.0 })
 }
 
 /// Box of the volume (with the band), in mesh space.
@@ -296,6 +368,8 @@ impl MeshSdf {
             out.extend_from_slice(&i.to_le_bytes());
         }
         out.extend_from_slice(&self.brick_data);
+        // As many as the bricks say.
+        out.extend_from_slice(&self.wide);
         out
     }
 
@@ -326,7 +400,8 @@ impl MeshSdf {
         let count = (bricks[0] as usize).checked_mul(bricks[1] as usize)?.checked_mul(bricks[2] as usize)?;
         let indirection = take(count.checked_mul(4)?)?.chunks_exact(4).map(u32_at).collect();
         let brick_data = take(data_len)?.to_vec();
-        Some(MeshSdf { volume_min, surface_max, voxel_size, bricks, indirection, brick_data, two_sided_fraction })
+        let wide = take(Self::wide_samples(bricks).iter().map(|&count| count as usize).product())?.to_vec();
+        Some(MeshSdf { volume_min, surface_max, voxel_size, bricks, indirection, brick_data, wide, two_sided_fraction })
     }
 }
 
@@ -410,6 +485,33 @@ mod tests {
         }
         // Far from the surface (inside or outside) the band is read: no brick.
         assert!(sdf.brick_count() < sdf.indirection.len());
+    }
+
+    /// Beyond the band the distance is that of the surface: inside the volume never more than half a
+    /// voxel nearer, and nowhere a voxel farther.
+    #[test]
+    fn the_wide_field_says_how_far_the_surface_is() {
+        let (p, i) = cube();
+        let p: Vec<Vec3> = p.into_iter().map(|[x, y, z]| [x, y, 4.0 * z]).collect();
+        let sdf = bake(&p, &i, &MeshSdfSettings::default()).unwrap();
+        assert_eq!(sdf.wide.len().div_ceil(4) as u32, MeshSdf::wide_words(sdf.bricks));
+        let exact = |p: Vec3| {
+            let q = [p[0].abs() - 0.5, p[1].abs() - 0.5, p[2].abs() - 2.0];
+            length_sq(q.map(|x| x.max(0.0))).sqrt() + q[0].max(q[1]).max(q[2]).min(0.0)
+        };
+        let (mut nearer, mut farther) = (0.0f32, 0.0f32);
+        for k in 0..4000 {
+            let at = [0.618f32, 0.414, 0.732].map(|step| (k as f32 * step).fract() * 2.0 - 1.0);
+            let q = [at[0] * 1.3, at[1] * 1.3, at[2] * 2.8];
+            if exact(q) < 0.9 * sdf.band() {
+                continue;
+            }
+            let inside = (0..3).all(|k| q[k] >= sdf.volume_min[k] && q[k] <= sdf.volume_max()[k]);
+            let by = (sdf.distance(q) - exact(q)) / sdf.voxel_size;
+            farther = farther.max(by);
+            nearer = if inside { nearer.max(-by) } else { nearer };
+        }
+        assert!(nearer < 0.5 && farther < 1.0, "{nearer} {farther}");
     }
 
     #[test]
