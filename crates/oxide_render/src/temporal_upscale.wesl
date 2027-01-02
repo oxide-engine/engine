@@ -4,7 +4,10 @@
 // References:
 // - "A Survey of Temporal Antialiasing Techniques", Yang et al., 2020
 // - "High Quality Temporal Supersampling", Karis, 2014
-// - "Dynamic Temporal Antialiasing and Upsampling", Jimenez, 2020
+// - the talk of Jimenez on temporal antialiasing and upsampling, Digital Dragons, 2018:
+//   https://www.iryoku.com/publications/
+// - FidelityFX Super Resolution 2, AMD, 2022: the locks of thin features. `is_thin` comes
+//   from its code, and has its licence next to it.
 
 struct Params {
     /// Where in its pixel the scene was sampled, from the centre, in pixels drawn.
@@ -87,6 +90,29 @@ struct Output {
 /// Whether the sample in the middle of `light`, three rows of three, is of something a
 /// pixel wide: brighter or darker than everything that is not like it, with no square of
 /// four alike around it (that would be the edge of something wide, which every frame shows).
+//
+// Adapted from `ComputeThinFeatureConfidence` in `ffx_fsr2_lock.h`
+// (https://github.com/GPUOpen-Effects/FidelityFX-FSR2), with the thresholds and the
+// comparison changed, under this licence:
+//
+// Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
 fn is_thin(light: array<f32, 9>) -> bool {
     let middle = light[4];
     var alike = 0u;
