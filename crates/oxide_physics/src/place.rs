@@ -66,9 +66,6 @@ pub fn place_body(world: &mut World, body: Entity, position: Vec3, rotation: Qua
     transform.translation = parent.affine().inverse().transform_point3(position);
     transform.rotation = parent.to_scale_rotation_translation().1.inverse() * rotation;
     let place = parent.mul_transform(*transform);
-    if let Some(mut global) = entity.get_mut::<GlobalTransform>() {
-        *global = place;
-    }
     if let Some(mut velocity) = entity.get_mut::<Velocity>() {
         *velocity = default();
     }
@@ -98,11 +95,20 @@ pub fn place_body(world: &mut World, body: Entity, position: Vec3, rotation: Qua
     if let Some(mut standing) = entity.get_mut::<StandingOn>() {
         *standing = default();
     }
+    // With all that hangs from it: a wheel that a system of this same step looks at is there too.
+    let mut moved = vec![(body, place)];
+    while let Some((at, place)) = moved.pop() {
+        if let Some(mut global) = world.get_mut::<GlobalTransform>(at) {
+            *global = place;
+        }
+        let below = world.get::<Children>(at).into_iter().flatten();
+        moved.extend(below.filter_map(|child| Some((*child, place.mul_transform(*world.get::<Transform>(*child)?)))));
+    }
     // Inside the engine: not every body has a `Velocity`, and a kinematic one would sweep what
     // is on its way to the new place.
-    let handle = entity.get::<rp::RapierRigidBodyHandle>().map(|handle| handle.0);
-    let collider = entity.get::<rp::RapierColliderHandle>().map(|handle| handle.0);
-    let Some(context) = entity.get::<rp::RapierContextEntityLink>().map(|link| link.0) else { return true };
+    let handle = world.get::<rp::RapierRigidBodyHandle>(body).map(|handle| handle.0);
+    let collider = world.get::<rp::RapierColliderHandle>(body).map(|handle| handle.0);
+    let Some(context) = world.get::<rp::RapierContextEntityLink>(body).map(|link| link.0) else { return true };
     let pose = Pose::from_parts(position, rotation);
     if let Some(handle) = handle
         && let Some(mut set) = world.get_mut::<rp::RapierRigidBodySet>(context)

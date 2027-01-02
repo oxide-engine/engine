@@ -165,9 +165,6 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Water, "r.water.wakes", ["0", "1", "1", "1"]),
 ];
 
-/// The variables of [`TABLE`] for which 0 is not the least but no limit at all.
-const ZERO_IS_NO_LIMIT: &[&str] = &["r.clouds.max_distance"];
-
 /// What the project says of the variables at each level (`[scalability.low]` to
 /// `[scalability.ultra]` of the project file), names and values. Given before the first frame.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
@@ -203,10 +200,12 @@ impl ProjectLevels {
 }
 
 /// How fine a value of a variable is: the larger the finer. None for a text.
-fn fineness(name: &str, kind: &CvarKind, value: &CvarValue) -> Option<f64> {
+fn fineness(registry: &CvarRegistry, name: &str, value: &CvarValue) -> Option<f64> {
+    let kind = registry.kind(name)?;
+    let no_limit = registry.zero_is_no_limit(name);
     let rank = |value: &CvarValue| match value {
         CvarValue::Bool(on) => Some(f64::from(u8::from(*on))),
-        CvarValue::Int(0) | CvarValue::Float(0.0) if ZERO_IS_NO_LIMIT.contains(&name) => Some(f64::INFINITY),
+        CvarValue::Int(0) | CvarValue::Float(0.0) if no_limit => Some(f64::INFINITY),
         CvarValue::Int(value) => Some(*value as f64),
         CvarValue::Float(value) => Some(*value),
         CvarValue::Enum(variant) => match kind {
@@ -232,7 +231,7 @@ fn gives(registry: &CvarRegistry, levels: &ProjectLevels, name: &str, level: Sca
     let engine = engine.filter(|_| level != ScalabilityLevel::START)?;
     let Some(chosen) = registry.value_from(name, CvarSource::Project) else { return Some(engine.to_owned()) };
     let kind = registry.kind(name)?;
-    let lighter = fineness(name, kind, &kind.parse(engine).ok()?) < fineness(name, kind, chosen);
+    let lighter = fineness(registry, name, &kind.parse(engine).ok()?) < fineness(registry, name, chosen);
     (level < ScalabilityLevel::START && lighter).then(|| engine.to_owned())
 }
 
@@ -301,6 +300,17 @@ fn write(world: &mut World, levels: &ProjectLevels, name: &str, level: Scalabili
     if let Err(err) = result {
         warn!("{who}: {err}");
     }
+}
+
+/// The level of global illumination a player picked in the settings of the game, in the place of
+/// the one `sg.overall` gives; None takes it back. The project has its say as with any level: what
+/// `[scalability.ultra]` has for `sg.gi` is what Ultra gives, and what `[cvars]` has is not gone
+/// beyond.
+pub fn pick_global_illumination(world: &mut World, picked: Option<ScalabilityLevel>) {
+    let overall = world.get_resource::<ScalabilityGroups>().map(|groups| groups.overall).unwrap_or_default();
+    let levels = world.get_resource::<ProjectLevels>().cloned().unwrap_or_default();
+    let level = picked.unwrap_or(overall);
+    write(world, &levels, Group::Gi.cvar(), level, Some(level.name()), "graphics quality");
 }
 
 #[cfg(test)]
@@ -383,8 +393,32 @@ mod tests {
         let registry = app.world().resource::<CvarRegistry>();
         for (_, name, values) in TABLE {
             let kind = registry.kind(name).unwrap();
-            let fine: Vec<f64> = values.iter().map(|value| fineness(name, kind, &kind.parse(value).unwrap()).unwrap()).collect();
+            let fine: Vec<f64> = values.iter().map(|value| fineness(registry, name, &kind.parse(value).unwrap()).unwrap()).collect();
             assert!(fine.is_sorted() && fine[0] < fine[3], "{name}: {fine:?}");
+        }
+    }
+
+    /// Of the variables of the table that can be 0, for these it is the least they can be, or off.
+    /// Of any other it has to be said that it is no limit ([`oxide_cvar::CvarZeroIsNoLimit`]): a
+    /// level would take it for lighter than its own value, and leave it.
+    #[test]
+    fn what_zero_means_is_known() {
+        let least = [
+            "r.shadows.virtual_resolution_bias",
+            "r.shadows.virtual_moving_pages",
+            "r.shadows.virtual_moving_finest_texel",
+            "r.motion_blur.max_samples",
+            "r.weather.precipitation_density",
+            "r.patina.trace_distance_scale",
+            "r.water.spray_density",
+        ];
+        let app = app();
+        let registry = app.world().resource::<CvarRegistry>();
+        for (_, name, _) in TABLE {
+            let number = matches!(registry.kind(name).unwrap(), CvarKind::Int { .. } | CvarKind::Float { .. });
+            let can_be_zero = number && registry.range(name).is_none_or(|range| range.min <= 0.0);
+            assert_eq!(can_be_zero, least.contains(name) || registry.zero_is_no_limit(name), "{name}");
+            assert!(!(least.contains(name) && registry.zero_is_no_limit(name)), "{name}");
         }
     }
 
@@ -393,12 +427,12 @@ mod tests {
     #[test]
     fn a_level_makes_what_the_project_chose_lighter_and_never_worse() {
         // Finer than the engine at every level; lighter than it at most; off.
-        let project = [("r.shadows.virtual_moving_error", "1"), ("r.clouds.max_steps", "40"), ("r.clouds.max_distance", "20000"), ("r.water.wakes", "0"), ("sg.gi", "Medium")];
+        let project = [("r.shadows.virtual_moving_error", "1"), ("r.clouds.max_steps", "40"), ("r.clouds.max_distance", "20000"), ("r.water.wakes", "0"), ("sg.gi", "Medium"), ("r.shadows.plant_reach", "0"), ("r.displacement.max_distance", "0")];
         for (level, expected) in [
-            ("Low", ["4", "24", "15000", "0", "Low"]),
-            ("Medium", ["4", "40", "20000", "0", "Medium"]),
-            ("High", ["1", "40", "20000", "0", "Medium"]),
-            ("Ultra", ["1", "40", "20000", "0", "Medium"]),
+            ("Low", ["4", "24", "15000", "0", "Low", "20", "8"]),
+            ("Medium", ["4", "40", "20000", "0", "Medium", "60", "15"]),
+            ("High", ["1", "40", "20000", "0", "Medium", "0", "0"]),
+            ("Ultra", ["1", "40", "20000", "0", "Medium", "0", "0"]),
         ] {
             let mut app = app();
             for (name, value) in project {

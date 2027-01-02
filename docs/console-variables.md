@@ -169,8 +169,10 @@ How they combine:
   `--set` or in the session wins over the group;
 - `sg.overall` sets the groups with the same source: a group set by
   hand (for example `sg.shadows High` while `sg.overall` is `Low`) stays;
-- a player who picks Ultra in the settings of the game (`GameSettings`) also sets
-  `sg.gi` to `Ultra`, or the default would hold global illumination at High.
+- a player who picks Ultra in the settings of the game (`GameSettings`) also gets
+  the Ultra level of `sg.gi`, or the default would hold global illumination at High. What the
+  project says of it holds ([below](#the-values-of-a-project)), and another quality
+  gives back the level there was.
 
 For example, in the project: `"sg.overall" = "Medium"` in `[cvars]`; for a
 player: `--set sg.volumetrics=Low`.
@@ -204,8 +206,10 @@ lighter. Nor does Ultra make finer what the project named: a game that turns som
 `[cvars]` has it off at Ultra too. What Ultra is to add goes in `[scalability.ultra]`.
 
 "Lighter" is towards the value of Low in the table, whichever way that is: 4 is lighter than 1
-for an error, 24 than 128 for the steps. The levels `sg.*` themselves go by the same rule
-(`"sg.gi" = "Medium"` in `[cvars]` keeps global illumination from going beyond Medium).
+for an error, 24 than 128 for the steps. Where 0 is no limit (`r.clouds.max_distance`,
+`r.shadows.plant_reach`, `r.displacement.max_distance`) it is the heaviest value of all. The
+levels `sg.*` themselves go by the same rule (`"sg.gi" = "Medium"` in `[cvars]` keeps global
+illumination from going beyond Medium, for a player who picks Ultra too).
 
 The variables of the table follow their own group, `sg.shadows` say; any other variable can
 be in a level too, and follows `sg.overall`. A name that does not exist ends up in the log.
@@ -367,6 +371,7 @@ Per-field attributes (those of a struct field also apply to its fields):
 |---|---|
 | `@CvarHelp("…")` | help text, **in English** like the editor UI |
 | `@CvarRange::new(min, max)` | numbers outside the limits are clamped to the limit, with a warning |
+| `@CvarZeroIsNoLimit` | 0 is no limit, not the least: a quality level replaces a project's 0 with its own value below High. For every distance or count whose 0 means "all of it" |
 | `@CvarFlags::DEV` | development only: rejected if `CvarRegistry::allow_dev` is off (packaged game) |
 | `@CvarFlags::READ_ONLY` | cannot be set from any source |
 | `@CvarFlags::RESTART` | after startup the value is saved but applies at the next start |

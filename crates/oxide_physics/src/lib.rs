@@ -53,7 +53,7 @@ pub use components::{
     Collider, CollisionLayers, Damping, Held, Mass, PhysicsMaterial, RigidBody, Sensor, TriggerEntered, TriggerExited,
     Velocity,
 };
-pub use forces::Forces;
+pub use forces::{Forces, follow_moved_bodies};
 pub use heightfield::{ColliderOf, Heightfield, HeightfieldCollider};
 pub use model::{ModelCollider, ModelCollision, ModelShape, NoCollision};
 pub use place::{PlaceBody, place_body};

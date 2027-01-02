@@ -344,8 +344,18 @@ off a volume.
 
 ### Moving a body
 
-A `Transform` written by the game moves the body there, and the body keeps the speed it had. `Forces` knows from the next
-step on: the centre of mass goes along with the body, and so does a `Velocity` the game wrote.
+A `Transform` written by the game moves the body there, and the body keeps the speed it had. Before every step `Forces`
+follows: the centre of mass goes along with the body, and so does a `Velocity` the game wrote. The `GlobalTransform` of the
+body and of what hangs from it is brought up to date then too, so a point on a wheel comes out the same from either.
+
+A game may also write the `Transform` inside `FixedUpdate`, before `PhysicsSystems`. The forces of that step act about the
+new centre of mass, so reckon their points from the `Transform`. But `center_of_mass()`, `velocity_at()` and the
+`GlobalTransform` are of the old place until the next step, and a suspension that damps with them would throw the body away.
+When systems ask for them later in the same step, put `follow_moved_bodies` in between:
+
+```rust
+app.add_systems(FixedUpdate, (teleport, follow_moved_bodies, suspension).chain().before(PhysicsSystems));
+```
 
 To put a body back (a new game, a respawn, a car on its wheels again) there is `place_body`, which takes a place of the
 world whatever the body hangs from:

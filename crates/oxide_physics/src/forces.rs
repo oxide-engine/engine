@@ -9,7 +9,9 @@
 //! After every step `Forces` also reports what a system needs to push
 //! correctly: the mass, the centre of mass and the velocity of the body, so
 //! the velocity of any point of it is known ([`Forces::velocity_at`]). Before every step they
-//! follow what the game wrote since in the `Transform` and in the `Velocity` of the body.
+//! follow what the game wrote since in the `Transform` and in the `Velocity` of the body
+//! ([`follow_moved_bodies`]), and a force acts about the centre of mass of where the body is when
+//! the step begins.
 //!
 //! ```ignore
 //! fn thrust(mut boats: Query<(&mut Forces, &GlobalTransform), With<Boat>>) {
@@ -74,7 +76,8 @@ impl Forces {
     }
 
     /// World centre of mass: after the last step, or where the game has put the body since.
-    /// (A system that writes the `Transform` in `FixedUpdate` sees it follow in the next step.)
+    /// (After a system that writes the `Transform` in `FixedUpdate` it takes
+    /// [`follow_moved_bodies`], or the next step.)
     pub fn center_of_mass(&self) -> Vec3 {
         self.center_of_mass
     }
@@ -115,7 +118,7 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_systems(PreUpdate, add_engine_components)
         // By now the interpolation has put back the place of the last step, or left the one the
         // game wrote, and no system of `FixedUpdate` has asked yet.
-        .add_systems(FixedPreUpdate, follow_the_game)
+        .add_systems(FixedPreUpdate, follow_moved_bodies)
         // Inside the physics step: after the game's systems (`.before(PhysicsSystems)`)
         // have added their forces, and before those that read the results.
         .add_systems(FixedUpdate, push_forces.in_set(crate::PhysicsSystems).before(rp::PhysicsSet::SyncBackend))
@@ -143,26 +146,60 @@ fn add_engine_components(
     }
 }
 
-/// Where the body is and how it moves, as of this moment: the game may have written either since
-/// the last step. With the centre of mass left where it was the arm of a point was as long as
-/// the way the body was moved, and turning ever so slowly the point seemed to fly.
-fn follow_the_game(
-    mut bodies: Query<(Entity, &mut Forces, &rp::ReadMassProperties, &rp::Velocity, Option<&crate::Velocity>)>,
-    places: TransformHelper,
-) {
-    for (body, mut forces, mass, engine, own) in &mut bodies {
-        let Ok(at) = places.compute_global_transform(body) else { continue };
-        let forces = forces.bypass_change_detection();
-        forces.center_of_mass = at.transform_point(mass.get().local_center_of_mass);
-        (forces.linear_velocity, forces.angular_velocity) = own.map_or((engine.linear, engine.angular), |own| (own.linear, own.angular));
+/// What says where a thing is.
+type Placed = (&'static Transform, Option<&'static ChildOf>);
+
+/// Where a body is by the `Transform`s, of which a game may have written one a moment ago: a
+/// `GlobalTransform` is of the last time they were followed. From the top down as Bevy goes, or
+/// the last digit is another one and the engine takes a body at rest for one that was moved.
+fn place_of(entity: Entity, transforms: &Query<Placed>) -> Option<GlobalTransform> {
+    let (transform, above) = transforms.get(entity).ok()?;
+    match above {
+        Some(above) => Some(place_of(above.parent(), transforms)?.mul_transform(*transform)),
+        None => Some(GlobalTransform::from(*transform)),
     }
 }
 
-/// What the game added goes to the engine, about the centre of mass.
-fn push_forces(
-    mut bodies: Query<(&Forces, &GlobalTransform, &rp::ReadMassProperties, &mut rp::ExternalForce, &mut rp::ExternalImpulse)>,
+/// Brings what is known of the bodies with [`Forces`] to this moment: the game may have written
+/// where they are, or how they move, since the last step. Their centre of mass, their velocity,
+/// and the `GlobalTransform` of each and of what hangs from it, so that a point comes out the same
+/// whichever of the two transforms it is reckoned from.
+///
+/// It runs before every fixed step. A game that writes the `Transform` of a body inside
+/// `FixedUpdate`, and has systems that ask for velocities later in the same step, puts it in
+/// between: `(teleport, follow_moved_bodies, suspension).chain().before(PhysicsSystems)`.
+pub fn follow_moved_bodies(
+    mut bodies: Query<(Entity, &mut Forces, &rp::ReadMassProperties, &rp::Velocity, Option<&crate::Velocity>)>,
+    transforms: Query<Placed>,
+    mut places: Query<&mut GlobalTransform>,
+    children: Query<&Children>,
 ) {
-    for (forces, at, mass, mut force, mut impulse) in &mut bodies {
+    for (body, mut forces, mass, engine, own) in &mut bodies {
+        let Some(at) = place_of(body, &transforms) else { continue };
+        let forces = forces.bypass_change_detection();
+        forces.center_of_mass = at.transform_point(mass.get().local_center_of_mass);
+        (forces.linear_velocity, forces.angular_velocity) = own.map_or((engine.linear, engine.angular), |own| (own.linear, own.angular));
+        let mut moved = vec![(body, at)];
+        while let Some((entity, at)) = moved.pop() {
+            // What is where it was has all of its own where it was.
+            if !places.get_mut(entity).is_ok_and(|mut place| place.set_if_neq(at)) {
+                continue;
+            }
+            let below = children.get(entity).into_iter().flatten();
+            moved.extend(below.filter_map(|child| Some((*child, at.mul_transform(*transforms.get(*child).ok()?.0)))));
+        }
+    }
+}
+
+/// What the game added goes to the engine, about the centre of mass. Where that is now: the
+/// engine has not followed yet what the systems of this step wrote, and about the centre of
+/// before a body that was put far away would turn by an arm as long as the way.
+fn push_forces(
+    mut bodies: Query<(Entity, &Forces, &GlobalTransform, &rp::ReadMassProperties, &mut rp::ExternalForce, &mut rp::ExternalImpulse)>,
+    transforms: Query<Placed>,
+) {
+    for (body, forces, at, mass, mut force, mut impulse) in &mut bodies {
+        let at = place_of(body, &transforms).unwrap_or(*at);
         let center = at.transform_point(mass.get().local_center_of_mass);
         let (f, t) = Forces::total(&forces.forces, forces.torque, center);
         let next = rp::ExternalForce { force: f, torque: t };
@@ -178,14 +215,19 @@ fn push_forces(
 }
 
 /// After the step: clear what was added, report the state.
-fn read_state(mut bodies: Query<(&mut Forces, &GlobalTransform, &rp::ReadMassProperties, &rp::Velocity)>) {
-    for (mut forces, at, mass, velocity) in &mut bodies {
+fn read_state(
+    mut bodies: Query<(Entity, &mut Forces, &GlobalTransform, &rp::ReadMassProperties, &rp::Velocity)>,
+    transforms: Query<Placed>,
+) {
+    for (body, mut forces, at, mass, velocity) in &mut bodies {
         let forces = forces.bypass_change_detection();
         forces.forces.clear();
         forces.impulses.clear();
         forces.torque = Vec3::ZERO;
         forces.torque_impulse = Vec3::ZERO;
         forces.mass = mass.get().mass;
+        // (Its `GlobalTransform` is still that of before the step.)
+        let at = place_of(body, &transforms).unwrap_or(*at);
         forces.center_of_mass = at.transform_point(mass.get().local_center_of_mass);
         forces.linear_velocity = velocity.linear;
         forces.angular_velocity = velocity.angular;
@@ -211,6 +253,6 @@ mod tests {
         IntoSystem::into_system(add_engine_components).initialize(&mut World::new());
         IntoSystem::into_system(push_forces).initialize(&mut World::new());
         IntoSystem::into_system(read_state).initialize(&mut World::new());
-        IntoSystem::into_system(follow_the_game).initialize(&mut World::new());
+        IntoSystem::into_system(follow_moved_bodies).initialize(&mut World::new());
     }
 }
