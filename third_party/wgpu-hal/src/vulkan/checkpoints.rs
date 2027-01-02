@@ -200,7 +200,18 @@ fn passes(submitted: &[Mark], reached: &[(vk::PipelineStageFlags, usize)]) -> St
         .max();
     let begun = reached.iter().filter_map(|&(_, number)| place(number)).max();
     let Some(begun) = begun else {
-        return String::from("\n  Passes: unknown, the card reached no mark that is still known.");
+        // What the driver did say, for who reads the log of a game.
+        let said = reached.iter().map(|(stage, number)| format!("{number} at {stage:?}")).collect::<Vec<_>>();
+        let (first, last) = (submitted.first(), submitted.last());
+        let range = first.zip(last).map_or((0, 0), |(first, last)| (first.number, last.number));
+        return format!(
+            "\n  Passes: unknown, the card reached no mark that is still known ({} marks: {}; kept: {} from {} to {}).",
+            said.len(),
+            said[..said.len().min(SHOWN)].join(", "),
+            submitted.len(),
+            range.0,
+            range.1
+        );
     };
     let is_done = |place: usize| done.is_some_and(|done| place <= done);
 
