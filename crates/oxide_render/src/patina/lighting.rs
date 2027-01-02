@@ -53,8 +53,25 @@ const MAX_LIGHTS: usize = 32;
 pub struct GpuLight {
     position: [f32; 4],
     direction: [f32; 4],
+    /// `w`, of a directional light: its brightest channel above the air, which says how much a
+    /// change of its colour counts (`same_light_color`). The shader does not read it.
     color: [f32; 4],
     spot: [f32; 4],
+}
+
+impl GpuLight {
+    /// A directional light of colour `above` the air, which lets `through` a share of it.
+    fn directional(to_light: Vec3, above: Vec3, through: Vec3) -> Self {
+        Self {
+            position: to_light.extend(0.0).to_array(),
+            color: (above * through).extend(above.max_element()).to_array(),
+            ..default()
+        }
+    }
+
+    fn is_dark(&self) -> bool {
+        self.color[..3].iter().all(|channel| *channel <= 0.0)
+    }
 }
 
 impl PatinaLights {
@@ -62,14 +79,15 @@ impl PatinaLights {
     /// (R06-16): number and colour of the lights, direction of the directional ones, sky. The
     /// positions of the local lights do not matter: a light that moves does not empty the whole
     /// cache. Nor does a sun that crosses the sky, at every frame: its probes follow it as they
-    /// are traced again, and the cache restarts once a degree (`same_light`).
+    /// are traced again, and the cache restarts about once a degree, a few times more while it
+    /// sets, never once it is down (`same_light`).
     pub fn same_global_light(&self, before: &PatinaLights) -> bool {
         // Not `w` of the sky: the ray limit follows the exposure, not the light.
         self.lights.len() == before.lights.len()
-            && same_color(&self.sky, &before.sky)
+            && same_color(&self.sky, &before.sky, 0.0)
             && self.lights.iter().zip(&before.lights).all(|(a, b)| match (a.position[3], b.position[3]) {
                 (0.0, 0.0) => same_light(a, b),
-                (a_kind, b_kind) => a_kind == b_kind && same_color(&a.color, &b.color),
+                (a_kind, b_kind) => a_kind == b_kind && same_light_color(a, b),
             })
     }
 }
@@ -87,7 +105,7 @@ impl SteadyLights {
     /// still for a degree at a time: the average is short enough to follow it.
     fn follow(&mut self, now: &PatinaLights) -> u32 {
         let same = self.lights.len() == now.lights.len()
-            && same_color(&self.sky, &now.sky)
+            && same_color(&self.sky, &now.sky, 0.0)
             && self.lights.iter().zip(&now.lights).all(|(before, now)| same_light(before, now));
         if same {
             self.frames = self.frames.saturating_add(1);
@@ -98,12 +116,25 @@ impl SteadyLights {
     }
 }
 
-fn same_color(a: &[f32; 4], b: &[f32; 4]) -> bool {
-    let peak = a[..3].iter().chain(&b[..3]).fold(0.0f32, |peak, v| peak.max(*v));
+/// Within 5% of the brightest channel of the two, or of `whole` where that is more.
+fn same_color(a: &[f32; 4], b: &[f32; 4], whole: f32) -> bool {
+    let peak = a[..3].iter().chain(&b[..3]).fold(whole, |peak, v| peak.max(*v));
     (0..3).all(|i| (a[i] - b[i]).abs() <= 0.05 * peak)
 }
 
+/// A directional light is measured against all it has above the air. Near the horizon the air
+/// takes away 5% of what is left every few hundredths of a degree: against that, a sun that
+/// sets would be a new light every few frames, when it has least to give.
+fn same_light_color(a: &GpuLight, b: &GpuLight) -> bool {
+    let whole = if a.position[3] == 0.0 { a.color[3].max(b.color[3]) } else { 0.0 };
+    same_color(&a.color, &b.color, whole)
+}
+
 fn same_light(a: &GpuLight, b: &GpuLight) -> bool {
+    // Where a light without light is, or where it looks, nobody sees: the sun at night.
+    if a.position[3] == b.position[3] && a.is_dark() && b.is_dark() {
+        return true;
+    }
     let xyz = |v: &[f32; 4]| Vec3::new(v[0], v[1], v[2]);
     // One degree, for directions; ten centimetres, for places.
     let one_degree = 0.99985;
@@ -112,7 +143,7 @@ fn same_light(a: &GpuLight, b: &GpuLight) -> bool {
         _ => xyz(&a.position).distance(xyz(&b.position)) <= 0.1,
     };
     let aim = a.position[3] != 2.0 || xyz(&a.direction).dot(xyz(&b.direction)) >= one_degree;
-    a.position[3] == b.position[3] && place && aim && same_color(&a.color, &b.color)
+    a.position[3] == b.position[3] && place && aim && same_light_color(a, b)
 }
 
 /// Updates of a tile that the radiosity averages over: `tiles` in the list, `per_frame` of them
@@ -238,13 +269,7 @@ fn gather_lights(
         // Towards the light: opposite to the direction the light looks in.
         let to_light = -transform.forward().as_vec3();
         let through = air.as_ref().map_or(Vec3::ONE, |air| air.reaches_the_ground(to_light, disc.unwrap_or_default().angular_size));
-        let color = linear(light.color) * light.illuminance * clouds * through;
-        lights.push(GpuLight {
-            position: [to_light.x, to_light.y, to_light.z, 0.0],
-            direction: [0.0; 4],
-            color: [color.x, color.y, color.z, 0.0],
-            spot: [0.0; 4],
-        });
+        lights.push(GpuLight::directional(to_light, linear(light.color) * light.illuminance * clouds, through));
     }
     for (light, transform, visible, layers) in &point {
         if !visible.get() || outside(layers) {
@@ -741,31 +766,67 @@ mod global_key_tests {
         assert!(!lamps.same_global_light(&base));
     }
 
-    /// A day that goes by, a hundredth of a degree a frame, in the air of the engine's sky.
     #[test]
-    fn a_sun_that_crosses_the_sky_does_not_restart_the_cache_at_every_frame() {
+    fn a_light_without_light_is_the_same_wherever_it_is() {
+        let scene = |light: GpuLight| PatinaLights { lights: vec![light], sky: [0.0; 4], exposure: 1.0 };
+        let sun = |to_light: Vec3, through: f32| scene(GpuLight::directional(to_light, Vec3::splat(100_000.0), Vec3::splat(through)));
+        let same = |a: &PatinaLights, b: &PatinaLights| {
+            let mut steady = SteadyLights::default();
+            steady.follow(a);
+            let still = steady.follow(b) > 0;
+            assert_eq!(still, b.same_global_light(a));
+            still
+        };
+        // Night, and the sun goes on under the level.
+        assert!(same(&sun(Vec3::NEG_Z, 0.0), &sun(Vec3::NEG_X, 0.0)));
+        // A sun that comes on or goes off, low as it is, is a change (from 5% of the whole up).
+        assert!(!same(&sun(Vec3::X, 0.0), &sun(Vec3::X, 0.1)));
+        assert!(!same(&sun(Vec3::X, 0.1), &scene(GpuLight::directional(Vec3::X, Vec3::ZERO, Vec3::splat(0.1)))));
+        // And so is one that has light, and is elsewhere.
+        assert!(!same(&sun(Vec3::X, 0.1), &sun(Vec3::Y, 0.1)));
+        // A dark lamp is not a dark sun.
+        let lamp = GpuLight { position: [0.0, 0.0, 1.0, 1.0], ..default() };
+        assert!(!same(&sun(Vec3::Z, 0.0), &scene(lamp)));
+    }
+
+    /// A day that goes by in the air of the engine's sky, down to the night.
+    #[test]
+    fn a_sun_that_crosses_the_sky_does_not_restart_the_light_at_every_frame() {
         let (atmosphere, medium) = (Atmosphere::earth(Handle::default()), ScatteringMedium::default());
         let air = Air::over(Vec3::ZERO, crate::axes::DOWN * atmosphere.inner_radius, &atmosphere, &medium, 40);
-        let at = |degrees: f32| {
+        // The Sky of a level also turns its sun off around the horizon; a light alone does not.
+        let at = |degrees: f32, of_the_sky: bool| {
             let to_sun = Vec3::new(degrees.to_radians().cos(), 0.0, degrees.to_radians().sin());
-            let color = air.reaches_the_ground(to_sun, SunDisk::EARTH.angular_size) * 100_000.0;
-            let sun = GpuLight { position: to_sun.extend(0.0).to_array(), color: color.extend(0.0).to_array(), ..default() };
+            let above = if of_the_sky { crate::sky::sun_visibility(to_sun) } else { 1.0 } * 100_000.0;
+            let sun = GpuLight::directional(to_sun, Vec3::splat(above), air.reaches_the_ground(to_sun, SunDisk::EARTH.angular_size));
             PatinaLights { lights: vec![sun], sky: [0.0; 4], exposure: 1.0 }
         };
-        let restarts = |from: f32, to: f32| {
-            let mut before = at(from);
-            let mut times = 0;
-            for frame in 1..=((from - to) * 100.0) as u32 {
-                let now = at(from - 0.01 * frame as f32);
+        // Restarts of the radiance cache and of the average of the radiosity, which are as many.
+        let restarts = |from: f32, to: f32, frames_per_degree: f32, of_the_sky: bool| {
+            let mut before = at(from, of_the_sky);
+            let mut steady = SteadyLights::default();
+            steady.follow(&before);
+            let (mut cache, mut average) = (0, 0);
+            for frame in 1..=((from - to) * frames_per_degree).round() as u32 {
+                let now = at(from - frame as f32 / frames_per_degree, of_the_sky);
                 if !now.same_global_light(&before) {
-                    before = now;
-                    times += 1;
+                    before = now.clone();
+                    cache += 1;
                 }
+                average += u32::from(steady.follow(&now) == 0);
             }
-            times
+            assert_eq!(cache, average);
+            cache
         };
-        // High in the sky once a degree; lower, where its colour changes sooner, a few times.
-        assert!((30..=60).contains(&restarts(60.0, 10.0)), "{}", restarts(60.0, 10.0));
-        assert!((8..=40).contains(&restarts(10.0, 2.0)), "{}", restarts(10.0, 2.0));
+        for of_the_sky in [true, false] {
+            // A day of ten minutes, and one ten times slower: as many, for the same way.
+            for frames_per_degree in [100.0, 1000.0] {
+                let times = |from, to| restarts(from, to, frames_per_degree, of_the_sky);
+                let (high, low, setting, night) = (times(60.0, 10.0), times(10.0, 2.0), times(2.0, -1.5), times(-1.5, -10.0));
+                let all = format!("{of_the_sky} {frames_per_degree}: {high} {low} {setting} {night}");
+                // Once a degree, a few more while it sets, and at night none.
+                assert!((45..=55).contains(&high) && low <= 12 && setting <= 10 && night == 0, "{all}");
+            }
+        }
     }
 }

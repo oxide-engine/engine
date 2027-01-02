@@ -711,8 +711,14 @@ screen probes (ch. 06 §2):
   (`PatinaLights::same_global_light`): the number of the lights, a color or the
   sky by 5%, the direction of a directional by a degree; not the position of
   local lights. So a sun that crosses the sky does not restart it at every
-  frame: in between, the probes follow as their turn comes. The reset frame
-  retraces up to 1024 probes.
+  frame: in between, the probes follow as their turn comes. The 5% of a
+  directional light is of what it has above the air: near the horizon the air
+  takes 5% of the rest every few hundredths of a degree, and a sunset would be
+  a new light every few frames. A light that is black on both sides is the same
+  wherever it is, so the sun under the horizon restarts nothing. From 2° down to
+  the night that is ten restarts at most, at any speed of the day; the average
+  of the radiosity (`SteadyLights`) has the same rule. The reset frame retraces
+  up to 1024 probes.
 - `PatinaSettings::radiance_cache` (default on), or
   `--oxide-patina-no-radiance-cache` for comparisons.
 

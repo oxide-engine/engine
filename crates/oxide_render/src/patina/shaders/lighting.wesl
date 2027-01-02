@@ -23,7 +23,7 @@ struct Light {
     position: vec4<f32>,
     // xyz: direction of the spot; w: range.
     direction: vec4<f32>,
-    // rgb: colour × intensity (lux for directional lights, candela for the others).
+    // rgb: colour × intensity (lux for directional lights, candela for the others); w: for the CPU.
     color: vec4<f32>,
     // x: outer cosine; y: 1 / (inner cosine − outer cosine).
     spot: vec4<f32>,
