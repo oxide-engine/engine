@@ -15,7 +15,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use bevy::asset::{AssetId, RenderAssetUsages, embedded_asset, load_embedded_asset};
+use bevy::asset::{AssetEventSystems, AssetId, RenderAssetUsages, embedded_asset, load_embedded_asset};
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::camera::visibility::{InheritedVisibility, RenderLayers};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -79,7 +79,9 @@ pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/body_shadows.wesl");
     app.init_resource::<BodyShadows>()
         .add_plugins(ExtractResourcePlugin::<BodyShadows>::default())
-        .add_systems(PostUpdate, pose_bodies.after(TransformSystems::Propagate).in_set(super::PatinaPrepares));
+        // Before the events of this frame: a model that is loaded again has its new joints in the
+        // next one, when its entities have been made anew.
+        .add_systems(PostUpdate, pose_bodies.after(TransformSystems::Propagate).before(AssetEventSystems).in_set(super::PatinaPrepares));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .add_systems(RenderStartup, init_pipelines)
@@ -97,10 +99,19 @@ struct Carried {
     limb: Limb,
 }
 
-enum Fit {
-    Waiting(Pending<Vec<Limb>>, Vec<(usize, u32)>),
-    /// Empty when the meshes have nothing to fit.
-    Ready(Vec<Carried>),
+/// The limbs that are being made, and per joint of the character a mesh that has it and its
+/// number there.
+type Coming = (Pending<Vec<Limb>>, Vec<(usize, u32)>);
+
+/// The capsules of a model.
+#[derive(Default)]
+struct Fit {
+    /// Empty until they are made the first time, and when the meshes have nothing to fit.
+    limbs: Vec<Carried>,
+    coming: Option<Coming>,
+    /// A mesh or a skin of the model has changed since they were begun. They stay until there are
+    /// new ones, so a mesh that a game writes at every frame has a shadow too.
+    old: bool,
 }
 
 /// The meshes with a skin on the same joints.
@@ -120,6 +131,21 @@ struct Followed {
     said_too_many: bool,
 }
 
+impl Followed {
+    /// A model that was imported again keeps its ids: what was fitted to it is old.
+    fn asset_changed<A: Asset>(&mut self, event: &AssetEvent<A>, part: impl Fn(&(AssetId<Mesh>, AssetId<SkinnedMeshInverseBindposes>)) -> AssetId<A>) {
+        match event {
+            AssetEvent::Modified { id } => {
+                for (model, fit) in &mut self.fits {
+                    fit.old |= model.iter().any(|ids| part(ids) == *id);
+                }
+            }
+            AssetEvent::Removed { id } => self.fits.retain(|model, _| model.iter().all(|ids| part(ids) != *id)),
+            _ => {}
+        }
+    }
+}
+
 type HasSkin = (Without<NotShadowCaster>, Without<RenderInternal>, Without<PatinaInternal>);
 type SkinOf = (Entity, &'static SkinnedMesh, &'static Mesh3d, &'static InheritedVisibility, Option<&'static RenderLayers>);
 
@@ -135,15 +161,17 @@ fn pose_bodies(
     materials: SceneMaterials,
     meshes: Res<Assets<Mesh>>,
     binds: Option<Res<Assets<SkinnedMeshInverseBindposes>>>,
-    mut events: MessageReader<AssetEvent<Mesh>>,
+    mut mesh_events: MessageReader<AssetEvent<Mesh>>,
+    mut bind_events: MessageReader<AssetEvent<SkinnedMeshInverseBindposes>>,
     mut followed: Local<Followed>,
     mut shadows: ResMut<BodyShadows>,
 ) {
     let followed = &mut *followed;
-    for event in events.read() {
-        if let AssetEvent::Removed { id } = event {
-            followed.fits.retain(|model, _| model.iter().all(|(mesh, _)| mesh != id));
-        }
+    for event in mesh_events.read() {
+        followed.asset_changed(event, |(mesh, _)| *mesh);
+    }
+    for event in bind_events.read() {
+        followed.asset_changed(event, |(_, binds)| *binds);
     }
     let strength = settings.character_shadows.clamp(0.0, 1.0);
     let eyes: Vec<(Vec3, RenderLayers)> = cameras
@@ -177,31 +205,38 @@ fn pose_bodies(
     }
 
     for fit in followed.fits.values_mut() {
-        if let Fit::Waiting(pending, owners) = fit
+        if let Some((pending, owners)) = &mut fit.coming
             && let Some(limbs) = pending.poll()
         {
             let carried = limbs.unwrap_or_default().into_iter().map(|limb| {
                 let (mesh, joint) = owners[limb.joint as usize];
                 Carried { mesh, limb: Limb { joint, ..limb } }
             });
-            *fit = Fit::Ready(carried.collect());
+            fit.limbs = carried.collect();
+            fit.coming = None;
         }
     }
-    // One new model at a time: the copy of its meshes is made in the frame.
-    if !followed.fits.values().any(|fit| matches!(fit, Fit::Waiting(..)))
+    // One model at a time: the copy of its meshes is made in the frame. First those that have no
+    // capsules yet: a mesh that changes all the time keeps nobody else waiting.
+    let (known, fits) = (&followed.characters, &followed.fits);
+    let new = known.iter().filter(|character| !fits.contains_key(&character.model));
+    let old = known.iter().filter(|character| fits.get(&character.model).is_some_and(|fit| fit.old));
+    if fits.values().all(|fit| fit.coming.is_none())
         && let Some(binds) = &binds
-        && let Some((model, fit)) = followed.characters.iter().find_map(|character| {
-            let fit = (!followed.fits.contains_key(&character.model)).then(|| start_fit(character, &skins, &parents, &meshes, binds))??;
-            Some((character.model.clone(), fit))
-        })
+        && let Some((model, coming)) =
+            new.chain(old).find_map(|character| Some((character.model.clone(), start_fit(character, &skins, &parents, &meshes, binds)?)))
     {
-        followed.fits.insert(model, fit);
+        let fit = followed.fits.entry(model).or_default();
+        if coming.is_none() {
+            fit.limbs.clear();
+        }
+        (fit.coming, fit.old) = (coming, false);
     }
 
     let mut posed = Posed::default();
     let mut found: Vec<(f32, Body)> = Vec::new();
     for character in &followed.characters {
-        let Some(Fit::Ready(limbs)) = followed.fits.get(&character.model) else { continue };
+        let Some(Fit { limbs, .. }) = followed.fits.get(&character.model) else { continue };
         let first = posed.capsules.len();
         posed.capsules.extend(limbs.iter().filter_map(|Carried { mesh, limb }| {
             let (_, skin, ..) = skins.get(*character.meshes.get(*mesh)?).ok()?;
@@ -282,14 +317,15 @@ fn characters<'a>(near: &[Entity], skin_of: impl Fn(Entity) -> Option<(&'a Skinn
         .collect()
 }
 
-/// Begins to fit the capsules of a character. `None` while its meshes are on their way.
+/// Begins to fit the capsules of a character. `None` while its meshes are on their way, nothing
+/// inside when there is nothing to fit.
 fn start_fit(
     character: &Character,
     skins: &Query<SkinOf, HasSkin>,
     parents: &Query<&ChildOf>,
     meshes: &Assets<Mesh>,
     binds: &Assets<SkinnedMeshInverseBindposes>,
-) -> Option<Fit> {
+) -> Option<Option<Coming>> {
     // The joints of the character, each with a mesh that has it and its number there.
     let mut joints: Vec<Entity> = Vec::new();
     let mut owners: Vec<(usize, u32)> = Vec::new();
@@ -311,14 +347,14 @@ fn start_fit(
     }
     if pieces.is_empty() {
         debug!("Patina: a mesh with a skin has no shadow in the indirect light, its vertices are not in memory");
-        return Some(Fit::Ready(Vec::new()));
+        return Some(None);
     }
     let above = joints.iter().map(|joint| parents.iter_ancestors(*joint).find_map(|parent| known.get(&parent).copied())).collect::<Vec<_>>();
     match background::spawn("patina-bodies", move || capsules::fit(&pieces, &above, MOST_CAPSULES)) {
-        Ok(pending) => Some(Fit::Waiting(pending, owners)),
+        Ok(pending) => Some(Some((pending, owners))),
         Err(error) => {
             warn!("Patina: no thread for the shadow of a character: {error}");
-            Some(Fit::Ready(Vec::new()))
+            Some(None)
         }
     }
 }
@@ -536,6 +572,9 @@ fn init_pipelines(mut commands: Commands, asset_server: Res<AssetServer>, pipeli
             layout: vec![layout.clone()],
             shader: shader.clone(),
             entry_point: Some(entry.into()),
+            // `shade` only raises the depths and the bits of its tile: they must begin at zero,
+            // and without this they begin with what the group before left there.
+            zero_initialize_workgroup_memory: true,
             ..default()
         })
     };
@@ -703,12 +742,12 @@ mod tests {
         assert!(bodies_of_view(&posed, &RenderLayers::layer(7), &frustum).is_none());
     }
 
-    /// A post with two joints, one above the other.
-    fn post() -> Mesh {
+    /// A post with two joints, one above the other, and four floors.
+    fn post(floor: f32) -> Mesh {
         let (mut positions, mut joints, mut indices) = (Vec::new(), Vec::new(), Vec::new());
         for level in 0..5u32 {
             for corner in [[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1f32]] {
-                positions.push([corner[0], corner[1], 0.4 * level as f32]);
+                positions.push([corner[0], corner[1], floor * level as f32]);
                 joints.push([u16::from(level > 2), 0, 0, 0]);
             }
         }
@@ -737,9 +776,10 @@ mod tests {
             .init_resource::<PatinaSettings>()
             .init_resource::<BodyShadows>()
             .add_systems(PostUpdate, pose_bodies);
-        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(post());
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(post(0.4));
         let binds = vec![Mat4::IDENTITY, Mat4::from_translation(Vec3::Z * -1.0)];
         let binds = app.world_mut().resource_mut::<Assets<SkinnedMeshInverseBindposes>>().add(SkinnedMeshInverseBindposes::from(binds));
+        let binds_id = binds.id();
         app.world_mut().spawn((Camera::default(), Patina::default(), GlobalTransform::IDENTITY));
         let lower = app.world_mut().spawn(GlobalTransform::from_xyz(5.0, 0.0, 0.0)).id();
         let upper = app.world_mut().spawn((GlobalTransform::from_xyz(5.0, 0.0, 1.0), ChildOf(lower))).id();
@@ -784,5 +824,26 @@ mod tests {
         app.world_mut().resource_mut::<PatinaSettings>().character_shadows = 1.0;
         *app.world_mut().get_mut::<GlobalTransform>(lower).unwrap() = GlobalTransform::from_xyz(500.0, 0.0, 0.0);
         assert_eq!(bodies(&mut app), 0);
+
+        // The model is imported again, under the same ids: first its mesh is twice as tall, then
+        // its joints take hold of it a metre higher. It has a shadow all the time.
+        *app.world_mut().get_mut::<GlobalTransform>(lower).unwrap() = GlobalTransform::from_xyz(5.0, 0.0, 0.0);
+        *app.world_mut().get_mut::<GlobalTransform>(upper).unwrap() = GlobalTransform::from_xyz(5.0, 0.0, 1.0);
+        let top_becomes = |app: &mut App, wanted: std::ops::Range<f32>| {
+            for _ in 0..4000 {
+                assert_eq!(bodies(app), 1);
+                if wanted.contains(&seen(app).1.z) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the capsules are still those of the old model: {}", seen(app).1);
+        };
+        top_becomes(&mut app, 1.3..1.6);
+        app.world_mut().resource_mut::<Assets<Mesh>>().insert(mesh.id(), post(0.8)).unwrap();
+        top_becomes(&mut app, 2.8..3.2);
+        let higher = vec![Mat4::from_translation(Vec3::Z * -1.0), Mat4::from_translation(Vec3::Z * -2.0)];
+        app.world_mut().resource_mut::<Assets<SkinnedMeshInverseBindposes>>().insert(binds_id, higher.into()).unwrap();
+        top_becomes(&mut app, 1.7..2.3);
     }
 }

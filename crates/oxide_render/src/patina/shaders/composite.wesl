@@ -213,12 +213,14 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     // mirrors. Not on a traced reflection, whose rays already stop at what is in the way.
     //
     // The shadow of the characters comes on top of that of the material, and not of that of the
-    // screen: where a foot stands both have found the same contact.
+    // screen: where a foot stands both have found the same contact. It counts in full on a
+    // bright surface too: a body is not a crease of the ground, with the colour of the ground,
+    // and the light between the two does not fill its shadow in.
     var past_bodies = 1.0;
     if params.flags.w == 1u {
         past_bodies = textureLoad(body_shadows, pixel, 0).r;
     }
-    var open_diffuse = occlusion * ssao_multibounce(past_bodies, base);
+    var open_diffuse = vec3(occlusion * past_bodies);
     var open_specular = specular_visible(occlusion * past_bodies, roughness, n_dot_v);
     if params.flags.y == 1u {
         let open = short_range_open(pixel, p, n, size);
