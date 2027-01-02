@@ -495,8 +495,8 @@ Differences and limits (to review):
   For us Facet will solve it, with separate instances, or an
   import step that splits large meshes.
 - **No resample** of the lighting between resolutions (R03-18/19). A card
-  keeps its old rectangle until the new one is captured, then the new one
-  waits for the relight (a few frames at 2048 tiles per frame).
+  keeps its old rectangle until the new one is captured, then the new one is
+  among the first to be lit again.
 - **Card visibility threshold at 4 texels**: the specification gives no default.
 - Card bake time: from seconds to minutes for meshes of 100,000+ triangles
   at first start; then from the cache.
@@ -534,8 +534,11 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
 - **Global SDF hit → surface cache.** The 16³ object grid built to
   compose each clipmap now stays on the GPU. At a hit the objects of the
   cell within two voxels are sampled (like the specification's object grid, §5.5).
-- **Amortized work**: 2048 tiles (1/32 of the atlas) per frame, in rotation
-  over the tiles of the captured cards. Multiple bounces from the feedback of the final
+- **Amortized work**: 2048 tiles (1/32 of the atlas) per frame. First the tiles
+  whose place in the atlas belonged to another card or to nobody, up to three
+  quarters of them, then the others in rotation. In turn with the rest a card
+  that had just come stayed without light, or with somebody else's, for up to
+  32 frames. Multiple bounces from the feedback of the final
   light (R04-23).
 
 Verification (screenshots on `patina_test`):

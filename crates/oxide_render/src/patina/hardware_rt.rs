@@ -222,6 +222,24 @@ fn raytracing_copy(mesh: &Mesh) -> Option<(Mesh, u64)> {
     Some((copy, bytes))
 }
 
+/// The copy of `entity` in the scene of the rays. It is made after the places of the frame have
+/// been worked out, so it says itself where it is: with the place of a new entity, the origin, it
+/// stood for a frame in the middle of the world. What is there went black in the reflections each
+/// time a tree came into the scene of the rays (#233).
+fn rt_proxy(entity: Entity, at: &GlobalTransform, copy: Handle<Mesh>, material: &Handle<StandardMaterial>) -> impl Bundle {
+    (
+        Name::new("Patina RT Proxy"),
+        PatinaRtProxy,
+        PatinaInternal,
+        RaytracingMesh3d(copy),
+        MeshMaterial3d(material.clone()),
+        Transform::IDENTITY,
+        *at,
+        Visibility::Inherited,
+        ChildOf(entity),
+    )
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_raytracing_meshes(
     mut commands: Commands,
@@ -236,7 +254,7 @@ fn sync_raytracing_meshes(
     mut copies: ResMut<RtMeshCopies>,
     mut status: ResMut<HardwareRtStatus>,
     sources: Query<
-        (Entity, super::sdf::MeshOf, Option<&FacetMesh3d>, &InheritedVisibility, Option<&HasRtProxy>),
+        (Entity, super::sdf::MeshOf, Option<&FacetMesh3d>, &InheritedVisibility, &GlobalTransform, Option<&HasRtProxy>),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
             Without<PatinaRtProxy>,
@@ -266,7 +284,7 @@ fn sync_raytracing_meshes(
         for (proxy, _) in &proxies {
             commands.entity(proxy).try_despawn();
         }
-        for (entity, _, _, _, proxy) in &sources {
+        for (entity, .., proxy) in &sources {
             if proxy.is_some() {
                 commands.entity(entity).try_remove::<HasRtProxy>();
             }
@@ -286,7 +304,7 @@ fn sync_raytracing_meshes(
     let mut budget = VERTICES_PER_FRAME;
     let mut pending = 0;
     let mut active_proxies = 0;
-    for (entity, mesh3d, facet, visibility, has_proxy) in &sources {
+    for (entity, mesh3d, facet, visibility, at, has_proxy) in &sources {
         let source_id = super::sdf::lit_mesh(mesh3d)
             .filter(|m| !facet_use.will_replace(m))
             .map(|m| m.id())
@@ -370,18 +388,7 @@ fn sync_raytracing_meshes(
             continue;
         }
         let Some(copy) = get_or_build(id, &mut copies, &mut meshes, &mut budget, &mut pending) else { continue };
-        let proxy = commands
-            .spawn((
-                Name::new("Patina RT Proxy"),
-                PatinaRtProxy,
-                PatinaInternal,
-                RaytracingMesh3d(copy),
-                MeshMaterial3d(material.0.clone()),
-                Transform::IDENTITY,
-                Visibility::Inherited,
-                ChildOf(entity),
-            ))
-            .id();
+        let proxy = commands.spawn(rt_proxy(entity, at, copy, &material.0)).id();
         commands.entity(entity).try_insert(HasRtProxy { proxy, source: id });
         active_proxies += 1;
     }
@@ -407,6 +414,16 @@ mod tests {
     #[test]
     fn sync_raytracing_meshes_has_no_access_conflicts() {
         IntoSystem::into_system(sync_raytracing_meshes).initialize(&mut World::new());
+    }
+
+    /// #233: in the frame it is made it is already where its object is.
+    #[test]
+    fn a_copy_for_the_rays_is_never_at_the_origin() {
+        let mut world = World::new();
+        let at = GlobalTransform::from(Transform::from_xyz(40.0, -7.0, 2.0).with_scale(Vec3::splat(3.0)));
+        let tree = world.spawn((Transform::default(), at)).id();
+        let copy = world.spawn(rt_proxy(tree, &at, Handle::default(), &Handle::default())).id();
+        assert_eq!(world.get::<GlobalTransform>(copy), Some(&at));
     }
 
     /// #191: Patina's pipelines looked for the ray tracing scene before Bevy had made it.

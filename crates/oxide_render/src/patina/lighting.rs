@@ -22,6 +22,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
 use bevy::render::{RenderApp, RenderStartup};
 use bytemuck::{Pod, Zeroable};
+use std::collections::HashSet;
 
 use super::core::units;
 use super::sdf_gpu::SdfGpu;
@@ -134,6 +135,35 @@ fn note_fresh_tiles(tiles: &[u32], place: impl Fn(u32) -> [u32; 2], owners: &mut
             fresh[at] = true;
         }
     }
+}
+
+/// The tiles to light in this frame, `most` at most, each once: first those of `waiting`, whose
+/// place still has the light of another card or none at all, and then those after `cursor` in
+/// turn. The turn of a new card would come up to 32 frames late, and until then rays found it
+/// black. One tile in four is for the turn whatever waits, so that the rest of the level
+/// goes on.
+fn tiles_of_the_frame(tiles: &[u32], most: usize, cursor: &mut usize, waiting: &mut Vec<u32>, mut is_fresh: impl FnMut(u32) -> bool) -> Vec<u32> {
+    let count = most.min(tiles.len());
+    let first = waiting.len().min(if count == tiles.len() { count } else { count - count / 4 });
+    let mut batch: Vec<u32> = waiting.drain(..first).collect();
+    let taken: HashSet<u32> = batch.iter().copied().collect();
+    // Each tile once: two updates of the same texels would race.
+    for _ in 0..tiles.len() {
+        if batch.len() == count {
+            break;
+        }
+        let tile = tiles[*cursor % tiles.len()];
+        *cursor = (*cursor + 1) % tiles.len();
+        if !taken.contains(&tile) {
+            batch.push(tile);
+        }
+    }
+    for tile in &mut batch {
+        if is_fresh(*tile) {
+            *tile |= FRESH_TILE;
+        }
+    }
+    batch
 }
 
 /// The lights of the scene and the sky, copied into the render world.
@@ -288,6 +318,8 @@ struct LightingGpu {
     /// Per place of the atlas, in tiles: whose light it holds, and whether it is to forget.
     owners: Vec<u32>,
     fresh: Vec<bool>,
+    /// The tiles to forget that have not been lit yet: the first of the next frames.
+    waiting: Vec<u32>,
     /// Parameters, lights and tiles of the frame.
     buffers: [Option<Buffer>; 3],
 }
@@ -379,6 +411,7 @@ fn init_lighting(
         steady: SteadyLights::default(),
         owners: Vec::new(),
         fresh: vec![false; (TILES_PER_SIDE * TILES_PER_SIDE) as usize],
+        waiting: Vec::new(),
         buffers: Default::default(),
     });
 }
@@ -428,24 +461,22 @@ fn light_surface_cache(
     }
     let lighting = &mut *lighting;
     let still = lighting.steady.follow(&lights);
-    // Rotating batch over the tiles of the captured cards.
+    let place = |tile: u32| {
+        let [x, y] = sdf.atlas_tile(tile);
+        (y * TILES_PER_SIDE + x) as usize
+    };
     if lighting.tiles_revision != sdf.tiles_revision {
         lighting.tiles_revision = sdf.tiles_revision;
         lighting.cursor %= sdf.tiles.len();
         note_fresh_tiles(&sdf.tiles, |tile| sdf.atlas_tile(tile), &mut lighting.owners, &mut lighting.fresh);
+        // (Made again and not added to: the cards may have other numbers.)
+        let fresh = &lighting.fresh;
+        lighting.waiting.clear();
+        lighting.waiting.extend(sdf.tiles.iter().copied().filter(|&tile| fresh[place(tile)]));
     }
-    let count = tiles_per_frame.min(sdf.tiles.len());
-    let start = lighting.cursor;
     let fresh = &mut lighting.fresh;
-    let batch: Vec<u32> = (0..count)
-        .map(|i| {
-            let tile = sdf.tiles[(start + i) % sdf.tiles.len()];
-            let [x, y] = sdf.atlas_tile(tile);
-            let forget = std::mem::take(&mut fresh[(y * TILES_PER_SIDE + x) as usize]);
-            if forget { tile | FRESH_TILE } else { tile }
-        })
-        .collect();
-    lighting.cursor = (start + count) % sdf.tiles.len();
+    let batch = tiles_of_the_frame(&sdf.tiles, tiles_per_frame, &mut lighting.cursor, &mut lighting.waiting, |tile| std::mem::take(&mut fresh[place(tile)]));
+    let count = batch.len();
     lighting.frame = lighting.frame.wrapping_add(1);
 
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
@@ -624,6 +655,36 @@ mod radiosity_tests {
         note_fresh_tiles(&[1 << 8], |_| [0, 0], &mut owners, &mut fresh);
         assert_eq!(fresh.iter().filter(|fresh| **fresh).count(), 1);
         assert!(fresh[0]);
+    }
+
+    #[test]
+    fn what_has_just_come_is_lit_first_and_every_tile_once() {
+        let tiles: Vec<u32> = (0..1000).map(|card| card << 8).collect();
+        let mut fresh = vec![false; 1000];
+        let mut waiting: Vec<u32> = (500..600).map(|card| card << 8).collect();
+        for &tile in &waiting {
+            fresh[(tile >> 8) as usize] = true;
+        }
+        let mut cursor = 0;
+        let mut frame = |waiting: &mut Vec<u32>, cursor: &mut usize, most: usize| tiles_of_the_frame(&tiles, most, cursor, waiting, |tile| std::mem::take(&mut fresh[(tile >> 8) as usize]));
+        // 64 a frame: 48 of those that wait, 16 in turn.
+        let batch = frame(&mut waiting, &mut cursor, 64);
+        assert_eq!((batch.len(), waiting.len(), cursor), (64, 52, 16));
+        assert!(batch[..48].iter().enumerate().all(|(at, tile)| *tile == ((500 + at as u32) << 8) | FRESH_TILE));
+        assert!(batch[48..].iter().all(|tile| tile & FRESH_TILE == 0));
+        frame(&mut waiting, &mut cursor, 64);
+        frame(&mut waiting, &mut cursor, 64);
+        assert!(waiting.is_empty());
+        // The turn meets a tile lit first in the same frame: once all the same.
+        let mut waiting = vec![10 << 8, 11 << 8];
+        let mut cursor = 9;
+        let batch = frame(&mut waiting, &mut cursor, 8);
+        let once: HashSet<u32> = batch.iter().map(|tile| tile & !FRESH_TILE).collect();
+        assert_eq!((batch.len(), once.len(), cursor), (8, 8, 17));
+        // A small level: everything at every frame, in whatever order.
+        let mut waiting: Vec<u32> = tiles.clone();
+        assert_eq!(frame(&mut waiting, &mut cursor, 2048).len(), 1000);
+        assert!(waiting.is_empty());
     }
 }
 
