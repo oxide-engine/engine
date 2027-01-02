@@ -36,6 +36,13 @@ The test is `a_body_under_a_turned_and_scaled_parent_falls_straight_down` in `ox
 level included. A fixed or sleeping body that is where it was when it was last written
 (`RapierRigidBodySet::still`) is now skipped.
 
+The first time there is no such place yet, and the body was written once. Under a parent its place
+goes from the world into the coordinates of the parent and back, and comes out with another last
+digit: for whoever watches the transforms it had moved. A body whose `GlobalTransform` is exactly
+where the step has it keeps the `Transform` the game gave it.
+
+The test is `a_body_that_stands_still_keeps_the_transform_the_game_gave_it` in `oxide_physics`.
+
 ### Masses of what is gone
 
 `writeback_mass_properties` looks for the body of each message, and panicked when it had been

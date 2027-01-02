@@ -1419,3 +1419,39 @@ fn only_what_stands_still_changes_the_still_world() {
     app.world_mut().despawn(pier);
     assert!(changes(&mut app, 3).iter().any(|rect| near(rect, Vec2::splat(3.0), 1.0)));
 }
+
+/// The walls of a level are where the game put them, to the last digit, also under a parent
+/// whose coordinates they would come back from with another one.
+#[test]
+fn a_body_that_stands_still_keeps_the_transform_the_game_gave_it() {
+    #[derive(Resource, Default)]
+    struct Written(usize);
+    fn count(mut written: ResMut<Written>, bodies: Query<(), (With<RigidBody>, Changed<Transform>)>) {
+        written.0 += bodies.iter().count();
+    }
+    let mut app = app();
+    app.init_resource::<Written>().add_systems(Last, count);
+    let parent = Transform::from_xyz(31.7, -12.3, 1.1).with_rotation(Quat::from_euler(EulerRot::ZYX, 0.7, 0.2, -0.4)).with_scale(Vec3::splat(1.3));
+    let parent = app.world_mut().spawn(parent).id();
+    let given = |index: usize| {
+        let index = index as f32;
+        Transform::from_xyz(index * 0.37, index * 1.13, 0.21).with_rotation(Quat::from_rotation_z(index * 0.31))
+    };
+    let shape = || Collider::Cylinder { radius: 0.3, height: 0.2 };
+    let tyres: Vec<Entity> = (0..200).map(|index| app.world_mut().spawn((RigidBody::Static, shape(), given(index), ChildOf(parent))).id()).collect();
+    app.update();
+    app.world_mut().resource_mut::<Written>().0 = 0;
+    steps(&mut app, 20);
+    assert_eq!(app.world().resource::<Written>().0, 0, "written again");
+    for (index, tyre) in tyres.iter().enumerate() {
+        assert_eq!(*app.world().get::<Transform>(*tyre).unwrap(), given(index));
+    }
+    // Moved by the game they are there, and stay.
+    app.world_mut().get_mut::<Transform>(tyres[3]).unwrap().translation.z = 2.0;
+    steps(&mut app, 20);
+    assert_eq!(app.world().get::<Transform>(tyres[3]).unwrap().translation.z, 2.0);
+    let handle = app.world().get::<rp::RapierRigidBodyHandle>(tyres[3]).unwrap().0;
+    let at = app.world().get::<GlobalTransform>(tyres[3]).unwrap().translation();
+    let mut physics = app.world_mut().query::<&rp::RapierRigidBodySet>();
+    assert!(physics.single(app.world()).unwrap().bodies.get(handle).unwrap().translation().distance(at) < 1e-3);
+}

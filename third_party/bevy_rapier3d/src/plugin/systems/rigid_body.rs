@@ -491,19 +491,22 @@ pub fn writeback_rigid_bodies(
     sim_to_render_time: Query<&SimulationToRenderTime>,
     global_transforms: Query<&GlobalTransform>,
     mut writeback: Query<
-        RigidBodyWritebackComponents,
+        (Entity, RigidBodyWritebackComponents),
         (With<RigidBody>, Without<RigidBodyDisabled>),
     >,
 ) {
     for (
-        handle,
-        link,
-        child_of,
-        transform,
-        mut interpolation,
-        mut velocity,
-        mut sleeping,
-        mut world_mass_props,
+        entity,
+        (
+            handle,
+            link,
+            child_of,
+            transform,
+            mut interpolation,
+            mut velocity,
+            mut sleeping,
+            mut world_mass_props,
+        ),
     ) in writeback.iter_mut()
     {
         let config = config
@@ -563,6 +566,14 @@ pub fn writeback_rigid_bodies(
                 //       the scale of its bevy transform.
                 interpolated_pos = interpolated_pos.with_scale(transform.scale);
 
+                // Oxide: a body that is where the game put it, and the step has not moved, keeps
+                // the transform the game gave it. Written again under a parent it comes out with
+                // another last digit, and whoever watches the transforms sees it move.
+                let given = global_transforms.get(entity).ok().filter(|global| {
+                    global.translation() == interpolated_pos.translation
+                        && global.compute_transform().rotation == interpolated_pos.rotation
+                });
+
                 // NOTE: we query the parent’s global transform here, which is a bit
                 //       unfortunate (performance-wise). An alternative would be to
                 //       deduce the parent’s global transform from the current entity’s
@@ -572,7 +583,11 @@ pub fn writeback_rigid_bodies(
                 //       propagation, which breaks our transform modification detection
                 //       that we do to detect if the user’s transform has to be written
                 //       into the rigid-body.
-                if let Some(parent_global_transform) =
+                if let Some(given) = given {
+                    rigid_body_set
+                        .last_body_transform_set
+                        .insert(handle, *given);
+                } else if let Some(parent_global_transform) =
                     child_of.and_then(|c| global_transforms.get(c.parent()).ok())
                 {
                     // We need to compute the new local transform such that:
