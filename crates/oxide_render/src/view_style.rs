@@ -63,6 +63,7 @@ impl Plugin for ViewStylePlugin {
                 (unlit_pass, wireframe_base_pass)
                     .after(main_opaque_pass_3d)
                     .before(main_transparent_pass_3d)
+                    .in_set(crate::fsr::Picture::Opaque)
                     .in_set(Core3dSystems::MainPass),
             );
     }

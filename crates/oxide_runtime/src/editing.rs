@@ -217,6 +217,9 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
                 spot_light(),
                 Transform::from_translation(transform.translation).looking_to(DOWN, FORWARD),
             ));
+            // Empty: Details shows where its picture goes.
+            #[cfg(feature = "render")]
+            entity.insert(oxide_render::light_patterns::LightPattern::default());
         }
         EntityKind::Camera => {
             entity.insert((Camera3d::default(), transform.with_rotation(LOOK_FORWARD)));
@@ -869,12 +872,38 @@ mod tests {
         assert!(world.get::<PointLight>(point).unwrap().shadow_maps_enabled);
         assert!(world.get::<SpotLight>(spot).unwrap().shadow_maps_enabled);
         assert!(world.get::<DirectionalLight>(sun).unwrap().shadow_maps_enabled);
+        // A spot has room for a picture (and the picture is saved with the level).
+        #[cfg(feature = "render")]
+        assert!(world.entity(spot).contains::<oxide_render::light_patterns::LightPattern>() && !world.entity(point).contains::<oxide_render::light_patterns::LightPattern>());
         // Reset to Default and Add Component agree with the Add menu.
         let names = ["bevy_light::point_light::PointLight", "bevy_light::spot_light::SpotLight", "bevy_light::directional_light::DirectionalLight"].map(String::from);
         let defaults = component_defaults(world, &names);
         for name in &names {
             assert_eq!(defaults.defaults[name]["shadow_maps_enabled"], serde_json::json!(true), "{name}");
         }
+    }
+
+    /// What Details, the level file and the control API call the pattern of a light.
+    #[cfg(feature = "render")]
+    #[test]
+    fn the_pattern_of_a_light_is_written_in_the_level() {
+        use bevy::reflect::TypePath;
+        use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+        use oxide_render::light_patterns::LightPattern;
+        use serde::de::DeserializeSeed;
+
+        let path = oxide_protocol::render::LIGHT_PATTERN;
+        assert_eq!(path, LightPattern::type_path());
+        assert!(crate::scene::is_authoring(path));
+        let mut registry = bevy::reflect::TypeRegistry::new();
+        registry.register::<LightPattern>();
+        let pattern = LightPattern { image: "lights/road.png".into() };
+        let value = serde_json::to_value(TypedReflectSerializer::new(&pattern, &registry)).unwrap();
+        assert_eq!(value, serde_json::json!({ "image": "lights/road.png" }));
+        let back = TypedReflectDeserializer::new(registry.get(std::any::TypeId::of::<LightPattern>()).unwrap(), &registry).deserialize(value).unwrap();
+        assert_eq!(LightPattern::from_reflect(back.as_ref()), Some(pattern));
+        // What the engine makes of it is not.
+        assert!(!crate::scene::is_authoring("bevy_light::spot_light::SpotLightTexture"));
     }
 
     fn app() -> App {

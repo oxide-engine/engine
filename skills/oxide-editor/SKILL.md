@@ -190,7 +190,8 @@ oxide editor viewport.view_mode mode=unlit          # the colours without the li
   `RenderSettings` (0.05) lifts everything the sky does not reach, evenly.
 - **Blurred or flickering detail.** The default of the templates is TSR, which draws fewer
   pixels and fills in the rest from the frames before. `r.temporal_sharpness` makes it sharper
-  or softer. To know whether it is the cause, look once with `viewport.quality anti_aliasing=off`,
+  or softer. AMD's FSR 3.1 is the other choice of that kind: `anti_aliasing: Fsr` in the
+  `RenderSettings`, `viewport.quality anti_aliasing=fsr` for the view. To know whether it is the cause, look once with `viewport.quality anti_aliasing=off`,
   then put it back with `anti_aliasing=scene`.
 - **Comparing two pictures.** Hold time with `sim.set_paused paused=true`, or the wind, the
   clouds and the exposure change between one and the other. Change one thing, wait a few

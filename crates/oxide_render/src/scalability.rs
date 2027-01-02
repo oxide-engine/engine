@@ -30,10 +30,11 @@ use oxide_cvar::{CvarAppExt, CvarHelp, CvarName, CvarRange, CvarZeroIsNoLimit};
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Resource, Default, Clone)]
 pub struct RenderScalability {
-    #[reflect(@CvarRange::new(0.0, 100.0), @CvarHelp("How much of the resolution of the window the game is drawn in, per side (25 to 100). 0 is what the antialiasing wants: 67 with TSR, 100 with the others. Below 100, with TSR or TAA, the frames before fill in the rest."))]
+    #[reflect(@CvarRange::new(0.0, 100.0), @CvarHelp("How much of the resolution of the window the game is drawn in, per side (25 to 100). 0 is what the antialiasing wants: 67 with TSR and FSR, 100 with the others. Below 100, with TSR, FSR or TAA, the frames before fill in the rest."))]
     pub screen_percentage: f32,
     #[reflect(@CvarRange::new(1.0, 12.0), @CvarHelp("With TSR or TAA, how close to a pixel a sample must fall to count for it: higher is sharper, lower is smoother. 2.3 is the wide filter of most temporal anti-aliasing."))]
     pub temporal_sharpness: f32,
+    pub fsr: FsrScalability,
     pub clouds: CloudsScalability,
     pub facet: FacetScalability,
     pub height_fog: HeightFogScalability,
@@ -56,6 +57,7 @@ impl Default for RenderScalability {
         Self {
             screen_percentage: 0.0,
             temporal_sharpness: 6.0,
+            fsr: default(),
             clouds: default(),
             facet: default(),
             height_fog: default(),
@@ -72,6 +74,20 @@ impl Default for RenderScalability {
             water: default(),
             displacement: default(),
         }
+    }
+}
+
+/// `r.fsr.*`: AMD FSR 3.1, when it is the antialiasing of a camera ([`fsr`](crate::fsr)).
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct FsrScalability {
+    #[reflect(@CvarRange::new(0.0, 4.0), @CvarHelp("With FSR, how much less the frames before count where see-through things (particles, glass, water) changed the picture: they have no motion of their own. Higher leaves less of a trail behind them, lower is steadier. 0: they are treated like the rest, and the pass that finds them does not run."))]
+    pub reactive_mask: f32,
+}
+
+impl Default for FsrScalability {
+    fn default() -> Self {
+        Self { reactive_mask: 1.0 }
     }
 }
 
@@ -571,6 +587,7 @@ mod tests {
         build(&mut app);
         let names = app.world().resource::<oxide_cvar::CvarRegistry>().names().join(" ");
         for name in [
+            "r.fsr.reactive_mask",
             "r.clouds.max_steps",
             "r.clouds.shadows",
             "r.clouds.max_distance",

@@ -39,6 +39,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "ShaderMaterial", ".shader") => &[AssetKind::Shader],
         (true, "ShaderMaterial", ".base_color_texture" | ".texture")
         | (true, "Decal", ".image" | ".normal" | ".surface")
+        | (true, "LightPattern", ".image")
         | (true, "LandscapeSpline", ".albedo" | ".normal" | ".surface")
         | (true, "Projector" | "Screen", ".image") => &[AssetKind::Texture, AssetKind::HdrTexture],
         // The files of the modules (`.definition.modules[6].0.texture`).

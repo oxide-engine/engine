@@ -5,8 +5,11 @@
 //! Windows target (build and dev dependencies and proc-macros do not
 //! end up in the executable), collects the SPDX expression of each crate and the
 //! license files the crate publishes (`LICENSE*`, `COPYING*`, `NOTICE*`…),
-//! and writes a single `THIRD_PARTY_LICENSES.txt` with the deduplicated texts. Of the crates of
-//! the engine it takes the `NOTICE*` files: what they adapt from code of others.
+//! and writes a single `THIRD_PARTY_LICENSES.txt` with the deduplicated texts.
+//!
+//! Code of others inside a crate of the engine (a shader, an algorithm) has its
+//! notice beside it, and the crate names the file in its manifest:
+//! `[package.metadata.oxide] notices = ["NOTICE.md", "src/fsr/NOTICE.txt"]`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -36,6 +39,23 @@ struct Package {
     /// `None` for local packages (path), that is the engine and the game.
     source: Option<String>,
     targets: Vec<Target>,
+    /// `null` when the manifest has none.
+    #[serde(default)]
+    metadata: Option<PackageMetadata>,
+}
+
+/// What the crates of the engine write in `[package.metadata]`.
+#[derive(Deserialize, Default)]
+struct PackageMetadata {
+    #[serde(default)]
+    oxide: OxideMetadata,
+}
+
+#[derive(Deserialize, Default)]
+struct OxideMetadata {
+    /// The notices of the code of others that is in the crate, from its folder.
+    #[serde(default)]
+    notices: Vec<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -120,7 +140,7 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
     let mut engine = Vec::new();
     let mut by_license: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // Text → crates that publish it. Many crates share the same text.
-    let mut texts: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    let mut texts = Texts::new();
 
     let mut sorted: Vec<&Package> = shipped.iter().map(|id| packages[id]).collect();
     sorted.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
@@ -128,7 +148,13 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
         let label = format!("{} {}", pkg.name, pkg.version);
         if pkg.source.is_none() {
             engine.push(format!("{label} ({})", pkg.license.as_deref().unwrap_or("license not stated")));
-            add_texts(&mut texts, &label, license_files(pkg).into_iter().filter(|file| is_notice(file)));
+            let notices = pkg.metadata.iter().flat_map(|metadata| &metadata.oxide.notices);
+            for notice in notices {
+                let path = pkg.manifest_path.with_file_name("").join(notice);
+                // A game must not go out without it.
+                let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read the notice {}", path.display()))?;
+                add_text(&mut texts, text, notice.display().to_string().replace('\\', "/"), &label);
+            }
             continue;
         }
         report.crates += 1;
@@ -150,7 +176,10 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
         if files.is_empty() {
             report.without_text.push(label.clone());
         }
-        add_texts(&mut texts, &label, files);
+        for file in files {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            add_text(&mut texts, text, file.file_name().unwrap().to_string_lossy().into_owned(), &label);
+        }
     }
     report.by_license = by_license.iter().map(|(k, v)| (k.clone(), v.len())).collect();
 
@@ -191,18 +220,12 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
     Ok((out, report))
 }
 
-/// Adds the texts that the crate `label` publishes.
-fn add_texts(texts: &mut BTreeMap<String, (String, Vec<String>)>, label: &str, files: impl IntoIterator<Item = PathBuf>) {
-    for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
-        let text = text.replace("\r\n", "\n").trim().to_owned();
-        let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        texts.entry(text).or_insert_with(|| (name, Vec::new())).1.push(label.to_owned());
-    }
-}
+/// Text of a license → its file and who publishes it.
+type Texts = BTreeMap<String, (String, Vec<String>)>;
 
-fn is_notice(file: &Path) -> bool {
-    file.file_name().is_some_and(|name| name.to_string_lossy().to_ascii_uppercase().starts_with("NOTICE"))
+fn add_text(texts: &mut Texts, text: String, file: String, user: &str) {
+    let text = text.replace("\r\n", "\n").trim().to_owned();
+    texts.entry(text).or_insert_with(|| (file, Vec::new())).1.push(user.to_owned());
 }
 
 /// The license files of a crate: `license-file` from the manifest plus those with
@@ -245,6 +268,7 @@ mod tests {
             manifest_path: PathBuf::from("Z:/does/not/exist/Cargo.toml"),
             source: source.map(Into::into),
             targets: vec![Target { kind: vec![kind.into()] }],
+            metadata: None,
         }
     }
 
@@ -281,16 +305,51 @@ mod tests {
         assert!(!text.contains("syn"));
     }
 
-    /// Code of others inside a crate of the engine: its notice goes with the game.
+    /// The renderer has code of others in it: its manifest names the notices, and they go with
+    /// every game, once each.
     #[test]
-    fn the_notices_of_the_engine_are_there() {
+    fn the_code_of_others_in_the_engine_has_its_notice() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../oxide_render/Cargo.toml");
-        let engine = Package { manifest_path: manifest, ..pkg("engine", "lib", None) };
-        let node = Node { id: "game".into(), deps: vec![dep("engine", None)] };
-        let meta = Metadata { packages: vec![pkg("game", "bin", None), engine], resolve: Resolve { nodes: vec![node] } };
-        let (text, report) = render(&meta, "game", "Game").unwrap();
+        let written = std::fs::read_to_string(&manifest).unwrap().replace("\r\n", "\n");
+        assert!(written.contains("[package.metadata.oxide]\nnotices = [\"NOTICE.md\", \"src/fsr/NOTICE.txt\"]"));
+        let game = |notices: &str| {
+            let metadata = serde_json::from_str(&format!(r#"{{ "oxide": {{ "notices": {notices} }}, "docs": {{ "rs": {{}} }} }}"#)).unwrap();
+            let render_crate = Package { manifest_path: manifest.clone(), metadata: Some(metadata), ..pkg("oxide_render", "lib", None) };
+            let node = Node { id: "game".into(), deps: vec![dep("oxide_render", None)] };
+            Metadata { packages: vec![pkg("game", "bin", None), render_crate], resolve: Resolve { nodes: vec![node] } }
+        };
+        let (text, report) = render(&game(r#"["NOTICE.md", "src/fsr/NOTICE.txt"]"#), "game", "Game").unwrap();
         assert_eq!(report.crates, 0);
-        assert!(text.contains("NOTICE.md — used by: engine 1.0.0"));
-        assert!(text.contains("Permission is hereby granted"));
+        assert!(text.contains("Advanced Micro Devices, Inc.") && text.contains("georgevibing and contributors"));
+        for once in ["\nNOTICE.md — used by: oxide_render 1.0.0", "\nsrc/fsr/NOTICE.txt — used by: oxide_render 1.0.0", "# Notices of `oxide_render`"] {
+            assert_eq!(text.matches(once).count(), 1, "{once}");
+        }
+        // A game does not go out without one that is named.
+        assert!(render(&game(r#"["src/gone/NOTICE.txt"]"#), "game", "Game").is_err());
+    }
+
+    /// A notice that no manifest names would stay out of the games without a word.
+    #[test]
+    fn every_notice_of_the_engine_is_named_by_its_crate() {
+        fn notices(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
+                if path.is_dir() {
+                    notices(&path, found);
+                } else if matches!(name.as_str(), "NOTICE" | "NOTICE.MD" | "NOTICE.TXT") {
+                    found.push(path);
+                }
+            }
+        }
+        for krate in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap().flatten() {
+            let Ok(manifest) = std::fs::read_to_string(krate.path().join("Cargo.toml")) else { continue };
+            let mut found = Vec::new();
+            notices(&krate.path(), &mut found);
+            for notice in found {
+                let named = notice.strip_prefix(krate.path()).unwrap().display().to_string().replace('\\', "/");
+                assert!(manifest.contains(&format!("\"{named}\"")), "{} does not name {named} in [package.metadata.oxide] notices", krate.path().display());
+            }
+        }
     }
 }

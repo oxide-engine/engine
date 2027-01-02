@@ -11,8 +11,9 @@
 //! - in each segment the sun comes in with its shadow (the shadow map
 //!   cascades), the Henyey-Greenstein phase and the fog attenuation between
 //!   the point and the sun, analytic too;
-//! - the clustered point and spot lights, with their shadows
-//!   (`local_lights_intensity`, 0 turns them off);
+//! - the clustered point and spot lights, with their shadows and their
+//!   pictures ([`crate::light_patterns`]; `local_lights_intensity`, 0 turns
+//!   the lights off);
 //! - the ambient light is uniform (a sky of illuminance `ambient_intensity`);
 //!   with a Sky in the level it follows the hour and the clouds ([`under_sky`]).
 //!
@@ -31,11 +32,12 @@
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::pbr::decal::clustered::RenderClusteredDecals;
 use bevy::pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer_sized};
-use bevy::render::renderer::RenderDevice;
+use bevy::render::renderer::{RenderAdapter, RenderDevice};
 use bevy::render::texture::FallbackImage;
 use bevy::render::render_resource::*;
 use bevy::render::diagnostic::RecordDiagnostics;
@@ -165,7 +167,7 @@ pub(crate) struct HeightFogShader {
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct HeightFogPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat, bool), CachedRenderPipelineId>);
+pub(crate) struct HeightFogPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat, bool, bool), CachedRenderPipelineId>);
 
 fn init_height_fog(
     mut commands: Commands,
@@ -222,6 +224,8 @@ pub(crate) fn height_fog(
     pipeline_cache: Res<PipelineCache>,
     view_keys: Res<ViewKeyCache>,
     virtual_shadows: Option<Res<crate::virtual_shadows::VirtualShadows>>,
+    light_pictures: Option<Res<RenderClusteredDecals>>,
+    adapter: Res<RenderAdapter>,
     mut ctx: RenderContext,
 ) {
     let virtual_sun = virtual_shadows.is_some_and(|shadows| shadows.has_the_sun_of(view.entity()));
@@ -231,7 +235,10 @@ pub(crate) fn height_fog(
     let view_key = MeshPipelineViewLayoutKey::from(*mesh_key);
     let multisampled = *msaa != Msaa::Off;
     let format = target.main_texture_format();
-    let id = *pipelines.0.entry((view_key, format, virtual_sun)).or_insert_with(|| {
+    // The beams of the spot lights have the shape of their pictures. The code goes in only where a
+    // light has one: in the march what never runs costs too.
+    let pictures = light_pictures.is_some_and(|pictures| pictures.has_light_textures()) && crate::light_patterns::are_drawn(ctx.render_device(), &adapter);
+    let mut pipeline_of = |pictures: bool| *pipelines.0.entry((view_key, format, virtual_sun, pictures)).or_insert_with(|| {
         let mut defs: Vec<ShaderDefVal> = vec!["SHADOW_FILTER_METHOD_HARDWARE_2X2".into()];
         if virtual_sun {
             defs.push("VIRTUAL_SUN".into());
@@ -239,10 +246,14 @@ pub(crate) fn height_fog(
         if multisampled {
             defs.push("MULTISAMPLED".into());
         }
+        if pictures {
+            defs.push("CLUSTERED_DECALS_ARE_USABLE".into());
+            defs.push("LIGHT_TEXTURES".into());
+        }
         let view_layout = shader.mesh_view_layouts.get_view_layout(view_key);
         pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("height_fog".into()),
-            layout: vec![view_layout.main_layout.clone(), shader.layouts[usize::from(multisampled)].clone()],
+            layout: vec![view_layout.main_layout.clone(), view_layout.binding_array_layout.clone(), shader.layouts[usize::from(multisampled)].clone()],
             vertex: shader.fullscreen.to_vertex_state(),
             fragment: Some(FragmentState {
                 shader: shader.shader.clone(),
@@ -265,7 +276,9 @@ pub(crate) fn height_fog(
             ..default()
         })
     });
-    let Some(pipeline) = pipeline_cache.get_render_pipeline(id) else { return };
+    // The fog does not go away while the other pipeline is made.
+    let ready = pictures.then(|| pipeline_cache.get_render_pipeline(pipeline_of(true))).flatten();
+    let Some(pipeline) = ready.or_else(|| pipeline_cache.get_render_pipeline(pipeline_of(false))) else { return };
     let Some(depth_view) = depth.attachment.depth_stencil_views().depth_only_view() else { return };
     let device = ctx.render_device().clone();
     // The cloud shadows darken the sun in the fog too (light shafts between
@@ -307,7 +320,8 @@ pub(crate) fn height_fog(
     let span = diagnostics.pass_span(&mut pass, "height_fog");
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &view_bind_group.main, &view_bind_group.main_offsets);
-    pass.set_bind_group(1, &bind_group, &[]);
+    pass.set_bind_group(1, &view_bind_group.binding_array, &[]);
+    pass.set_bind_group(2, &bind_group, &[]);
     pass.draw(0..3, 0..1);
     span.end(&mut pass);
 }
@@ -348,5 +362,6 @@ mod tests {
         world.insert_resource(bevy::render::MainWorld::default());
         let mut system = IntoSystem::into_system(extract_height_fog);
         system.initialize(&mut world);
+        IntoSystem::into_system(height_fog).initialize(&mut World::new());
     }
 }

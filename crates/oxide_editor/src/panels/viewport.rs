@@ -1011,13 +1011,14 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     use gpui_component::menu::{PopupMenu, PopupMenuItem};
     use gpui_component::Sizable;
 
-    const ANTI_ALIASING: [(&str, ViewAntiAliasing); 6] = [
+    const ANTI_ALIASING: [(&str, ViewAntiAliasing); 7] = [
         ("As in Game", ViewAntiAliasing::Scene),
         ("Off", ViewAntiAliasing::Off),
         ("FXAA", ViewAntiAliasing::Fxaa),
         ("SMAA", ViewAntiAliasing::Smaa),
         ("TAA", ViewAntiAliasing::Taa),
         ("TSR", ViewAntiAliasing::Tsr),
+        ("FSR 3.1", ViewAntiAliasing::Fsr),
     ];
     const LEVELS: [(&str, QualityLevel); 3] = [("High", QualityLevel::High), ("Medium", QualityLevel::Medium), ("Low", QualityLevel::Low)];
     type LevelField = fn(&mut ViewQuality) -> &mut QualityLevel;

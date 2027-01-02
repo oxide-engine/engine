@@ -21,7 +21,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 | `exposure` | `mode` `Manual`/`Auto`, `ev100`, range, strength (1 = every picture equally bright, 0.5 = a wood stays darker than a meadow) and speed of the automatic one; with a Sky the automatic exposure starts from the light of the day. At full strength the average of a picture ends at `settings::exposure_key`: 0.26 in the linear values of the scene under `AcesFitted`, which that curve shows as middle grey (measured on the Landscape template at full strength: the median of four views ends at code 97 to 108 of 255); under the other curves the 1.0 of Bevy's meter, which their levels were tuned with | `Exposure`, `AutoExposure` |
 | `bloom` | `enabled`, `intensity`, `low_frequency_boost`, `threshold`, `threshold_softness`, `mode` | `Bloom` |
 | `ambient_occlusion` | `enabled` (on by default), `quality`, `radius`, `thickness` | On a camera with Patina its short-range occlusion (`patina::ShortRangeOcclusion`, see [patina.md](patina.md)); on the others `ScreenSpaceAmbientOcclusion` |
-| `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa`, `Tsr` (temporal super resolution: fewer pixels, and the frames before fill in the rest) | `Fxaa`, `Smaa`, `TemporalAntiAliasing`; `Tsr` adds `view_resolution::SuperResolution` |
+| `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa`, `Tsr` (temporal super resolution: fewer pixels, and the frames before fill in the rest), `Fsr` (the same with [AMD FSR 3.1](#fsr-31)) | `Fxaa`, `Smaa`, `TemporalAntiAliasing`; `Tsr` and `Fsr` add `view_resolution::SuperResolution` |
 | `color_grading` | exposure, temperature, tint, hue, saturation; saturation, contrast, gamma, gain and lift for shadows, midtones and highlights | `ColorGrading` |
 | `sky` | `mode` `None`/`Atmosphere`, ground color, sun disk, ambient light from the sky | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
 | `fog` | `enabled`, color, color toward the sun, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
@@ -51,7 +51,7 @@ Notes:
 - Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass), nor for a camera that draws with Patina, whoever gave it (the level or `global_illumination.mode`): what its surfaces mirror already comes from Patina, and the two would add up. Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
 - The editor view in Unlit and Wireframe turns off fogs and lens effects; with lower effects quality it reduces the steps of height fog, SSR and motion blur, and in Low it turns off SSR and contact shadows.
 - **Game scalability** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limits that apply to all cameras and never change the look chosen in the scene, only the cost ceiling. By default they remove nothing. With the editor view's limits, the lowest always applies. List and usage in [console-variables.md](console-variables.md).
-  - Resolution: `r.screen_percentage` (100 = that of the window, 0 = what the antialiasing wants: 67 with TSR), see temporal upscaling below.
+  - Resolution: `r.screen_percentage` (100 = that of the window, 0 = what the antialiasing wants: 67 with TSR and FSR), see temporal upscaling below.
   - Clouds: `r.clouds.max_steps` (steps), `r.clouds.shadows` (0 = no ground shadows, the pass does not run).
   - Height fog: `r.height_fog.max_steps`.
   - Screen-space reflections: `r.ssr.enabled`.
@@ -81,7 +81,7 @@ Volumetric fog lives inside entities with `FogVolume` (a Bevy component, saved i
 `height_fog` is a fog everywhere, dense low and ever thinner going up, lit by the sun with its shadows. Between trees or columns the sun draws light rays. No boxes are needed.
 
 - **Shape**: the density at height z is `density · exp(−falloff · (z − base_height))`. Below `base_height` it grows, by at most 8 times. With `falloff` 0.2 the density halves every 3.5 m; with 0.02 every 35 m.
-- **Light**: the sun (the first `DirectionalLight`) with the cascades of its shadows, the Henyey-Greenstein phase (`anisotropy`: 0 uniform, toward 1 a halo around the sun) and the attenuation of the fog between the point and the sun. Point and spot lights enter too, with their shadows and the same phase: they are read from Bevy's clusters, so every point sees only the nearby lights. `local_lights_intensity` multiplies them (0 removes them from the fog). The sky is a uniform light of `ambient_intensity` lux, of color `ambient_color`. `color` is how much the fog scatters.
+- **Light**: the sun (the first `DirectionalLight`) with the cascades of its shadows, the Henyey-Greenstein phase (`anisotropy`: 0 uniform, toward 1 a halo around the sun) and the attenuation of the fog between the point and the sun. Point and spot lights enter too, with their shadows and the same phase: they are read from Bevy's clusters, so every point sees only the nearby lights. A spot light with a pattern lights the fog with its picture. `local_lights_intensity` multiplies them (0 removes them from the fog). The sky is a uniform light of `ambient_intensity` lux, of color `ambient_color`. `color` is how much the fog scatters.
 - **How it is drawn**: a full-screen pass after the lighting and before post-processing (`crates/oxide_render/src/height_fog.rs`). Each pixel follows its ray to the surface, or on the sky until it leaves the fog (beyond the height at which the density is below e⁻¹⁶ of the base one; a horizontal or downward ray never leaves it, and at the horizon the fog covers everything). There is no distance beyond which the fog ends: distant terrain and the horizon fade without an edge, even seen from above. The ray has two parts:
   - the march, `steps` segments up to where the sun's shadow cascades end (`maximum_distance` of the `CascadeShadowConfig`, between 128 m and 2 km; 256 m without a sun with shadows): three quarters in the first 64 m, denser near the camera, the rest to the end. Here live the spot cones, the rays between the shadows and the point lights. The starting point has per-pixel noise that changes every frame: with TAA it disappears, with SMAA a fine grain remains;
   - the tail, six segments growing in geometric progression from there to the end of the ray, without point and spot lights.
@@ -94,7 +94,7 @@ Volumetric fog lives inside entities with `FogVolume` (a Bevy component, saved i
 ### Volumetric clouds
 
 `clouds` are volumetric clouds (`crates/oxide_render/src/clouds.rs`, `clouds.wesl`, noise in `clouds_noise.rs`): a layer between `bottom_altitude` and `bottom_altitude + thickness`, on spheres concentric to the atmosphere's Earth, so at the horizon it drops like the real sky.
-- **Shape**: a tiling 128³ 3D texture, generated on the CPU in a thread the first time a scene turns clouds on (under a second); until it exists they are not drawn. The shape channel (Perlin-Worley eroded by Worley) is equalized, so `coverage` really is the fraction of cloudy sky (0.35 = scattered cumulus). A wide slice of the same noise acts as a weather map, as in Ultra Dynamic Sky: where it is cloudier the cumulus rises to the top of the layer, elsewhere it stays low and flat, and the base changes height from cloud to cloud. `shape_size`, `detail_size`, `detail_strength` (details show only in the nearer half of `distance`); the wind (`wind_direction`, `wind_speed`) moves them.
+- **Shape**: a tiling 128³ 3D texture, generated on the CPU in a thread the first time a scene turns clouds on (under a second); until it exists they are not drawn. The shape channel (Perlin-Worley eroded by Worley) is equalized, so `coverage` really is the fraction of cloudy sky (0.35 = scattered cumulus). A wide slice of the same noise acts as a weather map: where it is cloudier the cumulus rises to the top of the layer, elsewhere it stays low and flat, and the base changes height from cloud to cloud. `shape_size`, `detail_size`, `detail_strength` (details show only in the nearer half of `distance`); the wind (`wind_direction`, `wind_speed`) moves them.
 - **Light**: the first sun, passed through the transmittance of Bevy's atmosphere (clouds warm up at sunset and go out below the horizon), with the shadow of the clouds themselves (six samples toward the sun). Single scattering with the two-lobe phase (the halo around the sun and the golden edges against the sun), multiple scattering as a nearly uniform light that penetrates deeper (`multiple_scattering`: 0 makes them dark inside). The sky is a light of color `ambient_color` times `ambient_intensity` as a fraction of the sun, brighter at the top. Far away (`distance`) they fade into the sky.
 - **How it is drawn**: a full-screen pass after the lighting and before height fog, in its own texture, above the sky and the geometry farther than the clouds. In empty space the ray takes double steps and looks only at the shape; when it enters a cloud it steps back one step and goes on densely with the details. At most `steps` samples, with a different starting point every frame.
 - **Temporal accumulation**: the new frame is blended with the history (90%) reprojected by direction (clouds are kilometers away: what matters is where the camera looked, not where it stood), clamped between the minimum and maximum of the neighbors in the new frame so that no trails remain. Edges are smooth even with SMAA or without antialiasing (`cloud_resolve.wesl`). The sky is compared only with the sky (the march writes the coverage of what stands in front of it as `-1 - c`): with the leaves among its neighbours, where there is no cloud, the sky at the edge of a tree kept none and every crown had a halo under a dark cloud.
@@ -108,7 +108,7 @@ Volumetric fog lives inside entities with `FogVolume` (a Bevy component, saved i
 
 ## Level sky (`Sky`)
 
-The **Sky** entity (menu *Add → Sky*, `entity.create kind=sky`) is Ultra Dynamic Sky's actor: time of day and weather in one place (`crates/oxide_render/src/sky.rs`). One per level; if there are more, the first applies. If the scene has no `DirectionalLight`, *Add → Sky* also creates the "Sun".
+The **Sky** entity (menu *Add → Sky*, `entity.create kind=sky`) holds the sky of the level: time of day and weather in one place (`crates/oxide_render/src/sky.rs`). One per level; if there are more, the first applies. If the scene has no `DirectionalLight`, *Add → Sky* also creates the "Sun".
 
 - **Sun**: from the time (`time_of_day`, 0–24), the day of the year (`day_of_year`) and the latitude (`latitude`, the Canary Islands by default) the position of the sun is computed, with declination and hour angle. The most intense `DirectionalLight` turns there: `sun_illuminance` lux by day, fading to zero below the horizon. `north` rotates the sun's path around the level (0 = north toward +X, the sun rises at +Y).
 - **Time passing**: with `day_length_minutes` > 0 the time advances with game time (a whole day in that many real minutes). Outside Play the game is paused and the time stays still.
@@ -211,7 +211,7 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
 
 `view_resolution::ViewResolution(0.5)` draws the camera in fewer pixels and enlarges the image; picking and gizmos do not change.
 In the game `r.screen_percentage` puts it on the cameras that draw in a window (67: two thirds of the pixels per side). At 0,
-the default, the antialiasing decides: two thirds with `Tsr`, every pixel with the others.
+the default, the antialiasing decides: two thirds with `Tsr` and `Fsr`, every pixel with the others.
 
 **Temporal antialiasing and upscaling** (`temporal_upscale.rs`), what the menus call TAA and TSR. The frames that were drawn
 before smooth the edges of this one and, when the camera draws fewer pixels than the window has (`Tsr`, or `Taa` with a lower
@@ -232,7 +232,7 @@ works on a picture as large as the window:
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
 - the effects that follow and read the depth pixel by pixel (depth of field, motion blur) get it in the size of the picture
-  too, from a small pass that runs only for them: for each pixel the depth of the sample nearest to it. With Bokeh so does
+  too, from a small pass (`temporal_upscale_depth`) that runs only for them, after TSR and after FSR: for each pixel the depth of the sample nearest to it. With Bokeh so does
   the second picture the depth of field draws in. The effects are those of Bevy, unchanged, and the circle of confusion is
   measured in pixels of the picture that is blurred. A pass of yours after the upscaling finds in `ViewDepthStencilTexture`
   a depth as large as what was drawn, or as the picture with one of those effects: read it by UV;
@@ -246,10 +246,56 @@ The viewport of the editor takes the same path, while one edits and in Play: one
 are the cameras of the game that the game itself keeps on: one it has turned off (`Camera::is_active`) stays off.
 While simulating, or detached from the game, it is the camera of the editor that draws: it has the `RenderSettings` of the
 level, and nothing of what the code of the game puts on its own camera (an effect, another antialiasing). Possess the player
-to see those.
+to see those. `settings::ViewAntiAliasing` gives the viewport an antialiasing of its own, and `ViewResolution` its pixels: the
+quality menu of the viewport (`viewport.quality`) uses them. With the resolution on Automatic (0) it is drawn as the game is.
 
-`settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them: with the
-resolution on Automatic (0) the view is drawn as the game is.
+**When the camera is cut**, the history is of another place and is dropped, with TSR and with FSR. A cut of the view of the game
+([camera-rail.md](camera-rail.md)) and the middle of a fade to black say so. Any other jump is found where the picture is drawn:
+more than 5 metres from one frame to the next, and more than eight times what the camera did in the frames before, so what flies
+fast is not taken for one. Code that moves a camera less than that, to a place where everything seen is different, sets
+`TemporalAntiAliasing.reset` on it in the same frame; Bevy turns it off again.
+
+### FSR 3.1
+
+`AntiAliasing::Fsr`, "FSR 3.1" in the menus (`fsr/`), is AMD's temporal upscaling as another choice beside TSR: on every graphics
+card, with compute shaders of ours and no library of AMD's. Without the generation of frames. The notice of AMD and of the port
+it comes from is in `crates/oxide_render/src/fsr/NOTICE.txt`, with what changed, and goes in the licenses file of every packaged
+game: a crate names every such file in its manifest, `[package.metadata.oxide] notices`, and one that is missing stops the
+packaging.
+
+It stands where TSR does, for the same cameras. The pixels drawn, the picture as large as the window with its depth, the sharper
+textures and the rest of the frame are those above; `r.screen_percentage` sets the quality mode (67 is AMD's Quality, 59
+Balanced, 50 Performance, 33 Ultra Performance, 100 native antialiasing). The jitter is as long as AMD wants it, 8 frames times
+the square of the ratio.
+
+Six programs, one after the other (`fsr` in the Profiler, then `fsr_show`, which puts the picture where the frame looks for it):
+
+1. `prepare_inputs`: the motion and the depth of what is nearest around each pixel drawn, and the depth carried to where it was
+   in the frame before;
+2. `pyramids`, 3. `shading_change`: where the light changed for a reason that is not the motion;
+4. `prepare_reactivity`: how much the history of each pixel can be believed, and the locks of what is thin;
+5. `luma_instability`: where the light goes up and down with the jitter;
+6. `accumulate`: the picture of the window.
+
+What it takes from the frame:
+
+- **depth** reversed and without an end, as the engine has it, and **motion vectors** without jitter, turned around: FSR wants
+  them from now to before;
+- **exposure**: the picture is multiplied by the tone mapping only later, by what the automatic exposure finds. FSR gets the one
+  of the frame before (`fsr_exposure`, one number), and the change of the exposure of the camera. AMD's own automatic
+  exposure, which looks for it in a pyramid of the whole picture, is left out;
+- **see-through things** have neither depth nor motion. The picture is copied before they are drawn, and where they changed it
+  the history counts less: AMD's own way to make the reactive mask, without its threshold, which would flicker. Water is among
+  them. `r.fsr.reactive_mask` says how much (1: as much as the picture changed; above it the trail behind glass that moves is
+  fainter still, and water holds fewer frames; 0 skips the copy and the pass). The fogs come after and do not count;
+- **sharpening**: `sharpening` of the settings is the same algorithm as FSR's own (RCAS), so that one is left out.
+
+TSR takes its place, with a line in the log, for a camera without perspective, a picture drawn in fewer than 32 pixels a side and
+a graphics card that cannot write one-channel textures from a compute shader; and for the first moments, while the programs are
+compiled ([shader-preparation.md](shader-preparation.md): from the second start on they are ready before the level is seen).
+
+The memory is 17 bytes for each pixel of the window (TSR has 18) and 51 more for each pixel drawn: 147 MB at 2560 by 1440 and
+67 %, against 66.
 
 ## In the editor
 
@@ -259,9 +305,33 @@ resolution on Automatic (0) the view is drawn as the game is.
 - the body is the `RenderSettings` component inspector: the same field editor as Details, with undo, saved with the scene. The groups (Bloom, Height Fog, Depth Of Field…) are categories that open and close: in components with at least six groups they start closed, and a blue dot next to the name says the group is on (`enabled`). With a search the categories open on their own (`docs/rendering/editor-categorie.png`);
 - at the bottom: *+ Fog Volume*, *+ Reflection Probe*, *+ Decal*, and the list of probes with *Bake*.
 
-**Lights panel**: all the lights (type, intensity in lux or lumen, color, shadows, which one is the sky's sun); clicking a light selects it and below it you edit its `DirectionalLight`/`PointLight`/`SpotLight` and the cascades. *+ Directional*, *+ Point*, *+ Spot* add them.
+**Lights panel**: all the lights (type, intensity in lux or lumen, color, shadows, which one is the sky's sun); clicking a light selects it and below it you edit its `DirectionalLight`/`PointLight`/`SpotLight`, the cascades and the pattern of a spot. *+ Directional*, *+ Point*, *+ Spot* add them.
 
 **Lights cast shadows by default**: a directional, point or spot light made in the editor (Add menu, the Lights panel, `entity.create`, Add Component) has `shadow_maps_enabled` on, and Reset to Default goes back to on (`oxide_runtime::editing::{point_light, spot_light, directional_light}`). Bevy's own default is off, so lights spawned from game code keep it off unless they ask for it, and level files keep the value they were saved with. Cost: a point light's shadow is a cube map, six shadow passes of `r.shadows.point_map_size` per light; a spot light is one pass, the sun is its cascades at every frame. Turn shadows off on small fill lights in a scene with many of them.
+
+### Patterns in spot lights
+
+A spot light can have a picture in front of its lamp: the shape of a headlight on the road, a window, a gobo, leaves. It is the `LightPattern` component (`crates/oxide_render/src/light_patterns.rs`), with one field:
+
+- `image`: a texture of the Content (`lights/road.png` loads `lights/road.ktx2`, the imported one). White lets the light through, black stops it; only the red channel is read, so the picture is in black and white and the colour is the light's. Empty = the whole cone. It must be a flat picture: with the cubemap of a reflection probe, or a texture the graphics card does not filter, the light is a plain one and the log says so.
+
+The picture fills the cone exactly: its sides touch the circle of `outer_angle`, whatever the angle, and its corners are never seen. It is seen as from the lamp, with the local +Y of the light at the top (a light that looks forward has it up). `inner_angle` and `outer_angle` still fade the edge: for a picture with edges of its own (a window) bring `inner_angle` close to `outer_angle`. To dim the light without changing its shape there is `intensity`.
+
+| | |
+|---|---|
+| Details, Lights panel | a spot light made in the editor has the component with no picture; on another one, Add Component → Light Pattern. The field chooses among the textures of the project |
+| Level file | `"oxide_render::light_patterns::LightPattern": (image: "lights/road.png")` |
+| Control API | `component.add` with `component: "oxide_render::light_patterns::LightPattern"` where the light does not have it, then `entity.set_field` with the same `component`, `path: ".image"` and `value: "lights/road.png"` |
+| Rust | `LightPattern { image: "lights/road.png".into() }` next to the `SpotLight`; or Bevy's `SpotLightTexture` with any image, also one the game draws (a video, a camera) |
+| Tarsia | in a `spawn`, like the fields of any component of Rust: `LightPattern.image: "lights/road.png"` ([tarsia.md](tarsia.md)); a script does not change it afterwards, nor those of the others |
+
+**Who sees it.** Every surface lit by Bevy's lighting, which is all of them: ordinary meshes and materials, Facet (it writes the G-buffer and the deferred lighting does the rest), terrain, foliage, water. The shadow of the light multiplies it. A picture with mips (an imported texture has them) is read at the one that fits the pixel, so it does not glitter from far away. Height fog too: the beam has the shape of the picture. And Patina: the light of the surface cache is multiplied by a copy of 64×64 texels of the picture, so what bounces off the road is the light that gets there. A picture imported again and a video change the copy too: a picture that changes after a while of standing still starts the average of the bounced light again, the frames of a video go into it.
+
+**Who does not.** Lit particles and Bevy's fog volumes take the whole cone, as if there were no picture. So does the whole scene, Patina included, where the graphics card or the system has no arrays of textures: in a browser, and on the old cards where reflection probes are one at a time. There a light with a pattern is a plain spot light, brighter than the picture would make it.
+
+**Cost.** Without a picture in the scene, one comparison for each spot light that reaches a pixel, and three bindings more in each view (a buffer, a small array of textures, a sampler); no shader variants. With one, a texture read for each light with a picture. The fog takes the code only while a light has a picture. At most 64 different pictures at a time (8 where the device cannot leave an array half empty); the lights beyond stay plain, with a warning in the log.
+
+Bevy's `PointLightTexture` and `DirectionalLightTexture` work too from Rust, on surfaces only: the fog and Patina do not see them, and neither has a field in the editor.
 
 ### The lamps at rest
 

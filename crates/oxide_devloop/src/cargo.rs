@@ -534,17 +534,23 @@ pub struct Meter {
     ready: u32,
 }
 
+/// What the bar of cargo counts, done and in all:
+/// `Building [=====>      ] 120/480: bevy_pbr` → (120, 480).
+pub fn units(line: &str) -> Option<(u32, u32)> {
+    let (_, counts) = line.trim_start().strip_prefix("Building [")?.split_once("] ")?;
+    let (done, rest) = counts.split_once('/')?;
+    let total = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    (total > 0).then_some((done.trim().parse().ok()?, total))
+}
+
 /// How long cargo takes to tick off the packages already ready.
 const READY: Duration = Duration::from_millis(1500);
 
 impl Meter {
     /// `Building [=====>      ] 120/480: bevy_pbr` → 25, with nothing ready.
     pub fn read(&mut self, line: &str) -> Option<u8> {
-        let (_, counts) = line.trim_start().strip_prefix("Building [")?.split_once("] ")?;
-        let (done, rest) = counts.split_once('/')?;
-        let total: u32 = rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
-        let done: u32 = done.trim().parse().ok()?;
-        (total > 0).then(|| self.advance(done, total, Instant::now()))
+        let (done, total) = units(line)?;
+        Some(self.advance(done, total, Instant::now()))
     }
 
     fn advance(&mut self, done: u32, total: u32, now: Instant) -> u8 {

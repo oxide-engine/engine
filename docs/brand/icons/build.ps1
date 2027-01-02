@@ -74,6 +74,14 @@ function Icon-light-spot {
     $c = Minus @($cone[0], $inner[0])
     Unite @($housing[0], $c) | Out-Null
 }
+function Icon-light-pattern {
+    # The same lamp, and the light of a window with four panes.
+    $housing = Shapes @((Box 22 4 20 12 4))
+    $cone = Shapes @((Path 'M25 20 L39 20 L58 58 L6 58 Z'))
+    $bars = Shapes @((Strip 32 16 32 62 5), (Strip 2 40 62 40 5))
+    $c = Minus (@($cone[0]) + $bars)
+    Unite @($housing[0], $c) | Out-Null
+}
 function Icon-mesh {
     $hex = Shapes @((Poly 32 32 28 6 0))
     # The Y that separates the three faces of the cube, from the centre towards three vertices.
@@ -177,7 +185,7 @@ function Icon-material-function {
     Unite (@($f) + $parts) | Out-Null
 }
 
-$icons = 'camera', 'light-point', 'light-directional', 'light-spot', 'mesh', 'scene', 'group', 'empty',
+$icons = 'camera', 'light-point', 'light-directional', 'light-spot', 'light-pattern', 'mesh', 'scene', 'group', 'empty',
 'particles', 'audio', 'decal', 'probe', 'fog', 'render-settings',
 'material', 'material-instance', 'material-function'
 . "$here\icons-ui.ps1"

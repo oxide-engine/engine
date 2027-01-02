@@ -147,6 +147,13 @@ cargo --config "patch.crates-io.wgpu-hal.path='../wgpu-hal'" test --offline --li
 
 `Cargo.lock` is only to have the versions of the engine: do not commit it.
 
+## A texture that is loaded again
+
+`src/texture/gpu_image.rs`. An image that changes and keeps its size and format is written in the
+texture it has. Bevy writes the first mip alone: a texture imported again with the editor open
+showed the new picture from near and the old one from far away. Now every mip and every layer is
+written, in the order of the file (`texture_parts`).
+
 ## In a browser
 
 A browser gives the program one thread, that cannot wait, and WebGPU in the place of Vulkan.

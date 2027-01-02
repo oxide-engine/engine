@@ -523,6 +523,12 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
   - Bevy's directional, point and spot lights, with Bevy's units (lux;
     lumen → candela) and the range window. The sun is the one the ground gets
     (see below);
+  - the picture of a spot light (`LightPattern`, see [rendering.md](rendering.md)),
+    from a copy of 64×64 texels, an average of it (`patina/light_pictures.rs`).
+    The copy is drawn again when the picture changes, also in the same texture (a file
+    imported again, a video). A new picture, or one that changes after standing still for
+    `RADIOSITY_MOST_UPDATES` frames, starts the average of the radiosity and the radiance
+    cache again; the frames of a video do not;
   - shadows traced on the global SDF, origin offset along normal and light as
     R04-12, bias of one voxel of the finest clipmap. No shadow maps
     (R04-11).
@@ -591,7 +597,7 @@ Differences from the specification and limits:
   (cliffs) patches of blocky self-shadowing remain. The SDF meshes would give more precise shadows
   near surfaces.
 - **No tile shadow mask** or 2×2 optimizations (R04-10, R04-13); no
-  light function, IES or rect light.
+  IES or rect light; of the pictures of the lights, only those of the spots.
 - **No dithering** of low-precision writes (R04-22).
 - **No resample** of the light when a card changes resolution (R04-24):
   the card restarts from zero.
@@ -1183,7 +1189,7 @@ Patina's scene is made of meshes that keep the shape they were modelled with. A 
 
 Limits: a mesh whose vertices are only on the GPU cannot be fitted; a big hollow thing with a skin (a house with skinned doors) is filled by its capsules; fingers and swords leave no outline; the light of lamps without shadow maps is not touched; the fog and the translucent materials do not see these shadows.
 
-The fit and the closed form are adapted from code under the MIT license: see `crates/oxide_render/NOTICE.md`, which `oxide-package` puts among the licenses of a game.
+The fit and the closed form are adapted from code under the MIT license: see `crates/oxide_render/NOTICE.md`, which the manifest of the crate names and `oxide-package` puts among the licenses of a game.
 
 ## Facet models and foliage (issue #25)
 

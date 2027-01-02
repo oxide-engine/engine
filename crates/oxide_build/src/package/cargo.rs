@@ -27,7 +27,6 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use oxide_devloop::cargo::Meter;
 use serde::{Deserialize, Serialize};
 
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
@@ -174,8 +173,8 @@ pub struct BuildOutput {
 pub enum CargoOutput {
     /// A line (`Compiling ...`).
     Line(String),
-    /// How much is done, from 0 to 100.
-    Percent(u8),
+    /// What cargo counts, those that were ready included. When one is left it is the program.
+    Units { done: u32, total: u32 },
 }
 
 pub struct BuildRequest<'a> {
@@ -265,10 +264,9 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     if let Some(stderr) = child.stderr.take() {
         let sender = sender.clone();
         std::thread::spawn(move || {
-            let mut meter = Meter::default();
             // The bar rewrites itself with `\r`, without a newline.
             for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
-                for output in String::from_utf8_lossy(&part).split('\n').filter_map(|line| parse_cargo(line, &mut meter)) {
+                for output in String::from_utf8_lossy(&part).split('\n').filter_map(parse_cargo) {
                     if sender.send(Output::Cargo(output)).is_err() {
                         return;
                     }
@@ -361,7 +359,7 @@ enum Output {
 }
 
 /// A cargo line, without the codes with which the bar erases itself.
-fn parse_cargo(line: &str, meter: &mut Meter) -> Option<CargoOutput> {
+fn parse_cargo(line: &str) -> Option<CargoOutput> {
     let mut text = String::with_capacity(line.len());
     let mut chars = line.chars();
     while let Some(c) = chars.next() {
@@ -373,7 +371,7 @@ fn parse_cargo(line: &str, meter: &mut Meter) -> Option<CargoOutput> {
     }
     let text = text.trim_end();
     if text.trim_start().starts_with("Building [") {
-        return meter.read(text).map(CargoOutput::Percent);
+        return oxide_devloop::cargo::units(text).map(|(done, total)| CargoOutput::Units { done, total });
     }
     (!text.trim().is_empty()).then(|| CargoOutput::Line(text.to_owned()))
 }
@@ -410,10 +408,9 @@ mod tests {
 
     #[test]
     fn cargo_progress() {
-        let mut meter = Meter::default();
-        let mut parse_cargo = |line| super::parse_cargo(line, &mut meter);
         assert_eq!(parse_cargo("\u{1b}[K   Compiling bevy_pbr v0.20.1"), Some(CargoOutput::Line("   Compiling bevy_pbr v0.20.1".into())));
-        assert_eq!(parse_cargo("    Building [=====>      ] 120/480: bevy_pbr"), Some(CargoOutput::Percent(0)));
+        assert_eq!(parse_cargo("    Building [=====>      ] 120/480: bevy_pbr"), Some(CargoOutput::Units { done: 120, total: 480 }));
+        assert_eq!(parse_cargo("    Building [=======================> ] 594/595: game(bin)"), Some(CargoOutput::Units { done: 594, total: 595 }));
         assert_eq!(parse_cargo("  \u{1b}[K "), None);
     }
 

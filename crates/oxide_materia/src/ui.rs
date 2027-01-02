@@ -340,6 +340,10 @@ pub fn pretty_name(name: &str) -> String {
     if let "Fxaa" | "Smaa" | "Taa" | "Tsr" = name {
         return name.to_uppercase();
     }
+    // The antialiasing of AMD: the version says which one.
+    if name == "Fsr" {
+        return "FSR 3.1".to_owned();
+    }
     let (base, generic) = match name.find('<') {
         Some(at) => name.split_at(at),
         None => (name, ""),
@@ -556,6 +560,7 @@ mod tests {
         assert_eq!(pretty_name("translation"), "Translation");
         assert_eq!(pretty_name("AiSenses"), "AI Senses");
         assert_eq!(pretty_name("Aim"), "Aim");
+        assert_eq!([pretty_name("Tsr"), pretty_name("Fsr")], ["TSR", "FSR 3.1"]);
         assert_eq!(pretty_name("0"), "0");
         assert_eq!(pretty_name("MeshMaterial3d<bevy_pbr::StandardMaterial>"), "Mesh Material3d<bevy_pbr::StandardMaterial>");
     }

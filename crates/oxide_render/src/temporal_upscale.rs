@@ -11,8 +11,11 @@
 //!
 //! An effect that comes after and reads the depth pixel by pixel would look in the wrong place,
 //! and one that draws in a texture of its own next to the picture would have it too small:
-//! with the picture, both are replaced too ([`OutputReads`]). So the effects of Bevy stay as
+//! with the picture, both are replaced too ([`enlarge_reads`]). So the effects of Bevy stay as
 //! they are, and measure in pixels of the picture they work on.
+//!
+//! [`fsr`](crate::fsr) puts the frames together in the place of [`temporal_upscale`] on the
+//! cameras that want it. All the rest of this file is for both.
 //!
 //! It needs the camera to fill its target and to be the only one that draws the world there.
 //! The 2D cameras over it (an interface, a menu) do not count: they draw in all the pixels of
@@ -42,6 +45,8 @@ use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget, pre
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 
+use crate::fsr::FsrReady;
+
 pub struct TemporalUpscalePlugin;
 
 impl Plugin for TemporalUpscalePlugin {
@@ -65,7 +70,11 @@ impl Plugin for TemporalUpscalePlugin {
                     (prepare_history, prepare_reads).in_set(RenderSystems::PrepareResources),
                 ),
             )
-            .add_systems(Core3d, temporal_upscale.after(temporal_anti_alias).in_set(Core3dSystems::EarlyPostProcess));
+            .add_systems(
+                Core3d,
+                // FSR runs before `temporal_upscale`: who made the picture larger has done so here.
+                (temporal_upscale.after(temporal_anti_alias), enlarge_reads).chain().in_set(Core3dSystems::EarlyPostProcess),
+            );
     }
 }
 
@@ -78,6 +87,42 @@ pub(crate) struct TemporalUpscale {
     pub frame: u32,
     /// The frames before are of something else.
     pub reset: bool,
+    /// FSR puts the frames together ([`crate::fsr`]), and not the pass of this file.
+    pub fsr: bool,
+    pub stand: Stand,
+}
+
+/// Where a camera was in the last frame, to know a cut that nobody told of: a player put
+/// somewhere else, a camera of the editor sent to another place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Stand {
+    at: Vec3,
+    /// How far it goes in a frame, in metres. It is forgotten over some frames: a camera that
+    /// moves only at the steps of the physics stands still between them. So a second cut in the
+    /// five frames after one is taken for a run.
+    pace: f32,
+}
+
+impl Stand {
+    /// A step shorter than this is never a cut, in metres: most of what is seen stays in sight.
+    const CUT: f32 = 5.0;
+    /// Nor is one that is less than this many times as long as those before it: something fast
+    /// goes on, or the frame was a slow one.
+    const TIMES: f32 = 8.0;
+    /// What is left of the pace after a frame.
+    const KEPT: f32 = 0.7;
+
+    pub fn new(at: Vec3) -> Self {
+        Self { at, pace: 0.0 }
+    }
+
+    /// The stand of this frame, and whether the camera was cut to it. A turn is not looked at:
+    /// what comes into the picture has no history to read, and the rest is followed exactly.
+    pub fn step(self, at: Vec3) -> (Self, bool) {
+        let step = self.at.distance(at);
+        let cut = step > Self::CUT && step > self.pace * Self::TIMES;
+        (Self { at, pace: step.max(self.pace * Self::KEPT) }, cut)
+    }
 }
 
 /// The picture as large as the window.
@@ -111,7 +156,7 @@ struct OutputReads {
 }
 
 #[derive(Component)]
-struct UpscaleHistory {
+pub(crate) struct UpscaleHistory {
     write: CachedTexture,
     read: CachedTexture,
     /// Where something thinner than a pixel was seen (`held` in the shader).
@@ -124,16 +169,39 @@ struct UpscaleHistory {
 /// longer it takes to pass over each pixel of the window.
 pub(crate) fn jitter(frame: u32, scale: f32) -> Vec2 {
     let length = (8.0 / (scale * scale)).ceil().clamp(8.0, 64.0) as u32;
-    let halton = |base: u32| {
-        let (mut index, mut fraction, mut value) = (frame % length + 1, 1.0, 0.0);
+    halton(frame % length + 1) - 0.5
+}
+
+/// A point of the sequence of Halton in bases 2 and 3, from 1 on.
+pub(crate) fn halton(index: u32) -> Vec2 {
+    let of = |base: u32| {
+        let (mut index, mut fraction, mut value) = (index, 1.0, 0.0);
         while index > 0 {
             fraction /= base as f32;
             value += fraction * (index % base) as f32;
             index /= base;
         }
-        value - 0.5
+        value
     };
-    Vec2::new(halton(2), halton(3))
+    Vec2::new(of(2), of(3))
+}
+
+/// Puts the picture as large as the window in the place of the one the scene was drawn in, and
+/// gives that one back: who comes after works on the large one. Drawn as large as the window,
+/// there is only one.
+pub(crate) fn enlarge_target(
+    target: &mut ViewTarget,
+    extracted: &mut ExtractedView,
+    output: Option<&OutputTarget>,
+    size: UVec2,
+) -> Option<TextureView> {
+    output.map(|output| {
+        let drawn = target.main_texture_view().clone();
+        *target = output.0.clone();
+        // Who comes after measures the picture with this (automatic exposure).
+        extracted.viewport = UVec4::from((UVec2::ZERO, size));
+        drawn
+    })
 }
 
 type Sized = (Entity, &'static mut ExtractedCamera, Option<&'static TemporalUpscale>, Option<&'static DrawsOnTop>);
@@ -214,6 +282,11 @@ fn prepare_history(
     cameras: Query<(Entity, &TemporalUpscale)>,
 ) {
     for (entity, upscale) in &cameras {
+        if upscale.fsr {
+            // It has a history of its own; without this one the pass here does nothing.
+            commands.entity(entity).remove::<UpscaleHistory>();
+            continue;
+        }
         let mut texture = |label, format| {
             cache.get(
                 &device,
@@ -279,7 +352,7 @@ fn prepare_reads(mut commands: Commands, mut cache: ResMut<TextureCache>, device
 const HISTORY_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const HELD_FORMAT: TextureFormat = TextureFormat::R8Unorm;
 
-/// `Params` in `temporal_upscale.wesl` and in `temporal_upscale_depth.wesl`.
+/// `Params` in `temporal_upscale.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuParams {
@@ -300,14 +373,14 @@ const FALLOFF: f32 = 6.0;
 
 /// `r.temporal_sharpness`, for the renderer.
 #[derive(Resource)]
-struct Falloff(f32);
+pub(crate) struct Falloff(f32);
 
 fn extract_falloff(scalability: bevy::render::Extract<Option<Res<crate::scalability::RenderScalability>>>, mut commands: Commands) {
     commands.insert_resource(Falloff(scalability.as_ref().map_or(FALLOFF, |s| s.temporal_sharpness)));
 }
 
 #[derive(Resource)]
-struct UpscaleShader {
+pub(crate) struct UpscaleShader {
     layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
     shader: Handle<Shader>,
@@ -317,36 +390,55 @@ struct UpscaleShader {
 }
 
 #[derive(Resource, Default)]
-struct UpscalePipelines {
+pub(crate) struct UpscalePipelines {
     picture: HashMap<TextureFormat, CachedRenderPipelineId>,
     depth: Option<CachedRenderPipelineId>,
 }
 
 impl UpscalePipelines {
-    /// The one of the picture, in this format, and the one of the depth. They are asked for
-    /// together, so that an effect turned on later does not wait for the second.
-    fn of(&mut self, shader: &UpscaleShader, cache: &PipelineCache, format: TextureFormat) -> [CachedRenderPipelineId; 2] {
-        let picture = *self.picture.entry(format).or_insert_with(|| cache.queue_render_pipeline(picture_pipeline(shader, format)));
-        let depth = *self.depth.get_or_insert_with(|| cache.queue_render_pipeline(depth_pipeline(shader)));
-        [picture, depth]
+    /// That of TSR, for a picture of this format.
+    fn picture(&mut self, shader: &UpscaleShader, cache: &PipelineCache, format: TextureFormat) -> CachedRenderPipelineId {
+        *self.picture.entry(format).or_insert_with(|| cache.queue_render_pipeline(picture_pipeline(shader, format)))
+    }
+
+    /// That of the depth, which TSR and FSR share ([`enlarge_reads`]). Nobody makes the picture
+    /// larger before it is there, so an effect turned on later does not wait for it.
+    fn depth(&mut self, shader: &UpscaleShader, cache: &PipelineCache) -> CachedRenderPipelineId {
+        *self.depth.get_or_insert_with(|| cache.queue_render_pipeline(depth_pipeline(shader)))
     }
 }
 
-/// Whether the picture of a camera can be upscaled in this frame. Who draws on top of it
-/// draws in the large picture: it must be there.
+/// Whether what makes the picture of a camera larger can run in this frame.
 #[derive(SystemParam)]
 pub(crate) struct UpscaleReady<'w> {
     shader: Option<Res<'w, UpscaleShader>>,
     pipelines: Option<ResMut<'w, UpscalePipelines>>,
     cache: Option<Res<'w, PipelineCache>>,
+    fsr: Option<Res<'w, FsrReady>>,
 }
 
 impl UpscaleReady<'_> {
-    pub fn ready(&mut self, format: TextureFormat) -> bool {
+    /// The pass of this file, and that of the depth.
+    pub fn tsr(&mut self, format: TextureFormat) -> bool {
+        // Both are asked for at once.
+        let depth = self.depth();
+        self.compiled(|pipelines, shader, cache| pipelines.picture(shader, cache, format)) && depth
+    }
+
+    /// The programs of FSR, and the pass of the depth.
+    pub fn fsr(&mut self, format: TextureFormat) -> bool {
+        self.fsr.as_ref().is_some_and(|fsr| fsr.has(format)) && self.depth()
+    }
+
+    fn depth(&mut self) -> bool {
+        self.compiled(UpscalePipelines::depth)
+    }
+
+    fn compiled(&mut self, pipeline: impl FnOnce(&mut UpscalePipelines, &UpscaleShader, &PipelineCache) -> CachedRenderPipelineId) -> bool {
         // Nothing to wait for where nothing is drawn.
         let Some(cache) = &self.cache else { return true };
         let (Some(shader), Some(pipelines)) = (&self.shader, &mut self.pipelines) else { return false };
-        pipelines.of(shader, cache, format).into_iter().all(|pipeline| cache.get_render_pipeline(pipeline).is_some())
+        cache.get_render_pipeline(pipeline(pipelines, shader, cache)).is_some()
     }
 }
 
@@ -416,8 +508,7 @@ fn depth_pipeline(shader: &UpscaleShader) -> RenderPipelineDescriptor {
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn temporal_upscale(
+pub(crate) fn temporal_upscale(
     view: ViewQuery<(
         &mut ViewTarget,
         &mut ExtractedView,
@@ -427,9 +518,6 @@ fn temporal_upscale(
         &ExtractedCamera,
         &ViewPrepassTextures,
         Option<&TemporalJitter>,
-        Option<&OutputReads>,
-        Option<&mut ViewDepthStencilTexture>,
-        Option<&mut AuxiliaryDepthOfFieldTexture>,
     )>,
     shader: Option<Res<UpscaleShader>>,
     falloff: Option<Res<Falloff>>,
@@ -437,27 +525,13 @@ fn temporal_upscale(
     cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
-    let (mut target, mut extracted, output, history, upscale, camera, prepass, jitter, reads, drawn_depth, second_picture) =
-        view.into_inner();
+    let (mut target, mut extracted, output, history, upscale, camera, prepass, jitter) = view.into_inner();
     let (Some(shader), Some(motion), Some(depth)) = (shader, &prepass.motion_vectors, &prepass.depth) else { return };
-    let [id, depth_id] = pipelines.of(&shader, &cache, target.main_texture_format());
-    // Until the shader is ready the picture stays small, and is enlarged at the end.
-    let Some(pipeline) = cache.get_render_pipeline(id) else { return };
-    let reads = match reads.filter(|_| output.is_some()) {
-        Some(reads) => {
-            let (Some(pipeline), Some(drawn_depth)) = (cache.get_render_pipeline(depth_id), drawn_depth) else { return };
-            Some((reads, pipeline, drawn_depth))
-        }
-        None => None,
-    };
+    let ids = [pipelines.picture(&shader, &cache, target.main_texture_format()), pipelines.depth(&shader, &cache)];
+    // Until the shaders are ready the picture stays small, and is enlarged at the end.
+    let [Some(pipeline), Some(_)] = ids.map(|id| cache.get_render_pipeline(id)) else { return };
 
-    let small = output.map(|output| {
-        let drawn = target.main_texture_view().clone();
-        *target = output.0.clone();
-        // Who comes after measures the picture with this (automatic exposure).
-        extracted.viewport = UVec4::from((UVec2::ZERO, upscale.output));
-        drawn
-    });
+    let small = enlarge_target(&mut target, &mut extracted, output, upscale.output);
     let post = target.post_process_write();
     let drawn = small.as_ref().unwrap_or(post.source);
 
@@ -503,19 +577,52 @@ fn temporal_upscale(
     pass.set_bind_group(0, &bind_group, &[]);
     pass.draw(0..3, 0..1);
     span.end(&mut pass);
-    drop(pass);
+}
 
-    let Some((reads, pipeline, mut drawn_depth)) = reads else { return };
+/// Once the picture is the large one, whoever made it so (TSR here, FSR in [`crate::fsr`]), the
+/// depth and the second picture of the depth of field are as large as it, for the effects that
+/// want them.
+#[allow(clippy::type_complexity)]
+fn enlarge_reads(
+    view: ViewQuery<(
+        &ViewTarget,
+        &OutputReads,
+        &ViewPrepassTextures,
+        Option<&TemporalJitter>,
+        &mut ViewDepthStencilTexture,
+        Option<&mut AuxiliaryDepthOfFieldTexture>,
+    )>,
+    shader: Option<Res<UpscaleShader>>,
+    mut pipelines: ResMut<UpscalePipelines>,
+    cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let (target, reads, prepass, jitter, mut drawn_depth, second_picture) = view.into_inner();
+    // The picture stayed small, and so does the rest.
+    if target.main_texture().size() != reads.depth.texture.size() {
+        return;
+    }
+    let (Some(shader), Some(depth)) = (shader, &prepass.depth) else { return };
+    let Some(pipeline) = cache.get_render_pipeline(pipelines.depth(&shader, &cache)) else { return };
     let of_the_view = drawn_depth.attachment.depth_stencil_views().depth_only_view();
     let source = match of_the_view {
         Some(view) if drawn_depth.texture().usage().contains(TextureUsages::TEXTURE_BINDING) => view,
         _ => &depth.texture.default_view,
     };
+    let device = ctx.render_device().clone();
+    let jitter = jitter.map_or(Vec2::ZERO, |jitter| jitter.offset);
+    let params = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("temporal_upscale_depth_params"),
+        contents: bytemuck::bytes_of(&jitter.extend(0.0).extend(0.0)),
+        usage: BufferUsages::UNIFORM,
+    });
     let bind_group = device.create_bind_group(
         "temporal_upscale_depth",
         &cache.get_bind_group_layout(&shader.depth_layout),
         &BindGroupEntries::sequential((source, params.as_entire_binding())),
     );
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("temporal_upscale_depth"),
         color_attachments: &[],
@@ -554,6 +661,34 @@ mod tests {
         IntoSystem::into_system(prepare_reads).initialize(&mut world);
         IntoSystem::into_system(put_on_top).initialize(&mut world);
         IntoSystem::into_system(temporal_upscale).initialize(&mut world);
+        IntoSystem::into_system(enlarge_reads).initialize(&mut world);
+    }
+
+    /// Depth of field and motion blur find the depth as large as the picture with FSR as with
+    /// TSR: between either of them and the effects there is the pass that enlarges it.
+    #[test]
+    fn the_depth_is_enlarged_after_both_upscalers_and_before_the_effects() {
+        use bevy::ecs::schedule::{InternedSystemSet, IntoSystemSet};
+        use bevy::post_process::bloom::{BloomPlugin, bloom};
+        use bevy::post_process::motion_blur::{MotionBlurPlugin, motion_blur};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Shader>();
+        let mut render_app = SubApp::new();
+        render_app.add_schedule(Core3d::base_schedule());
+        app.insert_sub_app(RenderApp, render_app);
+        app.add_plugins((BloomPlugin, MotionBlurPlugin, TemporalUpscalePlugin, crate::fsr::FsrPlugin));
+
+        let world = app.sub_app_mut(RenderApp).world_mut();
+        let mut schedule = world.resource_mut::<Schedules>().remove(Core3d).unwrap();
+        schedule.initialize(world).unwrap();
+        let order: Vec<Vec<InternedSystemSet>> = schedule.systems().unwrap().map(|(_, system)| system.default_system_sets()).collect();
+        let place = |system: InternedSystemSet| order.iter().position(|sets| sets.contains(&system)).unwrap();
+        let fsr = place(crate::fsr::upscale.into_system_set().intern());
+        let tsr = place(temporal_upscale.into_system_set().intern());
+        let depth = place(enlarge_reads.into_system_set().intern());
+        assert!(fsr < tsr && tsr < depth);
+        // Bevy has the depth of field after the bloom.
+        assert!(depth < place(motion_blur.into_system_set().intern()) && depth < place(bloom.into_system_set().intern()));
     }
 
     #[test]

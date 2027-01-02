@@ -20,6 +20,9 @@ pub const DRAW_IN_VIRTUAL_TEXTURE: &str = "oxide_terrain::DrawInVirtualTexture";
 /// What a graph places in an area of the level (`docs/procedural.md`).
 pub const PROCEDURAL_CONTENT: &str = "oxide_runtime::procedural::ProceduralContent";
 
+/// The picture a spot light projects (`docs/rendering.md`).
+pub const LIGHT_PATTERN: &str = oxide_protocol::render::LIGHT_PATTERN;
+
 /// What the AI is made of (`docs/ai.md`).
 pub const AI_SENSES: &str = "oxide_gameplay::ai::senses::AiSenses";
 pub const AI_VISIBLE: &str = "oxide_gameplay::ai::senses::AiVisible";
@@ -36,6 +39,7 @@ pub fn icon(component: &str) -> Option<&'static str> {
         LANDSCAPE_SPLINE => Some("landscape-path"),
         DRAW_IN_VIRTUAL_TEXTURE => Some("decal"),
         PROCEDURAL_CONTENT => Some("procedural-graph"),
+        LIGHT_PATTERN => Some("light-pattern"),
         AI_SENSES | AI_VISIBLE => Some("ai-senses"),
         AI_TEAM => Some("ai-all"),
         AI_SIGHT_BLOCKER => Some("ai-smoke"),
@@ -66,6 +70,7 @@ pub fn description(component: &str) -> Option<&'static str> {
         PROCEDURAL_CONTENT => Some(
             "Fills an area with what a Procedural Graph says: a wood, rocks on the slopes, lamps along a road. None of it is saved in the level: it is made around who looks.",
         ),
+        LIGHT_PATTERN => Some("A picture in front of the lamp of a Spot Light: the shape of a headlight on the road, a window, leaves. It fills the cone of the light."),
         AI_SENSES => Some("The eyes, the ears and the memory of a character: it notices who has AI Visible, hears noises, remembers where they were and tells its team."),
         AI_VISIBLE => Some("Characters with AI Senses can see this. Put it on the player too."),
         AI_TEAM => Some("The side it is on: the same name is a friend, another one an enemy, no name is nobody's business."),
@@ -111,6 +116,7 @@ pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
             ".parameters" => Some("The numbers that the graph leaves to choose here. Those that are not in the list are as in the graph."),
             _ => None,
         },
+        LIGHT_PATTERN => (path == ".image").then_some("A black and white picture: white lets the light through, black stops it. Empty: the whole cone."),
         AI_SENSES => ai_senses_field(path),
         AI_VISIBLE => match path.as_str() {
             ".height" => Some("How tall it is, in m: characters look at its head, its chest and its feet."),

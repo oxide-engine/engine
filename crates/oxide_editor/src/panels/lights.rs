@@ -22,6 +22,7 @@ const LIGHT_COMPONENTS: &[&str] = &[
     render_protocol::DIRECTIONAL_LIGHT,
     render_protocol::POINT_LIGHT,
     render_protocol::SPOT_LIGHT,
+    render_protocol::LIGHT_PATTERN,
     "bevy_light::cascade::CascadeShadowConfig",
 ];
 

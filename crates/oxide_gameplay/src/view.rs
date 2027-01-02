@@ -15,12 +15,14 @@
 //!
 //! When there is no good way through (a wall, a valley), a [`ViewTransition`]
 //! through black hides the change instead of travelling: the picture darkens,
-//! changes camera while it is black, and comes back.
+//! changes camera while it is black, and comes back. There, and where the view
+//! is cut, the antialiasing is told to forget the frames of the other place.
 //!
 //! The own camera is only borrowed: at the start of every frame it gets its
 //! own place back, so the Cameraman, the controllers and the game's code never
 //! see the borrowed one in its `Transform`. `GlobalTransform` is what is drawn.
 
+use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::{CameraUpdateSystems, RenderTarget};
 use bevy::prelude::*;
 use bevy::window::WindowRef;
@@ -403,6 +405,7 @@ fn direct_view(
     parents: Query<&ChildOf>,
     mut cameras: Cameras,
     mut places: ParamSet<(TransformHelper, Query<&mut Transform>)>,
+    mut gathered: Query<&mut TemporalAntiAliasing>,
     mut commands: Commands,
 ) {
     // The cameras that draw on the whole window: one of them draws. The ones
@@ -458,6 +461,8 @@ fn direct_view(
         let black = view.black;
         view.blend = last.map(|pose| Blend { from: From::Place(pose), transition, elapsed: 0.0, seconds, curve, turn: BlendTurn::default(), black });
     }
+    // The picture is of another place, all at once.
+    let mut cut = false;
     for command in asked.read() {
         let to = match &command.to {
             ViewChoice::Own => None,
@@ -499,6 +504,7 @@ fn direct_view(
             turn: BlendTurn::default(),
             black: view.black,
         });
+        cut |= view.blend.is_none();
     }
 
     let helper = places.p0();
@@ -510,6 +516,7 @@ fn direct_view(
     let Some(mut pose) = pose_of(view.through.unwrap_or(own)) else { return };
     view.black = 0.0;
     if let Some(mut blend) = view.blend {
+        let (starts, was_from) = (blend.elapsed == 0.0, blend.shows_from());
         blend.elapsed += time.delta_secs();
         let time = blend.moment();
         let from = match blend.from {
@@ -524,13 +531,22 @@ fn direct_view(
                     ViewTransition::FadeToBlack => {}
                 }
                 pose.fov = pose.fov.clamp(0.01, 3.1);
+                cut |= was_from && !blend.shows_from();
                 view.black = blend.darkness();
                 view.blend = Some(blend);
             }
-            None => view.blend = None,
+            None => {
+                // Over within a frame, or the camera it came from is gone.
+                cut |= starts || was_from || time < 1.0;
+                view.blend = None;
+            }
         }
     }
     view.pose = Some(pose);
+    // Bevy takes it back once the frame has it.
+    if cut && let Ok(mut gathered) = gathered.get_mut(own) {
+        gathered.reset = true;
+    }
     if view.is_own() {
         return;
     }
@@ -615,6 +631,45 @@ mod tests {
         assert!(app.world().resource::<GameView>().is_on(shot) && app.world().resource::<GameView>().camera() == Some(player));
         step(&mut app, 0.5);
         assert!(!app.world().resource::<GameView>().is_on(shot) && drawn(&app, player).0 == Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_cut_forgets_the_frames_of_the_other_place() {
+        let mut app = app();
+        let player = camera(&mut app, Vec3::ZERO, Vec3::X, 1.0);
+        app.world_mut().entity_mut(player).insert((FirstPersonCamera::default(), TemporalAntiAliasing { reset: false }));
+        let shot = camera(&mut app, Vec3::Z, Vec3::Y, 0.5);
+        step(&mut app, 0.1);
+        // Whether the frame starts again; the extraction takes the flag back.
+        let frame = |app: &mut App, seconds: f32| {
+            step(app, seconds);
+            std::mem::take(&mut app.world_mut().get_mut::<TemporalAntiAliasing>(player).unwrap().reset)
+        };
+        assert!(!frame(&mut app, 0.1));
+        app.world_mut().write_message(ViewCommand::through(shot).over(0.0));
+        assert_eq!([0.1; 2].map(|seconds| frame(&mut app, seconds)), [true, false], "a cut");
+        app.world_mut().write_message(ViewCommand::back().over(0.0));
+        assert_eq!([0.1; 2].map(|seconds| frame(&mut app, seconds)), [true, false], "and back");
+
+        app.world_mut().write_message(ViewCommand::through(shot).over(0.35));
+        assert_eq!([0.1; 5].map(|seconds| frame(&mut app, seconds)), [false; 5], "a glide is a movement");
+        app.world_mut().write_message(ViewCommand::back().over(0.05));
+        assert_eq!([0.1; 2].map(|seconds| frame(&mut app, seconds)), [true, false], "but not one that is over in a frame");
+
+        app.world_mut().write_message(ViewCommand::through(shot).by(ViewTransition::FadeToBlack).over(0.5));
+        let fade = [0.1; 6].map(|seconds| (frame(&mut app, seconds), drawn(&app, player).0 == Vec3::Z));
+        assert_eq!(fade, [(false, false), (false, false), (true, true), (false, true), (false, true), (false, true)]);
+
+        // The camera it leaves is gone halfway.
+        app.world_mut().write_message(ViewCommand::back().over(1.0));
+        assert!(!frame(&mut app, 0.1));
+        app.world_mut().write_message(ViewCommand::through(shot).over(0.0));
+        assert!(frame(&mut app, 0.1));
+        let other = camera(&mut app, Vec3::Y, Vec3::Y, 0.5);
+        app.world_mut().write_message(ViewCommand::through(other).over(1.0));
+        assert!(!frame(&mut app, 0.1));
+        app.world_mut().entity_mut(shot).despawn();
+        assert_eq!([0.1; 2].map(|seconds| frame(&mut app, seconds)), [true, false]);
     }
 
     #[test]
