@@ -147,6 +147,11 @@ struct Patch {
     edits: &'static [(&'static str, &'static str)],
 }
 
+/// The place of a point in the shadow map of a spot light, with how far in front of the light
+/// it is never below a tenth of a millimetre.
+const LEVEL_WITH_THE_SPOT: &str =
+    "    let away = max(-projected_position.z, 1e-4);\n    let f_div_minus_z = 1.0 / ((*light).spot_light_tan_angle * away);\n";
+
 /// Exact texts of Bevy 0.20.1 (the version is pinned): a text that is not there
 /// any more is an error in the log, and the test below fails.
 const PATCHES: &[Patch] = &[
@@ -164,6 +169,11 @@ const PATCHES: &[Patch] = &[
                 "utils::interleaved_gradient_noise(frag_coord, view_bindings::globals.frame_count)",
                 "utils::interleaved_gradient_noise(frag_coord, select(0u, view_bindings::globals.frame_count, view_bindings::view.mip_bias < 0.0))",
             ),
+            // Not about the mirror: two directions of length one, give or take the rounding, have
+            // a cosine a little above 1 on a surface seen straight on. The Fresnel term takes a power
+            // of what is left to 1, and that of a negative number is not a number.
+            ("let NdotV = max(dot(in.N, in.V), 0.0001);", "let NdotV = clamp(dot(in.N, in.V), 0.0001, 1.0);"),
+            ("let clearcoat_NdotV = max(dot(clearcoat_N, in.V), 0.0001);", "let clearcoat_NdotV = clamp(dot(clearcoat_N, in.V), 0.0001, 1.0);"),
             // A surface turned away from a sun with a virtual shadow map (`virtual_shadows`) has
             // none of its light, and no shadow worth looking up.
             (
@@ -184,6 +194,20 @@ const PATCHES: &[Patch] = &[
             ("let mx4 = max(max(b, d), max(f, h));", "let mx4 = clamp(max(e.rgb, max(max(b, d), max(f, h))), vec3(0.0001), vec3(1.0));"),
         ],
     },
+    // Not about the mirror: a pixel that is not a number never leaves the frames put together,
+    // and spreads to those around it. Ours has the same (`temporal_upscale.wesl`); this is Bevy's,
+    // for the cameras that share their target.
+    Patch {
+        file: "bevy_anti_alias/taa/taa.wesl",
+        edits: &[
+            (
+                "fn rcp(x: f32) -> f32 { return 1.0 / x; }\n",
+                "fn storable(color: vec3<f32>) -> vec3<f32> {\n    let is_number = (bitcast<vec3<u32>>(color) & vec3(0x7FFFFFFFu)) <= vec3(0x7F800000u);\n    return select(vec3(0.0), clamp(color, vec3(0.0), vec3(65000.0)), is_number);\n}\nfn rcp(x: f32) -> f32 { return 1.0 / x; }\n",
+            ),
+            ("    var sample = textureSample(view_target, nearest_sampler, uv).rgb;\n", "    var sample = storable(textureSample(view_target, nearest_sampler, uv).rgb);\n"),
+            ("    var current_color = original_color.rgb;\n", "    var current_color = storable(original_color.rgb);\n"),
+        ],
+    },
     // Not about the mirror: the shadows of the sun end at the last cascade with a cut that
     // slides over a landscape with the camera. They fade out over its last part instead.
     // And they are as soft as the size of the sun makes them (`sun_shadows`).
@@ -202,6 +226,9 @@ const PATCHES: &[Patch] = &[
                 "        let depth_offset = (*light).shadow_depth_bias * L;\n",
                 "        let virtual_sun = vsm_is_virtual((*light).shadow_depth_bias);\n        let depth_offset = select((*light).shadow_depth_bias, 0.0, virtual_sun) * L;\n",
             ),
+            // The plane of a spot light, as on the surfaces (`shadows.wesl`, below).
+            ("    let f_div_minus_z = 1.0 / ((*light).spot_light_tan_angle * -projected_position.z);\n", LEVEL_WITH_THE_SPOT),
+            ("    let depth = 0.1 / -projected_position.z;\n", "    let depth = 0.1 / away;\n"),
             (
                 "            var local_light_attenuation = f32(light_local.w != 0.0);\n",
                 "            var local_light_attenuation = f32(light_local.w != 0.0);\n            if virtual_sun {\n                local_light_attenuation = 0.0;\n            }\n",
@@ -220,6 +247,12 @@ const PATCHES: &[Patch] = &[
             ("    mesh_view_bindings as view_bindings,\n", "    mesh_view_bindings as view_bindings,\n    utils,\n"),
             ("        sample_shadow_map, sample_shadow_map_pcss,\n", "        sample_shadow_map, sample_shadow_map_pcss, sample_shadow_map_castano_thirteen,\n"),
             ("fn sample_directional_cascade(\n", concat!(include_str!("shaders/sun_shadow.wesl"), include_str!("virtual_shadows/none.wesl"), "fn sample_directional_cascade(\n")),
+            // Not about the mirror: the shadow of a spot light divides by how far in front of the
+            // light a point is, and a surface level with the light is at zero, as the underside of
+            // a beam at the height of the lamps. No light gets there, but nothing times
+            // a shadow that is not a number is not a number.
+            ("    let f_div_minus_z = 1.0 / ((*light).spot_light_tan_angle * -projected_position.z);\n", LEVEL_WITH_THE_SPOT),
+            ("    let depth = near_z / -projected_position.z;\n", "    let depth = near_z / away;\n"),
             // A sun with a virtual shadow map (`virtual_shadows`) has no cascades to look in.
             (
                 "    let light = &view_bindings::lights.directional_lights[light_id];\n    let cascade_index = get_cascade_index(light_id, view_z);\n",
@@ -306,6 +339,15 @@ const PATCHES: &[Patch] = &[
     Patch {
         file: "bevy_pbr/render/pbr_lighting.wesl",
         edits: &[
+            // Not about the mirror: a floor under what the terms of the light divide by. Each is
+            // far below the smallest value it has where there is light. Between a light and a
+            // viewer exactly opposite there is no direction; a reflection that passes exactly
+            // through a lamp has nothing to move; and seen and lit from the plane of the
+            // surface both sides of the visibility are zero.
+            ("var H: vec3<f32> = normalize(L + V);", "let between = L + V;\n    var H: vec3<f32> = between * inverseSqrt(max(dot(between, between), 1e-12));"),
+            ("inverseSqrt(dot(centerToRay, centerToRay))", "inverseSqrt(max(dot(centerToRay, centerToRay), 1e-12))"),
+            ("let v = 0.5 / (lambdaV + lambdaL);", "let v = 0.5 / max(lambdaV + lambdaL, 1e-7);"),
+            ("let v = 0.5 / (GGX_V + GGX_L);", "let v = 0.5 / max(GGX_V + GGX_L, 1e-7);"),
             ("(local_position.z * (*light).spot_light_tan_angle)) * vec2(-0.5, 0.5) + 0.5", "(local_position.z * (*light).spot_light_tan_angle)) * vec2(0.5, 0.5) + 0.5"),
             ("local_position.xy * vec2(-0.5, 0.5) + 0.5", "local_position.xy * vec2(-0.5, -0.5) + 0.5"),
         ],
@@ -569,6 +611,64 @@ mod tests {
                 panic!("{}: {missing:?}", patch.file);
             }
         }
+    }
+
+    /// The functions `names` of a shader, one after the other.
+    fn functions(text: &str, names: &[&str]) -> String {
+        let of = |name: &&str| {
+            let from = text.find(&format!("\nfn {name}(")).unwrap_or_else(|| panic!("no {name}"));
+            text[from..from + text[from..].find("\n}\n").unwrap() + 3].to_owned()
+        };
+        names.iter().map(of).collect()
+    }
+
+    fn corrected(file: &str) -> String {
+        let patch = PATCHES.iter().find(|patch| patch.file == file).unwrap();
+        apply(patch, &shader_of(&bevy_sources(), patch)).unwrap()
+    }
+
+    fn validate(source: &str) {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+    }
+
+    /// A surface level with a spot light, or a light in the plane of a surface, divides by
+    /// nothing (#237), and the functions are shaders as they were.
+    #[test]
+    fn a_light_in_the_plane_of_a_surface_gives_a_number() {
+        let light = "struct Light { position_radius: vec4<f32>, light_custom_data: vec4<f32>, flags: u32, shadow_depth_bias: f32,
+                shadow_normal_bias: f32, spot_light_tan_angle: f32, soft_shadow_size: f32 }
+            struct Clustered { data: array<Light> } struct Lights { spot_light_shadowmap_offset: i32 }
+            @group(0) @binding(0) var<storage, read> clustered_lights: Clustered;
+            @group(0) @binding(1) var<storage, read> lights: Lights;
+            const POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE: u32 = 2u; const SPOT_SHADOW_TEXEL_SIZE: f32 = 0.01;
+            fn orthonormalize(z: vec3<f32>) -> mat3x3<f32> { return mat3x3(z, z, z); }
+            fn sample_shadow_map(at: vec2<f32>, depth: f32, layer: i32, frag: vec2<f32>, texel: f32) -> f32 { return depth; }
+            fn sample_shadow_map_pcss(at: vec2<f32>, depth: f32, layer: i32, frag: vec2<f32>, texel: f32, size: f32) -> f32 { return depth; }\n";
+        for (file, name) in [
+            ("bevy_pbr/render/shadows.wesl", "fetch_spot_shadow"),
+            ("bevy_pbr/volumetric_fog/volumetric_fog.wesl", "fetch_spot_shadow_without_normal"),
+        ] {
+            let spot = functions(&corrected(file), &[name]).replace("view_bindings::", "");
+            assert!(!spot.contains("-projected_position.z)") && !spot.contains("/ -projected_position.z"), "{name}");
+            validate(&format!("{light}{spot}"));
+        }
+        let lighting = corrected("bevy_pbr/render/pbr_lighting.wesl");
+        let terms = functions(&lighting, &["V_SmithGGXCorrelated", "V_GGX_anisotropic", "derive_lighting_input"]);
+        validate(&format!("struct DerivedLightingInput {{ H: vec3<f32>, NdotL: f32, NdotH: f32, LdotH: f32 }}\n{terms}"));
+
+        // What the floor is for: the light times the shadow, level with the light and in front.
+        let (near, slope, side) = (0.1f32, 1.0f32, 2.0f32);
+        let place = |away: f32| [side / (slope * away) * 0.5 + 0.5, near / away];
+        assert!(!place(0.0).iter().any(|value| (0.0 * value).is_finite()), "without it");
+        for away in [-3.0, -0.0, 0.0, 1e-30] {
+            assert!(place(f32::max(away, 1e-4)).iter().all(|value| (0.0 * value).is_finite()));
+        }
+        assert_eq!(place(f32::max(0.5, 1e-4)), place(0.5));
+        // And the floor of the visibility is below all it can be: the roughness of the lights has
+        // a floor of its own, and so has the cosine of the view.
+        let (roughness, seen) = (0.089f32 * 0.089, 0.0001f32);
+        assert!(seen * roughness > 1e-7);
     }
 
     /// An `@if` covers the statement after it and no more: a correction of that

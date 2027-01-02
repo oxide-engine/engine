@@ -367,6 +367,18 @@ const GLOBAL_GRID_CELLS: u32 = 16u;
 // have well over 24, and half of the hits came back black.
 const GLOBAL_GRID_OBJECTS: u32 = 128u;
 
+// ---- What is averaged over the frames ----------------------------------------
+
+// What a texture of half floats can keep of `value`: nothing of what is not a number or is
+// below zero, and of what is too large the most it holds. An average over the frames never
+// gets rid of a texel that is not a number, and hands it on to those around it: what goes into
+// one passes from here, and so does the light of a ray before it is added to the others.
+// Asked of the bits, because a compiler may take `x == x` for always true.
+fn storable(value: vec4<f32>) -> vec4<f32> {
+    let is_number = (bitcast<vec4<u32>>(value) & vec4(0x7FFFFFFFu)) <= vec4(0x7F800000u);
+    return select(vec4(0.0), clamp(value, vec4(0.0), vec4(65000.0)), is_number);
+}
+
 // ---- The sky (group 2) -------------------------------------------------------
 
 struct SkyInfo {

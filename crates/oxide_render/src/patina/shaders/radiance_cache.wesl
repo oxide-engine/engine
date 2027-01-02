@@ -13,7 +13,7 @@ import package::patina::shaders::radiance_cache_common::{
     rc_square_to_sphere, rc_sphere_to_square,
 };
 
-import package::patina::shaders::sdf_scene::{trace_global_sdf, sample_global_hit, sky_light, light_of_hit};
+import package::patina::shaders::sdf_scene::{trace_global_sdf, sample_global_hit, sky_light, light_of_hit, storable};
 @if(HARDWARE_RT)
 import package::patina::shaders::hardware_rt::{hw_trace, hw_sample};
 
@@ -310,6 +310,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
             sky = 0.0;
         }
     }
+    radiance = storable(vec4(radiance, 0.0)).rgb;
     // The same intensity limit as the gather rays.
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
@@ -406,7 +407,7 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
     let result = select(mix(history, filtered, params.values.z), filtered, first);
     let slot = group.x;
     let out = vec2(slot % RC_TEMP_PROBES_X, slot / RC_TEMP_PROBES_X) * RC_RES + local.xy;
-    textureStore(filtered_out, vec2<i32>(out), result);
+    textureStore(filtered_out, vec2<i32>(out), storable(result));
 }
 
 // ---- Octahedral border and copy into the final atlas (§2.3.12) --------------

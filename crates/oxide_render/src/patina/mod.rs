@@ -10,6 +10,8 @@
 pub mod core;
 
 #[cfg(feature = "bevy")]
+mod atmosphere;
+#[cfg(feature = "bevy")]
 pub mod facet_fallback;
 #[cfg(feature = "bevy")]
 pub mod gather;

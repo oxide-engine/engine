@@ -1,6 +1,6 @@
 // Copy of the G-buffer of a capture camera into the surface cache atlas, for all the
 // cards that are in its picture: one 8×8 tile of a card per workgroup
-// (ch. 03 §6.3 and §6.6): albedo (root of the diffuse), normal in the space
+// (ch. 03 §6.3 and §6.6): albedo (its root, see `cached_albedo`), normal in the space
 // of the card, pre-exposed emissive radiance, depth along the axis of the card.
 
 struct CaptureParams {
@@ -49,6 +49,22 @@ fn rgb9e5_to_vec3(v: u32) -> vec3<f32> {
     return vec3(f32(extractBits(v, 0u, 9u)), f32(extractBits(v, 9u, 9u)), f32(extractBits(v, 18u, 9u))) * scale;
 }
 
+// How much of the light from all around a fully rough metal sends back, before its colour:
+// the GGX lobe of roughness 1 with height-correlated Smith shadowing, as Bevy lights with it.
+// There D is 1/π and the visibility 0.5 / (n·l + n·v), so a surface seen at the cosine μ sends
+// back E(μ) = ∫ x / (x + μ) dx = 1 − μ ln(1 + 1/μ), and on average over the hemisphere
+// 2 ∫ E(μ) μ dμ = 4/3 (1 − ln 2). Light that bounces more than once between the grains is not
+// counted: the cache errs on the dark side, and its bounces die out.
+const ROUGH_METAL: f32 = 0.40913709;
+
+// The albedo of a surface in the cache, the only one that a ray finds at a hit, whatever it
+// is traced against. The cache has diffuse light alone, and a metal has none: it was black in
+// every reflection (#190). It counts as if it were fully rough, so it gives its colour to what
+// mirrors it. Without metal the second term is zero, to the bit.
+fn cached_albedo(base_color: vec3<f32>, metallic: f32) -> vec3<f32> {
+    return base_color * (1.0 - metallic) + base_color * (metallic * ROUGH_METAL);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn capture(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
     let tile = tiles[group.x];
@@ -80,15 +96,14 @@ fn capture(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id
     let color_roughness = unpack4x8unorm(g.x);
     let props = unpack4x8unorm(g.z);
     let base_color = pow(color_roughness.rgb, vec3(2.2));
-    let metallic = props.y;
-    let diffuse = base_color * (1.0 - metallic);
+    let albedo = cached_albedo(base_color, props.y);
     let normal_packed = g.w;
     let n = octahedral_decode(vec2(f32(normal_packed & 0xFFFu), f32((normal_packed >> 12u) & 0xFFFu)) / 4095.0);
     let card_normal = vec2(dot(n, params.axis_x.xyz), dot(n, params.axis_y.xyz));
     // Under the half-float limit of the atlas: a very bright emissive with a
     // very dark exposure would become infinite, and then NaN in the rays.
     let emissive = min(rgb9e5_to_vec3(g.y) * params.emissive.x, vec3(60000.0));
-    textureStore(albedo_out, out, vec4(sqrt(diffuse), 1.0));
+    textureStore(albedo_out, out, vec4(sqrt(albedo), 1.0));
     textureStore(normal_out, out, vec4(card_normal * 0.5 + 0.5, 0.0, 1.0));
     textureStore(emissive_out, out, vec4(emissive, 1.0));
     textureStore(depth_out, out, vec4(clamp(card_depth, 0.0, 0.99998)));

@@ -15,6 +15,8 @@ use bevy::post_process::effect_stack::{ChromaticAberration, LensDistortion, Vign
 use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
 
+use super::put;
+
 /// How what is out of focus is blurred.
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
@@ -240,68 +242,66 @@ pub(super) fn clear(camera: &mut EntityCommands) {
     camera.remove::<(ScreenSpaceReflections, ContactShadows, ContrastAdaptiveSharpening)>();
 }
 
-/// Puts the enabled effects on the camera. `deferred`: the camera has the deferred
-/// prepass (screen-space reflections want it).
-pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, deferred: bool, patina: bool) {
-    if s.sharpening.enabled {
-        camera.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: s.sharpening.strength.clamp(0.0, 1.0), denoise: false });
-    }
+/// Puts the enabled effects on the camera and, with `rebuild`, takes off the others.
+/// `deferred`: the camera has the deferred prepass (screen-space reflections want it).
+pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, deferred: bool, patina: bool, rebuild: bool) {
+    let sharpening = s.sharpening.enabled.then(|| ContrastAdaptiveSharpening {
+        enabled: true,
+        sharpening_strength: s.sharpening.strength.clamp(0.0, 1.0),
+        denoise: false,
+    });
+    put(camera, sharpening, rebuild);
     let d = &s.depth_of_field;
-    if d.enabled {
-        camera.insert(DepthOfField {
-            mode: match d.style {
-                DepthOfFieldStyle::Gaussian => DepthOfFieldMode::Gaussian,
-                DepthOfFieldStyle::Bokeh => DepthOfFieldMode::Bokeh,
-            },
-            focal_distance: d.focal_distance.max(0.01),
-            aperture_f_stops: d.aperture_f_stops.max(0.1),
-            sensor_height: d.sensor_height_mm.max(0.1) / 1000.0,
-            max_circle_of_confusion_diameter: d.max_blur.clamp(1.0, 256.0),
-            max_depth: d.max_depth.max(d.focal_distance.max(0.01)),
-        });
-    }
+    let depth_of_field = d.enabled.then(|| DepthOfField {
+        mode: match d.style {
+            DepthOfFieldStyle::Gaussian => DepthOfFieldMode::Gaussian,
+            DepthOfFieldStyle::Bokeh => DepthOfFieldMode::Bokeh,
+        },
+        focal_distance: d.focal_distance.max(0.01),
+        aperture_f_stops: d.aperture_f_stops.max(0.1),
+        sensor_height: d.sensor_height_mm.max(0.1) / 1000.0,
+        max_circle_of_confusion_diameter: d.max_blur.clamp(1.0, 256.0),
+        max_depth: d.max_depth.max(d.focal_distance.max(0.01)),
+    });
+    put(camera, depth_of_field, rebuild);
     let m = &s.motion_blur;
-    if m.enabled && m.samples > 0 {
-        camera.insert(MotionBlur { shutter_angle: m.shutter_angle.max(0.0), samples: m.samples.min(32) });
-    }
+    let motion_blur = (m.enabled && m.samples > 0).then(|| MotionBlur { shutter_angle: m.shutter_angle.max(0.0), samples: m.samples.min(32) });
+    put(camera, motion_blur, rebuild);
     let c = &s.chromatic_aberration;
-    if c.enabled {
-        camera.insert(ChromaticAberration {
-            color_lut: None,
-            intensity: c.intensity.max(0.0),
-            max_samples: c.max_samples.clamp(1, 64),
-        });
-    }
+    let chromatic_aberration = c.enabled.then(|| ChromaticAberration {
+        color_lut: None,
+        intensity: c.intensity.max(0.0),
+        max_samples: c.max_samples.clamp(1, 64),
+    });
+    put(camera, chromatic_aberration, rebuild);
     let v = &s.vignette;
-    if v.enabled {
-        camera.insert(Vignette {
-            intensity: v.intensity.clamp(0.0, 1.0),
-            radius: v.radius.max(0.0),
-            smoothness: v.smoothness.max(0.01),
-            roundness: v.roundness.max(0.01),
-            center: v.center,
-            edge_compensation: v.edge_compensation.clamp(0.0, 1.0),
-            color: v.color,
-        });
-    }
+    let vignette = v.enabled.then(|| Vignette {
+        intensity: v.intensity.clamp(0.0, 1.0),
+        radius: v.radius.max(0.0),
+        smoothness: v.smoothness.max(0.01),
+        roundness: v.roundness.max(0.01),
+        center: v.center,
+        edge_compensation: v.edge_compensation.clamp(0.0, 1.0),
+        color: v.color,
+    });
+    put(camera, vignette, rebuild);
     let l = &s.lens_distortion;
-    if l.enabled {
-        camera.insert(LensDistortion {
-            intensity: l.intensity,
-            scale: l.scale.max(0.01),
-            multiplier: l.multiplier,
-            center: l.center,
-            edge_curvature: l.edge_curvature,
-        });
-    }
+    let lens_distortion = l.enabled.then(|| LensDistortion {
+        intensity: l.intensity,
+        scale: l.scale.max(0.01),
+        multiplier: l.multiplier,
+        center: l.center,
+        edge_curvature: l.edge_curvature,
+    });
+    put(camera, lens_distortion, rebuild);
     let r = &s.screen_space_reflections;
     // A camera that draws with Patina (`patina`: whoever gave it, the level or these settings)
     // already gets what its surfaces mirror from it, at every quality: reflection rays that look
     // on the screen first, or the rough approximation. With both it would be added twice.
-    if r.enabled && deferred && !patina {
+    let reflections = (r.enabled && deferred && !patina).then(|| {
         let full = r.max_roughness.clamp(0.0, 1.0);
         let gone = r.fade_roughness.clamp(full, 1.0).max(full + 1e-3);
-        camera.insert(ScreenSpaceReflections {
+        ScreenSpaceReflections {
             // The reflection enters right away: perfect mirrors want it too.
             min_perceptual_roughness: 0.0..0.0,
             max_perceptual_roughness: full..gone,
@@ -309,16 +309,16 @@ pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, defe
             linear_steps: r.steps.clamp(1, 256),
             bisection_steps: r.refine_steps.min(32),
             ..default()
-        });
-    }
+        }
+    });
+    put(camera, reflections, rebuild);
     let k = &s.contact_shadows;
-    if k.enabled {
-        camera.insert(ContactShadows {
-            linear_steps: k.steps.clamp(1, 128),
-            thickness: k.thickness.max(1e-3),
-            length: k.length.max(0.0),
-        });
-    }
+    let contact_shadows = k.enabled.then(|| ContactShadows {
+        linear_steps: k.steps.clamp(1, 128),
+        thickness: k.thickness.max(1e-3),
+        length: k.length.max(0.0),
+    });
+    put(camera, contact_shadows, rebuild);
 }
 
 #[cfg(test)]
@@ -350,8 +350,7 @@ mod tests {
         let mut world = World::new();
         let camera = world.spawn_empty().id();
         for (deferred, patina, reflects) in [(true, false, true), (true, true, false), (false, false, false)] {
-            super::clear(&mut world.commands().entity(camera));
-            super::apply(&mut world.commands().entity(camera), &settings, deferred, patina);
+            super::apply(&mut world.commands().entity(camera), &settings, deferred, patina, true);
             world.flush();
             assert_eq!(world.entity(camera).contains::<ScreenSpaceReflections>(), reflects, "deferred {deferred}, Patina {patina}");
         }

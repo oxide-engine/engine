@@ -5,7 +5,7 @@
 import package::patina::shaders::sdf_scene::{
     cards, card_axes, sdf_objects, cache_depth, cache_normal, cache_albedo, cache_emissive,
     cache_final, trace_global_sdf, sample_global_hit, global_voxel_size, sky_light, light_of_hit,
-    rgb9e5_to_vec3, vec3_to_rgb9e5,
+    rgb9e5_to_vec3, vec3_to_rgb9e5, storable,
 };
 
 struct LightingParams {
@@ -23,7 +23,7 @@ struct Light {
     position: vec4<f32>,
     // xyz: direction of the spot; w: range.
     direction: vec4<f32>,
-    // rgb: colour × intensity (lux for directional lights, candela for the others).
+    // rgb: colour × intensity (lux for directional lights, candela for the others); w: for the CPU.
     color: vec4<f32>,
     // x: outer cosine; y: 1 / (inner cosine − outer cosine).
     spot: vec4<f32>,
@@ -171,7 +171,7 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
                 l = to_light / max(distance, 1e-4);
                 let range = light.direction.w;
                 // Like Bevy: window at the range and inverse square.
-                let factor = distance * distance / (range * range);
+                let factor = distance * distance / max(range * range, 1e-8);
                 let window = saturate(1.0 - factor * factor);
                 attenuation = window * window / max(distance * distance, 1e-4);
                 if light.position.w > 1.5 {
@@ -194,7 +194,7 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
             irradiance += light.color.rgb * attenuation * n_dot_l;
         }
     }
-    textureStore(direct_out, t.atlas, vec4(irradiance * params.values.x, 1.0));
+    textureStore(direct_out, t.atlas, storable(vec4(irradiance * params.values.x, 1.0)));
 }
 
 @if(PASS_RADIOSITY)
@@ -221,6 +221,7 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
         if hit.hit {
             radiance = light_of_hit(sample_global_hit(hit.clipmap, t.p + t.n * bias + dir * hit.t, hit.normal), dir, 0.7);
         }
+        radiance = storable(vec4(radiance, 0.0)).rgb;
         // Limit on the ray intensity (R04-17), relative to the pre-exposure.
         let peak = max(max(radiance.r, radiance.g), radiance.b);
         radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
@@ -282,8 +283,7 @@ fn combine(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id
         let indirect = rgb9e5_to_vec3(textureLoad(indirect_in, t.atlas, 0).r);
         let emissive = textureLoad(cache_emissive, t.atlas, 0).rgb;
         radiance = (direct + indirect) * albedo / PI + emissive;
-        // Finite and non-negative (R04-21).
-        radiance = select(vec3(0.0), max(radiance, vec3(0.0)), radiance == radiance);
     }
-    textureStore(final_out, t.atlas, vec4(radiance, 1.0));
+    // Finite and non-negative (R04-21).
+    textureStore(final_out, t.atlas, storable(vec4(radiance, 1.0)));
 }

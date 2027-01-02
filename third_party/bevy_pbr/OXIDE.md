@@ -5,7 +5,7 @@
 place of the published one with `[patch.crates-io]`; opening a project in the editor adds the
 line where it is missing.
 
-Every change is marked `Oxide:`. There are two.
+Every change is marked `Oxide:`. There are three.
 
 ## The cascades of a directional light
 
@@ -34,6 +34,16 @@ it is. On a view with Patina the opaque surfaces have the light that gets to the
 the wall of a porch, lit as if it were in the open, was a light patch on it (issue #178). Patina
 leaves the light of each surface in a texture, and a material that lies on that surface takes it.
 A view without the texture gets a black one, which changes nothing.
+
+## The map of the sky, by name
+
+`AtmosphereEnvironmentMap` (`src/atmosphere/mod.rs`) is public.
+
+It is what Bevy puts on a camera lit by the sky of the atmosphere: the map the sky is drawn in.
+To draw it, the map takes the tables of the first camera that has them, once. When that camera
+stops drawing, `oxide_render/src/settings.rs` has the others choose again. Putting the whole
+light back does it too, and starts from a new, black map: a flash in every reflection (issue
+#236). With the component alone the map stays as it is.
 
 ## When it goes
 

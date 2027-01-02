@@ -26,7 +26,7 @@
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
     trace_mesh_sdf, MeshSdfHit, trace_global_sdf, GlobalSdfHit, sample_global_hit, sample_mesh_hit, global_voxel_size,
-    cull_slice, cull_cell, cull_objects, sky_light,
+    cull_slice, cull_cell, cull_objects, sky_light, storable,
 };
 @if(HARDWARE_RT)
 import package::patina::shaders::hardware_rt::{hw_trace, hw_sample};
@@ -351,6 +351,8 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
             hit_something = true;
         }
     }
+    // The previous frame may hold a pixel that is not a number, which no cache lets through.
+    radiance = storable(vec4(radiance, 0.0)).rgb;
     // Intensity limit of the rays (R08-15).
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
@@ -483,8 +485,8 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         result_hit = mix(history_hit, hit, 1.0 / frames);
         result_covered = mix(history_covered, covered, 1.0 / frames);
     }
-    textureStore(history_out, pixel, vec4(result, linear_depth));
-    textureStore(frames_out, pixel, vec4(frames, result_hit, result_covered, 0.0));
+    textureStore(history_out, pixel, storable(vec4(result, linear_depth)));
+    textureStore(frames_out, pixel, storable(vec4(frames, result_hit, result_covered, 0.0)));
 }
 
 // Spatial filter along `axis` (R08-20, simplified). The footprint is the
