@@ -13,9 +13,9 @@
 //! - when the graphics card stops responding, does the same with a report of
 //!   its own, and ends the game if it does not close by itself.
 //!
-//! A run has one report. A game that goes down fails in other places too, and
-//! what matters is the first: the rest is added below it, without a word to the
-//! player.
+//! A game that goes down has one report. It fails in other places too, and what
+//! matters is the first: the rest is added below it, without a word to the
+//! player. What goes wrong long after is another thing, with a report of its own.
 //!
 //! `OXIDE_LOG_DIR` replaces the folder, useful in tests.
 //! `OXIDE_DEBUG_PANIC=1` causes a panic at the first frame, to check the
@@ -76,10 +76,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The report of a run.
+/// The last report of this run.
 #[derive(Default)]
 struct Report {
     path: Option<PathBuf>,
+    begun: Option<Instant>,
     added: usize,
 }
 
@@ -87,9 +88,13 @@ struct Report {
 const ADDED: usize = 20;
 
 impl Report {
-    /// Writes `text` in a new report, or below what this run already has in its own.
-    fn add(&mut self, dir: &Path, text: &str) -> io::Result<PathBuf> {
-        if let Some(path) = &self.path {
+    /// Writes `text` below the last report if it comes from the same thing, or else in a new one:
+    /// not every panic closes the game, and the one that does may come an hour later.
+    ///
+    /// `known`: the player would not be told ([`Player::knows`]). So a message never names a report
+    /// that was already full.
+    fn add(&mut self, dir: &Path, text: &str, known: bool) -> io::Result<PathBuf> {
+        if let Some(path) = self.path.as_ref().filter(|_| known || is_recent(self.begun)) {
             if self.added < ADDED {
                 self.added += 1;
                 write!(File::options().append(true).open(path)?, "\n\n=== Then, in the same run ===\n{text}")?;
@@ -97,8 +102,9 @@ impl Report {
             return Ok(path.clone());
         }
         let (mut file, path) = new_report(dir)?;
+        *self = Self { path: Some(path.clone()), begun: Some(Instant::now()), added: 0 };
         file.write_all(text.as_bytes())?;
-        Ok(self.path.insert(path).clone())
+        Ok(path)
     }
 }
 
@@ -128,11 +134,21 @@ struct Told {
     at: Option<Instant>,
 }
 
-/// What goes wrong within this time of a message comes from the same thing. Later the game was
-/// still there, and the player has to know again.
+/// What goes wrong within this time of a message, or of a new report, comes from the same thing.
+/// Later the game was still there, and the player has to know again.
 const SAME: Duration = Duration::from_secs(30);
 
+fn is_recent(at: Option<Instant>) -> bool {
+    at.is_some_and(|at| at.elapsed() < SAME)
+}
+
 impl Player {
+    /// Whether they are reading, or just did: [`tell`](Self::tell) would say nothing new.
+    fn knows(&self) -> bool {
+        let told = lock(&self.0);
+        told.by.is_some() || is_recent(told.at)
+    }
+
     /// Calls `show`, which comes back when the player has read; if they are reading of something
     /// else, or just did, only waits for that: a thread that went on could close the game under
     /// their eyes.
@@ -147,7 +163,7 @@ impl Player {
                     drop(told);
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                None if told.at.is_some_and(|at| at.elapsed() < SAME) => return,
+                None if is_recent(told.at) => return,
                 None => {
                     told.by = Some(here);
                     break;
@@ -160,9 +176,15 @@ impl Player {
 }
 
 impl State {
-    /// Writes what went wrong in the report and in the log.
+    /// Writes what went wrong in a report.
+    fn report(&self, text: &str) -> Option<PathBuf> {
+        let known = self.player.knows();
+        lock(&self.report).add(&self.dir, text, known).ok()
+    }
+
+    /// Writes what went wrong in a report and in the log.
     fn write(&self, what: &str, text: &str) -> Option<PathBuf> {
-        let path = lock(&self.report).add(&self.dir, text).ok();
+        let path = self.report(text);
         // Also in the log, so whoever reads only that sees it. try_lock: a panic may have
         // happened while the lock was already taken.
         if let Ok(mut file) = self.log.try_lock() {
@@ -423,7 +445,7 @@ mod rendering {
         lock(&FOUND).text = Some(text);
     }
 
-    /// Writes the error that was found in the report of the run, if it is not there yet.
+    /// Writes the error that was found in a report, if it is not in one yet.
     pub(super) fn write_found(state: &State) -> Option<PathBuf> {
         let text = lock(&FOUND).text.take()?;
         state.write("RENDERING ERROR", &text)
@@ -447,7 +469,7 @@ mod rendering {
         std::thread::sleep(Duration::from_millis(500));
         write_found(state);
         let log = written(&state.log).unwrap_or_default();
-        let path = lock(&state.report).add(&state.dir, &loss_report(&state.title, description, &log)).ok();
+        let path = state.report(&loss_report(&state.title, description, &log));
         if let Some(path) = &path {
             error!("the graphics card was lost: report in {}", path.display());
         }
@@ -620,21 +642,48 @@ mod tests {
 
     /// A second panic while the game went down took the name of the first report.
     #[test]
-    fn the_first_report_of_a_run_stays_and_the_rest_is_below_it() {
+    fn the_first_report_stays_and_what_follows_is_below_it() {
         let dir = std::env::temp_dir().join(format!("oxide-report-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // Two copies of the game, in the same second.
         let (mut mine, mut other) = (Report::default(), Report::default());
-        let paths = [&mut mine, &mut other].map(|report| report.add(&dir, "the cause").unwrap());
+        let paths = [&mut mine, &mut other].map(|report| report.add(&dir, "the cause", false).unwrap());
         assert_ne!(paths[0], paths[1]);
         for n in 0..ADDED + 5 {
-            assert_eq!(mine.add(&dir, &format!("consequence {n}.")).unwrap(), paths[0]);
+            assert_eq!(mine.add(&dir, &format!("consequence {n}."), false).unwrap(), paths[0]);
         }
         let text = std::fs::read_to_string(&paths[0]).unwrap();
         assert!(text.starts_with("the cause\n") && text.contains("consequence 0."));
         assert!(text.contains(&format!("consequence {}.", ADDED - 1)) && !text.contains(&format!("consequence {ADDED}.")));
         assert_eq!(std::fs::read_to_string(&paths[1]).unwrap(), "the cause");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Work in the background that panics is lost and the game goes on. What closed it an hour later
+    /// was in no report: the one of that work was full.
+    #[test]
+    fn what_goes_wrong_long_after_has_a_report_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("oxide-report-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut report = Report::default();
+        let first = report.add(&dir, "a mesh", false).unwrap();
+        for _ in 0..ADDED + 1 {
+            report.add(&dir, "another mesh", false).unwrap();
+        }
+        let full = std::fs::read_to_string(&first).unwrap();
+
+        report.begun = Instant::now().checked_sub(SAME);
+        // The player took their time to read, and the game goes down only now.
+        assert_eq!(report.add(&dir, "still the same", true).unwrap(), first);
+        let second = report.add(&dir, "the crash", false).unwrap();
+        assert_ne!(first, second);
+        // The new one has all of its room.
+        assert_eq!(report.add(&dir, "its consequence", false).unwrap(), second);
+        let text = std::fs::read_to_string(&second).unwrap();
+        assert!(text.starts_with("the crash\n") && text.contains("its consequence"));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), full);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -646,6 +695,7 @@ mod tests {
         let (shown, is_shown) = channel();
         let (read, is_read) = channel::<()>();
         let (after, is_after) = channel();
+        assert!(!player.knows());
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 player.tell(|| {
@@ -656,6 +706,7 @@ mod tests {
                 });
             });
             is_shown.recv().unwrap();
+            assert!(player.knows(), "while they read");
             scope.spawn(move || {
                 player.tell(|| panic!("two messages for the same thing"));
                 after.send(()).unwrap();
@@ -664,8 +715,10 @@ mod tests {
             read.send(()).unwrap();
             is_after.recv_timeout(Duration::from_secs(60)).unwrap();
         });
+        assert!(player.knows(), "just after");
         // Long after, it is another thing.
         lock(&player.0).at = Instant::now().checked_sub(SAME);
+        assert!(!player.knows());
         let mut again = false;
         player.tell(|| again = true);
         assert!(again);

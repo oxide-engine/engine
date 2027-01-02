@@ -323,8 +323,9 @@ card and cannot draw any more. Then:
 a report with the error, the thread and the stack it comes from, and a message. A game with a `RenderErrorHandler` of its
 own decides by itself.
 
-A run has **one report**. A game that goes down fails in other places too: what comes after the first error is added below
-it, up to twenty times, and the player reads one message.
+A game that goes down has **one report**. It fails in other places too: what comes right after the first error is added
+below it, up to twenty times, and the player reads one message. Not every error closes the game, though: what goes wrong
+more than 30 seconds after the report was begun and the message was read has a report and a message of its own.
 
 | Environment variable of the game | |
 |---|---|
