@@ -58,6 +58,16 @@ pub(super) struct CpuObject {
     chunk: usize,
 }
 
+impl CpuObject {
+    /// How far in the world the box of the mesh is from a point of its space: as in
+    /// `object_distance`, along the axes of the world.
+    fn box_distance(&self, local: Vec3) -> f32 {
+        let sdf = &self.sdf.chunks[self.chunk].sdf;
+        let (min, max) = (Vec3::from(sdf.volume_min) + sdf.band(), Vec3::from(sdf.surface_max));
+        self.world_from_local.transform_vector3(local - local.clamp(min, max)).length()
+    }
+}
+
 /// Where an object was, and with what shape, when its cells were looked for.
 #[derive(Clone)]
 struct Looked {
@@ -688,22 +698,14 @@ fn cells_of(object: &CpuObject, (center, half): (Vec3, f32), shift: Option<IVec3
     let lo = lo.max(Vec3::ZERO).as_uvec3();
     let hi = hi.min(Vec3::splat(COMPOSE_CELLS as f32 - 1.0)).as_uvec3();
     let sdf = &object.sdf.chunks[object.chunk].sdf;
-    let bounds = Aabb { min: sdf.volume_min, max: sdf.volume_max() };
     for z in lo.z..=hi.z {
         for y in lo.y..=hi.y {
             for cell in (lo.x..=hi.x).map(|x| UVec3::new(x, y, z)).filter(|cell| !was_there(*cell, shift)) {
                 let cell_center = corner + (cell.as_vec3() + 0.5) * cell_size;
                 let local = object.local_from_world.transform_point3(cell_center);
-                let distance = sdf.sample(local.to_array());
-                // `sample` is the band outside the volume and far from the
-                // surface: the box is needed to avoid discarding by mistake.
-                let near = if distance < sdf.band() * 0.999 {
-                    distance * object.scale_min <= cell_reach
-                } else {
-                    // Outside the band: the surface is at least the band away (or the box).
-                    bounds.distance_sq(local.to_array()).sqrt().max(sdf.band()) * object.scale_min <= cell_reach
-                };
-                if near {
+                // `sample` is the band outside the volume and far from the surface.
+                let distance = (sdf.sample(local.to_array()) * object.scale_min).max(object.box_distance(local));
+                if distance <= cell_reach {
                     found(index_of(cell) as u16);
                 }
             }
@@ -728,7 +730,7 @@ mod tests {
         GpuAsset {
             volume_min_voxel: [sdf.volume_min[0], sdf.volume_min[1], sdf.volume_min[2], sdf.voxel_size],
             bricks_offset: [sdf.bricks[0], sdf.bricks[1], sdf.bricks[2], 0],
-            misc: [sdf.band(), 0.0, 0.0, 0.0],
+            misc: [sdf.band(), sdf.surface_max[0], sdf.surface_max[1], sdf.surface_max[2]],
         }
     }
 
@@ -895,6 +897,24 @@ mod tests {
         scene.put(&mut lists, 1, 1, 1, Vec3::ZERO, true);
         assert_eq!(lists.objects.iter().map(|object| object.info[0]).collect::<Vec<_>>(), [7, 8]);
         assert_eq!(lists.take_changes().objects, vec![0..2]);
+    }
+
+    /// #245: a cube made into a roof was near the whole level.
+    #[test]
+    fn a_stretched_object_is_as_far_as_it_looks() {
+        let corners: Vec<[f32; 3]> = (0..8).map(|i| std::array::from_fn(|axis| if i >> axis & 1 == 1 { 0.5 } else { -0.5 })).collect();
+        let sides = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
+        let sdf = bake(&corners, &sides, &MeshSdfSettings::default()).unwrap();
+        let data = Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards: Vec::new() }], level: 0, foliage: false });
+        let size = Vec3::new(14.0, 14.0, 0.3);
+        let place = Mat4::from_scale_rotation_translation(size, Quat::from_rotation_z(0.6), Vec3::new(3.0, -2.0, 4.2));
+        let roof = CpuObject { world_min: Vec3::ZERO, world_max: Vec3::ZERO, local_from_world: place.inverse(), world_from_local: place, scale_min: 0.3, sdf: data, chunk: 0 };
+        for point in [Vec3::new(30.0, 4.0, 1.0), Vec3::new(3.0, -2.0, 0.0), Vec3::new(-9.0, -9.0, 4.2), Vec3::new(11.5, -2.0, 4.0), Vec3::new(3.0, -2.0, 4.2)] {
+            let turned = Quat::from_rotation_z(-0.6) * (point - Vec3::new(3.0, -2.0, 4.2));
+            let truth = (turned.abs() - size / 2.0).max(Vec3::ZERO).length();
+            let found = roof.box_distance(roof.local_from_world.transform_point3(point));
+            assert!((found - truth).abs() < 1e-3, "{point}: {found} of {truth}");
+        }
     }
 
     #[test]
