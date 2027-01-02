@@ -1495,6 +1495,114 @@ fn a_body_moved_by_the_game_takes_its_centre_of_mass_along() {
     assert!(app.world().resource::<Fastest>().0 > 27.0);
 }
 
+/// Where the next step puts the bodies with `Forces`.
+#[derive(Resource, Default)]
+struct Goes(Option<Vec3>);
+
+fn jump(mut goes: ResMut<Goes>, mut bodies: Query<&mut Transform, With<Forces>>) {
+    let Some(to) = goes.0.take() else { return };
+    bodies.iter_mut().for_each(|mut at| at.translation = to);
+}
+
+/// Two equal pushes up, one on each side: they lift the car and do not turn it.
+fn lift(mut cars: Query<(&mut Forces, &Transform)>) {
+    for (mut forces, at) in &mut cars {
+        let push = UP * forces.mass();
+        for side in [Vec3::X, Vec3::NEG_X] {
+            forces.add_force_at(push, at.transform_point(side));
+            forces.add_impulse_at(push * 0.01, at.transform_point(side));
+        }
+    }
+}
+
+#[test]
+fn a_force_acts_where_the_body_was_put_in_the_same_step() {
+    let mut app = app();
+    let car = turning_car(&mut app);
+    app.init_resource::<Goes>().add_systems(FixedUpdate, (jump, lift).chain().before(PhysicsSystems));
+    steps(&mut app, 5);
+    let turns = |app: &App| app.world().get::<Velocity>(car).unwrap().angular;
+    assert!(turns(&app).distance(UP * 2.0) < 0.01, "{}", turns(&app));
+    let to = Vec3::new(400.0, -250.0, 5.0);
+    app.world_mut().resource_mut::<Goes>().0 = Some(to);
+    steps(&mut app, 5);
+    assert!(turns(&app).distance(UP * 2.0) < 0.01, "turned about where it was: {}", turns(&app));
+    assert!(app.world().get::<Transform>(car).unwrap().translation.distance(to) < 2.0);
+}
+
+#[test]
+fn the_velocity_of_a_point_follows_within_a_step_when_it_is_asked_to() {
+    #[derive(Resource, Default)]
+    struct Worst(f32, f32);
+    fn look(cars: Query<(&Forces, &Transform, &GlobalTransform, &Children)>, wheels: Query<&GlobalTransform>, mut worst: ResMut<Worst>) {
+        for (forces, at, global, children) in &cars {
+            worst.0 = worst.0.max(forces.velocity_at(at.transform_point(Vec3::X)).length());
+            let wheel = wheels.get(children[0]).unwrap().translation();
+            worst.1 = worst.1.max(global.translation().distance(at.translation)).max(wheel.distance(at.transform_point(UP * -0.5)));
+        }
+    }
+    let mut app = app();
+    let car = turning_car(&mut app);
+    app.init_resource::<Goes>().init_resource::<Worst>().add_systems(FixedUpdate, (jump, follow_moved_bodies, look).chain().before(PhysicsSystems));
+    app.world_mut().resource_mut::<Goes>().0 = Some(Vec3::new(400.0, -250.0, 5.0));
+    steps(&mut app, 5);
+    let worst = app.world().resource::<Worst>();
+    assert!(worst.0 > 1.0 && worst.0 < 3.0 && worst.1 < 1e-3, "{} m/s, {} m", worst.0, worst.1);
+    // The same within the step in which it is placed.
+    fn back(mut commands: Commands, cars: Query<Entity, With<Forces>>, mut done: Local<bool>) {
+        if !std::mem::replace(&mut *done, true) {
+            cars.iter().for_each(|car| _ = commands.entity(car).place_body(UP * 5.0, Quat::IDENTITY));
+        }
+    }
+    app.add_systems(FixedUpdate, back.before(jump));
+    steps(&mut app, 5);
+    let worst = app.world().resource::<Worst>();
+    assert!(worst.0 < 3.0 && worst.1 < 1e-3, "{} m/s, {} m", worst.0, worst.1);
+    assert!(app.world().get::<Transform>(car).unwrap().translation.distance(UP * 5.0) < 1e-3);
+}
+
+/// The games reckon the points they push on from either transform, and several steps may go by
+/// between two pictures.
+#[test]
+fn a_fast_body_has_one_place_when_a_step_begins() {
+    #[derive(Resource, Default)]
+    struct Apart(f32, usize);
+    fn compare(bodies: Query<(&Transform, &GlobalTransform, &Forces), Without<ChildOf>>, mut apart: ResMut<Apart>) {
+        for (at, global, forces) in &bodies {
+            let center = forces.center_of_mass().distance(global.transform_point(UP * -0.5));
+            apart.0 = apart.0.max(global.translation().distance(at.translation)).max(center);
+            apart.1 += 1;
+        }
+    }
+    let mut app = app();
+    let car = turning_car(&mut app);
+    app.init_resource::<Apart>()
+        .add_systems(FixedUpdate, (compare.before(PhysicsSystems), (|cars: Query<(&Transform, &Forces)>| {
+            for (at, forces) in &cars {
+                assert!(forces.center_of_mass().distance(at.transform_point(UP * -0.5)) < 1e-3, "after the step too");
+            }
+        }).after(PhysicsSystems)))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(2.4 / 60.0)));
+    app.world_mut().get_mut::<Velocity>(car).unwrap().linear = FORWARD * 40.0;
+    steps(&mut app, 20);
+    let apart = app.world().resource::<Apart>();
+    assert!(apart.1 > 40 && apart.0 < 1e-3, "{} m in {} steps", apart.0, apart.1);
+}
+
+/// Followed before every step it does not seem moved: it falls asleep.
+#[test]
+fn a_body_at_rest_below_something_turned_sleeps() {
+    let mut app = app();
+    floor(&mut app);
+    let parent = app.world_mut().spawn(Transform::from_xyz(3.7, -2.3, 0.1).with_rotation(Quat::from_rotation_z(0.7)).with_scale(Vec3::splat(1.3))).id();
+    let above = app.world_mut().spawn((Transform::from_xyz(0.31, 0.17, 0.0).with_rotation(Quat::from_rotation_z(0.33)), ChildOf(parent))).id();
+    let crate_ = app.world_mut().spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Forces::default(), Transform::from_xyz(0.2, 0.1, 0.7), ChildOf(above))).id();
+    steps(&mut app, 400);
+    let handle = app.world().get::<rp::RapierRigidBodyHandle>(crate_).unwrap().0;
+    let mut physics = app.world_mut().query::<&rp::RapierRigidBodySet>();
+    assert!(physics.single(app.world()).unwrap().bodies.get(handle).unwrap().is_sleeping());
+}
+
 #[test]
 fn a_body_that_is_placed_is_there_and_at_rest() {
     let mut app = app();

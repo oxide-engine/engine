@@ -28,12 +28,12 @@ use bevy::light::NotShadowCaster;
 use bevy::math::Affine3A;
 use bevy::mesh::morph::MeshMorphWeights;
 use bevy::mesh::skinning::SkinnedMesh;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use super::{Rest, same_place};
 use super::clipmap::{LEVELS, Levels, level_of};
-use super::windows::{Square, VirtualSun};
+use super::windows::{PageOf, Square, VirtualSun, changed_pages};
 use crate::light_shadows::layers_of;
 use crate::material_graph::runtime::GraphMaterialAsset;
 
@@ -96,13 +96,31 @@ pub(crate) struct StandsAt {
 }
 
 /// The meshes that are going back among those that stand still. One lot at a time: the next
-/// waits until every page on screen that the one before falls on was drawn again.
+/// waits until every page on screen that the one before falls on was drawn again. Those pages and
+/// no others: under a sun that turns, or where something changes all the time, there is always
+/// some page left to draw.
 #[derive(Default)]
-struct Settling {
+pub(crate) struct Settling {
     lot: Vec<Entity>,
+    boxes: Vec<(Vec3, Vec3)>,
+    pages: LotPages,
+    /// Since it was chosen.
     frames: u32,
     /// Those of the last lot, that nobody has looked at since.
     look_at: Vec<Entity>,
+}
+
+/// The pages on screen that were drawn without the meshes of a lot.
+#[derive(Debug, Default)]
+enum LotPages {
+    /// `place_squares` has not heard of it yet.
+    #[default]
+    Unknown,
+    /// The pages drawn from this frame on have it. Which of those on screen are from before, a
+    /// report says.
+    Since(u32),
+    /// These, each with the last report in which it was on screen.
+    Left(Vec<(PageOf, u32)>),
 }
 
 impl Settling {
@@ -112,8 +130,13 @@ impl Settling {
     const MOST_MESHES: usize = 1024;
     /// Things this near to one another, in metres, have a box together.
     const CELL: f32 = 4.0;
-    /// Frames it takes at least: the report of a frame that knew of it has to come back.
-    const FRAMES: u32 = 16;
+    /// Frames it takes at most. Nothing makes it wait so long as long as the renderer draws: if
+    /// it does, the meshes are left among what moves, where their shadow is right too, and the
+    /// others have their turn.
+    const LONGEST: u32 = 600;
+    /// Reports after which a page that was not on screen in any is not waited for: looked at
+    /// again it is drawn as a new one (`AWAY` in `pages.wesl`).
+    const AWAY: u32 = 8;
 
     /// Chooses a lot among the meshes that have rested, and gives the boxes over it.
     fn choose(&mut self, rested: &[(Entity, Vec3, Vec3)]) -> (Vec<usize>, Vec<(Vec3, Vec3)>) {
@@ -133,7 +156,51 @@ impl Settling {
             }
         }
         self.frames = 0;
-        (chosen, boxes.into_values().collect())
+        self.pages = LotPages::Unknown;
+        self.boxes = boxes.into_values().collect();
+        (chosen, self.boxes.clone())
+    }
+
+    /// `place_squares` has taken the boxes of the lot: the pages drawn from this frame on are right.
+    pub(crate) fn known(&mut self, serial: u32) {
+        if matches!(self.pages, LotPages::Unknown) {
+            self.pages = LotPages::Since(serial);
+        }
+    }
+
+    /// The renderer says which pages were on screen in a frame.
+    pub(crate) fn on_screen(&mut self, serial: u32, levels: &Levels, pages: &[PageOf]) {
+        match &mut self.pages {
+            LotPages::Since(since) if serial.wrapping_sub(*since) as i32 >= 0 => {
+                self.pages = LotPages::Left(changed_pages(levels, pages, &self.boxes).into_iter().map(|page| (page, serial)).collect());
+            }
+            LotPages::Left(left) if !left.is_empty() => {
+                let seen: HashSet<PageOf> = pages.iter().copied().collect();
+                left.retain_mut(|(page, last)| {
+                    if seen.contains(page) {
+                        *last = serial;
+                    }
+                    serial.wrapping_sub(*last) <= Self::AWAY
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// These squares are drawn again in this frame, whatever for.
+    pub(crate) fn drawn_again(&mut self, squares: &[Square], square_pages: u32) {
+        if let LotPages::Left(left) = &mut self.pages {
+            left.retain(|((level, page), _)| !squares.iter().any(|square| square.holds(*level, *page, square_pages)));
+        }
+    }
+
+    /// No page is kept: what comes is drawn with everything in it.
+    pub(crate) fn nothing_kept(&mut self) {
+        self.pages = LotPages::Left(Vec::new());
+    }
+
+    fn is_drawn(&self) -> bool {
+        matches!(&self.pages, LotPages::Left(left) if left.is_empty())
     }
 }
 
@@ -147,10 +214,8 @@ pub(crate) struct MeshShadows {
     pub sent: Vec<(Vec3, Vec3)>,
     /// The boxes of the meshes that move, in this frame.
     pub moving: Vec<(Vec3, Vec3)>,
-    /// Every page that changed has been drawn again, as far as the frame before knew
-    /// (`place_squares` says it).
-    pub caught_up: bool,
-    settling: Settling,
+    /// Those that go back among what stands still: `place_squares` tells it what is drawn.
+    pub settling: Settling,
     frame: u32,
 }
 
@@ -297,11 +362,18 @@ pub(crate) fn follow_meshes(
         return;
     }
     shadows.settling.frames += 1;
-    if shadows.settling.frames >= Settling::FRAMES && shadows.caught_up {
+    if shadows.settling.is_drawn() {
         for entity in std::mem::take(&mut shadows.settling.lot) {
             if movers.get(entity).is_ok_and(|(.., stood, _)| stood.is_some()) {
                 commands.entity(entity).try_remove::<Moves>();
                 shadows.settling.look_at.push(entity);
+            }
+        }
+    } else if shadows.settling.frames >= Settling::LONGEST {
+        for entity in std::mem::take(&mut shadows.settling.lot) {
+            if let Ok((.., Some(mut moves), _, Some(_), _)) = movers.get_mut(entity) {
+                (moves.rest, moves.still) = (moves.rest.broken(0), 0);
+                commands.entity(entity).try_remove::<StandsAt>();
             }
         }
     }
@@ -449,6 +521,14 @@ mod tests {
         *app.world_mut().get_mut::<GlobalTransform>(entity).unwrap() = GlobalTransform::from_xyz(x, 0.0, 0.0);
     }
 
+    /// The renderer draws at once every page that it is asked for.
+    #[derive(Resource)]
+    struct Draws;
+
+    fn draw(mut shadows: ResMut<MeshShadows>) {
+        shadows.settling.nothing_kept();
+    }
+
     /// As many frames as it takes: how many, and how often something was stale.
     fn until_it_stands(app: &mut App, entity: Entity) -> (u32, usize) {
         let mut stale = 0;
@@ -495,18 +575,28 @@ mod tests {
         assert_eq!(step(&mut app).len(), 1, "where it stood");
         assert!(app.world().get::<Moves>(crate_).is_some());
         // Its pages are asked for once, and until they are drawn it is among both.
-        for _ in 0..Rest::default().frames() + 2 * Settling::FRAMES {
+        app.add_systems(Update, draw.run_if(resource_exists::<Draws>).before(follow_meshes));
+        for _ in 0..Rest::default().frames() + 32 {
             step(&mut app);
         }
         assert!(app.world().get::<Moves>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_some());
         assert_eq!(app.world().resource::<MeshShadows>().moving.len(), 1, "drawn at every frame all the same");
-        app.world_mut().resource_mut::<MeshShadows>().caught_up = true;
+        // Nobody draws them, for longer than anybody waits: it is left where it was.
+        for _ in 0..Settling::LONGEST {
+            step(&mut app);
+        }
+        assert!(app.world().get::<Moves>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_none());
+        for _ in 0..2 * Rest::default().frames() {
+            step(&mut app);
+        }
+        assert!(app.world().get::<Moves>(crate_).is_some() && app.world().get::<StandsAt>(crate_).is_some());
+        app.insert_resource(Draws);
         assert_eq!(until_it_stands(&mut app, crate_), (1, 0));
         for _ in 0..3 {
             assert!(step(&mut app).is_empty());
         }
         assert!(app.world().resource::<MeshShadows>().moving.is_empty());
-        // Moved again at once it waits twice as long the next time.
+        // Moved again at once it waits longer the next time.
         put(&mut app, crate_, 6.0);
         assert_eq!(step(&mut app).len(), 1);
         let (frames, stale) = until_it_stands(&mut app, crate_);
@@ -527,7 +617,7 @@ mod tests {
     fn a_heap_that_comes_to_rest_asks_for_few_pages() {
         let mut app = App::new();
         app.init_resource::<MeshShadows>().add_message::<StillShadowChanged>().add_systems(Update, follow_meshes).add_observer(left);
-        app.world_mut().resource_mut::<MeshShadows>().caught_up = true;
+        app.add_systems(Update, draw.before(follow_meshes));
         let aabb = Aabb::from_min_max(Vec3::splat(-0.1), Vec3::splat(0.1));
         let place = |index: usize, z: f32| GlobalTransform::from_xyz((index % 50) as f32 * 0.3, (index / 50) as f32 * 0.3, z);
         let heap: Vec<Entity> = (0..3000).map(|index| app.world_mut().spawn((Mesh3d::default(), place(index, 1.0), aabb, InheritedVisibility::VISIBLE)).id()).collect();
@@ -538,7 +628,7 @@ mod tests {
         step(&mut app);
         step(&mut app);
         let mut most = 0;
-        for _ in 0..Rest::default().frames() + 6 * Settling::FRAMES {
+        for _ in 0..Rest::default().frames() + 20 {
             most = most.max(step(&mut app).len());
         }
         assert!(most > 0 && most <= Settling::MOST_BOXES, "{most}");

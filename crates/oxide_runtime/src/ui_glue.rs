@@ -64,7 +64,10 @@ fn apply_quality(
     let ultra = !editing && settings.video.quality == oxide_ui::GraphicsQuality::Ultra;
     if *lifted != ultra {
         *lifted = ultra;
-        commands.queue(move |world: &mut World| lift_gi(world, ultra));
+        commands.queue(move |world: &mut World| {
+            use oxide_render::scalability_groups::{ScalabilityLevel, pick_global_illumination};
+            pick_global_illumination(world, ultra.then_some(ScalabilityLevel::Ultra));
+        });
     }
     // In the editor, outside Play, quality is the scene's (Render
     // Settings panel): the player's settings do not touch it.
@@ -96,41 +99,62 @@ fn apply_quality(
     }
 }
 
-#[cfg(feature = "render")]
-fn lift_gi(world: &mut World, ultra: bool) {
-    use oxide_cvar::{CvarSource, reset_cvar, set_cvar};
-    let result = if ultra {
-        set_cvar(world, "sg.gi", "Ultra", CvarSource::Scalability).map(|_| ())
-    } else {
-        reset_cvar(world, "sg.gi", CvarSource::Scalability).map(|_| ())
-    };
-    if let Err(err) = result {
-        warn!("graphics quality: {err}");
-    }
-}
-
 #[cfg(all(test, feature = "render"))]
 mod tests {
     use super::*;
     use bevy::ecs::system::IntoSystem;
     use oxide_cvar::CvarAppExt;
-    use oxide_render::scalability_groups::{ScalabilityGroups, ScalabilityLevel};
+    use oxide_cvar::{CvarSource, set_cvar};
+    use oxide_render::scalability_groups::{ProjectLevels, ScalabilityGroups, ScalabilityLevel, apply_groups};
 
-    #[test]
-    fn a_player_who_picks_ultra_gets_it() {
+    fn app() -> App {
         let mut app = App::new();
         app.add_plugins(oxide_cvar::CvarPlugin)
             .init_resource::<GameSettings>()
             .register_cvars::<ScalabilityGroups>("sg")
+            .add_systems(PreUpdate, apply_groups)
             .add_systems(Update, apply_quality);
+        app
+    }
+
+    /// The level of global illumination once the player has picked a quality.
+    fn picks(app: &mut App, quality: oxide_ui::GraphicsQuality) -> ScalabilityLevel {
+        app.world_mut().resource_mut::<GameSettings>().video.quality = quality;
+        app.update();
+        app.world().resource::<ScalabilityGroups>().gi
+    }
+
+    /// What the project says for every level, and for one, holds for the player's choice too.
+    #[test]
+    fn a_player_who_picks_ultra_does_not_go_beyond_the_project() {
+        use ScalabilityLevel::*;
+        use oxide_ui::GraphicsQuality as Picked;
+        let mut app_ = app();
+        set_cvar(app_.world_mut(), "sg.gi", "Medium", CvarSource::Project).unwrap();
+        assert_eq!([Picked::High, Picked::Ultra, Picked::High].map(|quality| picks(&mut app_, quality)), [Medium; 3]);
+        // Leaving Ultra gives back what the level had given, and not the default.
+        let gi = |level: &str| vec![("sg.gi".to_owned(), level.to_owned())];
+        let mut app_ = app();
+        app_.insert_resource(ProjectLevels([vec![], vec![], gi("Medium"), vec![]]));
+        assert_eq!([Picked::High, Picked::Ultra, Picked::High].map(|quality| picks(&mut app_, quality)), [Medium, Ultra, Medium]);
+        let mut app_ = app();
+        app_.insert_resource(ProjectLevels([vec![], vec![], vec![], gi("High")]));
+        assert_eq!([Picked::Medium, Picked::Ultra].map(|quality| picks(&mut app_, quality)), [High; 2]);
+        // The same where the project starts at another level.
+        let mut app_ = app();
+        set_cvar(app_.world_mut(), "sg.overall", "Medium", CvarSource::Project).unwrap();
+        assert_eq!([Picked::High, Picked::Ultra, Picked::High].map(|quality| picks(&mut app_, quality)), [Medium, Ultra, Medium]);
+    }
+
+    #[test]
+    fn a_player_who_picks_ultra_gets_it() {
+        let mut app = app();
         for (picked, expected) in [
             (oxide_ui::GraphicsQuality::High, ScalabilityLevel::High),
             (oxide_ui::GraphicsQuality::Ultra, ScalabilityLevel::Ultra),
             (oxide_ui::GraphicsQuality::Medium, ScalabilityLevel::High),
         ] {
-            app.world_mut().resource_mut::<GameSettings>().video.quality = picked;
-            app.update();
-            assert_eq!(app.world().resource::<ScalabilityGroups>().gi, expected, "{picked:?}");
+            assert_eq!(picks(&mut app, picked), expected, "{picked:?}");
         }
     }
 

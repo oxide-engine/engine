@@ -24,7 +24,7 @@ use crate::patina::PatinaQuality;
 use crate::settings::{AmbientOcclusionQuality, CloudsSettings, HeightFogSettings, RenderSettings};
 use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
 use bevy::prelude::*;
-use oxide_cvar::{CvarAppExt, CvarHelp, CvarName, CvarRange};
+use oxide_cvar::{CvarAppExt, CvarHelp, CvarName, CvarRange, CvarZeroIsNoLimit};
 
 /// The rendering quality limits, registered as `r.*`.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
@@ -81,7 +81,7 @@ impl Default for RenderScalability {
 pub struct DisplacementScalability {
     #[reflect(@CvarRange::new(100_000.0, 100_000_000.0), @CvarHelp("Most triangles that the meshes subdivided for Displacement have together. Beyond it the heaviest get longer edges."))]
     pub max_triangles: u32,
-    #[reflect(@CvarRange::new(0.0, 1000.0), @CvarHelp("How far from the camera Displacement moves and subdivides the meshes, in metres: it fades before it ends. 0 has no end. A material can have a distance of its own."))]
+    #[reflect(@CvarRange::new(0.0, 1000.0), @CvarZeroIsNoLimit, @CvarHelp("How far from the camera Displacement moves and subdivides the meshes, in metres: it fades before it ends. 0 has no end. A material can have a distance of its own."))]
     pub max_distance: f32,
 }
 
@@ -142,7 +142,7 @@ pub struct CloudsScalability {
     pub shadows: bool,
     /// With fewer steps the ray must be shortened: 24 steps over 40 km are steps of
     /// 1.6 km, bigger than the clouds, and bands show at the horizon.
-    #[reflect(@CvarRange::new(0.0, 1000000.0), @CvarHelp("Farthest cloud distance in meters (0 means no limit)."))]
+    #[reflect(@CvarRange::new(0.0, 1000000.0), @CvarZeroIsNoLimit, @CvarHelp("Farthest cloud distance in meters (0 means no limit)."))]
     pub max_distance: f32,
 }
 
@@ -240,7 +240,7 @@ pub struct ShadowsScalability {
     pub sun_cascades: u32,
     #[reflect(@CvarRange::new(0.05, 4.0), @CvarHelp("How far the shadows of a sun reach, as a share of what its level asks for."))]
     pub sun_distance: f32,
-    #[reflect(@CvarRange::new(0.0, 2000.0), @CvarHelp("How far from the camera a plant casts a shadow, in times its height: grass near, trees far. 0: as far as it is seen."))]
+    #[reflect(@CvarRange::new(0.0, 2000.0), @CvarZeroIsNoLimit, @CvarHelp("How far from the camera a plant casts a shadow, in times its height: grass near, trees far. 0: as far as it is seen."))]
     pub plant_reach: f32,
     #[reflect(@CvarName("virtual"), @CvarHelp("Virtual shadow maps for the sun: every pixel gets a shadow texel of about its own size, near and far, and only what the screen looks at is drawn. Off: the cascades. Needs a graphics card that runs Facet."))]
     pub virtual_maps: bool,

@@ -86,6 +86,17 @@ pub(crate) struct Square {
     pub first: IVec2,
 }
 
+impl Square {
+    /// Whether a page is in it, whose side is so many pages.
+    pub(crate) fn holds(&self, level: u32, page: IVec2, square_pages: u32) -> bool {
+        let inside = page - self.first;
+        self.level == level && inside.cmpge(IVec2::ZERO).all() && inside.cmplt(IVec2::splat(square_pages as i32)).all()
+    }
+}
+
+/// A page: its level, and where it is in it.
+pub(crate) type PageOf = (u32, IVec2);
+
 /// What the renderer says of a frame: for each level a bit for each place of its table, in 512
 /// words, for the pages that..
 pub(crate) struct Report {
@@ -153,8 +164,6 @@ pub(crate) struct VirtualSun {
     /// The squares over the old pages still to draw again in this round, how many it had,
     /// and the frame the last of them was drawn in.
     round: (VecDeque<Square>, usize, u32),
-    /// Since this frame more changed than could be followed: only a whole round makes up for it.
-    lost: Option<u32>,
 }
 
 impl VirtualSun {
@@ -273,9 +282,9 @@ pub(crate) fn squares_over(pages: &[(u32, IVec2)], square_pages: u32) -> Vec<Squ
     squares
 }
 
-/// The pages among `pages` on which something changed.
-fn changed_pages(levels: &Levels, pages: &[(u32, IVec2)], changes: &[Changed]) -> Vec<(u32, IVec2)> {
-    let of_level = |level| changes.iter().filter_map(move |change| levels.pages_of(level, change.low, change.high)).collect::<Vec<_>>();
+/// The pages among `pages` on which something changed, in these boxes.
+pub(crate) fn changed_pages(levels: &Levels, pages: &[PageOf], changes: &[(Vec3, Vec3)]) -> Vec<PageOf> {
+    let of_level = |level| changes.iter().filter_map(move |&(low, high)| levels.pages_of(level, low, high)).collect::<Vec<_>>();
     let boxes: [Vec<(IVec2, IVec2)>; LEVELS] = std::array::from_fn(of_level);
     let touched = |(level, page): &(u32, IVec2)| boxes[*level as usize].iter().any(|(first, last)| page.cmpge(*first).all() && page.cmple(*last).all());
     pages.iter().filter(|page| touched(page)).copied().collect()
@@ -398,8 +407,7 @@ pub(crate) fn place_squares(
         *sun = default();
         if let Some(meshes) = &mut moving_meshes {
             (meshes.stale, meshes.sent) = default();
-            // Nothing is kept, and what comes is drawn with everything in it.
-            meshes.caught_up = true;
+            meshes.settling.nothing_kept();
         }
         return;
     };
@@ -442,6 +450,7 @@ pub(crate) fn place_squares(
         something |= !stale.is_empty();
         sun.changed.extend(stale.iter().map(|&(low, high)| Changed { serial, low, high }));
         meshes.sent.extend(stale);
+        meshes.settling.known(serial);
     }
     // What the renderer knows by now, and where Facet's instances changed.
     let mut report = None;
@@ -458,14 +467,16 @@ pub(crate) fn place_squares(
         sun.waiting = (report.serial, pages_of(&report.waiting, windows));
         sun.on_screen = pages_of(&report.asked, windows);
         sun.old = pages_of(&report.old, windows);
+        if let Some(meshes) = &mut moving_meshes {
+            meshes.settling.on_screen(report.serial, &levels, &sun.on_screen);
+        }
         // The pages on screen in that frame may be from before it: they are drawn again where
         // something changed.
         let known = |change: &Changed| report.serial.wrapping_sub(change.serial) < u32::MAX / 2;
-        let changes: Vec<Changed> = sun.changed.iter().filter(|change| known(change)).copied().collect();
+        let changes: Vec<(Vec3, Vec3)> = sun.changed.iter().filter(|change| known(change)).map(|change| (change.low, change.high)).collect();
         sun.changed.retain(|change| !known(change));
         if changes.len() > MOST_CHANGES {
             everywhere = true;
-            sun.lost = Some(serial);
         } else if !changes.is_empty() {
             let pages = changed_pages(&levels, &sun.on_screen, &changes);
             let squares = squares_over(&pages, square_pages);
@@ -480,11 +491,6 @@ pub(crate) fn place_squares(
         sun.changed.clear();
         sun.next.clear();
         everywhere = true;
-        sun.lost = Some(serial);
-    }
-    // A frame that knew of it has no old page on screen any more.
-    if sun.lost.is_some_and(|lost| sun.waiting.0.wrapping_sub(lost) as i32 > 0) && sun.old.is_empty() && sun.round.0.is_empty() {
-        sun.lost = None;
     }
     let known = sun.waiting.0;
     sun.asked.retain(|(asked, _)| serial.wrapping_sub(*asked) < PATIENCE && known.wrapping_sub(*asked) > u32::MAX / 2);
@@ -531,7 +537,7 @@ pub(crate) fn place_squares(
         }
     }
     if let Some(meshes) = &mut moving_meshes {
-        meshes.caught_up = sun.changed.is_empty() && sun.next.is_empty() && sun.lost.is_none();
+        meshes.settling.drawn_again(&again, square_pages);
     }
     let mut squares = plan(&sun.waiting.1, &skip, most - again.len(), square_pages);
     sun.asked.extend(squares.iter().map(|square| (serial, *square)));
@@ -565,6 +571,10 @@ pub(crate) fn place_squares(
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::primitives::Aabb;
+    use bevy::platform::collections::HashMap;
+
+    use super::super::movers::{Moves, StandsAt, StillShadowChanged, follow_meshes, left};
     use super::*;
 
     #[test]
@@ -620,9 +630,9 @@ mod tests {
         };
         let on_screen: Vec<(u32, IVec2)> = around(7).chain(around(10)).collect();
         // A crate three metres away is gone.
-        let changes = [Changed { serial: 3, low: eye + Vec3::new(3.0, 0.0, -1.0), high: eye + Vec3::new(4.0, 1.0, 0.0) }];
+        let changes = [(eye + Vec3::new(3.0, 0.0, -1.0), eye + Vec3::new(4.0, 1.0, 0.0))];
         let pages = changed_pages(&levels, &on_screen, &changes);
-        for corner in [changes[0].low, changes[0].high, (changes[0].low + changes[0].high) * 0.5] {
+        for corner in [changes[0].0, changes[0].1, (changes[0].0 + changes[0].1) * 0.5] {
             for level in [7, 10] {
                 let (page, _) = levels.place(level, corner);
                 assert!(pages.contains(&(level as u32, page)), "level {level}: {page}");
@@ -631,7 +641,7 @@ mod tests {
         // A page of the first level is five metres wide: only the few it falls on.
         assert!((2..=8).contains(&pages.len()), "{pages:?}");
         // Another, a kilometre away, touches nothing that is seen.
-        assert!(changed_pages(&levels, &on_screen, &[Changed { serial: 3, low: eye + 1000.0, high: eye + 1001.0 }]).is_empty());
+        assert!(changed_pages(&levels, &on_screen, &[(eye + 1000.0, eye + 1001.0)]).is_empty());
     }
 
     #[test]
@@ -692,6 +702,133 @@ mod tests {
             squares_over(&pages, 16),
             [Square { level: 2, first: IVec2::new(-20, 40) }, Square { level: 2, first: IVec2::new(-4, 40) }, Square { level: 9, first: IVec2::new(3, 3) }]
         );
+    }
+
+    /// A renderer that keeps the pages as `pages.wesl` does, and tells of a frame two frames later.
+    #[derive(Resource, Default)]
+    struct Renderer {
+        /// The frame each page on screen was drawn in, and whether what rests was in it.
+        pages: HashMap<PageOf, (u32, bool)>,
+        light_epoch: u32,
+        reports: VecDeque<Report>,
+        /// What rests has moved before.
+        moved: bool,
+        turns: bool,
+    }
+
+    /// What moves in these tests, and then rests.
+    #[derive(Component)]
+    struct Rests;
+
+    fn render(
+        mut renderer: ResMut<Renderer>,
+        views: Query<(&GlobalTransform, &VirtualShadowView)>,
+        rests: Query<(&GlobalTransform, Has<StandsAt>, Has<Moves>), With<Rests>>,
+        reports: Res<Reports>,
+    ) {
+        let (Ok((eye, view)), Ok((at, stands, moves))) = (views.single(), rests.single()) else { return };
+        let renderer = &mut *renderer;
+        if renderer.light_epoch != view.levels.light_epoch {
+            (renderer.light_epoch, renderer.pages) = (view.levels.light_epoch, default());
+        }
+        let mut on_screen = Vec::new();
+        for level in [5, 8, 11] {
+            let (middle, _) = view.levels.place(level, eye.translation());
+            on_screen.extend((0..400).map(|index| (level as u32, middle + IVec2::new(index % 20 - 10, index / 20 - 10))));
+        }
+        renderer.pages.retain(|page, _| on_screen.contains(page));
+        let again = &view.squares[view.refresh_from..view.moving_from];
+        let bits = || vec![0u32; LEVELS * 512];
+        let mut report = Report { serial: view.serial, waiting: bits(), asked: bits(), old: bits() };
+        for &(level, page) in &on_screen {
+            let drawn = renderer.pages.entry((level, page)).or_insert((view.serial, stands));
+            if again.iter().any(|square| square.holds(level, page, view.square_pages)) {
+                *drawn = (view.serial, stands);
+            }
+            let slot = super::super::clipmap::slot(page);
+            let (word, bit) = (level as usize * 512 + (slot / 32) as usize, 1 << (slot % 32));
+            report.asked[word] |= bit;
+            if (renderer.turns && drawn.0 != view.serial) || view.changed_at[level as usize].wrapping_sub(drawn.0) as i32 > 0 {
+                report.old[word] |= bit;
+            }
+        }
+        renderer.moved |= moves;
+        if renderer.moved && !moves {
+            let place = (at.translation() - 1.0, at.translation() + 1.0);
+            let touched = changed_pages(&view.levels, &on_screen, &[place]);
+            assert!(!touched.is_empty() && touched.iter().all(|page| renderer.pages[page].1), "its shadow is missing from a page");
+        }
+        renderer.reports.push_back(report);
+        if renderer.reports.len() > 2 {
+            reports.0.lock().unwrap().report = renderer.reports.pop_front();
+        }
+    }
+
+    /// The frames a mesh that has moved takes to be back among those that stand still, where the
+    /// sun turns by so many radians in a frame, something changes in a box of this side in every
+    /// frame, and so many other meshes appeared at once.
+    fn frames_to_settle(turn: f32, change: f32, others: usize) -> u32 {
+        let mut app = App::new();
+        let mut scalability = RenderScalability::default();
+        scalability.shadows.virtual_maps = true;
+        app.init_resource::<VirtualSun>()
+            .init_resource::<Reports>()
+            .init_resource::<MeshShadows>()
+            .insert_resource(Renderer { turns: turn > 0.0, ..default() })
+            .insert_resource(DirectionalLightShadowMap { size: 2048 })
+            .insert_resource(crate::virtual_shadows::ShadersReadPages { ready: true, ..default() })
+            .insert_resource(crate::facet::FacetSupport::lacking(bevy::render::settings::WgpuFeatures::empty()))
+            .insert_resource(scalability)
+            .add_message::<StillShadowChanged>()
+            .add_observer(left);
+        let eye = Vec3::new(10.0, 20.0, 2.0);
+        let disturb = move |mut frame: Local<u32>, mut lights: Query<&mut GlobalTransform, With<DirectionalLight>>, mut changed: MessageWriter<StillShadowChanged>| {
+            *frame += 1;
+            for mut light in &mut lights {
+                *light = GlobalTransform::from_rotation(Quat::from_rotation_x(-0.9 + *frame as f32 * turn));
+            }
+            if change > 0.0 {
+                changed.write(StillShadowChanged { low: eye - change / 2.0, high: eye + change / 2.0 });
+            }
+        };
+        app.add_systems(Update, (disturb, follow_meshes, place_squares, render).chain());
+        let camera = app.world_mut().spawn((Camera3d::default(), Camera::default(), DepthPrepass, GlobalTransform::from_translation(eye))).id();
+        let mut cascades = Cascades::default();
+        cascades.cascades.insert(camera, Vec::new());
+        app.world_mut().spawn((DirectionalLight { shadow_maps_enabled: true, ..default() }, GlobalTransform::default(), cascades));
+        let aabb = Aabb::from_min_max(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let mesh = |at: Vec3| (Mesh3d::default(), GlobalTransform::from_translation(at), aabb, InheritedVisibility::VISIBLE);
+        let crate_ = app.world_mut().spawn((mesh(eye + Vec3::new(3.0, 0.0, -1.0)), Rests)).id();
+        for index in 0..others {
+            app.world_mut().spawn(mesh(Vec3::new((index % 20) as f32 * 3.0, (index / 20) as f32 * 3.0, 0.0)));
+        }
+        (0..5).for_each(|_| app.update());
+        *app.world_mut().get_mut::<GlobalTransform>(crate_).unwrap() = GlobalTransform::from_translation(eye + Vec3::new(4.0, 1.0, -1.0));
+        app.update();
+        app.update();
+        assert!(app.world().get::<Moves>(crate_).is_some());
+        let rest = crate::virtual_shadows::Rest::default().frames();
+        for frame in 0..rest + 1200 {
+            app.update();
+            if app.world().get::<Moves>(crate_).is_none() {
+                // Some more, for the renderer to look at the pages.
+                (0..30).for_each(|_| app.update());
+                return frame.saturating_sub(rest);
+            }
+        }
+        panic!("it never settles: the sun turns by {turn}, {change} m change, {others} others");
+    }
+
+    #[test]
+    fn what_rests_settles_whatever_else_goes_on() {
+        // Nothing else; a slow sun and a fast one, which has every page drawn again and again;
+        // a place that changes in every frame, small and as large as the picture.
+        for (turn, change) in [(0.0, 0.0), (1e-5, 0.0), (1e-3, 0.0), (0.0, 2.0), (1e-5, 2.0), (0.0, 60.0), (1e-3, 60.0)] {
+            for others in [0, 600] {
+                let frames = frames_to_settle(turn, change, others);
+                assert!(frames < 200, "{frames} frames with a sun that turns by {turn}, {change} m that change and {others} others");
+            }
+        }
     }
 
     #[test]
