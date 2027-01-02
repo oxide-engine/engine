@@ -469,6 +469,10 @@ Problems found and solved along the way:
 - **The first captures came out empty**: the capture view draws after a couple
   of frames (Bevy pipelines and render phases). Every capture now waits 2 frames,
   and one that could not be drawn does not reach the atlas ("New materials" below).
+- **One card that can never be drawn** kept all the objects of its material without
+  light: the material waited, and then the same card was the first in the queue
+  again. Now the card waits longer than its material (from half a second to 16),
+  so each try is for another one. `RUST_LOG=oxide_render::patina=debug` names it.
 - **Hits of large SDF meshes outside the cards' thin box**: the sampling
   bias is now at least one voxel of the mesh.
 
