@@ -7,11 +7,14 @@
 //!   of the previous start stays in `game.prev.log`;
 //! - on every panic writes `crash-YYYYMMDD-hhmmss.txt` in the same folder,
 //!   with message, location, thread and backtrace, and reports it with a
-//!   dialog box (only when the game runs on its own, not in the editor).
+//!   dialog box (only when the game runs on its own, not in the editor);
+//! - when the graphics card stops responding, does the same with a report of
+//!   its own, and ends the game if it does not close by itself.
 //!
 //! `OXIDE_LOG_DIR` replaces the folder, useful in tests.
 //! `OXIDE_DEBUG_PANIC=1` causes a panic at the first frame, to check the
-//! report on an executable that is already packaged.
+//! report on an executable that is already packaged. `OXIDE_DEBUG_GPU_LOSS=1`
+//! makes the graphics card stop, for the same reason (`oxide_render::card_loss`).
 
 use std::fmt::Write as _;
 use std::fs::File;
@@ -52,6 +55,8 @@ pub(crate) fn init(title: &str, hosted: bool) {
     let state = State { dir, log: Mutex::new(log), title: title.to_owned(), hosted };
     if STATE.set(state).is_ok() {
         install_panic_hook();
+        #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
+        card::watch();
     }
 }
 
@@ -106,10 +111,28 @@ fn open_log(dir: &Path) -> io::Result<File> {
         // in that case write to a separate file instead of mixing the lines.
         let _ = std::fs::remove_file(dir.join(PREV_LOG_FILE));
         if std::fs::rename(&current, dir.join(PREV_LOG_FILE)).is_err() {
-            return File::create(dir.join(format!("game-{}.log", oxide_platform::process_id())));
+            return create_log(&dir.join(format!("game-{}.log", oxide_platform::process_id())));
         }
     }
-    File::create(current)
+    create_log(&current)
+}
+
+/// To read as well ([`written`]).
+fn create_log(path: &Path) -> io::Result<File> {
+    File::options().read(true).write(true).create(true).truncate(true).open(path)
+}
+
+/// The log so far. From the open file, not from its path: a second copy of the game takes the
+/// name for itself.
+#[cfg_attr(not(feature = "render"), allow(dead_code))]
+fn written(log: &Mutex<File>) -> io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    file.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    let read = file.read_to_end(&mut bytes);
+    file.seek(SeekFrom::End(0))?;
+    read.map(|_| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The layer that `LogPlugin` adds to the subscriber. Bevy's filter applies
@@ -147,6 +170,17 @@ impl Write for LogWriter {
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // Without the graphics card many things fail: the player already knows why, and the
+        // log has the rest.
+        #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
+        if card::was_lost() {
+            // `try_lock`, as below.
+            if let Some(mut file) = STATE.get().and_then(|state| state.log.try_lock().ok()) {
+                let _ = writeln!(file, "PANIC after the graphics card was lost: {info}");
+            }
+            previous(info);
+            return;
+        }
         if let Some(state) = STATE.get() {
             let report = panic_report(&state.title, info, &std::backtrace::Backtrace::force_capture());
             let path = state.dir.join(format!("crash-{}.txt", local_timestamp()));
@@ -187,13 +221,8 @@ fn panic_report(
         .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
         .unwrap_or_else(|| "unknown".to_owned());
     let thread = std::thread::current();
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
 
-    let mut out = String::new();
-    let _ = writeln!(out, "=== Crash report of {title} ===");
-    let _ = writeln!(out, "Local time:  {}", local_timestamp());
-    let _ = writeln!(out, "Executable:  {exe}");
-    let _ = writeln!(out, "Process:     {}", oxide_platform::process_id());
+    let mut out = report_head(title);
     let _ = writeln!(out, "Thread:      {}", thread.name().unwrap_or("(unnamed)"));
     let _ = writeln!(out, "Location:    {location}");
     let _ = writeln!(out, "Message:     {message}");
@@ -210,6 +239,89 @@ fn panic_report(
         let _ = writeln!(out, "\nSymbolic backtrace:\n{text}");
     }
     out
+}
+
+/// What every report begins with.
+fn report_head(title: &str) -> String {
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    let mut out = String::new();
+    let _ = writeln!(out, "=== Crash report of {title} ===");
+    let _ = writeln!(out, "Local time:  {}", local_timestamp());
+    let _ = writeln!(out, "Executable:  {exe}");
+    let _ = writeln!(out, "Process:     {}", oxide_platform::process_id());
+    out
+}
+
+/// The graphics card that stops responding. Bevy closes the game without a word, when it gets
+/// there: a system that waits for the card keeps it from doing it, and the window stays still
+/// for ever (#172).
+#[cfg(all(feature = "render", not(target_arch = "wasm32")))]
+mod card {
+    use super::*;
+    use bevy::render::error_handler::{ON_DEVICE_LOST, OnDeviceLost, device_was_lost};
+
+    /// The lines of the log in the report: what the card was doing is among the last.
+    const LINES: usize = 80;
+
+    pub(super) fn watch() {
+        let _ = ON_DEVICE_LOST.set(OnDeviceLost { tell, end });
+    }
+
+    /// Whether it happened. It comes back when the player has been told.
+    pub(super) fn was_lost() -> bool {
+        device_was_lost()
+    }
+
+    fn tell(description: &str) {
+        let Some(state) = STATE.get() else { return };
+        // Who found it out first may still be writing what the card was doing.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let path = state.dir.join(format!("crash-{}.txt", local_timestamp()));
+        let log = written(&state.log).unwrap_or_default();
+        let saved = std::fs::write(&path, report(&state.title, description, &log)).is_ok();
+        if saved {
+            error!("the graphics card was lost: report in {}", path.display());
+        }
+        if !state.hosted {
+            show_error(&state.title, &message(&state.title, description, saved.then_some(&path)));
+        }
+    }
+
+    pub(super) fn message(title: &str, description: &str, report: Option<&PathBuf>) -> String {
+        let report = match report {
+            Some(path) => format!("The report was saved to:\n{}", path.display()),
+            None => "The report could not be saved.".to_owned(),
+        };
+        // wgpu gives the device up also when there is no memory left (`Device::lose`).
+        let (what, often) = if description.contains("memory") {
+            ("There is no memory left on the graphics card", "close other programs, or lower the quality in the settings")
+        } else {
+            ("The graphics card stopped responding", "restart the PC and update the software of your graphics card")
+        };
+        format!("{what}, and {title} has to close.\n\nYou can start it again. If it happens often, {often}.\n\n{report}")
+    }
+
+    pub(super) fn report(title: &str, description: &str, log: &str) -> String {
+        let mut out = report_head(title);
+        let _ = writeln!(out, "Message:     the graphics card was lost: {description}");
+        let lines: Vec<&str> = log.lines().collect();
+        let _ = writeln!(out, "\nEnd of the log:");
+        for line in &lines[lines.len().saturating_sub(LINES)..] {
+            let _ = writeln!(out, "{line}");
+        }
+        out
+    }
+
+    /// The ordinary way out waits for the graphics driver, which may not answer any more.
+    fn end() {
+        #[cfg(windows)]
+        {
+            use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            // SAFETY: the process is this one.
+            let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+        }
+        std::process::abort();
+    }
 }
 
 /// The symbols are in the program itself: the backtrace above says it all.
@@ -316,6 +428,39 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join(PREV_LOG_FILE)).unwrap(), "first");
         assert_eq!(std::fs::read_to_string(dir.join(LOG_FILE)).unwrap(), "");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_log_is_read_while_it_is_written() {
+        let dir = std::env::temp_dir().join(format!("oxide-log-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = Mutex::new(open_log(&dir).unwrap());
+        writeln!(log.lock().unwrap(), "first").unwrap();
+        // A second copy of the game, with the same folder.
+        let second = open_log(&dir).unwrap();
+        assert_eq!(written(&log).unwrap(), "first\n");
+        writeln!(log.lock().unwrap(), "second").unwrap();
+        assert_eq!(written(&log).unwrap(), "first\nsecond\n");
+        drop((log, second));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_lost_graphics_card_has_a_report_and_plain_words() {
+        let log: String = (0..200).map(|n| format!("line {n}\n")).collect();
+        let report = card::report("My Game", "device is lost", &log);
+        assert!(report.starts_with("=== Crash report of My Game ==="));
+        assert!(report.contains("device is lost") && report.ends_with("line 199\n"));
+        assert!(!report.contains("line 100\n"));
+        let saved = PathBuf::from("crash-1.txt");
+        let text = card::message("My Game", "Device is lost", Some(&saved));
+        assert!(text.contains("stopped responding, and My Game has to close") && text.ends_with("crash-1.txt"));
+        for word in ["device", "GPU", "driver", "Vulkan", "error"] {
+            assert!(!text.contains(word), "{word}");
+        }
+        let text = card::message("My Game", "Out of memory", None);
+        assert!(text.starts_with("There is no memory left") && text.ends_with("could not be saved."));
     }
 
     #[test]

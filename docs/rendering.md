@@ -293,6 +293,23 @@ Both read `oxide.render.state` at intervals. The "pinned" inspector is the `Deta
 
 Values are changed with `entity.set_field` (e.g. `component=oxide_render::settings::RenderSettings path=.bloom.enabled value=true`).
 
+## When the graphics card stops responding
+
+A shader that reads outside its memory or never ends, an unstable card or a driver that is updated: the game loses the
+card and cannot draw any more. Then:
+
+- **The log** (`game.log`) says which pass ended last and which had begun and not ended, and at which address the card
+  failed, as far as the driver knows (`third_party/wgpu-hal/OXIDE.md`). With Vulkan; the passes only on NVIDIA.
+- **The player** reads that the graphics card stopped responding (or has no memory left) and that the game has to close,
+  with the path of a report `crash-<date>.txt`, which ends with the last lines of the log. In the editor and on a server
+  there is the report and no message.
+- **The game closes**, also when a system is still waiting for the card: five seconds after the message, it is ended.
+
+| Environment variable of the game | |
+|---|---|
+| `OXIDE_GPU_CHECKPOINTS=0` | no marks around the passes: the log does not name them |
+| `OXIDE_DEBUG_GPU_LOSS=1` | the card is made to stop after 600 frames, to see all of this. The whole screen stops for some seconds, and other programs may lose the card too: save your work first |
+
 ## Meshes that are only on the graphics card
 
 A mesh made with `RenderAssetUsages::RENDER_WORLD` alone has no data in the main world after its first frame: hardware

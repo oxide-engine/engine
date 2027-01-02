@@ -7,7 +7,7 @@ use ash::{khr, vk};
 use parking_lot::{Mutex, MutexGuard};
 
 use crate::vulkan::{
-    conv, map_host_device_oom_and_lost_err,
+    conv,
     semaphore_list::SemaphoreType,
     swapchain::{
         Surface, SurfaceTextureMetadata, Swapchain, SwapchainSubmissionSemaphoreGuard, WindowHandle,
@@ -249,7 +249,7 @@ impl Surface for NativeSurface {
                     }
                     // We don't use VK_EXT_image_compression_control
                     // VK_ERROR_COMPRESSION_EXHAUSTED_EXT
-                    other => map_host_device_oom_and_lost_err(other).into(),
+                    other => device.shared.map_lost_err(other).into(),
                 });
             }
         };
@@ -387,7 +387,7 @@ impl Swapchain for NativeSwapchain {
                     .shared
                     .raw
                     .device_wait_idle()
-                    .map_err(map_host_device_oom_and_lost_err)
+                    .map_err(|err| device.shared.map_lost_err(err))
             };
         };
 
@@ -493,7 +493,7 @@ impl Swapchain for NativeSwapchain {
                     vk::Result::ERROR_SURFACE_LOST_KHR => Err(crate::SurfaceError::Lost),
                     // We don't use VK_EXT_full_screen_exclusive
                     // VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT
-                    other => Err(map_host_device_oom_and_lost_err(other).into()),
+                    other => Err(self.device.map_lost_err(other).into()),
                 };
             }
         };
@@ -504,12 +504,12 @@ impl Swapchain for NativeSwapchain {
                 self.device
                     .raw
                     .wait_for_fences(&[fence], true, timeout_ns)
-                    .map_err(map_host_device_oom_and_lost_err)?;
+                    .map_err(|err| self.device.map_lost_err(err))?;
 
                 self.device
                     .raw
                     .reset_fences(&[fence])
-                    .map_err(map_host_device_oom_and_lost_err)?;
+                    .map_err(|err| self.device.map_lost_err(err))?;
             }
         }
 
@@ -612,13 +612,18 @@ impl Swapchain for NativeSwapchain {
 
         let suboptimal = {
             profiling::scope!("vkQueuePresentKHR");
-            unsafe { self.functor.queue_present(queue.raw, &vk_info) }.map_err(|error| {
+            // Oxide: see `checkpoints`.
+            let presented = {
+                let _queue = self.device.checkpoints.queue.lock();
+                unsafe { self.functor.queue_present(queue.raw, &vk_info) }
+            };
+            presented.map_err(|error| {
                 match error {
                     vk::Result::ERROR_OUT_OF_DATE_KHR => crate::SurfaceError::Outdated,
                     vk::Result::ERROR_SURFACE_LOST_KHR => crate::SurfaceError::Lost,
                     // We don't use VK_EXT_full_screen_exclusive
                     // VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT
-                    _ => map_host_device_oom_and_lost_err(error).into(),
+                    _ => self.device.map_lost_err(error).into(),
                 }
             })?
         };

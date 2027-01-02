@@ -103,6 +103,19 @@ its prepass textures anew at every turn: ten milliseconds, in a frame that had t
 texture that is let go and asked for again within 240 frames is now kept that long, up to 128 MiB
 in all: a window that is being resized asks for many sizes, and may come back to each of them.
 
+## A graphics card that is lost
+
+`src/error_handler.rs`. Bevy closes the game when the device is lost, without a word, from the
+extraction of a frame. If a system waits for the card, or for who waits for it, that place is never
+reached and the window stays there, still (#172).
+
+`ON_DEVICE_LOST` has two functions. `tell` is called at once, on a thread of its own, as soon as
+wgpu says that the device is lost; until it comes back the game does not close. `end` is called five
+seconds later, if the game has not closed by itself. Nothing of it happens when the program lets go
+of the device (`DeviceLostReason::Destroyed`), or when nobody filled it. `oxide_runtime` does, in
+`diagnostics.rs`: a report and a message for the player. `device_was_lost` is for who would close
+the program for an error that comes from the loss: it waits for the player to have read.
+
 ## In a browser
 
 A browser gives the program one thread, that cannot wait, and WebGPU in the place of Vulkan.
