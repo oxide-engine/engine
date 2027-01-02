@@ -290,6 +290,10 @@ What it takes from the frame:
   fainter still, and water holds fewer frames; 0 skips the copy and the pass). The fogs come after and do not count;
 - **sharpening**: `sharpening` of the settings is the same algorithm as FSR's own (RCAS), so that one is left out.
 
+Measured in a wood at 2560 × 1440 and 67% (RTX 4080): 0.50 ms with FSR, 0.19 ms with TSR, in a frame of 12.4 ms. FSR is
+sharper on grass and leaves, and about a tenth darker there, where bright and dark are mixed: it averages the frames after a
+tone curve, which makes flicker less and bright points weaker. On even surfaces the two are as bright.
+
 TSR takes its place, with a line in the log, for a camera without perspective, a picture drawn in fewer than 32 pixels a side and
 a graphics card that cannot write one-channel textures from a compute shader; and for the first moments, while the programs are
 compiled ([shader-preparation.md](shader-preparation.md): from the second start on they are ready before the level is seen).
