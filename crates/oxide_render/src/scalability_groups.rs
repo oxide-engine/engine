@@ -410,6 +410,7 @@ mod tests {
             "r.motion_blur.max_samples",
             "r.weather.precipitation_density",
             "r.patina.trace_distance_scale",
+            "r.patina.character_shadows",
             "r.water.spray_density",
         ];
         let app = app();
