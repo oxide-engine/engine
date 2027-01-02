@@ -8,7 +8,8 @@
 //!
 //! After every step `Forces` also reports what a system needs to push
 //! correctly: the mass, the centre of mass and the velocity of the body, so
-//! the velocity of any point of it is known ([`Forces::velocity_at`]).
+//! the velocity of any point of it is known ([`Forces::velocity_at`]). Before every step they
+//! follow what the game wrote since in the `Transform` and in the `Velocity` of the body.
 //!
 //! ```ignore
 //! fn thrust(mut boats: Query<(&mut Forces, &GlobalTransform), With<Boat>>) {
@@ -72,7 +73,8 @@ impl Forces {
         self.mass
     }
 
-    /// World centre of mass after the last step.
+    /// World centre of mass: after the last step, or where the game has put the body since.
+    /// (A system that writes the `Transform` in `FixedUpdate` sees it follow in the next step.)
     pub fn center_of_mass(&self) -> Vec3 {
         self.center_of_mass
     }
@@ -88,6 +90,11 @@ impl Forces {
     /// Velocity of a world point of the body.
     pub fn velocity_at(&self, point: Vec3) -> Vec3 {
         self.linear_velocity + self.angular_velocity.cross(point - self.center_of_mass)
+    }
+
+    /// The body was put somewhere else, at rest (`place.rs`).
+    pub(crate) fn rest_at(&mut self, center: Vec3) {
+        *self = Self { mass: self.mass, center_of_mass: center, ..Self::default() };
     }
 
     /// The force and torque about `center` of everything added.
@@ -106,6 +113,9 @@ impl Forces {
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(PreUpdate, add_engine_components)
+        // By now the interpolation has put back the place of the last step, or left the one the
+        // game wrote, and no system of `FixedUpdate` has asked yet.
+        .add_systems(FixedPreUpdate, follow_the_game)
         // Inside the physics step: after the game's systems (`.before(PhysicsSystems)`)
         // have added their forces, and before those that read the results.
         .add_systems(FixedUpdate, push_forces.in_set(crate::PhysicsSystems).before(rp::PhysicsSet::SyncBackend))
@@ -130,6 +140,21 @@ fn add_engine_components(
             let velocity = moving.map_or_else(rp::Velocity::default, |(linear, angular)| rp::Velocity { linear, angular });
             entity.try_insert(velocity);
         }
+    }
+}
+
+/// Where the body is and how it moves, as of this moment: the game may have written either since
+/// the last step. With the centre of mass left where it was the arm of a point was as long as
+/// the way the body was moved, and turning ever so slowly the point seemed to fly.
+fn follow_the_game(
+    mut bodies: Query<(Entity, &mut Forces, &rp::ReadMassProperties, &rp::Velocity, Option<&crate::Velocity>)>,
+    places: TransformHelper,
+) {
+    for (body, mut forces, mass, engine, own) in &mut bodies {
+        let Ok(at) = places.compute_global_transform(body) else { continue };
+        let forces = forces.bypass_change_detection();
+        forces.center_of_mass = at.transform_point(mass.get().local_center_of_mass);
+        (forces.linear_velocity, forces.angular_velocity) = own.map_or((engine.linear, engine.angular), |own| (own.linear, own.angular));
     }
 }
 
@@ -186,5 +211,6 @@ mod tests {
         IntoSystem::into_system(add_engine_components).initialize(&mut World::new());
         IntoSystem::into_system(push_forces).initialize(&mut World::new());
         IntoSystem::into_system(read_state).initialize(&mut World::new());
+        IntoSystem::into_system(follow_the_game).initialize(&mut World::new());
     }
 }

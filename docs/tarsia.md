@@ -16,7 +16,7 @@ What the running game would answer with `none` is an error too, in the import, i
 
 What follows from a name already reported is not reported again. The functions a game exposes with `#[tarsia_fn]` are found by reading its Rust sources, so the check knows them without running the game.
 
-`Physics.raycast_any` asks the physics engine (`EnginePhysics` in `oxide_runtime`, through the trait `ScriptPhysics`), so it sees turned boxes, imported models, meshes and terrain as they are, and leaves sensors out. In an app without physics the boxes of `TarsiaCollider` answer.
+`Physics.raycast_any` asks the physics engine (`EnginePhysics` in `oxide_runtime`, through the trait `ScriptPhysics`), so it sees turned boxes, imported models, meshes and terrain as they are, and leaves sensors out. In an app without physics the boxes of `TarsiaCollider` answer. `Physics.place(body, position, rotation)` puts a body, or a character, somewhere else at rest: its speed, the forces added to it and the interpolation of its picture go (see [physics.md](physics.md#moving-a-body)).
 
 ## Why
 

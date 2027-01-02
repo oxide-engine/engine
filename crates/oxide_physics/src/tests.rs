@@ -1455,3 +1455,90 @@ fn a_body_that_stands_still_keeps_the_transform_the_game_gave_it() {
     let mut physics = app.world_mut().query::<&rp::RapierRigidBodySet>();
     assert!(physics.single(app.world()).unwrap().bodies.get(handle).unwrap().translation().distance(at) < 1e-3);
 }
+
+/// A car that turns in the air, with its weight off its origin, and how fast it has thought a
+/// point of it goes, before each step.
+fn turning_car(app: &mut App) -> Entity {
+    app.init_resource::<Fastest>();
+    fn drive(cars: Query<(&Forces, &Transform)>, mut fastest: ResMut<Fastest>) {
+        for (forces, at) in &cars {
+            fastest.0 = fastest.0.max(forces.velocity_at(at.transform_point(Vec3::X)).length());
+        }
+    }
+    app.add_systems(FixedUpdate, drive.before(PhysicsSystems));
+    app.world_mut().resource_mut::<PhysicsSettings>().gravity = Vec3::ZERO;
+    app.update();
+    let car = app.world_mut().spawn((RigidBody::Dynamic, Velocity { linear: Vec3::ZERO, angular: UP * 2.0 }, Forces::default(), Transform::from_xyz(0.0, 0.0, 5.0))).id();
+    app.world_mut().spawn((Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(0.0, 0.0, -0.5), ChildOf(car)));
+    steps(app, 10);
+    car
+}
+
+#[derive(Resource, Default)]
+struct Fastest(f32);
+
+#[test]
+fn a_body_moved_by_the_game_takes_its_centre_of_mass_along() {
+    let mut app = app();
+    let car = turning_car(&mut app);
+    let before = app.world().resource::<Fastest>().0;
+    assert!(before > 1.0 && before < 3.0, "{before}");
+    app.world_mut().get_mut::<Transform>(car).unwrap().translation = Vec3::new(400.0, -250.0, 5.0);
+    steps(&mut app, 5);
+    let after = app.world().resource::<Fastest>().0;
+    assert!(after < 3.0, "the arm was as long as the way: {after} m/s");
+    let (forces, at) = (app.world().get::<Forces>(car).unwrap(), app.world().get::<Transform>(car).unwrap());
+    assert!((at.translation - Vec3::new(400.0, -250.0, 5.0)).length() < 0.1 && (forces.center_of_mass() - at.translation + UP * 0.5).length() < 0.1);
+    // What the game wrote in the velocity is there before the step too.
+    app.world_mut().get_mut::<Velocity>(car).unwrap().linear = FORWARD * 30.0;
+    app.update();
+    assert!(app.world().resource::<Fastest>().0 > 27.0);
+}
+
+#[test]
+fn a_body_that_is_placed_is_there_and_at_rest() {
+    let mut app = app();
+    let car = turning_car(&mut app);
+    let parent = app.world_mut().spawn(Transform::from_xyz(3.0, 4.0, 0.0).with_rotation(Quat::from_rotation_z(0.8)).with_scale(Vec3::splat(2.0))).id();
+    // Without a `Velocity`, and below something turned.
+    let crate_ = app.world_mut().spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(20.0, 0.0, 3.0), ChildOf(parent))).id();
+    let platform = app.world_mut().spawn((RigidBody::Kinematic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(-20.0, 0.0, 3.0))).id();
+    steps(&mut app, 5);
+    app.world_mut().get_mut::<Velocity>(car).unwrap().linear = Vec3::new(0.0, 40.0, 7.0);
+    app.world_mut().entity_mut(crate_).insert(rp::ExternalImpulse { impulse: Vec3::X * 5000.0, torque_impulse: Vec3::ZERO });
+    steps(&mut app, 3);
+    app.world_mut().get_mut::<Forces>(car).unwrap().add_impulse(Vec3::splat(1000.0));
+    let (to, turned) = (Vec3::new(90.0, 30.0, 8.0), Quat::from_rotation_z(1.1));
+    for (index, body) in [car, crate_, platform].into_iter().enumerate() {
+        app.world_mut().commands().entity(body).place_body(to + UP * 10.0 * index as f32, turned);
+    }
+    app.world_mut().flush();
+    let see = |app: &App, body: Entity, index: usize| {
+        let at = app.world().get::<GlobalTransform>(body).unwrap();
+        let wanted = to + UP * 10.0 * index as f32;
+        assert!(at.translation().distance(wanted) < 1e-2 && at.rotation().angle_between(turned) < 1e-2, "{index}: {at:?}");
+    };
+    for _ in 0..30 {
+        [car, crate_, platform].into_iter().enumerate().for_each(|(index, body)| see(&app, body, index));
+        app.update();
+    }
+    assert!(app.world().get::<Velocity>(car).unwrap().angular.length() < 1e-3);
+    assert_eq!(app.world().get::<Transform>(crate_).unwrap().scale, Vec3::ONE);
+    // No place: nothing happens.
+    assert!(!place_body(app.world_mut(), car, Vec3::NAN, turned));
+    see(&app, car, 0);
+}
+
+#[test]
+fn a_character_that_is_placed_stays_there() {
+    let mut app = app();
+    floor(&mut app);
+    let walker = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.2))).id();
+    steps(&mut app, 20);
+    // Near enough to be taken for the noise of the picture.
+    let to = app.world().get::<Transform>(walker).unwrap().translation + FORWARD * 0.2;
+    app.world_mut().commands().entity(walker).place_body(to, Quat::IDENTITY);
+    steps(&mut app, 20);
+    let at = app.world().get::<Transform>(walker).unwrap().translation;
+    assert!(at.distance(to) < 0.03, "{at} instead of {to}");
+}
