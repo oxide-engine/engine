@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>light-pattern</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M22 8 C22 5.791 23.791 4 26 4 L38 4 C40.209 4 42 5.791 42 8 L42 12 C42 14.209 40.209 16 38 16 L26 16 C23.791 16 22 14.209 22 12 Z M16.25 37.5 L25 20 L29.5 20 L29.5 37.5 Z M34.5 37.5 L34.5 20 L39 20 L47.75 37.5 Z M6 58 L13.75 42.5 L29.5 42.5 L29.5 58 Z M34.5 58 L34.5 42.5 L50.25 42.5 L58 58 Z" fill="#ffffff"/>
+  </g>
+</svg>

@@ -28,6 +28,9 @@ bevy_pbr = { path = "third_party/bevy_pbr" }
 # oxide_ui, oxide_animation, oxide_terrain, oxide_cvar, oxide_zones, oxide_spline, oxide_water e oxide_live.
 # Versione esatta: Facet usa moduli interni degli shader di bevy_pbr.
 bevy = "=0.20.1"
+# For one feature alone, `pbr_light_textures`: asked through `bevy` it turns on the clustered
+# decals in every material too (third_party/bevy_pbr/OXIDE.md).
+bevy_pbr = { version = "=0.20.1", default-features = false }
 
 # GPUI: solo oxide_editor. La revisione è quella richiesta da gpui-component 0.12.
 gpui = { package = "gpui-pre", version = "=0.3.15" }

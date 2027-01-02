@@ -85,6 +85,9 @@ pub struct RenderClusteredDecals {
     /// Maps the [`bevy_render::sync_world::RenderEntity`] of each decal to the
     /// index of that decal in the [`Self::decals`] list.
     entity_to_decal_index: EntityHashMap<usize>,
+    /// Oxide: how many images the binding array holds on this device (see `max_view_decals`), 0
+    /// until it is known.
+    max_images: usize,
 }
 
 impl RenderClusteredDecals {
@@ -129,6 +132,28 @@ impl RenderClusteredDecals {
         self.entity_to_decal_index.insert(entity, decal_index);
     }
 
+    /// Oxide: inserts the picture of a light. Without room for it there is no entry: for the
+    /// shader that is a light without a picture, and it never looks for the texture -1.
+    fn insert_light_texture(
+        &mut self,
+        entity: Entity,
+        image: AssetId<Image>,
+        transform: &GlobalTransform,
+        tag: u32,
+    ) {
+        if self.get_or_insert_image(&image) < 0 {
+            return;
+        }
+        self.insert_decal(
+            entity,
+            [Some(image), None, None, None],
+            transform.affine().inverse().into(),
+            transform.translation(),
+            (transform.scale() * Vec3::ONE).length(),
+            tag,
+        );
+    }
+
     pub fn get(&self, entity: Entity) -> Option<usize> {
         self.entity_to_decal_index.get(&entity).copied()
     }
@@ -141,6 +166,11 @@ impl RenderClusteredDecals {
     /// Returns true if there are no entries in the decal buffer.
     pub fn is_empty(&self) -> bool {
         self.decals.is_empty()
+    }
+
+    /// Oxide: whether a light in the scene has a picture.
+    pub fn has_light_textures(&self) -> bool {
+        self.decals.len() > self.clusterable_decal_count
     }
 
     /// Returns the number of true clustered decals in the scene, excluding
@@ -285,7 +315,10 @@ pub fn extract_decals(
         )>,
     >,
     mut render_decals: ResMut<RenderClusteredDecals>,
+    render_device: Res<RenderDevice>,
 ) {
+    render_decals.max_images = max_view_decals(&render_device) as usize;
+
     // Clear out the `RenderClusteredDecals` in preparation for a new frame.
     render_decals.clear();
 
@@ -324,7 +357,9 @@ fn extract_clustered_decals(
         // do.
         render_decals.insert_decal(
             decal_entity,
-            [
+            // Oxide: nobody draws it without the feature, and its textures would take the room
+            // of those of the lights.
+            if cfg!(not(feature = "pbr_clustered_decals")) { [None; IMAGES_PER_DECAL] } else { [
                 clustered_decal.base_color_texture.as_ref().map(Handle::id),
                 clustered_decal.normal_map_texture.as_ref().map(Handle::id),
                 clustered_decal
@@ -332,7 +367,7 @@ fn extract_clustered_decals(
                     .as_ref()
                     .map(Handle::id),
                 clustered_decal.emissive_texture.as_ref().map(Handle::id),
-            ],
+            ] },
             global_transform.affine().inverse().into(),
             global_transform.translation(),
             (global_transform.scale() * Vec3::ONE).length(),
@@ -360,12 +395,10 @@ fn extract_spot_light_textures(
             continue;
         }
 
-        render_decals.insert_decal(
+        render_decals.insert_light_texture(
             decal_entity,
-            [Some(texture.image.id()), None, None, None],
-            global_transform.affine().inverse().into(),
-            global_transform.translation(),
-            (global_transform.scale() * Vec3::ONE).length(),
+            texture.image.id(),
+            global_transform,
             0,
         );
     }
@@ -390,12 +423,10 @@ fn extract_point_light_textures(
             continue;
         }
 
-        render_decals.insert_decal(
+        render_decals.insert_light_texture(
             decal_entity,
-            [Some(texture.image.id()), None, None, None],
-            global_transform.affine().inverse().into(),
-            global_transform.translation(),
-            (global_transform.scale() * Vec3::ONE).length(),
+            texture.image.id(),
+            global_transform,
             texture.cubemap_layout as u32,
         );
     }
@@ -420,12 +451,10 @@ fn extract_directional_light_textures(
             continue;
         }
 
-        render_decals.insert_decal(
+        render_decals.insert_light_texture(
             decal_entity,
-            [Some(texture.image.id()), None, None, None],
-            global_transform.affine().inverse().into(),
-            global_transform.translation(),
-            (global_transform.scale() * Vec3::ONE).length(),
+            texture.image.id(),
+            global_transform,
             if texture.tiled { 1 } else { 0 },
         );
     }
@@ -532,7 +561,16 @@ impl<'a> RenderViewClusteredDecalBindGroupEntries<'a> {
 impl RenderClusteredDecals {
     /// Returns the index of the given image in the decal texture binding array,
     /// adding it to the list if necessary.
+    ///
+    /// Oxide: -1 when the array is full: one image more than the layout says is an error of the
+    /// device, and the end of the program.
     fn get_or_insert_image(&mut self, image_id: &AssetId<Image>) -> i32 {
+        if self.binding_index_to_textures.len() >= self.max_images
+            && !self.texture_to_binding_index.contains_key(image_id)
+        {
+            bevy_log::warn_once!("more than {} textures of decals and lights: the others are not drawn", self.max_images);
+            return -1;
+        }
         *self
             .texture_to_binding_index
             .entry(*image_id)
@@ -580,7 +618,8 @@ pub fn clustered_decals_are_usable(
     // See issue #17553.
     // Re-enable this when `wgpu` has first-class bindless.
     binding_arrays_are_usable(render_device, render_adapter)
-        && cfg!(feature = "pbr_clustered_decals")
+        // Oxide: or for the pictures of the lights alone.
+        && cfg!(any(feature = "pbr_clustered_decals", feature = "pbr_light_textures"))
 }
 
 /// Returns the maximum number of decals that can be in the scene, taking
@@ -598,7 +637,9 @@ fn max_view_decals(render_device: &RenderDevice) -> u32 {
         // would encompass most use cases (e.g. bullet holes in walls) while
         // offering a failsafe to prevent shaders becoming too slow if there are
         // extremely large numbers of decals.
-        1024
+        //
+        // Oxide: the pictures of the lights alone are far fewer, and every view has its bind group.
+        if cfg!(feature = "pbr_clustered_decals") { 1024 } else { 64 }
     } else {
         8
     }

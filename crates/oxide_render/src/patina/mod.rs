@@ -18,6 +18,8 @@ pub mod hardware_rt;
 #[cfg(feature = "bevy")]
 pub mod lighting;
 #[cfg(feature = "bevy")]
+mod light_pictures;
+#[cfg(feature = "bevy")]
 mod lists;
 #[cfg(feature = "bevy")]
 pub mod radiance_cache;
@@ -122,6 +124,7 @@ mod plugin {
             super::sdf_gpu::build(app);
             super::surface_cache::build(app);
             super::surface_cache_gpu::build(app);
+            super::light_pictures::build(app);
             super::lighting::build(app);
             super::hardware_rt::build(app);
             super::radiance_cache::build(app);

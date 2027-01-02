@@ -301,14 +301,11 @@ const PATCHES: &[Patch] = &[
             ("let B = TBN[1];", "let B = TBN[1] / picture_size.y;"),
         ],
     },
-    // The pictures that lights project (`SpotLightTexture`,
-    // `DirectionalLightTexture`): the local +X of a light is their left.
+    // The picture a directional light projects (`DirectionalLightTexture`): the local +X of a
+    // light is its left. (For those of spot lights, `spot_light_picture` in our copy of Bevy's.)
     Patch {
         file: "bevy_pbr/render/pbr_lighting.wesl",
-        edits: &[
-            ("(local_position.z * (*light).spot_light_tan_angle)) * vec2(-0.5, 0.5) + 0.5", "(local_position.z * (*light).spot_light_tan_angle)) * vec2(0.5, 0.5) + 0.5"),
-            ("local_position.xy * vec2(-0.5, 0.5) + 0.5", "local_position.xy * vec2(-0.5, -0.5) + 0.5"),
-        ],
+        edits: &[("local_position.xy * vec2(-0.5, 0.5) + 0.5", "local_position.xy * vec2(-0.5, -0.5) + 0.5")],
     },
     // Screen-space transmission: Bevy's `render_sky` is not ordered before
     // `main_transmissive_pass_3d`, so sky pixels (`depth == 0.0`) can still hold
@@ -350,6 +347,15 @@ fn apply(patch: &Patch, source: &str) -> Result<String, &'static str> {
         text = text.replacen(find, replace, 1);
     }
     Ok(text)
+}
+
+/// A shader of Bevy as the renderer sees it.
+#[cfg(test)]
+pub(crate) fn corrected(path: &str, source: &str) -> String {
+    match PATCHES.iter().find(|patch| path.ends_with(patch.file)) {
+        Some(patch) => apply(patch, source).unwrap_or_else(|missing| panic!("{path}: {missing:?}")),
+        None => source.replace("\r\n", "\n"),
+    }
 }
 
 /// Corrects Bevy's shaders in the frame they load, before the renderer sees them.
@@ -426,7 +432,7 @@ pub trait MeshFromYUpShape: Into<Mesh> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bevy::camera::{CameraProjection, PerspectiveProjection};
 
@@ -548,7 +554,7 @@ mod tests {
         }
     }
 
-    fn bevy_sources() -> std::path::PathBuf {
+    pub(crate) fn bevy_sources() -> std::path::PathBuf {
         let home = std::env::var("CARGO_HOME").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap()).join(".cargo"));
         let sources = std::fs::read_dir(home.join("registry/src")).unwrap();
         sources.flatten().map(|entry| entry.path()).find(|path| path.join("bevy_pbr-0.20.1").is_dir()).expect("the sources of bevy_pbr 0.20.1")

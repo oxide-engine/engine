@@ -78,6 +78,7 @@ const SHOWN: &[&str] = &[
     "oxide_render::material_graph::",
     "oxide_render::materials::",
     "oxide_render::decals::",
+    "oxide_render::light_patterns::",
     "oxide_render::splat::",
     "oxide_render::vfx::",
     "oxide_animation::",

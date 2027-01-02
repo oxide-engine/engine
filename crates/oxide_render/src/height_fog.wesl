@@ -13,8 +13,8 @@
 // - light scattered towards the camera, taken where the segment's fog is: the
 //   sun (cascade shadow, Henyey-Greenstein phase, analytic attenuation between
 //   the point and the sun, cloud shadow), the clustered point and spot lights
-//   (march only, with their shadows, no fog attenuation between light and
-//   point) and a uniform ambient, times the fog albedo;
+//   (march only, with their shadows and the pictures of the spots, no fog
+//   attenuation between light and point) and a uniform ambient, times the fog albedo;
 // - the segment integration conserves energy: (1 - exp(-τ)) · light.
 
 import package::sun_light::sun_index;
@@ -28,6 +28,8 @@ import bevy_pbr::render::mesh_view_types::{
 import bevy_pbr::render::shadow_sampling::{sample_shadow_map_hardware, sample_shadow_cubemap, sample_shadow_map, SPOT_SHADOW_TEXEL_SIZE};
 import bevy_pbr::render::clustered_forward as clustering;
 import bevy_pbr::render::pbr_lighting::getDistanceAttenuation;
+@if(LIGHT_TEXTURES)
+import bevy_pbr::render::pbr_lighting::spot_light_picture;
 import bevy_render::maths::orthonormalize;
 import bevy_pbr::render::shadows::{get_cascade_index, world_to_directional_light_local, vsm_is_virtual, vsm_point_shadow};
 @if(VIRTUAL_SUN)
@@ -47,16 +49,16 @@ struct HeightFog {
     local: vec4<f32>,
 }
 
-@group(1) @binding(0) var<uniform> fog: HeightFog;
+@group(2) @binding(0) var<uniform> fog: HeightFog;
 
 @if(MULTISAMPLED)
-@group(1) @binding(1) var depth_texture: texture_depth_multisampled_2d;
+@group(2) @binding(1) var depth_texture: texture_depth_multisampled_2d;
 @else
-@group(1) @binding(1) var depth_texture: texture_depth_2d;
+@group(2) @binding(1) var depth_texture: texture_depth_2d;
 // The cloud shadow map (how much sun the clouds let through, see
 // `clouds.wesl::shadow_map`) or a white texture without clouds.
-@group(1) @binding(2) var cloud_shadow: texture_2d<f32>;
-@group(1) @binding(3) var cloud_sampler: sampler;
+@group(2) @binding(2) var cloud_shadow: texture_2d<f32>;
+@group(2) @binding(3) var cloud_sampler: sampler;
 
 /// As in `clouds.wesl`.
 const CLOUD_SHADOW_MAP_SIZE: f32 = 512.0;
@@ -222,6 +224,10 @@ fn local_lights(world: vec3<f32>, view_z: f32, frag: vec2<f32>, direction: vec3<
             let spot_dir = spot_direction(light_id);
             let cone = saturate(dot(-spot_dir, L) * (*light).light_custom_data.z + (*light).light_custom_data.w);
             attenuation *= cone * cone;
+            // A segment stands for some of the beam: the picture is read as if it were 64 texels
+            // wide, when it has mips, and the grain of the march does not grow with its detail.
+            @if(LIGHT_TEXTURES)
+            attenuation *= spot_light_picture(light_id, world, 2.0 * (*light).spot_light_tan_angle * sqrt(distance_square) / 64.0);
             if attenuation > 0.0 && shadows {
                 attenuation *= spot_shadow(light_id, world, frag, spot_dir);
             }

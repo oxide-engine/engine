@@ -83,6 +83,10 @@ pub mod sky;
 #[cfg(feature = "bevy")]
 mod sun_shadows;
 #[cfg(feature = "bevy")]
+pub mod light_patterns;
+#[cfg(all(test, feature = "bevy"))]
+mod composed_shaders;
+#[cfg(feature = "bevy")]
 pub mod light_shadows;
 #[cfg(feature = "bevy")]
 mod environment_pace;
@@ -153,7 +157,7 @@ mod plugin {
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
                 (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
                 (crate::water::WaterRenderPlugin, crate::foliage_sss::FoliageSubsurfacePlugin),
-                (crate::decals::DecalPlugin, crate::ground::GroundPlugin, crate::virtual_texture::VirtualTexturePlugin),
+                (crate::decals::DecalPlugin, crate::light_patterns::LightPatternPlugin, crate::ground::GroundPlugin, crate::virtual_texture::VirtualTexturePlugin),
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,
                 crate::vfx::VfxPlugin,

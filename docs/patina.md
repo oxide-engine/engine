@@ -226,12 +226,12 @@ menu from that list.
 - `games/sponza` (project `C:\OxideProjects\Sponza`): Patina is on the camera;
   `--no-patina` removes it.
 - `games/patina_test` (project `C:\OxideProjects\PatinaTest`): Cornell box,
-  corridor, emissive panel and 9 Megascans copied from `A:\FabLibraryCache`
+  corridor, emissive panel and nine scanned models that are not in the repository
   (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
   loop; `--camera x,y,z,tx,ty,tz` chooses the framing.
 - The Showcase template (`oxide new --template showcase`): `levels/patina.scn.ron`
   is the same Cornell box, corridor, emissive panel, glossy floor and chrome
-  sphere as `patina_test`, without the Megascans (their licence keeps them out
+  sphere as `patina_test`, without the scanned models (their licence keeps them out
   of the repository), plus coloured cubes around the emissive panel. It is the
   scene to show and to keep working as Patina changes; `patina_test` stays the
   bench.
@@ -340,7 +340,7 @@ Differences from the specification (to review when needed):
   traces. The coarse mips for streaming will come with Facet.
 - **Sign** from the normal of the closest triangle (pseudo-normal on
   edges/vertices), not from counting rays on back faces. Open meshes
-  and vegetation have noisy signs: it shows on the Megascans plants.
+  and vegetation have noisy signs: it shows on scanned plants.
 - **Bake at first use** while a game is developed, **with the package** for who plays it
   (`core::made`, `oxide_import::fields`): the archive has one file (`oxide/patina.oxfields`: a table
   and then the fields and the cards, read one by one) with those of the models with virtual
@@ -513,6 +513,9 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
 - **Direct light** per texel (R04-08…12):
   - Bevy's directional, point and spot lights, with Bevy's units (lux;
     lumen → candela) and the range window;
+  - the picture of a spot light (`LightPattern`, see [rendering.md](rendering.md)),
+    from a copy of 64×64 texels, an average of it (`patina/light_pictures.rs`).
+    A new picture starts the average of the radiosity again;
   - shadows traced on the global SDF, origin offset along normal and light as
     R04-12, bias of one voxel of the finest clipmap. No shadow maps
     (R04-11).
@@ -555,7 +558,7 @@ Differences from the specification and limits:
   (cliffs) patches of blocky self-shadowing remain. The SDF meshes would give more precise shadows
   near surfaces.
 - **No tile shadow mask** or 2×2 optimizations (R04-10, R04-13); no
-  light function, IES or rect light.
+  IES or rect light; of the pictures of the lights, only those of the spots.
 - **No dithering** of low-precision writes (R04-22).
 - **No resample** of the light when a card changes resolution (R04-24):
   the card restarts from zero.
@@ -1042,7 +1045,7 @@ Differences from the specification:
 - no hit lighting (R08-13).
 
 Separate problems, not Patina's:
-- In the Megascans the import does not produce the `_H` (height) textures that the glTF
+- In the scanned models the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
 
 ## The light of the sky

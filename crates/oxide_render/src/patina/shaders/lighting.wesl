@@ -25,8 +25,10 @@ struct Light {
     direction: vec4<f32>,
     // rgb: colour × intensity (lux for directional lights, candela for the others).
     color: vec4<f32>,
-    // x: outer cosine; y: 1 / (inner cosine − outer cosine).
+    // x: outer cosine; y: 1 / (inner cosine − outer cosine); z: outer tangent.
     spot: vec4<f32>,
+    // xyz: the top of its picture; w: the layer of the picture plus one, 0 without.
+    picture: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: LightingParams;
@@ -35,6 +37,10 @@ struct Light {
 
 @if(PASS_DIRECT)
 @group(0) @binding(3) var direct_out: texture_storage_2d<rgba16float, write>;
+@if(PASS_DIRECT)
+@group(0) @binding(4) var light_pictures: texture_2d_array<f32>;
+@if(PASS_DIRECT)
+@group(0) @binding(5) var light_picture_sampler: sampler;
 
 @if(PASS_RADIOSITY)
 @group(0) @binding(3) var indirect_rw: texture_storage_2d<r32uint, read_write>;
@@ -144,6 +150,21 @@ fn cosine_direction(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
     return normalize(b1 * local.x + b2 * local.y + n * local.z);
 }
 
+// How much of a spot light its picture lets through towards the point `from_light` metres away
+// from it: as `spot_light_picture` of the surfaces on screen, from the small copy
+// (`light_pictures.rs`).
+@if(PASS_DIRECT)
+fn light_picture(light: Light, from_light: vec3<f32>) -> f32 {
+    let depth = dot(from_light, light.direction.xyz);
+    if light.picture.w < 0.5 || depth <= 0.0 {
+        return 1.0;
+    }
+    let top = light.picture.xyz;
+    let left = cross(light.direction.xyz, top);
+    let uv = 0.5 - 0.5 * vec2(dot(from_light, left), dot(from_light, top)) / (depth * light.spot.z);
+    return textureSampleLevel(light_pictures, light_picture_sampler, uv, i32(light.picture.w) - 1, 0.0).r;
+}
+
 @if(PASS_DIRECT)
 @compute @workgroup_size(8, 8, 1)
 fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
@@ -177,7 +198,7 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
                 if light.position.w > 1.5 {
                     let cos_angle = dot(-l, light.direction.xyz);
                     let spot = saturate((cos_angle - light.spot.x) * light.spot.y);
-                    attenuation *= spot * spot;
+                    attenuation *= spot * spot * light_picture(light, -to_light);
                 }
             }
             let n_dot_l = dot(t.n, l);

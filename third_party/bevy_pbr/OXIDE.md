@@ -5,7 +5,7 @@
 place of the published one with `[patch.crates-io]`; opening a project in the editor adds the
 line where it is missing.
 
-Every change is marked `Oxide:`. There are two.
+Every change is marked `Oxide:`. There are three.
 
 ## The cascades of a directional light
 
@@ -34,6 +34,23 @@ it is. On a view with Patina the opaque surfaces have the light that gets to the
 the wall of a porch, lit as if it were in the open, was a light patch on it (issue #178). Patina
 leaves the light of each surface in a texture, and a material that lies on that surface takes it.
 A view without the texture gets a black one, which changes nothing.
+
+## The pictures of the spot lights, without the clustered decals
+
+`src/decal/clustered.rs` and `.wesl`, `spot_light_picture` in `src/render/pbr_lighting.wesl`, and
+`CLUSTERED_DECALS_IN_MATERIALS` where the materials and the deferred lighting choose their
+definitions.
+
+Bevy draws the picture of a light (`SpotLightTexture`, feature `pbr_light_textures`) with the
+bindings of its clustered decals, and turning it on puts the search for decals in every material
+drawn forward too. Here the feature stands alone: the bindings and the picture, and no decals in
+the materials unless `pbr_clustered_decals` is on. The array holds 64 textures in place of 1024
+(8 where the device wants it full), each view has its bind group with what the scene uses, and a
+picture too many leaves its light plain, where Bevy would bind more than the layout has.
+
+The picture of a spot light is a function of its own, so that the fog can ask for it. It follows
+the axes of the engine (the local +X of a light is its left), reads the mip that fits a pixel,
+where Bevy reads the first, and does not take a texel from the opposite side.
 
 ## When it goes
 
