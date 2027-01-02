@@ -253,7 +253,7 @@ resolution on Automatic (0) the view is drawn as the game is.
 
 A spot light can have a picture in front of its lamp: the shape of a headlight on the road, a window, a gobo, leaves. It is the `LightPattern` component (`crates/oxide_render/src/light_patterns.rs`), with one field:
 
-- `image`: a texture of the Content (`lights/road.png` loads `lights/road.ktx2`, the imported one). White lets the light through, black stops it; only the red channel is read, so the picture is in black and white and the colour is the light's. Empty = the whole cone.
+- `image`: a texture of the Content (`lights/road.png` loads `lights/road.ktx2`, the imported one). White lets the light through, black stops it; only the red channel is read, so the picture is in black and white and the colour is the light's. Empty = the whole cone. It must be a flat picture: with the cubemap of a reflection probe, or a texture the graphics card does not filter, the light is a plain one and the log says so.
 
 The picture fills the cone exactly: its sides touch the circle of `outer_angle`, whatever the angle, and its corners are never seen. It is seen as from the lamp, with the local +Y of the light at the top (a light that looks forward has it up). `inner_angle` and `outer_angle` still fade the edge: for a picture with edges of its own (a window) bring `inner_angle` close to `outer_angle`. To dim the light without changing its shape there is `intensity`.
 
@@ -261,11 +261,11 @@ The picture fills the cone exactly: its sides touch the circle of `outer_angle`,
 |---|---|
 | Details, Lights panel | a spot light made in the editor has the component with no picture; on another one, Add Component → Light Pattern. The field chooses among the textures of the project |
 | Level file | `"oxide_render::light_patterns::LightPattern": (image: "lights/road.png")` |
-| Control API | `entity.add_component`, `entity.set_field` with `.image` |
+| Control API | `component.add` with `component: "oxide_render::light_patterns::LightPattern"` where the light does not have it, then `entity.set_field` with the same `component`, `path: ".image"` and `value: "lights/road.png"` |
 | Rust | `LightPattern { image: "lights/road.png".into() }` next to the `SpotLight`; or Bevy's `SpotLightTexture` with any image, also one the game draws (a video, a camera) |
 | Tarsia | in a `spawn`, like the fields of any component of Rust: `LightPattern.image: "lights/road.png"` ([tarsia.md](tarsia.md)); a script does not change it afterwards, nor those of the others |
 
-**Who sees it.** Every surface lit by Bevy's lighting, which is all of them: ordinary meshes and materials, Facet (it writes the G-buffer and the deferred lighting does the rest), terrain, foliage, water. The shadow of the light multiplies it. A picture with mips (an imported texture has them) is read at the one that fits the pixel, so it does not glitter from far away. Height fog too: the beam has the shape of the picture. And Patina: the light of the surface cache is multiplied by a copy of 64×64 texels of the picture, so what bounces off the road is the light that gets there.
+**Who sees it.** Every surface lit by Bevy's lighting, which is all of them: ordinary meshes and materials, Facet (it writes the G-buffer and the deferred lighting does the rest), terrain, foliage, water. The shadow of the light multiplies it. A picture with mips (an imported texture has them) is read at the one that fits the pixel, so it does not glitter from far away. Height fog too: the beam has the shape of the picture. And Patina: the light of the surface cache is multiplied by a copy of 64×64 texels of the picture, so what bounces off the road is the light that gets there. A picture imported again and a video change the copy too: a picture that changes after a while of standing still starts the average of the bounced light again, the frames of a video go into it.
 
 **Who does not.** Lit particles and Bevy's fog volumes take the whole cone, as if there were no picture. So does the whole scene, Patina included, where the graphics card or the system has no arrays of textures: in a browser, and on the old cards where reflection probes are one at a time. There a light with a pattern is a plain spot light, brighter than the picture would make it.
 

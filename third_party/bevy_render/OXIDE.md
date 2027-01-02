@@ -83,6 +83,13 @@ its prepass textures anew at every turn: ten milliseconds, in a frame that had t
 texture that is let go and asked for again within 240 frames is now kept that long, up to 128 MiB
 in all: a window that is being resized asks for many sizes, and may come back to each of them.
 
+## A texture that is loaded again
+
+`src/texture/gpu_image.rs`. An image that changes and keeps its size and format is written in the
+texture it has. Bevy writes the first mip alone: a texture imported again with the editor open
+showed the new picture from near and the old one from far away. Now every mip and every layer is
+written, in the order of the file (`texture_parts`).
+
 ## In a browser
 
 A browser gives the program one thread, that cannot wait, and WebGPU in the place of Vulkan.

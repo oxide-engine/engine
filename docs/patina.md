@@ -515,7 +515,10 @@ What exists (`patina::lighting`, shader `lighting.wesl`):
     lumen → candela) and the range window;
   - the picture of a spot light (`LightPattern`, see [rendering.md](rendering.md)),
     from a copy of 64×64 texels, an average of it (`patina/light_pictures.rs`).
-    A new picture starts the average of the radiosity again;
+    The copy is drawn again when the picture changes, also in the same texture (a file
+    imported again, a video). A new picture, or one that changes after standing still for
+    `RADIOSITY_MOST_UPDATES` frames, starts the average of the radiosity and the radiance
+    cache again; the frames of a video do not;
   - shadows traced on the global SDF, origin offset along normal and light as
     R04-12, bias of one voxel of the finest clipmap. No shadow maps
     (R04-11).

@@ -39,7 +39,8 @@ use bevy_render::{
     render_asset::RenderAssets,
     render_resource::{
         binding_types, BindGroupLayoutEntryBuilder, Buffer, BufferUsages, RawBufferVec, Sampler,
-        SamplerBindingType, ShaderType, TextureSampleType, TextureView,
+        SamplerBindingType, ShaderType, TextureDimension, TextureSampleType, TextureUsages,
+        TextureView, TextureViewDimension,
     },
     renderer::{RenderAdapter, RenderDevice, RenderQueue},
     settings::WgpuFeatures,
@@ -51,6 +52,7 @@ use bevy_render::{
 use bevy_shader::load_shader_library;
 use bevy_transform::components::GlobalTransform;
 use bytemuck::{Pod, Zeroable};
+use wgpu_types::{TextureDescriptor, TextureViewDescriptor};
 
 use crate::{binding_arrays_are_usable, prepare_lights, GlobalClusterableObjectMeta};
 
@@ -521,7 +523,8 @@ impl<'a> RenderViewClusteredDecalBindGroupEntries<'a> {
             .binding_index_to_textures
             .iter()
             .filter_map(|image_id| images.get(*image_id))
-            .next()
+            // Oxide: of those that are bound.
+            .find(|gpu_image| is_flat_picture(gpu_image, render_device))
         {
             Some(gpu_image) => &gpu_image.sampler,
             None => &fallback_image.d2.sampler,
@@ -532,6 +535,21 @@ impl<'a> RenderViewClusteredDecalBindGroupEntries<'a> {
         for image_id in &render_decals.binding_index_to_textures {
             match images.get(*image_id) {
                 None => texture_views.push(&*fallback_image.d2.texture_view),
+                // Oxide: a cubemap among flat textures is an error of the device, and the end of
+                // the program.
+                Some(gpu_image) if !is_flat_picture(gpu_image, render_device) => {
+                    let texture = &gpu_image.texture_descriptor;
+                    bevy_log::warn_once!(
+                        "a light or a decal has an image that is not a flat picture, and goes \
+                        without it: {:?} with {} layers, {}x{}, {:?}",
+                        texture.dimension,
+                        texture.size.depth_or_array_layers,
+                        texture.size.width,
+                        texture.size.height,
+                        texture.format,
+                    );
+                    texture_views.push(&*fallback_image.d2.texture_view);
+                }
                 Some(gpu_image) => texture_views.push(&*gpu_image.texture_view),
             }
         }
@@ -556,6 +574,39 @@ impl<'a> RenderViewClusteredDecalBindGroupEntries<'a> {
             sampler,
         })
     }
+}
+
+/// Oxide: whether an image can be the picture of a light or of a decal on this device.
+pub fn is_flat_picture(image: &GpuImage, render_device: &RenderDevice) -> bool {
+    can_be_flat_picture(
+        &image.texture_descriptor,
+        image.texture_view_descriptor.as_ref(),
+        render_device.features(),
+    )
+}
+
+/// Oxide: whether the view of a texture goes where the shader wants a `texture_2d<f32>` that
+/// filters: no cubemap, array or volume, one sample, and a format with filters on this device.
+pub fn can_be_flat_picture<L, V, N>(
+    texture: &TextureDescriptor<L, V>,
+    view: Option<&TextureViewDescriptor<N>>,
+    features: WgpuFeatures,
+) -> bool {
+    let whole = if texture.array_layer_count() == 1 {
+        TextureViewDimension::D2
+    } else {
+        TextureViewDimension::D2Array
+    };
+    let dimension = view.and_then(|view| view.dimension).unwrap_or(whole);
+    let format = view.and_then(|view| view.format).unwrap_or(texture.format);
+    texture.dimension == TextureDimension::D2
+        && dimension == TextureViewDimension::D2
+        && texture.sample_count == 1
+        && texture.usage.contains(TextureUsages::TEXTURE_BINDING)
+        && matches!(
+            format.sample_type(None, Some(features)),
+            Some(TextureSampleType::Float { filterable: true })
+        )
 }
 
 impl RenderClusteredDecals {

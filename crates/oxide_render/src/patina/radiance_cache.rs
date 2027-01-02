@@ -428,9 +428,11 @@ impl RadianceCache {
 
 /// Signature of the global light: if it changes (light on, off, moved; sky), the
 /// cache restarts from zero in the same frame (§2.3.1, R06-16).
-fn lighting_key(lights: Option<&PatinaLights>, pre_exposure: f32) -> u64 {
+/// `pictures` is the revision of those of the lights: the same picture may have another content.
+fn lighting_key(lights: Option<&PatinaLights>, pictures: u32, pre_exposure: f32) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     pre_exposure.to_bits().hash(&mut hasher);
+    pictures.hash(&mut hasher);
     if let Some(lights) = lights {
         lights.global_key(&mut hasher);
     }
@@ -442,6 +444,7 @@ fn prepare_radiance_cache(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     lights: Option<Res<PatinaLights>>,
+    pictures: Option<Res<super::light_pictures::LightPictures>>,
     settings: Option<Res<PatinaSettings>>,
     hardware: Option<Res<HardwareRtStatus>>,
     active: Option<Res<ActiveVisualization>>,
@@ -450,7 +453,7 @@ fn prepare_radiance_cache(
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let enabled_setting = settings.as_ref().is_none_or(|s| s.radiance_cache);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
-    let key = lighting_key(lights.as_deref(), pre_exposure);
+    let key = lighting_key(lights.as_deref(), pictures.map_or(0, |pictures| pictures.revision), pre_exposure);
     // Ray queries also need the TLAS and the pipeline: if they are missing at the
     // time of the dispatch, the variant without RT ignores the flag.
     let hardware_rt = hardware.as_ref().is_some_and(|h| h.mode(settings.as_deref(), active.and_then(|a| a.0)) == 1);

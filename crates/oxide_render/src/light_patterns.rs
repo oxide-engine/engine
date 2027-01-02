@@ -8,7 +8,8 @@
 //!
 //! The picture fills the cone: its sides touch the circle of the outer angle, so its corners
 //! are never seen. It is seen as who stands at the light sees it, with the local +Y of the light
-//! at the top. Only its red channel is read.
+//! at the top. Only its red channel is read. An image that is not a flat picture (the cubemap of
+//! a reflection probe) leaves the light plain, with a warning in the log.
 //!
 //! Who sees it:
 //! - every surface lit through Bevy's `apply_pbr_lighting`, which is all of them: meshes, Facet,
@@ -135,6 +136,66 @@ mod tests {
         );
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+    }
+
+    /// The list of Details has every `.ktx2` of the project, and a game sets what it wants. What
+    /// is not a flat picture must not get to the device.
+    #[test]
+    fn only_a_flat_texture_is_a_picture() {
+        use bevy::pbr::decal::clustered::can_be_flat_picture;
+        use bevy::render::render_resource::{TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension};
+        use bevy::render::settings::WgpuFeatures;
+        let is = |image: &Image, features| can_be_flat_picture(&image.texture_descriptor, image.texture_view_descriptor.as_ref(), features);
+        let plain = |change: &dyn Fn(&mut TextureDescriptor<'static>)| {
+            let mut image = Image::default();
+            change(&mut image.texture_descriptor);
+            image
+        };
+        let none = WgpuFeatures::empty();
+        assert!(is(&Image::default(), none));
+        assert!(is(&plain(&|texture| texture.format = TextureFormat::Bc4RUnorm), none));
+        assert!(is(&Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None), none), "one that the game draws");
+        // The cubemap of a probe, with its view and without.
+        let mut cube = plain(&|texture| texture.size.depth_or_array_layers = 6);
+        assert!(!is(&cube, none));
+        cube.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+        assert!(!is(&cube, none));
+        cube.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2), ..default() });
+        assert!(is(&cube, none), "one face of it is flat");
+        assert!(!is(&plain(&|texture| texture.dimension = TextureDimension::D3), none));
+        assert!(!is(&plain(&|texture| texture.sample_count = 4), none));
+        assert!(!is(&plain(&|texture| texture.usage = TextureUsages::COPY_DST), none));
+        for format in [TextureFormat::Depth32Float, TextureFormat::R8Uint] {
+            assert!(!is(&plain(&|texture| texture.format = format), none), "{format:?}");
+        }
+        // An `.hdr` has 32 bits for each colour, that not every device filters.
+        let hdr = plain(&|texture| texture.format = TextureFormat::Rgba32Float);
+        assert!(!is(&hdr, none) && is(&hdr, WgpuFeatures::FLOAT32_FILTERABLE));
+    }
+
+    /// A file imported again is written in the texture that is there: all its mips, or from far
+    /// away the light keeps the old picture (`texture_parts` in `third_party/bevy_render`).
+    #[test]
+    fn a_texture_loaded_again_is_written_whole() {
+        use bevy::render::render_resource::{TextureDataOrder, TextureFormat};
+        use bevy::render::texture::texture_parts;
+        let mut texture = Image::default().texture_descriptor;
+        // An imported picture: blocks of 4x4 texels in 8 bytes, down to one texel.
+        texture.format = TextureFormat::Bc4RUnorm;
+        (texture.size.width, texture.size.height, texture.mip_level_count) = (16, 8, 5);
+        let parts = texture_parts(&texture, TextureDataOrder::MipMajor);
+        let of: Vec<_> = parts.iter().map(|part| (part.mip, part.data.clone(), part.size.width, part.size.height)).collect();
+        assert_eq!(of, [(0, 0..64, 16, 8), (1, 64..80, 8, 4), (2, 80..88, 4, 4), (3, 88..96, 4, 4), (4, 96..104, 4, 4)]);
+        assert_eq!(parts[0].layout.bytes_per_row, Some(32));
+        // With layers, in the order of each kind of file.
+        texture.format = TextureFormat::Rgba8Unorm;
+        (texture.size.width, texture.size.height, texture.mip_level_count) = (2, 2, 2);
+        texture.size.depth_or_array_layers = 2;
+        let of = |order| texture_parts(&texture, order).into_iter().map(|part| (part.mip, part.layer, part.data)).collect::<Vec<_>>();
+        assert_eq!(of(TextureDataOrder::MipMajor), [(0, 0, 0..16), (0, 1, 16..32), (1, 0, 32..36), (1, 1, 36..40)]);
+        assert_eq!(of(TextureDataOrder::LayerMajor), [(0, 0, 0..16), (1, 0, 16..20), (0, 1, 20..36), (1, 1, 36..40)]);
+        // A frame of a video is one part.
+        assert_eq!(texture_parts(&Image::default().texture_descriptor, TextureDataOrder::LayerMajor).len(), 1);
     }
 
     #[test]

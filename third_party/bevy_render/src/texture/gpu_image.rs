@@ -8,8 +8,12 @@ use bevy_ecs::system::{lifetimeless::SRes, SystemParamItem};
 use bevy_image::{Image, ImageSampler};
 use bevy_log::warn;
 use bevy_math::{AspectRatio, UVec2};
-use wgpu::{Extent3d, TexelCopyBufferLayout, TextureFormat, TextureUsages};
-use wgpu_types::{TextureDescriptor, TextureViewDescriptor};
+use core::ops::Range;
+use wgpu::{
+    Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureDimension,
+    TextureFormat, TextureUsages,
+};
+use wgpu_types::{TextureDataOrder, TextureDescriptor, TextureViewDescriptor};
 
 /// The GPU-representation of an [`Image`].
 /// Consists of the [`Texture`], its [`TextureView`] and the corresponding [`Sampler`], and the texture's size.
@@ -74,23 +78,30 @@ impl RenderAsset for GpuImage {
                     .texture_descriptor
                     .usage
                     .contains(TextureUsages::COPY_DST))
-            && let Some(block_bytes) = image.texture_descriptor.format.block_copy_size(None)
+            && image.texture_descriptor.format.block_copy_size(None).is_some()
         {
             if let Some(ref data) = image.data {
-                let (block_width, block_height) =
-                    image.texture_descriptor.format.block_dimensions();
-
                 // queue copy
-                render_queue.write_texture(
-                    prev.texture.as_image_copy(),
-                    data,
-                    TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(image.width() / block_width * block_bytes),
-                        rows_per_image: Some(image.height() / block_height),
-                    },
-                    image.texture_descriptor.size,
-                );
+                // Oxide: of every mip and every layer. Bevy writes the first mip alone, and a
+                // texture imported again kept the old picture in the others.
+                for part in texture_parts(&image.texture_descriptor, image.data_order) {
+                    // What the data does not have stays as it is.
+                    let Some(data) = data.get(part.data) else { break };
+                    render_queue.write_texture(
+                        TexelCopyTextureInfo {
+                            mip_level: part.mip,
+                            origin: Origin3d {
+                                x: 0,
+                                y: 0,
+                                z: part.layer,
+                            },
+                            ..prev.texture.as_image_copy()
+                        },
+                        data,
+                        part.layout,
+                        part.size,
+                    );
+                }
             }
 
             if !image.copy_on_resize {
@@ -178,6 +189,61 @@ impl RenderAsset for GpuImage {
             had_data,
         })
     }
+}
+
+/// Oxide: a mip of a layer of a texture, and where it is in the data of the whole texture.
+#[derive(Debug, Clone)]
+pub struct TexturePart {
+    pub mip: u32,
+    pub layer: u32,
+    /// In bytes.
+    pub data: Range<usize>,
+    pub layout: TexelCopyBufferLayout,
+    pub size: Extent3d,
+}
+
+/// Oxide: all the parts of a texture, in the order of its data: the same that
+/// `create_texture_with_data` writes in a new one. None for a format with more than one aspect.
+pub fn texture_parts<L, V>(
+    texture: &TextureDescriptor<L, V>,
+    order: TextureDataOrder,
+) -> Vec<TexturePart> {
+    let Some(block_bytes) = texture.format.block_copy_size(None) else {
+        return Vec::new();
+    };
+    let (block_width, block_height) = texture.format.block_dimensions();
+    let (mips, layers) = (texture.mip_level_count, texture.array_layer_count());
+    let mut start = 0;
+    (0..mips * layers)
+        .filter_map(|index| {
+            let (mip, layer) = match order {
+                TextureDataOrder::LayerMajor => (index % mips, index / mips),
+                TextureDataOrder::MipMajor => (index / layers, index % layers),
+            };
+            let mut size = texture.mip_level_size(mip)?;
+            if texture.dimension != TextureDimension::D3 {
+                size.depth_or_array_layers = 1;
+            }
+            // The last mips of a compressed texture are smaller than a block, and take a whole one.
+            let size = size.physical_size(texture.format);
+            let bytes_per_row = size.width / block_width * block_bytes;
+            let rows = size.height / block_height;
+            let end = start + (bytes_per_row * rows * size.depth_or_array_layers) as usize;
+            let data = start..end;
+            start = end;
+            Some(TexturePart {
+                mip,
+                layer,
+                data,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(rows),
+                },
+                size,
+            })
+        })
+        .collect()
 }
 
 impl GpuImage {

@@ -42,7 +42,7 @@ const RADIOSITY_UPDATES: u32 = 4;
 /// when one ray met a small bright object, squares that came and went in the reflections (#192).
 const RADIOSITY_WINDOW: u32 = 128;
 /// Most updates in the average: beyond, the picture gains nothing.
-const RADIOSITY_MOST_UPDATES: u32 = 64;
+pub(super) const RADIOSITY_MOST_UPDATES: u32 = 64;
 /// In the list of tiles of a frame: the tile holds the light of another card, to forget.
 const FRESH_TILE: u32 = 1 << 31;
 /// Maximum lights in the cache (the specification: 8 per tile, chosen by contribution).
@@ -460,7 +460,7 @@ fn light_surface_cache(
             light.picture[3] = layer;
         }
         if new {
-            // It was a plain light until now: what bounced is to forget.
+            // It was a plain light until now, or it had another picture: what bounced is to forget.
             lighting.steady = SteadyLights::default();
         }
     }
