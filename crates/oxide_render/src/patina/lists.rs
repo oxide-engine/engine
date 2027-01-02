@@ -12,7 +12,6 @@ use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 use bytemuck::{Pod, Zeroable};
 
-use super::core::bvh::Aabb;
 use super::core::cards::Card;
 use super::core::mesh_sdf::BRICK_UNIQUE;
 use super::scene::SdfInstance;
