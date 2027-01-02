@@ -226,12 +226,12 @@ menu from that list.
 - `games/sponza` (project `C:\OxideProjects\Sponza`): Patina is on the camera;
   `--no-patina` removes it.
 - `games/patina_test` (project `C:\OxideProjects\PatinaTest`): Cornell box,
-  corridor, emissive panel and 9 Megascans copied from `A:\FabLibraryCache`
+  corridor, emissive panel and 9 scanned models that are not in the repository
   (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
   loop; `--camera x,y,z,tx,ty,tz` chooses the framing.
 - The Showcase template (`oxide new --template showcase`): `levels/patina.scn.ron`
   is the same Cornell box, corridor, emissive panel, glossy floor and chrome
-  sphere as `patina_test`, without the Megascans (their licence keeps them out
+  sphere as `patina_test`, without the scanned models (their licence keeps them out
   of the repository), plus coloured cubes around the emissive panel. It is the
   scene to show and to keep working as Patina changes; `patina_test` stays the
   bench.
@@ -340,7 +340,7 @@ Differences from the specification (to review when needed):
   traces. The coarse mips for streaming will come with Facet.
 - **Sign** from the normal of the closest triangle (pseudo-normal on
   edges/vertices), not from counting rays on back faces. Open meshes
-  and vegetation have noisy signs: it shows on the Megascans plants.
+  and vegetation have noisy signs: it shows on scanned plants.
 - **Bake at first use** while a game is developed, **with the package** for who plays it
   (`core::made`, `oxide_import::fields`): the archive has one file (`oxide/patina.oxfields`: a table
   and then the fields and the cards, read one by one) with those of the models with virtual
@@ -371,6 +371,11 @@ Differences from the specification (to review when needed):
   wait for its turn: its place in the atlas is somebody else's at once.
 - **The list of what is in the scene** (`patina::scene`) is shared with the render world in parts
   of 256 places: one object that moves copies its part, not the list of a whole city.
+- **The lists for the shaders** (`patina::lists`) are made again when most of their places are empty,
+  as after a large level. Objects and cards have other numbers then, or there is none left, so the
+  new lists say that they are new (`Changes::again`), and the tiles to light and the grids of the
+  global field are made again with them. Whose light a tile of the atlas holds is known by the entity
+  of its card, not by its number: what stays keeps its light.
 - **Moving objects**: a changed transform recomposes the clipmaps
   that touch the old or the new bound. The specification separates static and movable caches; to do if a game
   with lots of physics needs it.
@@ -1042,7 +1047,7 @@ Differences from the specification:
 - no hit lighting (R08-13).
 
 Separate problems, not Patina's:
-- In the Megascans the import does not produce the `_H` (height) textures that the glTF
+- In the scanned models the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
 
 ## The light of the sky

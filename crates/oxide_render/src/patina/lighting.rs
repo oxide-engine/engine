@@ -123,13 +123,14 @@ fn radiosity_updates(tiles: usize, per_frame: usize, still: u32) -> u32 {
 }
 
 /// Marks in `fresh` the tiles whose place in the atlas belonged to another card (or to
-/// nobody). `owners` is the card of every place, plus one.
-fn note_fresh_tiles(tiles: &[u32], place: impl Fn(u32) -> [u32; 2], owners: &mut Vec<u32>, fresh: &mut [bool]) {
+/// nobody). `owners` is whose every place is, 0 where it is free. Not the number of the card: the
+/// same card has another one when the lists are made again, and would forget its light.
+fn note_fresh_tiles(tiles: &[u32], place: impl Fn(u32) -> [u32; 2], owner: impl Fn(u32) -> u32, owners: &mut Vec<u32>, fresh: &mut [bool]) {
     let before = std::mem::replace(owners, vec![0; fresh.len()]);
     for &tile in tiles {
         let [x, y] = place(tile);
         let at = (y * TILES_PER_SIDE + x) as usize;
-        owners[at] = (tile >> 8) + 1;
+        owners[at] = owner(tile);
         if before.get(at) != Some(&owners[at]) {
             fresh[at] = true;
         }
@@ -285,7 +286,8 @@ struct LightingGpu {
     frame: u32,
     tiles_revision: u64,
     steady: SteadyLights,
-    /// Per place of the atlas, in tiles: whose light it holds, and whether it is to forget.
+    /// Per place of the atlas, in tiles: whose light it holds ([`SdfGpu::tile_owner`]), and
+    /// whether it is to forget.
     owners: Vec<u32>,
     fresh: Vec<bool>,
     /// Parameters, lights and tiles of the frame.
@@ -423,35 +425,36 @@ fn light_surface_cache(
     else {
         return;
     };
-    if sdf.tiles.is_empty() {
+    let tiles = sdf.tiles();
+    if tiles.is_empty() {
         return;
     }
     let lighting = &mut *lighting;
     let still = lighting.steady.follow(&lights);
     // Rotating batch over the tiles of the captured cards.
-    if lighting.tiles_revision != sdf.tiles_revision {
-        lighting.tiles_revision = sdf.tiles_revision;
-        lighting.cursor %= sdf.tiles.len();
-        note_fresh_tiles(&sdf.tiles, |tile| sdf.atlas_tile(tile), &mut lighting.owners, &mut lighting.fresh);
+    if lighting.tiles_revision != sdf.tiles_revision() {
+        lighting.tiles_revision = sdf.tiles_revision();
+        lighting.cursor %= tiles.len();
+        note_fresh_tiles(tiles, |tile| sdf.atlas_tile(tile), |tile| sdf.tile_owner(tile), &mut lighting.owners, &mut lighting.fresh);
     }
-    let count = tiles_per_frame.min(sdf.tiles.len());
+    let count = tiles_per_frame.min(tiles.len());
     let start = lighting.cursor;
     let fresh = &mut lighting.fresh;
     let batch: Vec<u32> = (0..count)
         .map(|i| {
-            let tile = sdf.tiles[(start + i) % sdf.tiles.len()];
+            let tile = tiles[(start + i) % tiles.len()];
             let [x, y] = sdf.atlas_tile(tile);
             let forget = std::mem::take(&mut fresh[(y * TILES_PER_SIDE + x) as usize]);
             if forget { tile | FRESH_TILE } else { tile }
         })
         .collect();
-    lighting.cursor = (start + count) % sdf.tiles.len();
+    lighting.cursor = (start + count) % tiles.len();
     lighting.frame = lighting.frame.wrapping_add(1);
 
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let params = GpuLightingParams {
-        counts: [lights.lights.len() as u32, count as u32, lighting.frame, radiosity_updates(sdf.tiles.len(), tiles_per_frame, still)],
+        counts: [lights.lights.len() as u32, count as u32, lighting.frame, radiosity_updates(tiles.len(), tiles_per_frame, still)],
         // Shadow bias: one voxel of the finest clipmap of the global SDF.
         values: [pre_exposure, 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0, 50.0 * trace_scale, 0.0],
         sky: lights.sky,
@@ -614,14 +617,16 @@ mod radiosity_tests {
         let mut fresh = vec![false; (TILES_PER_SIDE * TILES_PER_SIDE) as usize];
         // Card 0 at column 0, card 1 at column 4; one tile each.
         let place = |tile: u32| [(tile >> 8) * 4 + (tile & 15), (tile >> 4) & 15];
-        note_fresh_tiles(&[0, 1 << 8], place, &mut owners, &mut fresh);
+        let owner = |tile: u32| 70 + (tile >> 8);
+        note_fresh_tiles(&[0, 1 << 8], place, owner, &mut owners, &mut fresh);
         assert!(fresh[0] && fresh[4] && !fresh[1]);
-        // The same cards: nothing to forget.
+        // The same cards: nothing to forget, also under other numbers.
         fresh.fill(false);
-        note_fresh_tiles(&[0, 1 << 8], place, &mut owners, &mut fresh);
+        note_fresh_tiles(&[0, 1 << 8], place, owner, &mut owners, &mut fresh);
+        note_fresh_tiles(&[6 << 8, 5 << 8], |tile| [if tile >> 8 == 5 { 4 } else { 0 }, 0], |tile| if tile >> 8 == 5 { 71 } else { 70 }, &mut owners, &mut fresh);
         assert!(!fresh.contains(&true));
         // Card 1 goes to the place of card 0.
-        note_fresh_tiles(&[1 << 8], |_| [0, 0], &mut owners, &mut fresh);
+        note_fresh_tiles(&[1 << 8], |_| [0, 0], owner, &mut owners, &mut fresh);
         assert_eq!(fresh.iter().filter(|fresh| **fresh).count(), 1);
         assert!(fresh[0]);
     }

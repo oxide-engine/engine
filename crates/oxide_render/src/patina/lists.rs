@@ -1,11 +1,13 @@
 //! The objects and the cards of the scene as the shaders read them, each one always in the same
 //! place: when something moves, only its part is written again and sent to the graphics card.
 
+use std::hash::BuildHasher;
 use std::ops::Range;
 use std::sync::Arc;
 
 use bevy::ecs::entity::EntityHashMap;
 use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::hash::FixedHasher;
 use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 use bytemuck::{Pod, Zeroable};
@@ -133,7 +135,6 @@ pub(super) struct ListedMesh<'a> {
     pub assets: &'a [u32],
 }
 
-#[derive(Default)]
 pub(super) struct SceneLists {
     places: Vec<Option<Listed>>,
     place_of: EntityHashMap<u32>,
@@ -142,6 +143,8 @@ pub(super) struct SceneLists {
     pub spheres: Vec<Vec4>,
     cpu: Vec<Option<CpuObject>>,
     pub cards: Vec<GpuCard>,
+    /// Whose each card is, whatever its number ([`card_owner`]); 0 where there is none.
+    owners: Vec<u32>,
     object_room: Room,
     card_room: Room,
     /// What changed since [`Self::take_changes`].
@@ -151,10 +154,38 @@ pub(super) struct SceneLists {
 /// What is to be sent to the graphics card, and what the global field has to follow.
 #[derive(Default)]
 pub(super) struct Changes {
+    /// The lists are new ones: what was made from those before names other objects and other
+    /// cards, or some that are no more, also where nothing else changed.
+    pub again: bool,
     pub objects: Vec<Range<u32>>,
     pub cards: Vec<Range<u32>>,
     /// The boxes that something left or entered.
     pub boxes: Vec<(Vec3, Vec3)>,
+}
+
+/// Lists with nothing in them. They say so at once: with a scene that went away there is no
+/// other change to learn it from.
+impl Default for SceneLists {
+    fn default() -> Self {
+        Self {
+            places: Vec::new(),
+            place_of: EntityHashMap::default(),
+            objects: Vec::new(),
+            spheres: Vec::new(),
+            cpu: Vec::new(),
+            cards: Vec::new(),
+            owners: Vec::new(),
+            object_room: Room::default(),
+            card_room: Room::default(),
+            changes: Changes { again: true, ..default() },
+        }
+    }
+}
+
+/// Names a card of an entity for as long as the entity is there: its number is another one when
+/// the lists are made again, and goes to somebody else when the entity leaves. Never zero.
+fn card_owner(entity: Entity, card: u32) -> u32 {
+    FixedHasher.hash_one((entity, card)) as u32 | 1
 }
 
 impl SceneLists {
@@ -205,6 +236,10 @@ impl SceneLists {
                 self.spheres.resize(self.object_room.length as usize, Vec4::ZERO);
                 self.cpu.resize(self.object_room.length as usize, None);
                 self.cards.resize(self.card_room.length as usize, GpuCard::zeroed());
+                self.owners.resize(self.card_room.length as usize, 0);
+                for card in 0..card_count {
+                    self.owners[(first_card + card) as usize] = card_owner(instance.entity, card);
+                }
                 (first..first + object_count, first_card..first_card + card_count, None)
             }
         };
@@ -315,6 +350,7 @@ impl SceneLists {
         }
         for card in listed.cards.clone() {
             self.cards[card as usize] = GpuCard::zeroed();
+            self.owners[card as usize] = 0;
         }
         self.object_room.leave(listed.objects.start, listed.objects.len() as u32);
         self.card_room.leave(listed.cards.start, listed.cards.len() as u32);
@@ -324,7 +360,7 @@ impl SceneLists {
     }
 
     /// The 8×8 tiles of the captured cards: 24 bits of card index, 4+4 of tile.
-    pub fn tiles(&self, out: &mut Vec<u32>) {
+    fn tiles(&self, out: &mut Vec<u32>) {
         out.clear();
         for (index, card) in self.cards.iter().enumerate() {
             for ty in 0..card.atlas[3] / 8 {
@@ -341,9 +377,33 @@ impl SceneLists {
         [x / 8 + (tile & 15), y / 8 + ((tile >> 4) & 15)]
     }
 
+    /// Whose card a tile of [`Self::tiles`] is of ([`card_owner`]).
+    pub fn tile_owner(&self, tile: u32) -> u32 {
+        self.owners[(tile >> 8) as usize]
+    }
+
     /// The objects as the grids of the global field see them.
     pub fn objects_seen(&self) -> &[Option<CpuObject>] {
         &self.cpu
+    }
+}
+
+/// The tiles to light: they name cards by number, and so are only good for the lists they were
+/// made from.
+#[derive(Default)]
+pub(super) struct CardTiles {
+    pub list: Vec<u32>,
+    /// Changes when the list is made.
+    pub revision: u64,
+}
+
+impl CardTiles {
+    /// To call with all that changes in `lists`, before anybody looks at a tile.
+    pub fn follow(&mut self, lists: &SceneLists, changes: &Changes) {
+        if changes.again || !changes.cards.is_empty() {
+            lists.tiles(&mut self.list);
+            self.revision += 1;
+        }
     }
 }
 
@@ -746,6 +806,81 @@ mod tests {
         scene.put(&mut lists, 0, 7, 0, Vec3::Y, true);
         assert_eq!(lists.objects.len(), 6);
         assert_eq!(lists.spheres.iter().filter(|sphere| sphere.w > 0.0).count(), 4);
+    }
+
+    /// Every tile names a card that is there, and that was captured.
+    fn can_be_lit(tiles: &CardTiles, lists: &SceneLists) -> bool {
+        tiles.list.iter().all(|tile| {
+            let card = &lists.cards[(tile >> 8) as usize];
+            card.atlas[3] > 0 && lists.tile_owner(*tile) != 0 && lists.atlas_tile(*tile)[0] >= card.atlas[0] / 8
+        })
+    }
+
+    /// #231: the lists of a level that goes away are made again, with nothing in them: no card
+    /// changes, and the tiles to light were those of the level.
+    #[test]
+    fn a_scene_that_goes_away_at_once_leaves_no_tile_to_light() {
+        let (scene, mut lists, mut tiles) = (Scene::new(), SceneLists::default(), CardTiles::default());
+        const ALL: usize = 3000;
+        for place in 0..ALL {
+            scene.put(&mut lists, place, place as u32 + 1, 1, Vec3::X * place as f32, true);
+        }
+        let changes = lists.take_changes();
+        tiles.follow(&lists, &changes);
+        assert_eq!(tiles.list.len(), ALL * 2 * 2);
+        for place in 0..ALL {
+            lists.set(place, None, &scene.assets);
+        }
+        lists.take_changes();
+        assert!(lists.is_wasteful());
+        let mut lists = SceneLists::default();
+        let changes = lists.take_changes();
+        assert!(changes.again && changes.cards.is_empty() && changes.objects.is_empty());
+        let revision = tiles.revision;
+        tiles.follow(&lists, &changes);
+        assert!(tiles.list.is_empty() && tiles.revision > revision && can_be_lit(&tiles, &lists));
+        // Once: from there on only what changes.
+        assert!(!lists.take_changes().again);
+        // The next level.
+        scene.put(&mut lists, 0, 9000, 0, Vec3::ZERO, true);
+        let changes = lists.take_changes();
+        tiles.follow(&lists, &changes);
+        assert!(tiles.list.len() == 2 && can_be_lit(&tiles, &lists));
+    }
+
+    /// What stays has other numbers then, and is known all the same: its light is kept.
+    #[test]
+    fn a_scene_that_shrinks_keeps_the_light_of_what_stays() {
+        let (scene, mut lists, mut tiles) = (Scene::new(), SceneLists::default(), CardTiles::default());
+        const ALL: usize = 3000;
+        for place in 0..ALL {
+            scene.put(&mut lists, place, place as u32 + 1, 1, Vec3::X * place as f32, place % 1000 == 500);
+        }
+        let changes = lists.take_changes();
+        tiles.follow(&lists, &changes);
+        let owners = |tiles: &CardTiles, lists: &SceneLists| tiles.list.iter().map(|tile| lists.tile_owner(*tile)).collect::<Vec<_>>();
+        let (before, numbers) = (owners(&tiles, &lists), tiles.list.clone());
+        assert_eq!(before.len(), 3 * 2 * 2);
+        for place in (0..ALL).filter(|place| place % 1000 != 500) {
+            lists.set(place, None, &scene.assets);
+        }
+        let changes = lists.take_changes();
+        tiles.follow(&lists, &changes);
+        assert!(owners(&tiles, &lists) == before && can_be_lit(&tiles, &lists) && lists.is_wasteful());
+        let mut lists = SceneLists::default();
+        for place in [500, 1500, 2500] {
+            scene.put(&mut lists, place, place as u32 + 1, 1, Vec3::X * place as f32, true);
+        }
+        let changes = lists.take_changes();
+        tiles.follow(&lists, &changes);
+        assert!(can_be_lit(&tiles, &lists) && tiles.list != numbers);
+        assert_eq!(owners(&tiles, &lists), before);
+        // Somebody else in the same stretch is not them.
+        lists.set(500, None, &scene.assets);
+        scene.put(&mut lists, 500, 7000, 1, Vec3::ZERO, true);
+        let changes = lists.take_changes();
+        tiles.follow(&lists, &changes);
+        assert_eq!(owners(&tiles, &lists).iter().zip(&before).filter(|(now, before)| now == before).count(), 2 * 2 * 2);
     }
 
     #[test]
