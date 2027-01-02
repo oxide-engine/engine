@@ -27,6 +27,7 @@ impl ChunkData {
     /// The distances in the bricks are in voxels: changing the measures of the volume is enough.
     pub(crate) fn rescale(&mut self, factor: f32) {
         self.sdf.volume_min = self.sdf.volume_min.map(|x| x * factor);
+        self.sdf.surface_max = self.sdf.surface_max.map(|x| x * factor);
         self.sdf.voxel_size *= factor;
         for card in &mut self.cards {
             card.center = card.center.map(|x| x * factor);

@@ -616,7 +616,7 @@ impl SdfGpu {
         let gpu = GpuAsset {
             volume_min_voxel: [sdf.volume_min[0], sdf.volume_min[1], sdf.volume_min[2], sdf.voxel_size],
             bricks_offset: [sdf.bricks[0], sdf.bricks[1], sdf.bricks[2], offset],
-            misc: [sdf.band(), 0.0, 0.0, 0.0],
+            misc: [sdf.band(), sdf.surface_max[0], sdf.surface_max[1], sdf.surface_max[2]],
         };
         let asset = match self.free_assets.pop() {
             Some(index) => {

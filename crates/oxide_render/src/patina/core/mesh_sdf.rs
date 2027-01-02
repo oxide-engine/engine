@@ -24,7 +24,7 @@ pub const BAND_VOXELS: f32 = 4.0;
 /// Indirection index for a brick that is not stored.
 pub const NO_BRICK: u32 = u32::MAX;
 /// Format version: it changes the disk cache key.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshSdfSettings {
@@ -50,6 +50,9 @@ impl Default for MeshSdfSettings {
 pub struct MeshSdf {
     /// Minimum corner of the volume (sample 0,0,0).
     pub volume_min: Vec3,
+    /// Maximum corner of the box of the mesh. (The minimum is `volume_min` and the band; on
+    /// this side the volume ends at a whole brick, farther away.)
+    pub surface_max: Vec3,
     /// Side of a voxel, in mesh units.
     pub voxel_size: f32,
     /// Bricks per axis.
@@ -263,7 +266,7 @@ pub fn bake_on(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings, 
             brick_data.extend_from_slice(&data);
         }
     }
-    Some(MeshSdf { volume_min, voxel_size: voxel, bricks, indirection, brick_data, two_sided_fraction: 0.0 })
+    Some(MeshSdf { volume_min, surface_max: bounds.max, voxel_size: voxel, bricks, indirection, brick_data, two_sided_fraction: 0.0 })
 }
 
 /// Box of the volume (with the band), in mesh space.
@@ -280,7 +283,7 @@ impl MeshSdf {
         let mut out = Vec::with_capacity(64 + self.indirection.len() * 4 + self.brick_data.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
-        for v in self.volume_min {
+        for v in self.volume_min.into_iter().chain(self.surface_max) {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out.extend_from_slice(&self.voxel_size.to_le_bytes());
@@ -315,6 +318,7 @@ impl MeshSdf {
             return None;
         }
         let volume_min = [f32_at(take(4)?), f32_at(take(4)?), f32_at(take(4)?)];
+        let surface_max = [f32_at(take(4)?), f32_at(take(4)?), f32_at(take(4)?)];
         let voxel_size = f32_at(take(4)?);
         let bricks = [u32_at(take(4)?), u32_at(take(4)?), u32_at(take(4)?)];
         let two_sided_fraction = f32_at(take(4)?);
@@ -322,7 +326,7 @@ impl MeshSdf {
         let count = (bricks[0] as usize).checked_mul(bricks[1] as usize)?.checked_mul(bricks[2] as usize)?;
         let indirection = take(count.checked_mul(4)?)?.chunks_exact(4).map(u32_at).collect();
         let brick_data = take(data_len)?.to_vec();
-        Some(MeshSdf { volume_min, voxel_size, bricks, indirection, brick_data, two_sided_fraction })
+        Some(MeshSdf { volume_min, surface_max, voxel_size, bricks, indirection, brick_data, two_sided_fraction })
     }
 }
 

@@ -8,7 +8,7 @@ struct SdfAsset {
     volume_min_voxel: vec4<f32>,
     // xyz: bricks per axis; w: first element in `indirection`.
     bricks_offset: vec4<u32>,
-    // x: band (maximum represented distance).
+    // x: band (maximum represented distance); yzw: maximum corner of the box of the mesh.
     misc: vec4<f32>,
 };
 
@@ -72,20 +72,26 @@ fn asset_box_max(asset_index: u32) -> vec3<f32> {
     return asset.volume_min_voxel.xyz + vec3<f32>(asset.bricks_offset.xyz) * BRICK_UNIQUE * asset.volume_min_voxel.w;
 }
 
-// Approximate signed distance (world) from an object; outside the volume, the
-// distance from the box (a lower bound).
+// Approximate signed distance (world) from an object, never more than the true one.
+//
+// The distances of the volume are in the space of the mesh: with a different scale on each axis
+// only the smallest is safe. But how far the box of the mesh is can be measured along the axes
+// of the world. Without it a cube made into a roof of 14 by 14 by 0.3 metres was half a metre
+// from everything, and took the sun from the whole level (#245).
 fn object_distance(object_index: u32, p_world: vec3<f32>) -> f32 {
     let object = sdf_objects[object_index];
     let asset_index = object.info.x;
+    let band = sdf_assets[asset_index].misc.x;
     let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
     let box_min = asset_box_min(asset_index);
     let box_max = asset_box_max(asset_index);
-    let outside = max(max(box_min - p, p - box_max), vec3(0.0));
-    let box_distance = length(outside);
-    if box_distance > 0.0 {
-        return max(box_distance, sdf_assets[asset_index].misc.x) * object.scale.x;
+    let beyond = p - clamp(p, box_min + band, max(box_min + band, sdf_assets[asset_index].misc.yzw));
+    let box_distance = length((object.volume_to_world * vec4(beyond, 0.0)).xyz);
+    if any(p < box_min) || any(p > box_max) {
+        return max(box_distance, band * object.scale.x);
     }
-    return sample_mesh_sdf(asset_index, p) * object.scale.x;
+    let distance = sample_mesh_sdf(asset_index, p) * object.scale.x;
+    return select(distance, max(distance, box_distance), box_distance > 0.0);
 }
 
 struct MeshSdfHit {
