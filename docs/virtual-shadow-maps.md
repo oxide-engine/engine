@@ -184,7 +184,10 @@ Bevy's meshes are told apart as Facet's instances are (`virtual_shadows/movers.r
 - A mesh that has **rested**, as long as Facet's instances have to, goes back among those that stand still. Bevy draws
   those pages in their turn and not at once, so meanwhile the mesh is in both kinds of squares, and its shadow is never
   missing nor darker. They go back in lots: what is near together is one box, a lot is 64 boxes at most, and the next
-  waits until every page of the one before is drawn (`Settling`). A heap of a thousand crates is a few boxes.
+  waits until every page of the one before is drawn (`Settling`). A heap of a thousand crates is a few boxes. Only the
+  pages on screen under those boxes count, from the first report that knew of them, whoever has them drawn again: with a
+  sun that turns at every frame, or something that changes at every frame, the map as a whole is never done. A lot that is
+  not drawn in 600 frames is left among what moves, and the next has its turn.
 - A mesh **stands still** otherwise, and the place it was seen in is kept on it (`StandsAt`). When it appears, is
   hidden, goes away, changes, stops casting, or moves for the first time, the pages under its box are drawn again.
 - `ShadowStandsStill` is for a mesh whose entity moves while what it draws does not: the patches of the terrain,
